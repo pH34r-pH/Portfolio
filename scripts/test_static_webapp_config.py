@@ -1,4 +1,5 @@
 """Fast regression coverage for the Azure Static Web Apps ARCC route contract."""
+import hashlib
 import json
 import unittest
 from pathlib import Path
@@ -14,7 +15,20 @@ class StaticWebAppConfigTest(unittest.TestCase):
         self.assertEqual(routes["/card"]["rewrite"], "/card.md")
         self.assertEqual(routes["/card"]["headers"]["Content-Disposition"], "inline")
         self.assertEqual(routes["/card.md"]["headers"]["Content-Disposition"], "inline")
+        self.assertEqual(routes["/.well-known/arcc.md"]["rewrite"], "/card.md")
+        self.assertEqual(routes["/.well-known/arcc.md"]["headers"]["Content-Disposition"], "inline")
+        self.assertIn('rel="describedby" type="text/markdown" href="/card.md"', (root / "site/index.html").read_text(encoding="utf-8"))
         self.assertTrue((root / "site/card.md").read_text().startswith("# ARCC profile recipe"))
+
+    def test_published_card_matches_its_recorded_render(self):
+        root = Path(__file__).parents[1]
+        manifest = json.loads((root / "cards/live/card.manifest.json").read_text(encoding="utf-8"))
+        image = (root / "site/card.png").read_bytes()
+        self.assertEqual(hashlib.sha256(image).hexdigest(), manifest["outputs"]["png"]["sha256"])
+        config = json.loads((root / "cards/live/card.json").read_text(encoding="utf-8"))
+        recipe = (root / "site/card.md").read_text(encoding="utf-8")
+        self.assertIn(f"Recipe: {config['recipeUrl']}", recipe)
+        self.assertIn("Card image: https://tyharbin.com/card.png", recipe)
 
     def test_security_headers_and_branded_404_override(self):
         root = Path(__file__).parents[1]
