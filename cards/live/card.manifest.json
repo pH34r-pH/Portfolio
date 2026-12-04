@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "generator": {
+    "package": "agent-readable-calling-card",
+    "version": "0.0.0"
+  },
+  "configuration": {
+    "file": "cards/live/card.json",
+    "sha256": "f37d44669a6c04bd06692363186ae9104cfd3d2ff0febc1d09154238892dd594"
+  },
+  "renderer": {
+    "package": "@resvg/resvg-js",
+    "version": "2.6.2",
+    "packageUrl": "https://registry.npmjs.org/@resvg/resvg-js/-/resvg-js-2.6.2.tgz",
+    "packageIntegrity": "sha512-xBaJish5OeGmniDj9cW5PRa/PtmuVU3ziqrbr5xJj901ZDN4TosrVaNZpEiLZAxdfnhAe7uQ7QFWfjPe9d9K2Q==",
+    "systemFontsLoaded": false
+  },
+  "fonts": [
+    {
+      "family": "DejaVu Sans",
+      "style": "normal",
+      "weight": 400,
+      "stretch": "normal",
+      "package": "dejavu-fonts-ttf",
+      "packageVersion": "2.37.3",
+      "packageUrl": "https://registry.npmjs.org/dejavu-fonts-ttf/-/dejavu-fonts-ttf-2.37.3.tgz",
+      "packageIntegrity": "sha512-f1hd7jJbeQa1VWcw+K2KrTXS50zTMaHpVC4XIKJpNcDeYR5ajMtj/iLlQDYNvLOKamUB3ARVVCf79lNwNVztSQ==",
+      "packageFile": "ttf/DejaVuSans.ttf",
+      "source": "https://github.com/senotrusov/dejavu-fonts-ttf",
+      "license": "Bitstream Vera and Arev Fonts licenses; DejaVu modifications are public domain. See the package LICENSE.",
+      "packageLicenseDeclaration": "SEE LICENSE IN README.md AND LICENSE",
+      "licenseFile": "LICENSE",
+      "sha256": "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954"
+    },
+    {
+      "family": "DejaVu Sans",
+      "style": "normal",
+      "weight": 700,
+      "stretch": "normal",
+      "package": "dejavu-fonts-ttf",
+      "packageVersion": "2.37.3",
+      "packageUrl": "https://registry.npmjs.org/dejavu-fonts-ttf/-/dejavu-fonts-ttf-2.37.3.tgz",
+      "packageIntegrity": "sha512-f1hd7jJbeQa1VWcw+K2KrTXS50zTMaHpVC4XIKJpNcDeYR5ajMtj/iLlQDYNvLOKamUB3ARVVCf79lNwNVztSQ==",
+      "packageFile": "ttf/DejaVuSans-Bold.ttf",
+      "source": "https://github.com/senotrusov/dejavu-fonts-ttf",
+      "license": "Bitstream Vera and Arev Fonts licenses; DejaVu modifications are public domain. See the package LICENSE.",
+      "packageLicenseDeclaration": "SEE LICENSE IN README.md AND LICENSE",
+      "licenseFile": "LICENSE",
+      "sha256": "e6476c1b80502924294eed40894c5b18e06c181444ca953e5334262df9c27724"
+    },
+    {
+      "family": "DejaVu Sans",
+      "style": "normal",
+      "weight": 200,
+      "stretch": "normal",
+      "package": "dejavu-fonts-ttf",
+      "packageVersion": "2.37.3",
+      "packageUrl": "https://registry.npmjs.org/dejavu-fonts-ttf/-/dejavu-fonts-ttf-2.37.3.tgz",
+      "packageIntegrity": "sha512-f1hd7jJbeQa1VWcw+K2KrTXS50zTMaHpVC4XIKJpNcDeYR5ajMtj/iLlQDYNvLOKamUB3ARVVCf79lNwNVztSQ==",
+      "packageFile": "ttf/DejaVuSans-ExtraLight.ttf",
+      "source": "https://github.com/senotrusov/dejavu-fonts-ttf",
+      "license": "Bitstream Vera and Arev Fonts licenses; DejaVu modifications are public domain. See the package LICENSE.",
+      "packageLicenseDeclaration": "SEE LICENSE IN README.md AND LICENSE",
+      "licenseFile": "LICENSE",
+      "sha256": "6cb0746a1f68d176bebe83752cee35ebdf726cb1a1e88a01fc038ddf76de9ea8"
+    },
+    {
+      "family": "DejaVu Sans",
+      "style": "normal",
+      "weight": 700,
+      "stretch": "condensed",
+      "package": "dejavu-fonts-ttf",
+      "packageVersion": "2.37.3",
+      "packageUrl": "https://registry.npmjs.org/dejavu-fonts-ttf/-/dejavu-fonts-ttf-2.37.3.tgz",
+      "packageIntegrity": "sha512-f1hd7jJbeQa1VWcw+K2KrTXS50zTMaHpVC4XIKJpNcDeYR5ajMtj/iLlQDYNvLOKamUB3ARVVCf79lNwNVztSQ==",
+      "packageFile": "ttf/DejaVuSansCondensed-Bold.ttf",
+      "source": "https://github.com/senotrusov/dejavu-fonts-ttf",
+      "license": "Bitstream Vera and Arev Fonts licenses; DejaVu modifications are public domain. See the package LICENSE.",
+      "packageLicenseDeclaration": "SEE LICENSE IN README.md AND LICENSE",
+      "licenseFile": "LICENSE",
+      "sha256": "38098d0b8edd8430a0f53fb2831b5d36037563a998a620d3c87a4d7591766d20"
+    },
+    {
+      "family": "DejaVu Serif",
+      "style": "normal",
+      "weight": 400,
+      "stretch": "normal",
+      "package": "dejavu-fonts-ttf",
+      "packageVersion": "2.37.3",
+      "packageUrl": "https://registry.npmjs.org/dejavu-fonts-ttf/-/dejavu-fonts-ttf-2.37.3.tgz",
+      "packageIntegrity": "sha512-f1hd7jJbeQa1VWcw+K2KrTXS50zTMaHpVC4XIKJpNcDeYR5ajMtj/iLlQDYNvLOKamUB3ARVVCf79lNwNVztSQ==",
+      "packageFile": "ttf/DejaVuSerif.ttf",
+      "source": "https://github.com/senotrusov/dejavu-fonts-ttf",
+      "license": "Bitstream Vera and Arev Fonts licenses; DejaVu modifications are public domain. See the package LICENSE.",
+      "packageLicenseDeclaration": "SEE LICENSE IN README.md AND LICENSE",
+      "licenseFile": "LICENSE",
+      "sha256": "42d1edeb7952f31b1f96d767ed7030b08a39e0c372b0071641518864e2bffb51"
+    },
+    {
+      "family": "DejaVu Serif",
+      "style": "normal",
+      "weight": 700,
+      "stretch": "normal",
+      "package": "dejavu-fonts-ttf",
+      "packageVersion": "2.37.3",
+      "packageUrl": "https://registry.npmjs.org/dejavu-fonts-ttf/-/dejavu-fonts-ttf-2.37.3.tgz",
+      "packageIntegrity": "sha512-f1hd7jJbeQa1VWcw+K2KrTXS50zTMaHpVC4XIKJpNcDeYR5ajMtj/iLlQDYNvLOKamUB3ARVVCf79lNwNVztSQ==",
+      "packageFile": "ttf/DejaVuSerif-Bold.ttf",
+      "source": "https://github.com/senotrusov/dejavu-fonts-ttf",
+      "license": "Bitstream Vera and Arev Fonts licenses; DejaVu modifications are public domain. See the package LICENSE.",
+      "packageLicenseDeclaration": "SEE LICENSE IN README.md AND LICENSE",
+      "licenseFile": "LICENSE",
+      "sha256": "c47b5527bcdc8dcf9ea8c77054454c5a884beaca2f44851a2a823ee639cbf07f"
+    },
+    {
+      "family": "DejaVu Serif",
+      "style": "italic",
+      "weight": 400,
+      "stretch": "normal",
+      "package": "dejavu-fonts-ttf",
+      "packageVersion": "2.37.3",
+      "packageUrl": "https://registry.npmjs.org/dejavu-fonts-ttf/-/dejavu-fonts-ttf-2.37.3.tgz",
+      "packageIntegrity": "sha512-f1hd7jJbeQa1VWcw+K2KrTXS50zTMaHpVC4XIKJpNcDeYR5ajMtj/iLlQDYNvLOKamUB3ARVVCf79lNwNVztSQ==",
+      "packageFile": "ttf/DejaVuSerif-Italic.ttf",
+      "source": "https://github.com/senotrusov/dejavu-fonts-ttf",
+      "license": "Bitstream Vera and Arev Fonts licenses; DejaVu modifications are public domain. See the package LICENSE.",
+      "packageLicenseDeclaration": "SEE LICENSE IN README.md AND LICENSE",
+      "licenseFile": "LICENSE",
+      "sha256": "2e39b1d50f90b933b00c7bb54a96afd3f86419b3d717c7cf202e36f2d4973e47"
+    },
+    {
+      "family": "DejaVu Sans Mono",
+      "style": "normal",
+      "weight": 400,
+      "stretch": "normal",
+      "package": "dejavu-fonts-ttf",
+      "packageVersion": "2.37.3",
+      "packageUrl": "https://registry.npmjs.org/dejavu-fonts-ttf/-/dejavu-fonts-ttf-2.37.3.tgz",
+      "packageIntegrity": "sha512-f1hd7jJbeQa1VWcw+K2KrTXS50zTMaHpVC4XIKJpNcDeYR5ajMtj/iLlQDYNvLOKamUB3ARVVCf79lNwNVztSQ==",
+      "packageFile": "ttf/DejaVuSansMono.ttf",
+      "source": "https://github.com/senotrusov/dejavu-fonts-ttf",
+      "license": "Bitstream Vera and Arev Fonts licenses; DejaVu modifications are public domain. See the package LICENSE.",
+      "packageLicenseDeclaration": "SEE LICENSE IN README.md AND LICENSE",
+      "licenseFile": "LICENSE",
+      "sha256": "b4a6c3e4faab8773f4ff761d56451646409f29abedd68f05d38c2df667d3c582"
+    }
+  ],
+  "outputs": {
+    "svg": {
+      "file": "card.svg",
+      "sha256": "d1ae7e5648ffbf3fad04b8dfcf299caa12d6030e39fb15888e17745bf15edecc"
+    },
+    "png": {
+      "file": "card.png",
+      "sha256": "9f868c1e9ec6e3bb4e99843bfeec21c6c19f33bac1072351699c3ca122ab8bda"
+    }
+  }
+}
