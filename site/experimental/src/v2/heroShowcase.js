@@ -585,17 +585,121 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
     uFabricFinish: { value: 0 },
   };
   const clothGeo = new THREE.PlaneGeometry(1, 1, 63, 63);
-  const clothMat = new THREE.ShaderMaterial({
-    vertexShader: CLOTH_VS,
-    fragmentShader: CLOTH_FS,
-    uniforms: clothUniforms,
+  const clothMat = new THREE.MeshPhysicalMaterial({
+    map: textures.hemp.map,
+    normalMap: textures.hemp.normalMap,
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    roughnessMap: textures.hemp.roughnessMap,
+    color: new THREE.Color(0x8e7255),
+    roughness: 0.90,
+    metalness: 0.0,
+    sheen: 0.72,
+    sheenRoughness: 0.78,
+    sheenColor: new THREE.Color(0xbfa688),
     side: THREE.DoubleSide,
     transparent: true,
-    glslVersion: THREE.GLSL3,
+    opacity: 1.0,
   });
+
+  // Inject our 80 KB Geometry Video VAT displacement & finite-difference normals directly into
+  // Three.js's full PBR MeshPhysicalMaterial so the cloth receives real shadows, IBL, & Charlie sheen!
+  clothMat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, clothUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        precision highp sampler2DArray;
+        uniform sampler2DArray uGeomFrames;
+        uniform float uFrameA;
+        uniform float uFrameB;
+        uniform float uFrameBlend;
+        uniform vec3 uBoundsMin;
+        uniform vec3 uBoundsMax;
+        uniform vec2 uGridSize;
+        uniform float uTime;
+        uniform float uScale;
+        uniform vec3 uOffset;
+        uniform vec3 uDragWorld;
+        uniform vec3 uDragDelta;
+        uniform float uDragStrength;
+        varying vec2 vClothRawUv;
+
+        vec3 sampleClothGeom(vec2 uvc, float layer) {
+          vec2 texel = vec2(0.5) + clamp(uvc, vec2(0.0), vec2(1.0)) * (uGridSize - vec2(1.0));
+          float inv3W = 1.0 / (uGridSize.x * 3.0);
+          float vCoord = texel.y / uGridSize.y;
+          float x = texture(uGeomFrames, vec3(texel.x * inv3W, vCoord, layer)).r;
+          float y = texture(uGeomFrames, vec3((texel.x + uGridSize.x) * inv3W, vCoord, layer)).r;
+          float z = texture(uGeomFrames, vec3((texel.x + uGridSize.x * 2.0) * inv3W, vCoord, layer)).r;
+          return mix(uBoundsMin, uBoundsMax, vec3(x, y, z));
+        }
+
+        vec3 evalClothPos(vec2 uvc) {
+          vec3 pA = sampleClothGeom(uvc, uFrameA);
+          vec3 pB = sampleClothGeom(uvc, uFrameB);
+          vec3 p = mix(pA, pB, uFrameBlend) * uScale + uOffset;
+          p.y += sin(uvc.x * 7.5 + uTime * 1.05) * cos(uvc.y * 6.5 - uTime * 0.85) * 0.004;
+          if (uDragStrength > 0.001) {
+            vec3 toC = p - uDragWorld;
+            float d = length(toC);
+            float pull = exp(-d * d * 28.0) * uDragStrength;
+            p += uDragDelta * pull * 0.85;
+            p.y += pull * 0.025 * sin(d * 18.0 - uTime * 5.0);
+          }
+          return p;
+        }`
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `vClothRawUv = uv;
+        vec2 cDu = vec2(1.0 / max(uGridSize.x - 1.0, 1.0), 0.0);
+        vec2 cDv = vec2(0.0, 1.0 / max(uGridSize.y - 1.0, 1.0));
+        vec3 cP  = evalClothPos(uv);
+        vec3 cPL = evalClothPos(uv - cDu);
+        vec3 cPR = evalClothPos(uv + cDu);
+        vec3 cPD = evalClothPos(uv - cDv);
+        vec3 cPU = evalClothPos(uv + cDv);
+        vec3 objectNormal = normalize(cross(cPU - cPD, cPR - cPL) + vec3(0.0, 1e-5, 0.0));`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `vec3 transformed = cP;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uInspectMode;
+        varying vec2 vClothRawUv;`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        // Natural botanical slub variegation + subtle selvedge hem darkening
+        float macroSlub = 0.5 + 0.5 * sin(vClothRawUv.x * 13.0 + sin(vClothRawUv.y * 9.0) * 1.4) * cos(vClothRawUv.y * 11.0 - vClothRawUv.x * 5.0);
+        diffuseColor.rgb *= mix(0.76, 1.24, macroSlub);
+        float cEdge = min(min(vClothRawUv.x, 1.0 - vClothRawUv.x), min(vClothRawUv.y, 1.0 - vClothRawUv.y));
+        float hem = smoothstep(0.022, 0.010, cEdge) * smoothstep(0.002, 0.007, cEdge);
+        diffuseColor.rgb *= (1.0 - hem * 0.42);`
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        if (uInspectMode > 0.01) {
+          vec2 g = abs(fract(vClothRawUv * 32.0 - 0.5) - 0.5) / max(fwidth(vClothRawUv * 32.0), vec2(1e-4));
+          float line = 1.0 - min(min(g.x, g.y), 1.0);
+          totalEmissiveRadiance += vec3(0.08, 0.72, 1.25) * line * uInspectMode * 0.9;
+        }`
+      );
+  };
+  clothMat.customProgramCacheKey = () => 'v4-physical-vat-cloth';
+
   const clothMesh = new THREE.Mesh(clothGeo, clothMat);
   clothMesh.frustumCulled = false;
   clothMesh.castShadow = true;
+  clothMesh.receiveShadow = true;
   clothMesh.customDepthMaterial = new THREE.ShaderMaterial({
     vertexShader: CLOTH_DEPTH_VS,
     fragmentShader: CLOTH_DEPTH_FS,
@@ -605,6 +709,41 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
   });
   clothMesh.userData = { kind: 'hero', demo: 0 };
   group.add(clothMesh);
+
+  let lastFinishApplied = -1;
+  function applyFabricFinish(finishId) {
+    if (finishId === lastFinishApplied) return;
+    lastFinishApplied = finishId;
+    if (finishId === 0) {
+      // RAW HEMP (warm organic variegated flax/umber)
+      clothMat.color.setHex(0x8e7255);
+      clothMat.roughness = 0.90;
+      clothMat.metalness = 0.0;
+      clothMat.sheen = 0.72;
+      clothMat.sheenColor.setHex(0xbfa688);
+    } else if (finishId === 1) {
+      // OBSIDIAN SILK
+      clothMat.color.setHex(0x1b202b);
+      clothMat.roughness = 0.34;
+      clothMat.metalness = 0.12;
+      clothMat.sheen = 0.85;
+      clothMat.sheenColor.setHex(0x4672a8);
+    } else if (finishId === 2) {
+      // JAPANESE AIZOME INDIGO LINEN
+      clothMat.color.setHex(0x213b66);
+      clothMat.roughness = 0.80;
+      clothMat.metalness = 0.0;
+      clothMat.sheen = 0.65;
+      clothMat.sheenColor.setHex(0x4f84c4);
+    } else {
+      // BRUSHED TITANIUM ACOUSTIC MESH
+      clothMat.color.setHex(0x9ca6b2);
+      clothMat.roughness = 0.28;
+      clothMat.metalness = 0.85;
+      clothMat.sheen = 0.15;
+      clothMat.sheenColor.setHex(0xc8dcf0);
+    }
+  }
 
   // Soft ambient contact-shadow disc grounding the active hero sculpture onto the granite dais!
   const aoCanvas = document.createElement('canvas');
@@ -729,7 +868,9 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
   return {
     group,
     clothMesh,
+    clothMat,
     clothUniforms,
+    applyFabricFinish,
     ferroMesh,
     ferroUniforms,
     prismGroup,

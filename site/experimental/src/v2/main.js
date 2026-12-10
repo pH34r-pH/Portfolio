@@ -17,6 +17,7 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createTextureLibrary, DynamicOfficeIBL } from './pbrTextures.js';
 import { buildResoluteSittingDesk, DESK_Y, DESK_Z, WEIR_MIN_X, WEIR_MAX_X, WEIR_Z } from './deskBuilder.js';
 import { buildExecutiveOfficeRoom } from './roomBuilder.js';
+import { createV4CyclesRoom } from './v4RoomLoader.js';
 import { buildDowntownCity } from './cityBuilder.js';
 import { WeatherSystem } from './weatherSystem.js';
 import { createHeroShowcase, HERO_CENTER } from './heroShowcase.js';
@@ -127,6 +128,17 @@ async function bootstrap() {
   const office = buildExecutiveOfficeRoom(textures, desk.cushionMat, refractRT.texture, initRes);
   scene.add(office.room);
 
+  // V4 Blender Cycles Path-Traced 12x12 Room + 8-Bounce Dual HDR Lightmaps!
+  // Smoothly swaps out procedural fallback geometry as soon as room_v4.glb finishes streaming.
+  const v4Room = createV4CyclesRoom(textures);
+  scene.add(v4Room.group);
+  v4Room.loadPromise.then(() => {
+    desk.setStaticVisible(false);
+    office.setStaticVisible(false);
+  }).catch(() => {
+    /* Fallback cleanly to procedural V3 room if GLB unavailable */
+  });
+
   const city = buildDowntownCity(textures);
   scene.add(city.group);
 
@@ -167,9 +179,9 @@ async function bootstrap() {
   deskLamp.shadow.bias = -0.0004;
   scene.add(deskLamp, deskLamp.target);
 
-  // 3. Restrained Electric-Blue Dais Accent Glow
-  const daisLight = new THREE.PointLight(0x1496ff, 0.85, 1.8, 2.0);
-  daisLight.position.set(0, DESK_Y + 0.14, DESK_Z - 0.05);
+  // 3. Restrained Electric-Blue Dais Accent Glow (subtle rim bounce from dais surface — preserves raw brown hemp!)
+  const daisLight = new THREE.PointLight(0x1496ff, 0.24, 1.35, 2.0);
+  daisLight.position.set(0, DESK_Y + 0.045, DESK_Z - 0.05);
   scene.add(daisLight);
 
   // 4. Subtle Ambient Hemisphere Fill (dark charcoal carpet bounce + sky/office ceiling)
@@ -180,6 +192,11 @@ async function bootstrap() {
   const lightningLight = new THREE.DirectionalLight(0xc8dcff, 0.0);
   lightningLight.position.set(-2.0, 4.0, -8.0);
   scene.add(lightningLight);
+
+  // 6. Warm Stone Lantern Firebox Point Light in Corner Zen Sand Garden (casts golden specular on sand/rocks/grate)
+  const lanternFireLight = new THREE.PointLight(0xffb45c, 1.05, 1.65, 1.75);
+  lanternFireLight.position.set(-1.42, 0.36, 0.72);
+  scene.add(lanternFireLight);
 
   // =========================================================================
   // AUDIO, GYRO, GLASS PANE, GEOMETRY VIDEO & CAMERA PROFILE CONTROLLERS
@@ -331,7 +348,7 @@ async function bootstrap() {
     { id: 'desk',   label: 'DESK',   yaw: 0.0,   pitch: 0.24, distD: 1.98, distP: 2.18, focus: 1.98, tgtD: [0.22, DESK_Y + 0.05, DESK_Z], tgtP: [0.0, DESK_Y + 0.06, DESK_Z] },
     { id: 'office', label: 'OFFICE', yaw: -0.94, pitch: 0.24, distD: 2.42, distP: 2.52, focus: 2.45, tgtD: [0.62, 0.72, 0.36],             tgtP: [0.48, 0.72, 0.36] },
     { id: 'garden', label: 'GARDEN', yaw: 1.04,  pitch: 0.38, distD: 1.96, distP: 2.14, focus: 1.96, tgtD: [-1.08, 0.28, 0.88],            tgtP: [-1.08, 0.28, 0.88] },
-    { id: 'street', label: 'STREET', yaw: 0.0,   pitch: 0.36, distD: 0.72, distP: 0.80, focus: 38.0, tgtD: [0.0, 0.34, -2.28],             tgtP: [0.0, 0.34, -2.28] },
+    { id: 'street', label: 'STREET', yaw: 0.0,   pitch: 0.21, distD: 0.72, distP: 0.80, focus: 38.0, tgtD: [0.0, 0.56, -2.28],             tgtP: [0.0, 0.56, -2.28] },
   ];
   let viewIdx = 0;
   const camYawSpring = new Spring1D(0.0, 58, 13);
@@ -828,19 +845,27 @@ async function bootstrap() {
       desk.baroDial.redraw(wx.pressure, wx.label, dragMode === 'barometer' ? 1 : 0);
     }
 
-    // 3. Update Dynamic Office/City PMREM IBL & Physical Room Lighting
+    // 3. Update Dynamic Office/City PMREM IBL, V4 Cycles Dual Lightmaps & Physical Room Lighting
     scene.environment = officeIBL.update(dayFactor, twilight, wx.cloudCover, wx.lightning);
-    scene.environmentIntensity = 0.72 + 0.35 * dayFactor;
+    scene.environmentIntensity = v4Room.isReady() ? (0.58 + 0.25 * dayFactor) : (0.72 + 0.35 * dayFactor);
+    v4Room.update(dayFactor, twilight, wx.lightning);
 
-    const sunStrength = (0.35 + 2.55 * dayFactor) * (1.0 - wx.cloudCover * 0.58) + twilight * 1.1;
+    const baked = v4Room.isReady();
+    // When Cycles 8-bounce dual lightmaps are active, dial down redundant direct lights so Cycles GI
+    // owns the room's diffuse radiosity while live lights drive specular highlights & moving hero shadows!
+    const sunStrength = ((0.30 + 2.45 * dayFactor) * (1.0 - wx.cloudCover * 0.58) + twilight * 1.0) * (baked ? 0.55 : 1.0);
     sunLight.intensity = sunStrength;
     sunLight.color.setRGB(
       1.0,
       0.98 - twilight * 0.36 - wx.cloudCover * 0.04,
       0.94 - twilight * 0.58 + (1.0 - dayFactor) * 0.06
     );
-    deskLamp.intensity = 5.4 - 3.4 * dayFactor;
-    office.lanternLight.intensity = 0.85 + 0.15 * Math.sin(time * 4.2) + (1.0 - dayFactor) * 0.45;
+    deskLamp.position.set(-1.02, 1.18, -0.22);
+    deskLamp.intensity = (5.4 - 3.4 * dayFactor) * (baked ? 0.42 : 1.0);
+    hemiLight.intensity = baked ? 0.04 : 0.42;
+    office.hallwaySpot.intensity = baked ? 0.85 : 4.8;
+    office.spillLight.intensity = baked ? 0.25 : 1.75;
+    office.lanternLight.intensity = (0.85 + 0.15 * Math.sin(time * 4.2) + (1.0 - dayFactor) * 0.45) * (baked ? 0.30 : 1.0);
     lightningLight.intensity = wx.lightning * 6.5;
 
     // Update exterior atmospheric fog color & density to match time of day + weather
@@ -900,7 +925,7 @@ async function bootstrap() {
     const dStr = Math.max(0, Math.min(1, dragStrengthSpring.step(dt)));
     dragDeltaSmoothed.lerp(dragDelta, Math.min(1, dt * 12));
 
-    // Demo 01: Geometry Video Cloth
+    // Demo 01: Geometry Video Cloth (V4 MeshPhysicalMaterial + VAT!)
     hero.clothMesh.visible = cVis > 0.02;
     if (hero.clothMesh.visible && geomVideo.meta) {
       const totalF = geomVideo.meta.frames;
@@ -912,6 +937,8 @@ async function bootstrap() {
       hero.clothUniforms.uFrameBlend.value = exactF - fA;
       hero.clothUniforms.uTime.value = time;
       hero.clothUniforms.uOpacity.value = cVis;
+      hero.clothMat.opacity = cVis;
+      hero.applyFabricFinish(activeFabricFinish);
       hero.clothUniforms.uInspectMode.value = inspectSpring.value;
       hero.clothUniforms.uDayFactor.value = dayFactor;
       hero.clothUniforms.uTwilight.value = twilight;

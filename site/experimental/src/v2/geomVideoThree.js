@@ -60,6 +60,7 @@ export class ThreeGeometryVideo {
       const phase = f / Math.max(1, frames - 1);
       const offset = f * vw * vh;
       for (let y = 0; y < h; y++) {
+        // Increasing y -> +Z so cross(dP/dv, dP/du) = cross(+Z, +X) = +Y upward normal!
         const v = y / (h - 1) - 0.5;
         for (let x = 0; x < w; x++) {
           const u = x / (w - 1) - 0.5;
@@ -78,98 +79,124 @@ export class ThreeGeometryVideo {
 
   async _decodeMp4Frames(onProgress) {
     const { videoWidth: vw, videoHeight: vh, frames, fps } = this.meta;
+    // Fetch the tiny 80 KB MP4 into an in-memory Blob URL so frame seeking never hits HTTP Range limits!
+    const mp4Res = await fetch(this.mp4Url);
+    if (!mp4Res.ok) throw new Error(`Failed to fetch ${this.mp4Url}`);
+    const blobUrl = URL.createObjectURL(await mp4Res.blob());
+
     const video = document.createElement('video');
-    video.src = this.mp4Url;
+    video.src = blobUrl;
     video.muted = true;
     video.playsInline = true;
-    video.crossOrigin = 'anonymous';
     video.preload = 'auto';
 
-    await new Promise((resolve, reject) => {
-      video.onloadeddata = () => resolve();
-      video.onerror = () => reject(new Error('Video load failed'));
-      video.load();
-    });
+    try {
+      await new Promise((resolve, reject) => {
+        video.onloadeddata = () => resolve();
+        video.onerror = () => reject(new Error('Video load failed'));
+        video.load();
+      });
 
-    const canvas = document.createElement('canvas');
-    canvas.width = vw;
-    canvas.height = vh;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const canvas = document.createElement('canvas');
+      canvas.width = vw;
+      canvas.height = vh;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-    const captureFrame = (frameIdx) => {
-      ctx.drawImage(video, 0, 0, vw, vh);
-      const rgba = ctx.getImageData(0, 0, vw, vh).data;
-      const base = frameIdx * vw * vh;
-      for (let i = 0, j = 0; i < vw * vh; i++, j += 4) {
-        this.frameData[base + i] = rgba[j];
-      }
-      this.texture.needsUpdate = true;
-      this.loadedFrames = Math.max(this.loadedFrames, frameIdx + 1);
-      if (onProgress) onProgress(this.loadedFrames, frames);
-    };
+      const captureFrame = (frameIdx) => {
+        ctx.drawImage(video, 0, 0, vw, vh);
+        const rgba = ctx.getImageData(0, 0, vw, vh).data;
+        const base = frameIdx * vw * vh;
+        for (let i = 0, j = 0; i < vw * vh; i++, j += 4) {
+          this.frameData[base + i] = rgba[j];
+        }
+        this.texture.needsUpdate = true;
+        this.loadedFrames = Math.max(this.loadedFrames, frameIdx + 1);
+        if (onProgress) onProgress(this.loadedFrames, frames);
+      };
 
-    if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
-      video.playbackRate = 3.0;
       const captured = new Uint8Array(frames);
       let count = 0;
-      let lastIdx = -1;
-      await new Promise((resolve) => {
-        const timeout = setTimeout(resolve, 6500);
-        const onFrame = (_now, meta) => {
-          const idx = Math.max(0, Math.min(frames - 1, Math.round(meta.mediaTime * fps)));
-          if (!captured[idx]) {
-            captured[idx] = 1;
-            captureFrame(idx);
-            // Backfill any frames skipped at 3x playback speed so ZERO frames stay on fallback!
-            if (lastIdx >= 0 && idx > lastIdx + 1) {
-              for (let k = lastIdx + 1; k < idx; k++) {
-                if (!captured[k]) {
-                  this.frameData.copyWithin(k * vw * vh, idx * vw * vh, (idx + 1) * vw * vh);
-                  captured[k] = 1;
-                  count++;
+
+      if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+        video.playbackRate = 3.0;
+        let lastIdx = -1;
+        await new Promise((resolve) => {
+          const timeout = setTimeout(resolve, 3500);
+          const stallCheck = setTimeout(() => {
+            if (count < 2) {
+              clearTimeout(timeout);
+              resolve();
+            }
+          }, 1200);
+          const onFrame = (_now, meta) => {
+            const idx = Math.max(0, Math.min(frames - 1, Math.round(meta.mediaTime * fps)));
+            if (!captured[idx]) {
+              captured[idx] = 1;
+              captureFrame(idx);
+              if (lastIdx >= 0 && idx > lastIdx + 1) {
+                for (let k = lastIdx + 1; k < idx; k++) {
+                  if (!captured[k]) {
+                    this.frameData.copyWithin(k * vw * vh, idx * vw * vh, (idx + 1) * vw * vh);
+                    captured[k] = 1;
+                    count++;
+                  }
                 }
               }
+              lastIdx = idx;
+              count++;
             }
-            lastIdx = idx;
-            count++;
-          }
-          if (count >= frames - 2 || video.ended) {
-            clearTimeout(timeout);
-            resolve();
-            return;
-          }
+            if (count >= frames - 2 || video.ended) {
+              clearTimeout(timeout);
+              clearTimeout(stallCheck);
+              resolve();
+              return;
+            }
+            video.requestVideoFrameCallback(onFrame);
+          };
           video.requestVideoFrameCallback(onFrame);
-        };
-        video.requestVideoFrameCallback(onFrame);
-        video.play().catch(() => {
-          clearTimeout(timeout);
-          resolve();
+          video.play().catch(() => {
+            clearTimeout(timeout);
+            clearTimeout(stallCheck);
+            resolve();
+          });
         });
-      });
-      video.pause();
-      // Fill any trailing uncaptured frame from nearest captured frame
-      let nearest = 0;
-      for (let f = 0; f < frames; f++) {
-        if (captured[f]) nearest = f;
-        else if (captured[nearest]) {
-          this.frameData.copyWithin(f * vw * vh, nearest * vw * vh, (nearest + 1) * vw * vh);
+        video.pause();
+      }
+
+      // If playback didn't capture the full sequence (e.g. throttled tab or autoplay block),
+      // deterministically seek-capture the remaining frames directly from the 80 KB RAM Blob!
+      if (count < frames - 6) {
+        const dur = Math.max(0.1, video.duration || frames / fps);
+        for (let f = 0; f < frames; f += 2) {
+          if (captured[f]) continue;
+          video.currentTime = Math.min(dur - 0.01, f / fps);
+          await new Promise((r) => {
+            const t = setTimeout(r, 150);
+            video.onseeked = () => { clearTimeout(t); r(); };
+          });
+          captureFrame(f);
+          captured[f] = 1;
+          if (f + 1 < frames && !captured[f + 1]) {
+            this.frameData.copyWithin((f + 1) * vw * vh, f * vw * vh, (f + 1) * vw * vh);
+            captured[f + 1] = 1;
+          }
+        }
+      } else {
+        let nearest = 0;
+        for (let f = 0; f < frames; f++) {
+          if (captured[f]) nearest = f;
+          else if (captured[nearest]) {
+            this.frameData.copyWithin(f * vw * vh, nearest * vw * vh, (nearest + 1) * vw * vh);
+          }
         }
       }
-    } else {
-      for (let f = 0; f < frames; f += 2) {
-        video.currentTime = Math.min(video.duration - 0.01, f / fps);
-        await new Promise((r) => {
-          video.onseeked = r;
-        });
-        captureFrame(f);
-        if (f + 1 < frames) {
-          this.frameData.copyWithin((f + 1) * vw * vh, f * vw * vh, (f + 1) * vw * vh);
-        }
-      }
+
+      this.texture.needsUpdate = true;
+      this.loadedFrames = frames;
+      if (onProgress) onProgress(frames, frames);
+    } finally {
+      URL.revokeObjectURL(blobUrl);
     }
-    this.texture.needsUpdate = true;
-    this.loadedFrames = frames;
-    if (onProgress) onProgress(frames, frames);
   }
 
   drawInspectorCanvas(targetCanvas, phase01) {

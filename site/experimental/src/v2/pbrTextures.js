@@ -24,7 +24,6 @@ export function createTextureLibrary(renderer) {
     tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
     tex.repeat.set(repeat[0], repeat[1]);
     tex.anisotropy = maxAniso;
-    tex.needsUpdate = true;
     cache.set(key, tex);
     return tex;
   }

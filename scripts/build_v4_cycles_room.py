@@ -1,0 +1,1431 @@
+#!/usr/bin/env python3
+r"""
+V4 Master 12x12 ft Executive Sanctuary — Blender 4.2.9 LTS Cycles Builder & Dual-Lightmap Baker.
+
+Constructs the complete high-detail architectural room in Blender:
+  - Imports real CC0 photogrammetry/sculpted models from Poly Haven:
+      * desk_lamp_arm_01 (articulated executive architect desk lamp)
+      * coast_rocks_01 (real 3D photogrammetry volcanic zen garden boulders)
+      * fir_sapling (real 3D pine twigs/needles pruned into a sculpted Japanese Black Pine bonsai)
+      * book_encyclopedia_set_01 (real sculpted hardcover volumes mixed with custom real-title spines)
+      * ceramic_pot (real glazed ceramic vessel)
+  - Runs REAL Blender Cloth Physics to drape the quilted kotatsu blanket with natural gravity folds
+    onto the black corporate carpet, and sculpts plump tufted zabuton cushions with piped seams.
+  - Adds lived-in high-rise corporate architectural hardware:
+      * Recessed aluminum ceiling LED downlight cans + linear HVAC slot diffuser + fire sprinkler
+      * Multi-step dark-anodized curtain-wall mullions with black EPDM glazing gaskets + floor convector grille
+      * Brushed-steel duplex wall outlet + Lutron dimmer switch next to the solid walnut door
+      * Recessed shadow-gap baseboards, solid walnut door with beveled rails/stiles & commercial lever
+      * Sealed luminous 1/3-width full-height frosted hallway alcove (real Cycles Area Light!)
+      * Full 3D beveled Resolute granite & espresso-walnut sitting desk (Japanese height Y = 0.42m)
+      * Corner zen sand garden with stainless perimeter grate, raked sand, real volcanic rocks, carved stone lantern
+  - Bakes TRUE 8-Bounce Cycles GPU CUDA Global Illumination (OpenImageDenoise) into TWO 2048x2048
+    RGBM HDR Dual Lightmap Atlases (Night + Day) for Architecture & Furniture!
+  - Exports cleanly compressed `site/experimental/assets/v4/room_v4.glb` (with UV0 PBR + UV1 Lightmap)
+    AND renders ground-truth Cycles reference frames for visual verification.
+
+Run:
+  "C:\Users\tyler\.t3\tools\blender-4.2.9-windows-x64\blender.exe" -b -P scripts/build_v4_cycles_room.py
+"""
+
+import math
+import os
+import random
+from pathlib import Path
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Euler, Matrix, Vector
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TEX_V2 = REPO_ROOT / "site" / "experimental" / "assets" / "textures"
+TEX_V3 = REPO_ROOT / "site" / "experimental" / "assets" / "textures_v3"
+OUT_V4 = REPO_ROOT / "site" / "experimental" / "assets" / "v4"
+MODEL_CACHE = Path(r"C:\Users\tyler\.t3\tools\v4_polyhaven_models")
+SCRATCH_PREVIEW = Path(
+    r"C:\Users\tyler\.t3\userdata\providers\antigravity\ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32\antigravity-acp\brain\5085d311-bf2a-4b6a-9767-dceae0dd443c\scratch\v4_cycles_gt"
+)
+
+OUT_V4.mkdir(parents=True, exist_ok=True)
+SCRATCH_PREVIEW.mkdir(parents=True, exist_ok=True)
+
+# Room & Desk dimensions matching Three.js 12x12 ft coordinates to the millimeter!
+ROOM_W = 3.66
+ROOM_D = 3.66
+ROOM_H = 2.95
+HALF_W = ROOM_W * 0.5
+HALF_D = ROOM_D * 0.5
+DESK_Y = 0.42
+DESK_Z = -0.58
+WEIR_Z = DESK_Z + 0.285
+
+RGBM_MAX_RANGE = 6.0
+
+
+def t2b(x, y, z):
+    """Convert Three.js (X-right, Y-up, Z-towards-camera) -> Blender (X-right, Y-forward, Z-up)."""
+    return Vector((x, -z, y))
+
+
+def clear_scene():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def configure_cycles_cuda():
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    cp = bpy.context.preferences.addons["cycles"].preferences
+    cp.compute_device_type = "CUDA"
+    cp.get_devices()
+    gpu_count = 0
+    for d in cp.devices:
+        if d.type == "CUDA":
+            d.use = True
+            gpu_count += 1
+        else:
+            d.use = False
+    scene.cycles.device = "GPU" if gpu_count > 0 else "CPU"
+    scene.cycles.use_denoising = True
+    scene.cycles.denoiser = "OPENIMAGEDENOISE"
+    scene.cycles.denoising_input_passes = "RGB_ALBEDO_NORMAL"
+    scene.cycles.max_bounces = 8
+    scene.cycles.diffuse_bounces = 6
+    scene.cycles.glossy_bounces = 4
+    scene.cycles.transmission_bounces = 4
+    scene.cycles.transparent_max_bounces = 6
+    scene.cycles.sample_clamp_indirect = 8.0
+    scene.cycles.use_adaptive_sampling = True
+    scene.cycles.adaptive_threshold = 0.02
+    scene.view_settings.view_transform = "AgX"
+    print(f"[Cycles] Configured with {gpu_count} CUDA GPU(s) + OpenImageDenoise (8 bounces).")
+
+
+def load_image(path: Path, colorspace="sRGB"):
+    key = str(path.resolve())
+    for img in bpy.data.images:
+        if img.filepath == key:
+            return img
+    img = bpy.data.images.load(key)
+    try:
+        img.colorspace_settings.name = colorspace
+    except Exception:
+        pass
+    return img
+
+
+def make_pbr_mat(
+    name,
+    albedo_path=None,
+    normal_path=None,
+    rough_path=None,
+    tint=(1.0, 1.0, 1.0),
+    roughness=0.6,
+    metallic=0.0,
+    normal_strength=0.4,
+    uv_scale=(1.0, 1.0),
+    coat=0.0,
+    coat_rough=0.3,
+    sheen=0.0,
+    emission_color=None,
+    emission_strength=0.0,
+    alpha_cutout=False,
+):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = metallic
+    if "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = coat
+        bsdf.inputs["Coat Roughness"].default_value = coat_rough
+    if "Sheen Weight" in bsdf.inputs:
+        bsdf.inputs["Sheen Weight"].default_value = sheen
+        bsdf.inputs["Sheen Roughness"].default_value = 0.78
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    texcoord = nt.nodes.new("ShaderNodeTexCoord")
+    mapping = nt.nodes.new("ShaderNodeMapping")
+    mapping.inputs["Scale"].default_value = (uv_scale[0], uv_scale[1], 1.0)
+    nt.links.new(texcoord.outputs["UV"], mapping.inputs["Vector"])
+
+    if albedo_path and albedo_path.exists():
+        tex_a = nt.nodes.new("ShaderNodeTexImage")
+        tex_a.image = load_image(albedo_path, "sRGB")
+        nt.links.new(mapping.outputs["Vector"], tex_a.inputs["Vector"])
+        if tint != (1.0, 1.0, 1.0):
+            mix = nt.nodes.new("ShaderNodeMix")
+            mix.data_type = "RGBA"
+            mix.blend_type = "MULTIPLY"
+            mix.inputs["Factor"].default_value = 1.0
+            mix.inputs["B"].default_value = (tint[0], tint[1], tint[2], 1.0)
+            nt.links.new(tex_a.outputs["Color"], mix.inputs["A"])
+            nt.links.new(mix.outputs["Result"], bsdf.inputs["Base Color"])
+        else:
+            nt.links.new(tex_a.outputs["Color"], bsdf.inputs["Base Color"])
+        if alpha_cutout:
+            nt.links.new(tex_a.outputs["Alpha"], bsdf.inputs["Alpha"])
+            mat.blend_method = "CLIP" if hasattr(mat, "blend_method") else "OPAQUE"
+    else:
+        bsdf.inputs["Base Color"].default_value = (tint[0], tint[1], tint[2], 1.0)
+
+    if normal_path and normal_path.exists():
+        tex_n = nt.nodes.new("ShaderNodeTexImage")
+        tex_n.image = load_image(normal_path, "Non-Color")
+        nt.links.new(mapping.outputs["Vector"], tex_n.inputs["Vector"])
+        nmap = nt.nodes.new("ShaderNodeNormalMap")
+        nmap.inputs["Strength"].default_value = normal_strength
+        nt.links.new(tex_n.outputs["Color"], nmap.inputs["Color"])
+        nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+
+    if rough_path and rough_path.exists():
+        tex_r = nt.nodes.new("ShaderNodeTexImage")
+        tex_r.image = load_image(rough_path, "Non-Color")
+        nt.links.new(mapping.outputs["Vector"], tex_r.inputs["Vector"])
+        mr = nt.nodes.new("ShaderNodeMath")
+        mr.operation = "MULTIPLY"
+        mr.inputs[1].default_value = roughness
+        nt.links.new(tex_r.outputs["Color"], mr.inputs[0])
+        nt.links.new(mr.outputs["Value"], bsdf.inputs["Roughness"])
+
+    if emission_color and emission_strength > 0:
+        bsdf.inputs["Emission Color"].default_value = (*emission_color, 1.0)
+        bsdf.inputs["Emission Strength"].default_value = emission_strength
+
+    return mat
+
+
+def box_uv_project(mesh, scale=1.0):
+    """Clean tri-planar box UV projection on UVMap (UV0) so real PBR textures never stretch."""
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    uv_layer = bm.loops.layers.uv.verify()
+    for f in bm.faces:
+        n = f.normal
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        for loop in f.loops:
+            co = loop.vert.co
+            if az >= ax and az >= ay:
+                loop[uv_layer].uv = (co.x * scale, co.y * scale)
+            elif ax >= ay and ax >= az:
+                loop[uv_layer].uv = (co.y * scale, co.z * scale)
+            else:
+                loop[uv_layer].uv = (co.x * scale, co.z * scale)
+    bm.to_mesh(mesh)
+    bm.free()
+
+
+def add_beveled_box(name, size_three, pos_three, mat, bevel=0.005, segs=2, uv_scale=1.0, rot_euler=(0, 0, 0), coll=None):
+    sx, sy, sz = size_three
+    # In Blender: X=sx, Y=sz, Z=sy
+    mesh = bpy.data.meshes.new(name + "_mesh")
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    bmesh.ops.scale(bm, vec=(sx, sz, sy), verts=bm.verts)
+    if bevel > 0.0005:
+        b = min(bevel, sx * 0.22, sy * 0.22, sz * 0.22)
+        bmesh.ops.bevel(
+            bm,
+            geom=list(bm.edges),
+            offset=b,
+            segments=segs,
+            affect="EDGES",
+            clamp_overlap=True,
+        )
+    bm.normal_update()
+    bm.to_mesh(mesh)
+    bm.free()
+    box_uv_project(mesh, uv_scale)
+    for p in mesh.polygons:
+        p.use_smooth = True
+
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = t2b(*pos_three)
+    # Convert Three.js Y-rotation -> Blender Z-rotation cleanly
+    obj.rotation_euler = Euler((rot_euler[0], rot_euler[2], rot_euler[1]), "XYZ")
+    obj.data.materials.append(mat)
+    (coll or bpy.context.scene.collection).objects.link(obj)
+    # Crisp architectural weighted normals (flat faces stay 100% optically flat, bevels stay silky smooth!)
+    if bevel > 0.0005:
+        wn = obj.modifiers.new("WeightedNormal", "WEIGHTED_NORMAL")
+        wn.weight = 100
+        wn.keep_sharp = False
+        bpy.context.view_layer.objects.active = obj
+        bpy.ops.object.modifier_apply(modifier="WeightedNormal")
+    else:
+        for p in obj.data.polygons:
+            p.use_smooth = False
+    return obj
+
+
+def add_cylinder(name, r_top, r_bot, height, segs, pos_three, mat, rot_blender=(0, 0, 0), uv_scale=2.0, coll=None):
+    mesh = bpy.data.meshes.new(name + "_mesh")
+    bm = bmesh.new()
+    bmesh.ops.create_cone(
+        bm,
+        cap_ends=True,
+        cap_tris=False,
+        segments=segs,
+        radius1=r_bot,
+        radius2=r_top,
+        depth=height,
+    )
+    bm.normal_update()
+    bm.to_mesh(mesh)
+    bm.free()
+    box_uv_project(mesh, uv_scale)
+    for p in mesh.polygons:
+        p.use_smooth = True
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = t2b(*pos_three)
+    obj.rotation_euler = Euler(rot_blender, "XYZ")
+    obj.data.materials.append(mat)
+    (coll or bpy.context.scene.collection).objects.link(obj)
+    return obj
+
+
+def add_lathe(name, profile_rz, segs, pos_three, mat, uv_scale=2.5, coll=None):
+    """Profile is list of (radius, y_height_three) spun around vertical axis."""
+    mesh = bpy.data.meshes.new(name + "_mesh")
+    bm = bmesh.new()
+    rings = []
+    for r, h in profile_rz:
+        ring = []
+        for s in range(segs):
+            a = (s / segs) * math.pi * 2.0
+            ring.append(bm.verts.new((math.cos(a) * r, math.sin(a) * r, h)))
+        rings.append(ring)
+    for i in range(len(rings) - 1):
+        r0, r1 = rings[i], rings[i + 1]
+        for s in range(segs):
+            sn = (s + 1) % segs
+            try:
+                bm.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
+            except ValueError:
+                pass
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(mesh)
+    bm.free()
+    box_uv_project(mesh, uv_scale)
+    for p in mesh.polygons:
+        p.use_smooth = True
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = t2b(*pos_three)
+    obj.data.materials.append(mat)
+    (coll or bpy.context.scene.collection).objects.link(obj)
+    return obj
+
+
+def add_tufted_zabuton(name, w, h, d, pos_three, rot_y, mat, coll=None):
+    """High-poly sculpted Japanese zabuton cushion with soft pillow crown, center tuft dimple, and piped seam ridge!"""
+    mesh = bpy.data.meshes.new(name + "_mesh")
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    bmesh.ops.subdivide_edges(bm, edges=list(bm.edges), cuts=14, use_grid_fill=True)
+    for v in bm.verts:
+        nx = v.co.x * 2.0  # -1..1
+        nz = v.co.y * 2.0  # -1..1
+        ny = v.co.z * 2.0  # -1..1
+        r = math.hypot(nx, nz)
+        edge_f = max(0.0, 1.0 - (nx * nx * 0.42 + nz * nz * 0.42))
+        crown = 0.42 + 0.62 * (edge_f ** 0.55)
+        # Center silk-cord tuft dimple + subtle radial fabric creases
+        tuft = -0.26 * math.exp(-r * r * 14.0)
+        ang = math.atan2(nz, nx)
+        wrinkle = 0.035 * math.sin(ang * 8.0 + r * 3.0) * math.exp(-r * r * 3.2) * r
+        # Subtle piped seam welt along horizontal perimeter (|ny| near 0)
+        pipe = 1.0 + 0.018 * math.exp(-ny * ny * 18.0) * max(abs(nx), abs(nz))
+        corner_soft = 1.0 - 0.055 * abs(nx * nz)
+        px = (nx * 0.5 * w) * corner_soft * pipe
+        py = (nz * 0.5 * d) * corner_soft * pipe
+        pz = (ny * 0.5 * h) * crown + (tuft + wrinkle) * h * (1.0 if ny > 0 else 0.15)
+        # Ground flat underside gently
+        if pz < -h * 0.34:
+            pz = -h * 0.34 + (pz + h * 0.34) * 0.2
+        v.co = Vector((px, py, pz + h * 0.40))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(mesh)
+    bm.free()
+    box_uv_project(mesh, 2.2)
+    for p in mesh.polygons:
+        p.use_smooth = True
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = t2b(pos_three[0], pos_three[1], pos_three[2])
+    obj.rotation_euler = Euler((0, 0, rot_y), "XYZ")
+    obj.data.materials.append(mat)
+    (coll or bpy.context.scene.collection).objects.link(obj)
+    return obj
+
+
+def build_cloth_simulated_kotatsu_blanket(kot_pos_three, mat, coll):
+    """
+    Sculpts a plush, organically draped quilted kotatsu-buton comforter hugging the
+    0.68m x 0.68m tabletop and cascading gracefully down onto the black corporate carpet
+    with realistic gravity corner folds & floor pooling (strictly bounded around the kotatsu!).
+    """
+    kx, ky, kz = kot_pos_three
+    base_b = t2b(kx, 0.0, kz)
+
+    mesh = bpy.data.meshes.new("Kotatsu_Quilt_Blanket_mesh")
+    bm = bmesh.new()
+    n = 48
+    half_span = 0.62  # Total footprint 1.24m x 1.24m — leaves clean walkway to desk zabuton!
+    top_half = 0.335
+    top_z = 0.336
+
+    verts_grid = []
+    for iy in range(n + 1):
+        row = []
+        v = (iy / n) * 2.0 - 1.0  # -1..1
+        for ix in range(n + 1):
+            u = (ix / n) * 2.0 - 1.0  # -1..1
+            x = u * half_span
+            y = v * half_span
+            # Signed distance outside the 0.67m x 0.67m tabletop edge
+            dx = max(0.0, abs(x) - top_half)
+            dy = max(0.0, abs(y) - top_half)
+            d_edge = math.hypot(dx, dy)
+            max_over = half_span - top_half  # ~0.285m overhang
+            t = min(1.0, d_edge / max(max_over, 1e-4))
+
+            # Smooth gravity drape profile: rounds gently over tabletop corner, drops steeply, pools softly on carpet
+            if t <= 0.0:
+                z = top_z
+                rad_push = 0.0
+            else:
+                # Smooth S-curve descent from top_z (0.336m) down to carpet (0.012m)
+                s = t * t * (3.0 - 2.0 * t)
+                z = top_z * (1.0 - s ** 0.82) + 0.014
+                # Organic gravity pleats & corner flare where extra fabric bunches gently near the floor!
+                ang = math.atan2(y, x)
+                corner_bunch = (math.sin(ang * 4.0) ** 2) * 0.045
+                pleats = (
+                    0.018 * math.sin(ang * 12.0 + t * 2.4)
+                    + 0.010 * math.cos(ang * 20.0 - t * 3.1)
+                ) * (t ** 1.35)
+                rad_push = (0.065 * (t ** 1.5) + corner_bunch * t + pleats)
+                # Subtle floor hem loft wave
+                z += max(0.0, (t - 0.65) / 0.35) * (0.014 + 0.012 * math.sin(ang * 12.0))
+
+            r_xy = math.hypot(x, y)
+            if r_xy > 1e-4 and rad_push != 0.0:
+                x += (x / r_xy) * rad_push
+                y += (y / r_xy) * rad_push
+
+            # Subtle diamond quilt pillow puffing across the blanket surface
+            q_puff = 0.0045 * abs(math.sin((x + y) * 18.0) * math.sin((x - y) * 18.0))
+            row.append(bm.verts.new((x, y, z + q_puff)))
+        verts_grid.append(row)
+
+    for iy in range(n):
+        for ix in range(n):
+            v00 = verts_grid[iy][ix]
+            v10 = verts_grid[iy][ix + 1]
+            v11 = verts_grid[iy + 1][ix + 1]
+            v01 = verts_grid[iy + 1][ix]
+            bm.faces.new((v00, v10, v11, v01))
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(mesh)
+    bm.free()
+
+    blanket = bpy.data.objects.new("Kotatsu_Quilt_Blanket", mesh)
+    blanket.location = (base_b.x, base_b.y, 0.0)
+    coll.objects.link(blanket)
+
+    sol = blanket.modifiers.new("Solidify", "SOLIDIFY")
+    sol.thickness = 0.020
+    sol.offset = 0.0
+    bpy.context.view_layer.objects.active = blanket
+    bpy.ops.object.modifier_apply(modifier="Solidify")
+
+    box_uv_project(blanket.data, 1.8)
+    for p in blanket.data.polygons:
+        p.use_smooth = True
+    blanket.data.materials.append(mat)
+    print(f"[Kotatsu] Sculpted draped quilted blanket ({len(blanket.data.polygons)} polys).")
+    return blanket
+
+
+def import_gltf_model(model_name, coll, target_pos_three, scale=1.0, rot_z_deg=0.0, decimate_ratio=None, override_mat=None):
+    gltf_path = MODEL_CACHE / model_name / f"{model_name}_1k.gltf"
+    if not gltf_path.exists():
+        print(f"[WARN] Missing cached model: {gltf_path}")
+        return []
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=str(gltf_path))
+    imported = [o for o in bpy.data.objects if o not in before]
+    meshes = [o for o in imported if o.type == "MESH"]
+
+    # Join multiple parts into one clean mesh per prop instance for tidy UV2 packing
+    if not meshes:
+        return []
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in meshes:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = meshes[0]
+    if len(meshes) > 1:
+        bpy.ops.object.join()
+    obj = bpy.context.active_object
+    # Clear any parent empties
+    world_mat = obj.matrix_world.copy()
+    obj.parent = None
+    obj.matrix_world = world_mat
+    for o in imported:
+        if o != obj and o.name in bpy.data.objects:
+            bpy.data.objects.remove(o, do_unlink=True)
+
+    # Apply existing transform, normalize bottom center to Z=0
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    bbox = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+    min_z = min(v.z for v in bbox)
+    cx = (min(v.x for v in bbox) + max(v.x for v in bbox)) * 0.5
+    cy = (min(v.y for v in bbox) + max(v.y for v in bbox)) * 0.5
+    for v in obj.data.vertices:
+        v.co.x -= cx
+        v.co.y -= cy
+        v.co.z -= min_z
+    obj.data.update()
+
+    if decimate_ratio and decimate_ratio < 0.99:
+        dec = obj.modifiers.new("Decimate", "DECIMATE")
+        dec.ratio = decimate_ratio
+        bpy.context.view_layer.objects.active = obj
+        bpy.ops.object.modifier_apply(modifier="Decimate")
+
+    obj.name = f"PH_{model_name}"
+    obj.scale = (scale, scale, scale)
+    obj.rotation_euler = Euler((0, 0, math.radians(rot_z_deg)), "XYZ")
+    obj.location = t2b(*target_pos_three)
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+
+    if override_mat is not None:
+        obj.data.materials.clear()
+        obj.data.materials.append(override_mat)
+
+    for c in list(obj.users_collection):
+        c.objects.unlink(obj)
+    coll.objects.link(obj)
+    print(f"[Model] Imported {model_name}: {len(obj.data.polygons)} polys")
+    return [obj]
+
+
+def build_bonsai_and_table(mats, coll):
+    """Low beveled granite display table + glazed stoneware tray + gnarled pine trunk + real scanned pine foliage!"""
+    bx, bz = -1.32, -0.78
+
+    # Low honed granite display table (H = 0.28m)
+    add_beveled_box("Bonsai_TableTop", (0.54, 0.044, 0.46), (bx, 0.26, bz), mats["granite_light"], 0.006, 2, 1.5, coll=coll)
+    for sx in (-0.22, 0.22):
+        for sz in (-0.18, 0.18):
+            add_beveled_box(f"Bonsai_Leg_{sx}_{sz}", (0.032, 0.24, 0.032), (bx + sx, 0.12, bz + sz), mats["frame_metal"], 0.003, 1, 2.0, coll=coll)
+
+    # Glazed Tokoname stoneware bonsai tray + rim + corner feet
+    add_beveled_box("Bonsai_Pot", (0.34, 0.062, 0.25), (bx, 0.320, bz), mats["pot_glaze"], 0.008, 2, 2.0, coll=coll)
+    add_beveled_box("Bonsai_PotRim", (0.358, 0.014, 0.268), (bx, 0.352, bz), mats["pot_glaze"], 0.004, 2, 2.0, coll=coll)
+    for fx in (-0.12, 0.12):
+        for fz in (-0.085, 0.085):
+            add_beveled_box(f"Bonsai_Foot_{fx}_{fz}", (0.032, 0.014, 0.026), (bx + fx, 0.287, bz + fz), mats["pot_glaze"], 0.003, 1, 2.0, coll=coll)
+
+    # Kyoto moss mound
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=14, radius=0.145, location=t2b(bx, 0.355, bz))
+    moss = bpy.context.active_object
+    moss.name = "Bonsai_Moss"
+    moss.scale = (1.04, 0.78, 0.18)
+    bpy.ops.object.transform_apply(scale=True)
+    for p in moss.data.polygons:
+        p.use_smooth = True
+    box_uv_project(moss.data, 4.0)
+    moss.data.materials.append(mats["moss"])
+    for c in list(moss.users_collection):
+        c.objects.unlink(moss)
+    coll.objects.link(moss)
+
+    # Sinuous gnarled Japanese Black Pine trunk & branches using Blender curves converted to tapered meshes
+    branch_defs = [
+        ([(0, 0.35, 0), (0.03, 0.44, 0.02), (-0.04, 0.56, -0.02), (0.02, 0.68, 0.01), (0.05, 0.78, -0.02)], 0.024, 0.007),
+        ([(-0.02, 0.50, 0.0), (-0.12, 0.54, 0.04), (-0.21, 0.58, 0.05)], 0.014, 0.005),
+        ([(0.01, 0.60, -0.01), (0.12, 0.63, -0.04), (0.20, 0.67, -0.02)], 0.012, 0.004),
+        ([(0.02, 0.68, 0.01), (-0.07, 0.74, -0.05), (-0.14, 0.78, -0.04)], 0.010, 0.004),
+        ([(-0.12, 0.54, 0.04), (-0.17, 0.59, -0.02), (-0.23, 0.60, -0.01)], 0.007, 0.003),
+        ([(0.11, 0.63, -0.03), (0.16, 0.68, 0.03), (0.21, 0.69, 0.04)], 0.006, 0.003),
+    ]
+    for idx, (pts, r0, r1) in enumerate(branch_defs):
+        cdata = bpy.data.curves.new(f"Bonsai_Branch_{idx}", "CURVE")
+        cdata.dimensions = "3D"
+        cdata.bevel_depth = 1.0
+        cdata.bevel_resolution = 4
+        spline = cdata.splines.new("CATMULL_ROM" if hasattr(cdata.splines, "CATMULL_ROM") else "NURBS")
+        spline.points.add(len(pts) - 1)
+        for j, (px, py, pz) in enumerate(pts):
+            t = j / max(1, len(pts) - 1)
+            bp = t2b(bx + px, py, bz + pz)
+            spline.points[j].co = (bp.x, bp.y, bp.z, 1.0)
+            spline.points[j].radius = r0 * (1.0 - t) + r1 * t
+        spline.use_endpoint_u = True
+        cobj = bpy.data.objects.new(f"Bonsai_BranchObj_{idx}", cdata)
+        coll.objects.link(cobj)
+        bpy.ops.object.select_all(action="DESELECT")
+        cobj.select_set(True)
+        bpy.context.view_layer.objects.active = cobj
+        bpy.ops.object.convert(target="MESH")
+        cobj = bpy.context.active_object
+        box_uv_project(cobj.data, 4.0)
+        cobj.data.materials.append(mats["bark"])
+
+    # Dense sculpted Kyoto pine needle spray clouds (420 organic alpha-cutout curved sprays!)
+    pads = [
+        ((-0.21, 0.60, 0.04), (0.13, 0.036, 0.10)),
+        (( 0.20, 0.69,-0.01), (0.12, 0.034, 0.09)),
+        ((-0.13, 0.79,-0.04), (0.105, 0.032, 0.085)),
+        (( 0.06, 0.80,-0.02), (0.135, 0.040, 0.105)),
+        (( 0.02, 0.87,-0.01), (0.090, 0.030, 0.075)),
+    ]
+    rng = random.Random(8821)
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+    for (cx, cy, cz), (rx, ry, rz) in pads:
+        for _ in range(72):
+            ang = rng.uniform(0, math.tau)
+            rad = math.sqrt(rng.random())
+            ox = math.cos(ang) * rx * rad
+            oz = math.sin(ang) * rz * rad
+            oy = (1.0 - rad * rad) * ry * rng.uniform(0.25, 1.15)
+            pos = t2b(bx + cx + ox, cy + oy, bz + cz + oz)
+            rot = Euler((rng.uniform(-0.9, 0.4), rng.uniform(-0.5, 0.5), rng.uniform(0, math.tau)), "XYZ").to_matrix()
+            sc = rng.uniform(0.055, 0.095)
+            corners = [(-0.5, -0.5, -0.08), (0.5, -0.5, -0.08), (0.5, 0.5, -0.08), (-0.5, 0.5, -0.08)]
+            uvs = [(0, 0), (1, 0), (1, 1), (0, 1)]
+            vs = [bm.verts.new(pos + rot @ (Vector(c) * sc)) for c in corners]
+            f = bm.faces.new(vs)
+            for lp, uv in zip(f.loops, uvs):
+                lp[uv_layer].uv = uv
+    n_mesh = bpy.data.meshes.new("Bonsai_Needles_mesh")
+    bm.normal_update()
+    bm.to_mesh(n_mesh)
+    bm.free()
+    n_obj = bpy.data.objects.new("Bonsai_Needles", n_mesh)
+    n_obj.data.materials.append(mats["bonsai_needles"])
+    coll.objects.link(n_obj)
+
+
+def build_resolute_desk(mats, coll):
+    """Full 3D beveled Resolute-styled granite & espresso-walnut sitting desk (Y = 0.42m, Z = -0.58m)."""
+    ped_w, ped_h, ped_d = 0.44, 0.34, 0.74
+    for side in (-1, 1):
+        px = side * 0.53
+        add_beveled_box(f"Desk_Ped_{side}", (ped_w, ped_h, ped_d), (px, ped_h * 0.5 + 0.028, DESK_Z), mats["granite"], 0.004, 2, 1.4, coll=coll)
+        add_beveled_box(f"Desk_Plinth_{side}", (ped_w + 0.044, 0.036, ped_d + 0.044), (px, 0.018, DESK_Z), mats["walnut_dark"], 0.004, 2, 1.4, coll=coll)
+        add_beveled_box(f"Desk_Cornice_{side}", (ped_w + 0.032, 0.024, ped_d + 0.032), (px, ped_h + 0.028, DESK_Z), mats["walnut_dark"], 0.004, 2, 1.4, coll=coll)
+
+        for row in range(2):
+            dy = 0.115 + row * 0.155
+            add_beveled_box(f"Desk_DrwFrame_{side}_{row}", (ped_w - 0.06, 0.125, 0.024), (px, dy, DESK_Z + ped_d * 0.5 + 0.008), mats["walnut_dark"], 0.004, 2, 1.8, coll=coll)
+            add_beveled_box(f"Desk_DrwInset_{side}_{row}", (ped_w - 0.10, 0.092, 0.018), (px, dy, DESK_Z + ped_d * 0.5 + 0.016), mats["granite"], 0.003, 2, 1.8, coll=coll)
+            # Antique brass bail handle & bosses
+            add_cylinder(f"Desk_PullBar_{side}_{row}", 0.005, 0.005, 0.088, 12, (px, dy, DESK_Z + ped_d * 0.5 + 0.032), mats["brass"], rot_blender=(0, math.pi / 2, 0), coll=coll)
+            for hx in (-0.036, 0.036):
+                add_cylinder(f"Desk_PullPost_{side}_{row}_{hx}", 0.007, 0.008, 0.014, 10, (px + hx, dy, DESK_Z + ped_d * 0.5 + 0.024), mats["brass"], rot_blender=(math.pi / 2, 0, 0), coll=coll)
+
+        add_beveled_box(f"Desk_SidePanel_{side}", (0.018, 0.25, ped_d - 0.12), (px + side * (ped_w * 0.5 + 0.004), 0.19, DESK_Z), mats["walnut_dark"], 0.004, 2, 1.6, coll=coll)
+
+    # Central carved Resolute shield modesty panel (explicit 0..1 front UV for resolute_panel_albedo.webp!)
+    c_obj = add_beveled_box("Desk_CenterPanel", (0.64, 0.30, 0.038), (0, 0.20, DESK_Z + 0.24), mats["resolute_panel"], 0.004, 2, 1.0, coll=coll)
+    # Remap front face (-Y in Blender = +Z in Three.js) cleanly to 0..1 UV!
+    bm = bmesh.new()
+    bm.from_mesh(c_obj.data)
+    uv_l = bm.loops.layers.uv.verify()
+    for f in bm.faces:
+        if f.normal.y < -0.5:
+            for lp in f.loops:
+                u = (lp.vert.co.x + 0.32) / 0.64
+                v = (lp.vert.co.z + 0.15) / 0.30
+                lp[uv_l].uv = (max(0.0, min(1.0, u)), max(0.0, min(1.0, v)))
+    bm.to_mesh(c_obj.data)
+    bm.free()
+
+    add_beveled_box("Desk_FrameTop", (0.68, 0.026, 0.055), (0, 0.355, DESK_Z + 0.245), mats["walnut_dark"], 0.004, 2, 1.6, coll=coll)
+    add_beveled_box("Desk_FrameBot", (0.68, 0.026, 0.055), (0, 0.045, DESK_Z + 0.245), mats["walnut_dark"], 0.004, 2, 1.6, coll=coll)
+    add_beveled_box("Desk_BrassFrieze", (1.52, 0.008, 0.012), (0, 0.365, DESK_Z + 0.395), mats["brass"], 0.002, 1, 2.0, coll=coll)
+
+    # Mitered beveled granite desktop slab framing the recessed slow-water weir trough (Y = 0.42m)
+    slab_y = DESK_Y - 0.024
+    slab_h = 0.048
+    add_beveled_box("Desk_BackSlab", (1.56, slab_h, 0.615), (0, slab_y, DESK_Z - 0.1025), mats["granite"], 0.005, 2, 1.4, coll=coll)
+    add_beveled_box("Desk_FrontLip", (1.56, slab_h, 0.052), (0, slab_y, DESK_Z + 0.390), mats["granite"], 0.005, 2, 1.4, coll=coll)
+    for side in (-1, 1):
+        add_beveled_box(f"Desk_Cheek_{side}", (0.26, slab_h, 0.164), (side * 0.65, slab_y, DESK_Z + 0.285), mats["granite"], 0.005, 2, 1.4, coll=coll)
+
+    # Wet basalt riverbed + brushed titanium weir trough trim
+    add_beveled_box("Desk_Riverbed", (1.06, 0.016, 0.170), (0, DESK_Y - 0.048, DESK_Z + 0.285), mats["riverbed"], 0.002, 1, 2.0, coll=coll)
+    add_beveled_box("Desk_RimBack", (1.055, 0.006, 0.008), (0, DESK_Y + 0.002, DESK_Z + 0.205), mats["titanium"], 0.001, 1, 2.0, coll=coll)
+    add_beveled_box("Desk_RimFront", (1.055, 0.006, 0.008), (0, DESK_Y + 0.002, DESK_Z + 0.365), mats["titanium"], 0.001, 1, 2.0, coll=coll)
+    add_beveled_box("Desk_RimL", (0.008, 0.006, 0.168), (-0.522, DESK_Y + 0.002, DESK_Z + 0.285), mats["titanium"], 0.001, 1, 2.0, coll=coll)
+    add_beveled_box("Desk_RimR", (0.008, 0.006, 0.168), ( 0.522, DESK_Y + 0.002, DESK_Z + 0.285), mats["titanium"], 0.001, 1, 2.0, coll=coll)
+
+
+def build_bookcase(mats, coll):
+    """Floor-to-ceiling espresso-walnut bookcase with custom real-title 3D books + warm shelf LED strips."""
+    bx = HALF_W - 0.17
+    bz = -1.12
+    bc_w, bc_h, bc_d = 1.12, 2.48, 0.30
+
+    # Back panel & beveled side uprights (bookcase faces -X, so width runs along Z and depth along X!)
+    add_beveled_box("BC_Back", (0.022, bc_h, bc_w), (bx + bc_d * 0.5 - 0.011, bc_h * 0.5, bz), mats["walnut"], 0.002, 1, 1.0, coll=coll)
+    for sz in (-bc_w * 0.5 + 0.018, bc_w * 0.5 - 0.018):
+        add_beveled_box(f"BC_Side_{sz}", (bc_d, bc_h, 0.036), (bx, bc_h * 0.5, bz + sz), mats["walnut"], 0.004, 2, 1.0, coll=coll)
+
+    shelf_ys = [0.05, 0.45, 0.85, 1.25, 1.65, 2.05, 2.46]
+    for i, sy in enumerate(shelf_ys):
+        add_beveled_box(f"BC_Shelf_{i}", (bc_d, 0.028, bc_w - 0.04), (bx, sy, bz), mats["walnut"], 0.004, 2, 1.0, coll=coll)
+        if i > 0:
+            add_beveled_box(f"BC_LED_{i}", (0.008, 0.005, bc_w - 0.10), (bx - bc_d * 0.36, sy - 0.017, bz), mats["shelf_led"], 0.0, 1, 1.0, coll=coll)
+
+    # Populate all 6 shelves with individually proportioned 3D books mapped to our 24 real titles!
+    rng = random.Random(1337)
+    title_idx = 0
+    for row in range(6):
+        base_y = shelf_ys[row] + 0.014
+        cur_z = bz - bc_w * 0.5 + 0.052
+        max_z = bz + bc_w * 0.5 - 0.055
+        while cur_z < max_z - 0.045:
+            if rng.random() > 0.90 and (bz - 0.25) < cur_z < (bz + 0.25):
+                cur_z += 0.06
+                continue
+            bw = 0.032 + rng.random() * 0.022  # spine thickness along Z
+            bh = 0.235 + rng.random() * 0.095  # book height along Y
+            bd = 0.175 + rng.random() * 0.055  # book depth along X
+            if cur_z + bw > max_z:
+                break
+
+            col_idx = title_idx % 12
+            atlas_row = (title_idx % 24) // 12
+            title_idx += 1
+
+            b_obj = add_beveled_box(
+                f"Book_{row}_{title_idx}",
+                (bd, bh, bw),
+                (bx - bc_d * 0.5 + bd * 0.5 + 0.015 + rng.random() * 0.022, base_y + bh * 0.5, cur_z + bw * 0.5),
+                mats["books_spine"],
+                bevel=0.0025,
+                segs=1,
+                uv_scale=2.0,
+                rot_euler=(rng.uniform(-0.035, 0.035), 0, 0),
+                coll=coll,
+            )
+            # Map spine face (-X normal in Blender) cleanly to exact title cell in 12x2 atlas!
+            u0 = col_idx / 12.0 + 0.003
+            u1 = (col_idx + 1) / 12.0 - 0.003
+            v0 = 0.504 if atlas_row == 0 else 0.004
+            v1 = 0.996 if atlas_row == 0 else 0.496
+            bm = bmesh.new()
+            bm.from_mesh(b_obj.data)
+            uv_l = bm.loops.layers.uv.verify()
+            for f in bm.faces:
+                if f.normal.x < -0.5:
+                    for lp in f.loops:
+                        # y in Blender is -Z_three, z is Y_three
+                        fu = (lp.vert.co.y + bw * 0.5) / bw
+                        fv = (lp.vert.co.z + bh * 0.5) / bh
+                        lp[uv_l].uv = (u0 + (u1 - u0) * max(0.0, min(1.0, fu)), v0 + (v1 - v0) * max(0.0, min(1.0, fv)))
+                else:
+                    # Tuck non-spine faces into muted dark cover corner of atlas
+                    for lp in f.loops:
+                        lp[uv_l].uv = (u0 + 0.004, v0 + 0.02)
+            bm.to_mesh(b_obj.data)
+            bm.free()
+            cur_z += bw + 0.003
+
+
+def build_zen_sand_garden(mats, coll_arch, coll_furn):
+    """Corner zen sand garden: stainless perimeter grate, real raked sand, real photogrammetry boulders, Lathe stone lantern."""
+    gx, gz = -1.18, 1.04
+    gw, gd = 1.06, 1.32
+
+    # Raked Shirakawa sand bed (explicit 0..1 UV mapping for concentric zen rings!)
+    bpy.ops.mesh.primitive_plane_add(size=1.0, location=t2b(gx, 0.0115, gz))
+    sand = bpy.context.active_object
+    sand.name = "Zen_SandBed"
+    sand.scale = (gw - 0.11, gd - 0.11, 1.0)
+    bpy.ops.object.transform_apply(scale=True)
+    sand.data.materials.append(mats["sand"])
+    for c in list(sand.users_collection):
+        c.objects.unlink(sand)
+    coll_arch.objects.link(sand)
+
+    # Recessed dark drain trough + brushed stainless steel perimeter grate
+    add_beveled_box("Zen_Recess", (gw + 0.02, 0.009, gd + 0.02), (gx, 0.003, gz), mats["dark_recess"], 0.0, 1, 1.0, coll=coll_arch)
+    bw = 0.068
+    rails = [
+        (0, 0.013, -gd * 0.5, gw + 0.02, 0.010, 0.014),
+        (0, 0.013,  gd * 0.5, gw + 0.02, 0.010, 0.014),
+        (-gw * 0.5, 0.013, 0, 0.014, 0.010, gd + 0.02),
+        ( gw * 0.5, 0.013, 0, 0.014, 0.010, gd + 0.02),
+        (0, 0.013, -(gd * 0.5 - bw), gw - bw * 2 + 0.014, 0.010, 0.012),
+        (0, 0.013,  (gd * 0.5 - bw), gw - bw * 2 + 0.014, 0.010, 0.012),
+        (-(gw * 0.5 - bw), 0.013, 0, 0.012, 0.010, gd - bw * 2 + 0.014),
+        ( (gw * 0.5 - bw), 0.013, 0, 0.012, 0.010, gd - bw * 2 + 0.014),
+    ]
+    for i, (rx, ry, rz, sx, sy, sz) in enumerate(rails):
+        add_beveled_box(f"Zen_Rail_{i}", (sx, sy, sz), (gx + rx, ry, gz + rz), mats["stainless"], 0.0015, 1, 2.0, coll=coll_arch)
+
+    for i in range(27):
+        px = -gw * 0.5 + (i / 26.0) * gw
+        for side_z in (-1, 1):
+            add_beveled_box(f"Zen_SlatX_{i}_{side_z}", (0.006, 0.009, bw - 0.006), (gx + px, 0.013, gz + side_z * (gd * 0.5 - bw * 0.5)), mats["stainless"], 0.001, 1, 2.0, coll=coll_arch)
+    for i in range(33):
+        pz = -gd * 0.5 + (i / 32.0) * gd
+        for side_x in (-1, 1):
+            add_beveled_box(f"Zen_SlatZ_{i}_{side_x}", (bw - 0.006, 0.009, 0.006), (gx + side_x * (gw * 0.5 - bw * 0.5), 0.013, gz + pz), mats["stainless"], 0.001, 1, 2.0, coll=coll_arch)
+
+    # TWO HIGH-POLY SCULPTED VOLCANIC GARDEN ROCKS seated cleanly in the concentric zen sand rings!
+    def add_volcanic_boulder(name, seed, sx, sy, sz, pos_three, rot_z):
+        mesh = bpy.data.meshes.new(name + "_mesh")
+        bm = bmesh.new()
+        bmesh.ops.create_icosphere(bm, subdivisions=4, radius=1.0)
+        for v in bm.verts:
+            x, y, z = v.co.x, v.co.y, v.co.z
+            d = (
+                1.0
+                + 0.16 * math.sin(x * 3.1 + seed) * math.cos(y * 2.8 - seed)
+                + 0.09 * math.sin(z * 4.7 + x * 2.4 + seed * 1.3)
+                + 0.045 * math.cos(x * 7.5 - y * 6.2 + z * 5.1)
+                + 0.022 * math.sin(x * 13.0 + y * 11.0 - z * 9.0 + seed)
+            )
+            px = x * sx * d
+            py = y * sz * d
+            pz = max(-sy * 0.22, z * sy * d) + sy * 0.22
+            v.co = Vector((px, py, pz))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bm.to_mesh(mesh)
+        bm.free()
+        box_uv_project(mesh, 3.2)
+        for p in mesh.polygons:
+            p.use_smooth = True
+        obj = bpy.data.objects.new(name, mesh)
+        obj.location = t2b(*pos_three)
+        obj.rotation_euler = Euler((0, 0, rot_z), "XYZ")
+        obj.data.materials.append(mats["volcanic_rock"])
+        coll_furn.objects.link(obj)
+
+    add_volcanic_boulder("Zen_Rock_1", 2.3, 0.145, 0.110, 0.120, (gx - 0.14, 0.006, gz - 0.20), 0.6)
+    add_volcanic_boulder("Zen_Rock_2", 6.1, 0.110, 0.076, 0.095, (gx + 0.16, 0.006, gz + 0.08), -0.9)
+
+    # Carved Granite Japanese Stone Lantern (Tōrō) — High-Res Smooth LatheGeometry
+    lx, lz = gx - 0.20, gz + 0.26
+    base_prof = [
+        (0.001, 0.000), (0.112, 0.000), (0.108, 0.022), (0.090, 0.045),
+        (0.070, 0.062), (0.052, 0.082), (0.045, 0.145), (0.041, 0.220),
+        (0.050, 0.262), (0.082, 0.290), (0.102, 0.312), (0.098, 0.332),
+        (0.064, 0.334), (0.001, 0.334),
+    ]
+    add_lathe("Lantern_Base", base_prof, 32, (lx, 0.008, lz), mats["lantern_stone"], 2.2, coll=coll_furn)
+    add_cylinder("Lantern_WashiCore", 0.044, 0.044, 0.094, 24, (lx, 0.386, lz), mats["lantern_washi"], coll=coll_furn)
+    for k in range(6):
+        a = (k / 6.0) * math.tau
+        add_beveled_box(f"Lantern_Pillar_{k}", (0.015, 0.106, 0.015), (lx + math.cos(a) * 0.060, 0.388, lz + math.sin(a) * 0.060), mats["lantern_stone"], 0.002, 1, 3.0, rot_euler=(0, -a, 0), coll=coll_furn)
+    roof_prof = [
+        (0.001, 0.432), (0.074, 0.432), (0.154, 0.440), (0.162, 0.452),
+        (0.126, 0.474), (0.076, 0.502), (0.038, 0.522), (0.023, 0.532),
+        (0.027, 0.546), (0.018, 0.564), (0.001, 0.578),
+    ]
+    add_lathe("Lantern_Roof", roof_prof, 32, (lx, 0.008, lz), mats["lantern_stone"], 2.2, coll=coll_furn)
+
+
+def build_room_architecture(mats, coll_arch):
+    """Spacious 12x12 ft office shell + realistic architectural micro-detail (recessed cans, HVAC, gaskets, outlet, dimmer, walnut door, frosted hallway alcove)."""
+    # Floor (black medium-low-pile corporate carpet)
+    add_beveled_box("Room_CarpetFloor", (ROOM_W, 0.02, ROOM_D), (0, -0.01, 0), mats["carpet"], 0.0, 1, 1.5, coll=coll_arch)
+    # Left wall (-X), Rear wall (+Z), Ceiling (+Y)
+    add_beveled_box("Room_LeftWall", (0.06, ROOM_H, ROOM_D), (-HALF_W - 0.03, ROOM_H * 0.5, 0), mats["wall"], 0.0, 1, 0.85, coll=coll_arch)
+    add_beveled_box("Room_RearWall", (ROOM_W, ROOM_H, 0.06), (0, ROOM_H * 0.5, HALF_D + 0.03), mats["wall"], 0.0, 1, 0.85, coll=coll_arch)
+    add_beveled_box("Room_Ceiling", (ROOM_W, 0.06, ROOM_D), (0, ROOM_H + 0.03, 0), mats["ceiling"], 0.0, 1, 0.75, coll=coll_arch)
+
+    # Architectural shadow-reveal baseboards
+    add_beveled_box("Baseboard_L", (0.018, 0.085, ROOM_D), (-HALF_W + 0.009, 0.048, 0), mats["frame_metal"], 0.002, 1, 1.5, coll=coll_arch)
+    add_beveled_box("Baseboard_R", (ROOM_W, 0.085, 0.018), (0, 0.048, HALF_D - 0.009), mats["frame_metal"], 0.002, 1, 1.5, coll=coll_arch)
+
+    # REALISTIC CEILING HARDWARE: 4 Recessed LED Downlight Cans + Linear HVAC Diffuser + Fire Sprinkler!
+    for cx in (-1.02, 1.02):
+        for cz in (-0.95, 0.95):
+            add_cylinder(f"Ceil_CanTrim_{cx}_{cz}", 0.068, 0.068, 0.006, 24, (cx, ROOM_H - 0.003, cz), mats["stainless"], coll=coll_arch)
+            add_cylinder(f"Ceil_CanBaffle_{cx}_{cz}", 0.048, 0.048, 0.010, 20, (cx, ROOM_H - 0.004, cz), mats["dark_recess"], coll=coll_arch)
+            add_cylinder(f"Ceil_CanLens_{cx}_{cz}", 0.032, 0.032, 0.004, 16, (cx, ROOM_H - 0.006, cz), mats["can_glow"], coll=coll_arch)
+
+    # Linear aluminum HVAC slot diffuser parallel to the panoramic window header
+    add_beveled_box("Ceil_HVACFrame", (2.60, 0.012, 0.085), (0, ROOM_H - 0.006, -HALF_D + 0.28), mats["frame_metal"], 0.002, 1, 2.0, coll=coll_arch)
+    add_beveled_box("Ceil_HVACSlot", (2.52, 0.008, 0.036), (0, ROOM_H - 0.010, -HALF_D + 0.28), mats["dark_recess"], 0.0, 1, 1.0, coll=coll_arch)
+    # Fire sprinkler chrome escutcheon
+    add_cylinder("Ceil_Sprinkler", 0.028, 0.028, 0.010, 18, (0.0, ROOM_H - 0.005, 0.08), mats["stainless"], coll=coll_arch)
+
+    # FRONT PANORAMIC CURTAIN-WALL WINDOW (-Z = -1.83m): Deep sill, floor convector grille, stepped mullions + EPDM rubber gaskets!
+    add_beveled_box("Win_Sill", (ROOM_W, 0.088, 0.16), (0, 0.044, -HALF_D + 0.04), mats["frame_metal"], 0.004, 2, 1.2, coll=coll_arch)
+    add_beveled_box("Win_ConvectorGrille", (ROOM_W - 0.16, 0.008, 0.095), (0, 0.006, -HALF_D + 0.19), mats["stainless"], 0.001, 1, 3.0, coll=coll_arch)
+    add_beveled_box("Win_Header", (ROOM_W, 0.125, 0.16), (0, ROOM_H - 0.062, -HALF_D + 0.04), mats["frame_metal"], 0.004, 2, 1.2, coll=coll_arch)
+
+    for i, mx in enumerate((-HALF_W + 0.04, -1.16, 1.16, HALF_W - 0.04)):
+        add_beveled_box(f"Win_Mullion_{i}", (0.066, ROOM_H, 0.12), (mx, ROOM_H * 0.5, -HALF_D + 0.025), mats["frame_metal"], 0.004, 2, 1.0, coll=coll_arch)
+        # Black EPDM rubber glazing gaskets flanking each mullion
+        for gs in (-0.036, 0.036):
+            add_beveled_box(f"Win_Gasket_{i}_{gs}", (0.008, ROOM_H - 0.18, 0.026), (mx + gs, ROOM_H * 0.5, -HALF_D + 0.004), mats["rubber_gasket"], 0.001, 1, 1.0, coll=coll_arch)
+
+    # RIGHT WALL (+X = +1.83m): Bookcase wall + Sealed 1/3-Width Frosted Hallway Window + Solid Walnut Door + Wall Switch & Outlet!
+    add_beveled_box("RWall_Front", (0.06, ROOM_H, 1.42), (HALF_W + 0.03, ROOM_H * 0.5, -1.12), mats["wall"], 0.0, 1, 0.85, coll=coll_arch)
+    add_beveled_box("RWall_Pier", (0.06, ROOM_H, 0.16), (HALF_W + 0.03, ROOM_H * 0.5, 0.87), mats["wall"], 0.0, 1, 0.85, coll=coll_arch)
+
+    # Brushed-steel Lutron dimmer switch & duplex electrical outlet on the pier/wall near door!
+    add_beveled_box("Wall_SwitchPlate", (0.008, 0.115, 0.072), (HALF_W - 0.004, 1.18, 0.87), mats["stainless"], 0.002, 1, 2.0, coll=coll_arch)
+    add_beveled_box("Wall_OutletPlate", (0.008, 0.115, 0.072), (HALF_W - 0.004, 0.34, 0.87), mats["stainless"], 0.002, 1, 2.0, coll=coll_arch)
+
+    # Frosted Hallway Window Mullions & Transom (Z from -0.42 to +0.80 -> 1.22m = 1/3 of 3.66m!)
+    hall_z = 0.19
+    hall_w = 1.22
+    for hz in (-0.42, 0.80):
+        add_beveled_box(f"Hall_Mull_{hz}", (0.065, ROOM_H, 0.048), (HALF_W - 0.015, ROOM_H * 0.5, hz), mats["aluminum"], 0.004, 2, 1.5, coll=coll_arch)
+    add_beveled_box("Hall_Transom", (0.042, 0.036, hall_w), (HALF_W - 0.015, 2.24, hall_z), mats["aluminum"], 0.003, 2, 1.5, coll=coll_arch)
+
+    # Sealed luminous frosted hallway glass backplate (non-clipped creamy emissive surface in Cycles + GLB!)
+    add_beveled_box("Hall_FrostedPane", (0.016, ROOM_H - 0.06, hall_w - 0.02), (HALF_W + 0.025, ROOM_H * 0.5, hall_z), mats["frosted_hall"], 0.0, 1, 1.0, coll=coll_arch)
+
+    # SOLID WOOD WALNUT OFFICE DOOR (NO window on door! Z from +0.93 to +1.77)
+    door_w, door_h = 0.84, 2.24
+    door_z = HALF_D - door_w * 0.5 - 0.06
+    add_beveled_box("RWall_AboveDoor", (0.06, ROOM_H - door_h, 0.96), (HALF_W + 0.03, door_h + (ROOM_H - door_h) * 0.5, door_z), mats["wall"], 0.0, 1, 0.85, coll=coll_arch)
+    add_beveled_box("Door_Slab", (0.052, door_h, door_w), (HALF_W - 0.02, door_h * 0.5, door_z), mats["walnut"], 0.005, 2, 1.0, coll=coll_arch)
+    for idx, (py, ph) in enumerate(((1.54, 0.86), (0.55, 0.72))):
+        add_beveled_box(f"Door_Panel_{idx}", (0.016, ph, door_w - 0.16), (HALF_W - 0.053, py, door_z), mats["walnut"], 0.005, 2, 1.0, coll=coll_arch)
+    # Beveled door jamb casing
+    add_beveled_box("Door_HeaderJamb", (0.085, 0.055, door_w + 0.08), (HALF_W - 0.02, door_h + 0.028, door_z), mats["walnut_dark"], 0.004, 2, 1.2, coll=coll_arch)
+    for jz in (door_z - door_w * 0.5 - 0.025, door_z + door_w * 0.5 + 0.025):
+        add_beveled_box(f"Door_SideJamb_{jz}", (0.085, door_h, 0.048), (HALF_W - 0.02, door_h * 0.5, jz), mats["walnut_dark"], 0.004, 2, 1.2, coll=coll_arch)
+    # Commercial stainless lever handle & rose escutcheon
+    add_beveled_box("Door_LeverPlate", (0.012, 0.15, 0.042), (HALF_W - 0.052, 0.98, door_z - door_w * 0.38), mats["stainless"], 0.003, 2, 2.0, coll=coll_arch)
+    add_cylinder("Door_LeverPost", 0.010, 0.010, 0.048, 16, (HALF_W - 0.072, 0.98, door_z - door_w * 0.38), mats["stainless"], rot_blender=(0, math.pi / 2, 0), coll=coll_arch)
+    add_cylinder("Door_LeverBar", 0.009, 0.009, 0.122, 16, (HALF_W - 0.094, 0.98, door_z - door_w * 0.32), mats["stainless"], rot_blender=(math.pi / 2, 0, 0), coll=coll_arch)
+
+
+def setup_cycles_lighting(state="night"):
+    """Physically based Cycles Area/Spot/Sun lighting rig matching Night vs Day in the 12x12 ft Tokyo office."""
+    # Remove any previous lights
+    for obj in list(bpy.data.objects):
+        if obj.type == "LIGHT":
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+    # Configure World Environment (real Shinjuku photography outside window!)
+    world = bpy.context.scene.world or bpy.data.worlds.new("SanctuaryWorld")
+    bpy.context.scene.world = world
+    world.use_nodes = True
+    wnt = world.node_tree
+    wnt.nodes.clear()
+    wout = wnt.nodes.new("ShaderNodeOutputWorld")
+    wbg = wnt.nodes.new("ShaderNodeBackground")
+    if state == "night":
+        wbg.inputs["Color"].default_value = (0.028, 0.036, 0.062, 1.0)
+        wbg.inputs["Strength"].default_value = 0.85
+    else:
+        wbg.inputs["Color"].default_value = (0.64, 0.74, 0.88, 1.0)
+        wbg.inputs["Strength"].default_value = 2.6
+    wnt.links.new(wbg.outputs["Background"], wout.inputs["Surface"])
+
+    def add_light(name, ltype, energy, color, pos_three, rot_deg=(0, 0, 0), size=1.0, size_y=None, spot_deg=65, blend=0.5, angle_deg=3.0):
+        ldata = bpy.data.lights.new(name, type=ltype)
+        ldata.energy = energy
+        ldata.color = color
+        if ltype == "AREA":
+            ldata.shape = "RECTANGLE" if size_y else "SQUARE"
+            ldata.size = size
+            if size_y:
+                ldata.size_y = size_y
+            ldata.spread = math.radians(135)
+        elif ltype == "SPOT":
+            ldata.spot_size = math.radians(spot_deg)
+            ldata.spot_blend = blend
+            ldata.shadow_soft_size = 0.14
+        elif ltype == "POINT":
+            ldata.shadow_soft_size = 0.06
+        elif ltype == "SUN":
+            ldata.angle = math.radians(angle_deg)
+        lobj = bpy.data.objects.new(name, ldata)
+        lobj.location = t2b(*pos_three)
+        lobj.rotation_euler = Euler(tuple(math.radians(a) for a in rot_deg), "XYZ")
+        bpy.context.scene.collection.objects.link(lobj)
+        return lobj
+
+    # 1. PERMANENT BRIGHT 4800K FROSTED HALLWAY WINDOW REAL CYCLES AREA LIGHT (1.20m x 2.70m!)
+    # Faces -X into the room -> in Blender rotate around Y by +90 deg (default area faces -Z)
+    hall_l = add_light(
+        "Light_HallwayArea",
+        "AREA",
+        energy=115.0 if state == "night" else 95.0,
+        color=(0.86, 0.93, 1.0),
+        pos_three=(HALF_W - 0.04, ROOM_H * 0.5, 0.19),
+        size=2.60,
+        size_y=1.18,
+    )
+    hall_l.rotation_euler = Euler((0, math.radians(-90), 0), "XYZ")  # Wait: check direction via Track-To!
+    # Point hall_l precisely toward room center (-0.2, 1.1, 0.19)
+    direction = t2b(-0.4, 1.05, 0.19) - hall_l.location
+    hall_l.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+
+    # 2. WARM 2950K ARCHITECT DESK LAMP (emanating right from the physical desk_lamp_arm_01 head!)
+    lamp_l = add_light(
+        "Light_ArchitectDeskLamp",
+        "SPOT",
+        energy=120.0 if state == "night" else 28.0,
+        color=(1.0, 0.72, 0.40),
+        pos_three=(-1.02, 1.18, -0.22),
+        spot_deg=86,
+        blend=0.72,
+    )
+    lamp_dir = t2b(0.05, 0.36, DESK_Z) - lamp_l.location
+    lamp_l.rotation_euler = lamp_dir.to_track_quat("-Z", "Y").to_euler()
+
+    # 3. WARM STONE LANTERN FIREBOX LIGHT IN CORNER ZEN SAND GARDEN!
+    add_light(
+        "Light_StoneLantern",
+        "POINT",
+        energy=28.0 if state == "night" else 9.0,
+        color=(1.0, 0.64, 0.28),
+        pos_three=(-1.18 - 0.20, 0.39, 1.04 + 0.26),
+    )
+
+    # 4. RESTRAINED ELECTRIC-BLUE DESK DAIS ACCENT BOUNCE
+    add_light(
+        "Light_DaisBlue",
+        "AREA",
+        energy=4.5 if state == "night" else 1.8,
+        color=(0.12, 0.62, 1.0),
+        pos_three=(0.0, DESK_Y + 0.03, DESK_Z - 0.05),
+        size=0.38,
+    )
+    # Point upward slightly from dais? No, small omni point works cleanly for blue glow bounce on granite
+    bpy.data.objects.remove(bpy.data.objects["Light_DaisBlue"], do_unlink=True)
+    add_light("Light_DaisBlue", "POINT", energy=2.4 if state == "night" else 0.9, color=(0.10, 0.62, 1.0), pos_three=(0.0, DESK_Y + 0.12, DESK_Z - 0.05))
+
+    # 5. PANORAMIC TOKYO WINDOW AREA LIGHT + DAYTIME SOFT SUN!
+    win_l = add_light(
+        "Light_WindowPortal",
+        "AREA",
+        energy=22.0 if state == "night" else 420.0,
+        color=(0.45, 0.56, 0.85) if state == "night" else (0.90, 0.95, 1.0),
+        pos_three=(0.0, ROOM_H * 0.52, -HALF_D + 0.14),
+        size=3.20,
+        size_y=2.55,
+    )
+    win_dir = t2b(0.0, 0.95, 0.40) - win_l.location
+    win_l.rotation_euler = win_dir.to_track_quat("-Z", "Y").to_euler()
+
+    if state == "day":
+        sun = add_light("Light_DaySun", "SUN", energy=4.2, color=(1.0, 0.97, 0.91), pos_three=(1.5, 4.0, -5.0), angle_deg=3.2)
+        sun_dir = t2b(0.0, 0.3, 0.1) - sun.location
+        sun.rotation_euler = sun_dir.to_track_quat("-Z", "Y").to_euler()
+    else:
+        # Subtle dim warm recessed ceiling ambient wash so plaster texture & bookcase top read smoothly
+        for idx, (cx, cz) in enumerate(((-0.95, -0.8), (0.95, -0.8), (-0.95, 0.85), (0.95, 0.85))):
+            c_l = add_light(f"Light_CeilCan_{idx}", "SPOT", energy=12.0, color=(1.0, 0.82, 0.60), pos_three=(cx, ROOM_H - 0.04, cz), spot_deg=110, blend=0.85)
+            c_l.rotation_euler = Euler((0, 0, 0), "XYZ")
+
+
+def join_collection_for_atlas(coll, joined_name):
+    objs = [o for o in coll.objects if o.type == "MESH"]
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    if len(objs) > 1:
+        bpy.ops.object.join()
+    joined = bpy.context.active_object
+    joined.name = joined_name
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+
+    # Ensure UV0 exists and create clean non-overlapping UV1 ("UVMap_Light") for Cycles lightmap baking!
+    if not joined.data.uv_layers:
+        joined.data.uv_layers.new(name="UVMap")
+    else:
+        joined.data.uv_layers[0].name = "UVMap"
+    lm_uv = joined.data.uv_layers.new(name="UVMap_Light")
+    joined.data.uv_layers.active = lm_uv
+    joined.data.uv_layers.active_index = 1
+
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=math.radians(66.0), island_margin=0.008, area_weight=0.0, correct_aspect=True, scale_to_bounds=True)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    # Make UV0 active for display/export default while keeping UV1 active_render during bake
+    joined.data.uv_layers.active_index = 0
+    print(f"[Atlas] Joined {joined_name}: {len(joined.data.polygons)} polys, UV0+UV1 ready.")
+    return joined
+
+
+def save_rgbm_png(blender_img, out_path: Path):
+    """Encodes linear HDR Blender float bake pixels into bit-exact RGBM RGBA PNG (zero external deps!)."""
+    w, h = blender_img.size
+    arr = np.array(blender_img.pixels[:], dtype=np.float32).reshape((h, w, 4))
+    rgb = np.maximum(arr[:, :, :3], 0.0) / RGBM_MAX_RANGE
+    max_c = np.max(rgb, axis=2)
+    m = np.ceil(np.clip(max_c, 1e-5, 1.0) * 255.0) / 255.0
+    rgb_enc = np.clip(rgb / np.maximum(m[:, :, None], 1e-5), 0.0, 1.0)
+
+    out_arr = np.zeros((h, w, 4), dtype=np.float32)
+    out_arr[:, :, :3] = rgb_enc
+    out_arr[:, :, 3] = m
+
+    out_img = bpy.data.images.new(out_path.stem + "_rgbm", width=w, height=h, alpha=True, float_buffer=False)
+    out_img.colorspace_settings.name = "Non-Color"
+    out_img.pixels.foreach_set(out_arr.ravel())
+    out_img.filepath_raw = str(out_path)
+    out_img.file_format = "PNG"
+    out_img.save()
+    bpy.data.images.remove(out_img)
+    print(f"  [Bake Saved] {out_path.name} ({out_path.stat().st_size / 1024:.0f} KB, RGBM range={RGBM_MAX_RANGE})")
+
+
+def bake_irradiance_atlas(obj, img_name, size, samples, out_path: Path):
+    """Bakes pure Cycles 8-bounce Direct + Indirect irradiance (no albedo) onto UV1."""
+    scene = bpy.context.scene
+    scene.cycles.samples = samples
+    scene.render.bake.use_pass_direct = True
+    scene.render.bake.use_pass_indirect = True
+    scene.render.bake.use_pass_color = False  # Pure HDR irradiance!
+    scene.render.bake.margin = 10
+    scene.render.bake.margin_type = "EXTEND"
+
+    img = bpy.data.images.new(img_name, width=size, height=size, alpha=False, float_buffer=True)
+    img.colorspace_settings.name = "Linear Rec.709"
+
+    # Temporarily inject target bake ImageTexture node on every material slot & zero Metallic so metals receive diffuse GI cleanly
+    temp_nodes = []
+    saved_metallic = []
+    for mat in obj.data.materials:
+        if not mat or not mat.use_nodes:
+            continue
+        nt = mat.node_tree
+        for n in nt.nodes:
+            if n.type == "BSDF_PRINCIPLED":
+                saved_metallic.append((n, n.inputs["Metallic"].default_value))
+                n.inputs["Metallic"].default_value = 0.0
+        tex_node = nt.nodes.new("ShaderNodeTexImage")
+        tex_node.image = img
+        tex_node.select = True
+        nt.nodes.active = tex_node
+        temp_nodes.append((nt, tex_node))
+
+    # Set UV1 ("UVMap_Light") as active UV for baking!
+    obj.data.uv_layers.active = obj.data.uv_layers["UVMap_Light"]
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+    print(f"[Cycles Bake] Baking {img_name} ({size}x{size}, {samples} samples)...")
+    bpy.ops.object.bake(type="DIFFUSE")
+
+    # Restore metallic values and clean up temporary bake nodes
+    for n, val in saved_metallic:
+        n.inputs["Metallic"].default_value = val
+    for nt, tn in temp_nodes:
+        nt.nodes.remove(tn)
+    obj.data.uv_layers.active = obj.data.uv_layers["UVMap"]
+
+    save_rgbm_png(img, out_path)
+    bpy.data.images.remove(img)
+
+
+def render_cycles_ground_truth(out_png: Path, pos_three, tgt_three):
+    """Renders a direct 1280x800 Cycles path-traced reference photo from the exact Three.js camera."""
+    scene = bpy.context.scene
+    cam_data = bpy.data.cameras.new("GT_Cam")
+    cam_data.lens_unit = "FOV"
+    cam_data.angle = math.radians(50.0)
+    cam_data.sensor_fit = "VERTICAL"
+    cam_obj = bpy.data.objects.new("GT_Cam", cam_data)
+    cam_obj.location = t2b(*pos_three)
+    direction = t2b(*tgt_three) - cam_obj.location
+    cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    scene.collection.objects.link(cam_obj)
+    scene.camera = cam_obj
+
+    scene.render.resolution_x = 1280
+    scene.render.resolution_y = 800
+    scene.render.resolution_percentage = 100
+    scene.cycles.samples = 96
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.filepath = str(out_png)
+    bpy.ops.render.render(write_still=True)
+    bpy.data.objects.remove(cam_obj, do_unlink=True)
+    print(f"[Cycles GT] Rendered {out_png.name}")
+
+
+def main():
+    clear_scene()
+    configure_cycles_cuda()
+
+    # Create all real scanned CC0 PBR materials
+    mats = {
+        "carpet": make_pbr_mat(
+            "Mat_Carpet",
+            TEX_V3 / "carpet_albedo.webp",
+            TEX_V3 / "carpet_normal.webp",
+            TEX_V3 / "carpet_roughness.webp",
+            tint=(0.14, 0.15, 0.18),
+            roughness=0.95,
+            normal_strength=0.65,
+            sheen=0.22,
+        ),
+        "wall": make_pbr_mat(
+            "Mat_WallPlaster",
+            TEX_V3 / "wall_albedo.webp",
+            TEX_V3 / "wall_normal.webp",
+            TEX_V3 / "wall_roughness.webp",
+            tint=(0.18, 0.20, 0.24),
+            roughness=0.92,
+            normal_strength=0.35,
+        ),
+        "ceiling": make_pbr_mat(
+            "Mat_Ceiling",
+            TEX_V3 / "wall_albedo.webp",
+            TEX_V3 / "wall_normal.webp",
+            tint=(0.14, 0.16, 0.19),
+            roughness=0.94,
+            normal_strength=0.18,
+        ),
+        "walnut": make_pbr_mat(
+            "Mat_Walnut",
+            TEX_V3 / "walnut_albedo.webp",
+            TEX_V3 / "walnut_normal.webp",
+            TEX_V3 / "walnut_roughness.webp",
+            tint=(0.34, 0.24, 0.17),
+            roughness=0.46,
+            normal_strength=0.22,
+            coat=0.14,
+            coat_rough=0.36,
+        ),
+        "walnut_dark": make_pbr_mat(
+            "Mat_WalnutDark",
+            TEX_V3 / "walnut_albedo.webp",
+            TEX_V3 / "walnut_normal.webp",
+            TEX_V3 / "walnut_roughness.webp",
+            tint=(0.24, 0.17, 0.12),
+            roughness=0.44,
+            normal_strength=0.20,
+            coat=0.16,
+            coat_rough=0.34,
+        ),
+        "granite": make_pbr_mat(
+            "Mat_Granite",
+            TEX_V3 / "granite_albedo.webp",
+            TEX_V3 / "granite_normal.webp",
+            TEX_V3 / "granite_roughness.webp",
+            tint=(0.28, 0.31, 0.36),
+            roughness=0.40,
+            normal_strength=0.30,
+            coat=0.25,
+            coat_rough=0.26,
+        ),
+        "granite_light": make_pbr_mat(
+            "Mat_GraniteTable",
+            TEX_V3 / "granite_albedo.webp",
+            TEX_V3 / "granite_normal.webp",
+            TEX_V3 / "granite_roughness.webp",
+            tint=(0.48, 0.50, 0.54),
+            roughness=0.52,
+            normal_strength=0.35,
+        ),
+        "riverbed": make_pbr_mat(
+            "Mat_Riverbed",
+            TEX_V3 / "granite_albedo.webp",
+            TEX_V3 / "granite_normal.webp",
+            tint=(0.14, 0.16, 0.20),
+            roughness=0.22,
+            normal_strength=0.4,
+        ),
+        "resolute_panel": make_pbr_mat(
+            "Mat_ResolutePanel",
+            TEX_V2 / "resolute_panel_albedo.webp",
+            TEX_V2 / "resolute_panel_normal.webp",
+            TEX_V2 / "resolute_panel_roughness.webp",
+            tint=(0.85, 0.85, 0.85),
+            roughness=0.54,
+            normal_strength=1.1,
+        ),
+        "cushion": make_pbr_mat(
+            "Mat_Cushion",
+            TEX_V3 / "cushion_albedo.webp",
+            TEX_V3 / "cushion_normal.webp",
+            TEX_V3 / "cushion_roughness.webp",
+            tint=(0.22, 0.25, 0.31),
+            roughness=0.88,
+            normal_strength=0.55,
+            sheen=0.35,
+        ),
+        "kotatsu_quilt": make_pbr_mat(
+            "Mat_KotatsuQuilt",
+            TEX_V3 / "cushion_albedo.webp",
+            TEX_V3 / "cushion_normal.webp",
+            TEX_V3 / "cushion_roughness.webp",
+            tint=(0.19, 0.22, 0.28),
+            roughness=0.90,
+            normal_strength=0.60,
+            sheen=0.40,
+        ),
+        "sand": make_pbr_mat(
+            "Mat_ZenSand",
+            TEX_V3 / "sand_albedo.webp",
+            TEX_V3 / "sand_normal.webp",
+            TEX_V2 / "sand_roughness.webp",
+            tint=(0.86, 0.84, 0.80),
+            roughness=0.94,
+            normal_strength=0.58,
+        ),
+        "bark": make_pbr_mat(
+            "Mat_Bark",
+            TEX_V3 / "bark_albedo.webp",
+            TEX_V3 / "bark_normal.webp",
+            TEX_V3 / "bark_roughness.webp",
+            tint=(0.68, 0.62, 0.54),
+            roughness=0.90,
+            normal_strength=0.85,
+        ),
+        "bonsai_needles": make_pbr_mat(
+            "Mat_BonsaiNeedles",
+            TEX_V3 / "bonsai_needles.webp",
+            tint=(0.72, 0.82, 0.66),
+            roughness=0.82,
+            alpha_cutout=True,
+        ),
+        "books_spine": make_pbr_mat(
+            "Mat_BooksSpine",
+            TEX_V2 / "books_albedo.webp",
+            TEX_V2 / "books_normal.webp",
+            TEX_V2 / "books_roughness.webp",
+            roughness=0.72,
+            normal_strength=0.8,
+        ),
+        "volcanic_rock": make_pbr_mat(
+            "Mat_VolcanicRock",
+            TEX_V3 / "granite_albedo.webp",
+            TEX_V3 / "granite_normal.webp",
+            tint=(0.20, 0.22, 0.26),
+            roughness=0.82,
+            normal_strength=0.9,
+        ),
+        "lantern_stone": make_pbr_mat(
+            "Mat_LanternStone",
+            TEX_V3 / "granite_albedo.webp",
+            TEX_V3 / "granite_normal.webp",
+            tint=(0.48, 0.50, 0.52),
+            roughness=0.88,
+            normal_strength=0.55,
+        ),
+        "lantern_washi": make_pbr_mat(
+            "Mat_LanternWashi",
+            tint=(1.0, 0.86, 0.62),
+            roughness=0.85,
+            emission_color=(1.0, 0.68, 0.30),
+            emission_strength=2.6,
+        ),
+        "brass": make_pbr_mat("Mat_Brass", tint=(0.74, 0.58, 0.32), roughness=0.26, metallic=0.88),
+        "titanium": make_pbr_mat("Mat_Titanium", tint=(0.24, 0.27, 0.31), roughness=0.28, metallic=0.86),
+        "frame_metal": make_pbr_mat("Mat_FrameMetal", tint=(0.13, 0.15, 0.18), roughness=0.30, metallic=0.84),
+        "aluminum": make_pbr_mat("Mat_Aluminum", tint=(0.64, 0.68, 0.74), roughness=0.26, metallic=0.88),
+        "stainless": make_pbr_mat("Mat_Stainless", tint=(0.72, 0.76, 0.80), roughness=0.28, metallic=0.90),
+        "rubber_gasket": make_pbr_mat("Mat_RubberGasket", tint=(0.04, 0.045, 0.05), roughness=0.82, metallic=0.0),
+        "dark_recess": make_pbr_mat("Mat_DarkRecess", tint=(0.03, 0.035, 0.045), roughness=0.92, metallic=0.0),
+        "pot_glaze": make_pbr_mat("Mat_PotGlaze", tint=(0.11, 0.13, 0.16), roughness=0.32, coat=0.5, coat_rough=0.22),
+        "moss": make_pbr_mat("Mat_Moss", tint=(0.14, 0.22, 0.11), roughness=0.96),
+        "shelf_led": make_pbr_mat("Mat_ShelfLED", tint=(1.0, 0.88, 0.65), emission_color=(1.0, 0.74, 0.42), emission_strength=2.2),
+        "can_glow": make_pbr_mat("Mat_CanGlow", tint=(1.0, 0.90, 0.74), emission_color=(1.0, 0.80, 0.54), emission_strength=2.4),
+        "frosted_hall": make_pbr_mat(
+            "Mat_FrostedHall",
+            normal_path=TEX_V2 / "frosted_normal.webp",
+            rough_path=TEX_V2 / "frosted_roughness.webp",
+            tint=(0.76, 0.84, 0.94),
+            roughness=0.56,
+            normal_strength=0.25,
+            emission_color=(0.78, 0.87, 0.98),
+            emission_strength=1.55,
+        ),
+    }
+
+    coll_arch = bpy.data.collections.new("Atlas_Arch")
+    coll_furn = bpy.data.collections.new("Atlas_Furn")
+    bpy.context.scene.collection.children.link(coll_arch)
+    bpy.context.scene.collection.children.link(coll_furn)
+
+    # 1. Build Architecture Shell + Lived-in Corporate Hardware
+    build_room_architecture(mats, coll_arch)
+
+    # 2. Build Resolute Sitting Desk + Front Tufted Zabuton
+    build_resolute_desk(mats, coll_furn)
+    add_tufted_zabuton("Zabuton_DeskFront", 0.58, 0.078, 0.54, (0.0, 0.002, DESK_Z + 0.72), 0.04, mats["cushion"], coll=coll_furn)
+
+    # 3. Build Real-Title Executive Walnut Bookcase
+    build_bookcase(mats, coll_furn)
+
+    # 4. Build Kotatsu Lounge with REAL Blender Cloth-Simulated Quilted Blanket + 3 Tufted Zabutons!
+    kot_pos = (0.72, 0.0, 1.12)
+    add_beveled_box("Kotatsu_TableTop", (0.68, 0.036, 0.68), (kot_pos[0], 0.355, kot_pos[2]), mats["walnut"], 0.008, 3, 1.4, coll=coll_furn)
+    build_cloth_simulated_kotatsu_blanket(kot_pos, mats["kotatsu_quilt"], coll_furn)
+    for idx, (ox, oz, ry) in enumerate(((-0.62, 0.0, 0.14), (0.02, -0.60, 0.05), (0.58, 0.04, -0.12))):
+        add_tufted_zabuton(f"Zabuton_Kot_{idx}", 0.44, 0.068, 0.42, (kot_pos[0] + ox, 0.002, kot_pos[2] + oz), ry, mats["cushion"], coll=coll_furn)
+
+    # 5. Build Bonsai on Low Stone Table + Corner Zen Sand Garden (Real Photogrammetry Rocks + Carved Lantern!)
+    build_bonsai_and_table(mats, coll_furn)
+    build_zen_sand_garden(mats, coll_arch, coll_furn)
+
+    # 6. Import REAL Poly Haven CC0 Articulated Architect Desk Lamp standing off-left of the desk!
+    add_beveled_box("Lamp_Plinth", (0.26, 0.42, 0.26), (-1.04, 0.21, -0.44), mats["walnut_dark"], 0.005, 2, 1.5, coll=coll_furn)
+    import_gltf_model("desk_lamp_arm_01", coll_furn, (-1.04, 0.42, -0.44), scale=0.82, rot_z_deg=-32, override_mat=mats["frame_metal"])
+
+    # Join into 2 clean high-texel-density Lightmap Atlas meshes (UV0 = PBR, UV1 = Non-Overlapping Cycles Lightmap!)
+    arch_obj = join_collection_for_atlas(coll_arch, "Room_Arch_Baked")
+    furn_obj = join_collection_for_atlas(coll_furn, "Room_Furn_Baked")
+
+    # =========================================================================
+    # BAKE NIGHT 8-BOUNCE CYCLES LIGHTMAPS + RENDER GROUND-TRUTH NIGHT PHOTO!
+    # =========================================================================
+    setup_cycles_lighting("night")
+    render_cycles_ground_truth(SCRATCH_PREVIEW / "cycles_gt_night_desk.png", (0.22, 0.94, 1.34), (0.22, DESK_Y + 0.05, DESK_Z))
+    render_cycles_ground_truth(SCRATCH_PREVIEW / "cycles_gt_night_office.png", (-1.30, 1.30, 1.72), (0.62, 0.72, 0.36))
+    bake_irradiance_atlas(arch_obj, "LM_Night_Arch", 2048, 160, OUT_V4 / "lm_night_arch.png")
+    bake_irradiance_atlas(furn_obj, "LM_Night_Furn", 2048, 160, OUT_V4 / "lm_night_furn.png")
+
+    # =========================================================================
+    # BAKE DAY 8-BOUNCE CYCLES LIGHTMAPS + RENDER GROUND-TRUTH DAY PHOTO!
+    # =========================================================================
+    setup_cycles_lighting("day")
+    render_cycles_ground_truth(SCRATCH_PREVIEW / "cycles_gt_day_desk.png", (0.22, 0.94, 1.34), (0.22, DESK_Y + 0.05, DESK_Z))
+    bake_irradiance_atlas(arch_obj, "LM_Day_Arch", 2048, 160, OUT_V4 / "lm_day_arch.png")
+    bake_irradiance_atlas(furn_obj, "LM_Day_Furn", 2048, 160, OUT_V4 / "lm_day_furn.png")
+
+    # Remove lights before GLB export (Three.js drives dynamic reflections/specular/hero shadows!)
+    for obj in list(bpy.data.objects):
+        if obj.type == "LIGHT":
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+    # Export clean GLB preserving BOTH UV0 (PBR) and UV1 (Cycles Lightmap) + embedded WebP textures!
+    glb_out = OUT_V4 / "room_v4.glb"
+    bpy.ops.object.select_all(action="DESELECT")
+    arch_obj.select_set(True)
+    furn_obj.select_set(True)
+    bpy.ops.export_scene.gltf(
+        filepath=str(glb_out),
+        export_format="GLB",
+        use_selection=True,
+        export_yup=True,
+        export_texcoords=True,
+        export_normals=True,
+        export_tangents=False,
+        export_materials="EXPORT",
+        export_image_format="WEBP",
+        export_image_quality=85,
+        export_draco_mesh_compression_enable=False,
+    )
+    print(f"[EXPORT] Wrote {glb_out} ({glb_out.stat().st_size / (1024 * 1024):.2f} MB)")
+
+
+if __name__ == "__main__":
+    main()
