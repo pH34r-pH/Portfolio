@@ -31,6 +31,7 @@
     ".html": "text/html; charset=utf-8",
     ".md": "text/plain; charset=utf-8",
     ".xml": "application/xml; charset=utf-8",
-    ".f32": "application/octet-stream"
+    ".f32": "application/octet-stream",
+    ".mp4": "video/mp4"
   }
 }
