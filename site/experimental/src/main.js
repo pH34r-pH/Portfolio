@@ -205,7 +205,11 @@ async function bootstrap() {
 
   // Real-time simulations & UI controllers
   const waterSim = new WaterChannelSim(gl, 128, 32);
-  const geomVideo = new GeometryVideoAsset(gl, './assets/cloth_geom.mp4', './assets/cloth_geom.json');
+  const geomVideo = new GeometryVideoAsset(
+    gl,
+    new URL('../assets/cloth_geom.mp4', import.meta.url).href,
+    new URL('../assets/cloth_geom.json', import.meta.url).href
+  );
   const audio = new ZenAudioEngine();
   const gyro = new OrientationParallax();
 
