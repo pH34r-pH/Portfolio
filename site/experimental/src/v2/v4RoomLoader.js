@@ -9,6 +9,8 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { GLTFLoader } from '../../../assets/vendor/three@0.186.1/GLTFLoader.js';
 import { loadTrue3DRedwoodFoliage } from './redwoodFoliage3D.js';
+import { loadTrue3DKyotoMoss } from './kyotoMoss3D.js';
+import { DynamicOfficeIBL } from './pbrTextures.js';
 
 const V4_BASE = new URL('../../assets/v4/', import.meta.url).href;
 const RGBM_MAX_RANGE = 6.0;
@@ -91,7 +93,7 @@ function createFrostedHallwayTexture() {
  * indirect illumination is driven by our 8-bounce Cycles Dual RGBM HDR Lightmaps on UV1,
  * while refining key architectural textiles/stones/glass for maximum close-up realism!
  */
-function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, textures, frostedHallTex) {
+function patchCyclesLightmapMaterial(mat, atlasSet, sharedUniforms, textures, frostedHallTex) {
   if (!mat || mat.userData._v4Patched) return;
   mat.userData._v4Patched = true;
 
@@ -307,8 +309,12 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
   const receivesWaterWetness = isPlanarReflectDesk || isWalnutPatina || isCarpetNap || isCushionWear || name.includes('Titanium');
 
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uLmNight = { value: lmNightTex };
-    shader.uniforms.uLmDay = { value: lmDayTex };
+    shader.uniforms.uLmNight = { value: atlasSet.night };
+    shader.uniforms.uLmGolden = { value: atlasSet.golden };
+    shader.uniforms.uLmDay = { value: atlasSet.day };
+    shader.uniforms.uDirNight = { value: atlasSet.dirNight };
+    shader.uniforms.uDirGolden = { value: atlasSet.dirGolden };
+    shader.uniforms.uDirDay = { value: atlasSet.dirDay };
     shader.uniforms.uCyclesDay = sharedUniforms.uCyclesDay;
     shader.uniforms.uCyclesTwilight = sharedUniforms.uCyclesTwilight;
     shader.uniforms.uCyclesLightning = sharedUniforms.uCyclesLightning;
@@ -350,7 +356,11 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         '#include <common>',
         `#include <common>
         uniform sampler2D uLmNight;
+        uniform sampler2D uLmGolden;
         uniform sampler2D uLmDay;
+        uniform sampler2D uDirNight;
+        uniform sampler2D uDirGolden;
+        uniform sampler2D uDirDay;
         uniform float uCyclesDay;
         uniform float uCyclesTwilight;
         uniform float uCyclesLightning;
@@ -478,13 +488,27 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
         vec3 lmN = decodeRGBM(texture2D(uLmNight, vCyclesLmUv));
+        vec3 lmG = decodeRGBM(texture2D(uLmGolden, vCyclesLmUv));
         vec3 lmD = decodeRGBM(texture2D(uLmDay, vCyclesLmUv));
-        vec3 cyclesIrrad = mix(lmN, lmD, uCyclesDay);
+        // V11 True 3-State Physical Cycles Irradiance (Night <-> Golden-Hour Amber Sunbeams <-> Day!)
+        vec3 cyclesIrrad = mix(mix(lmN, lmD, uCyclesDay), lmG, clamp(uCyclesTwilight * 0.92, 0.0, 1.0));
         cyclesIrrad = max(cyclesIrrad, vec3(uLmFloor));
-        vec3 twiTint = mix(vec3(1.0), vec3(1.16, 0.90, 0.72), uCyclesTwilight * 0.65);
-        cyclesIrrad = cyclesIrrad * twiTint + vec3(0.32, 0.42, 0.62) * uCyclesLightning * 0.45;
+        cyclesIrrad += vec3(0.32, 0.42, 0.62) * uCyclesLightning * 0.45;
 
-        // V9/V10 CRITICAL PHYSICAL ENERGY CONSERVATION:
+        // V11 TRUE DIRECTIONAL LIGHTMAP RECONSTRUCTION (L1 SH Radiosity Normal Mapping / RNM!):
+        // Makes EVERY 4K normal map (bark canyons, fractured rough slate, plaster pores, walnut grain,
+        // carpet loops, carved Resolute shield, zabuton weave) respond directionally to 8-bounce Cycles GI!
+        vec4 dN = texture2D(uDirNight, vCyclesLmUv);
+        vec4 dG = texture2D(uDirGolden, vCyclesLmUv);
+        vec4 dD = texture2D(uDirDay, vCyclesLmUv);
+        vec4 dMix = mix(mix(dN, dD, uCyclesDay), dG, clamp(uCyclesTwilight * 0.92, 0.0, 1.0));
+        vec3 domDirW = normalize(dMix.rgb * 2.0 - 1.0 + vec3(0.0, 1e-4, 0.0));
+        vec3 domDirV = normalize((viewMatrix * vec4(domDirW, 0.0)).xyz + vec3(0.0, 0.0, 1e-4));
+        float ndlMap = clamp(dot(normal, domDirV) * 0.5 + 0.5, 0.06, 1.0);
+        float ndlGeo = max(clamp(dot(normalize(vNormal), domDirV) * 0.5 + 0.5, 0.06, 1.0), 0.14);
+        float rnmFactor = mix(1.0, clamp(ndlMap / ndlGeo, 0.42, 1.85), clamp(dMix.a * 0.88, 0.0, 0.92));
+
+        // V9/V10/V11 CRITICAL PHYSICAL ENERGY CONSERVATION:
         // Conductors (metals) have ZERO diffuse albedo!
         vec3 viewW = normalize(cameraPosition - vDeskWorldPos);
         float ndotv = clamp(dot(normalize(vDeskWorldNorm), viewW), 0.0, 1.0);
@@ -494,7 +518,7 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         ${isMatteFibrous ? `
         float orenNayar = mix(0.84, 1.06, pow(1.0 - ndotv, 1.4) * 0.55 + 0.45);
         spectralTint *= orenNayar;` : ''}
-        reflectedLight.indirectDiffuse = cyclesIrrad * diffuseColor.rgb * (1.0 - metalnessFactor) * spectralTint * uCyclesIntensity * uLmMul;
+        reflectedLight.indirectDiffuse = cyclesIrrad * rnmFactor * diffuseColor.rgb * (1.0 - metalnessFactor) * spectralTint * uCyclesIntensity * uLmMul;
 
         // Lagarde/Frostbite Physically Based Specular & Cavity Occlusion (ALL surfaces!)
         float cyclesLum = dot(cyclesIrrad, vec3(0.2126, 0.7152, 0.0722));
@@ -564,16 +588,32 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
   mat.needsUpdate = true;
 }
 
-export function createV4CyclesRoom(textures = null, deskReflectTex = null, deskWetTex = null) {
+export function createV4CyclesRoom(textures = null, deskReflectTex = null, deskWetTex = null, renderer = null) {
   const group = new THREE.Group();
   group.name = 'v4-cycles-room-12x12';
 
   const texLoader = new THREE.TextureLoader();
-  const lmNightArch = loadRgbmlightmap(texLoader, 'lm_night_arch.webp');
-  const lmNightFurn = loadRgbmlightmap(texLoader, 'lm_night_furn.webp');
-  const lmDayArch = loadRgbmlightmap(texLoader, 'lm_day_arch.webp');
-  const lmDayFurn = loadRgbmlightmap(texLoader, 'lm_day_furn.webp');
+  function loadAtlasSet(key) {
+    return {
+      night:     loadRgbmlightmap(texLoader, `lm_night_${key}.webp`),
+      golden:    loadRgbmlightmap(texLoader, `lm_golden_${key}.webp`),
+      day:       loadRgbmlightmap(texLoader, `lm_day_${key}.webp`),
+      dirNight:  loadRgbmlightmap(texLoader, `lm_dir_night_${key}.webp`),
+      dirGolden: loadRgbmlightmap(texLoader, `lm_dir_golden_${key}.webp`),
+      dirDay:    loadRgbmlightmap(texLoader, `lm_dir_day_${key}.webp`),
+    };
+  }
+  const atlases = {
+    arch:   loadAtlasSet('arch'),
+    desk:   loadAtlasSet('desk'),
+    bonsai: loadAtlasSet('bonsai'),
+    lounge: loadAtlasSet('lounge'),
+  };
   const frostedHallTex = createFrostedHallwayTexture();
+
+  // V11 Local Bonsai Table Cycles HDR IBL Probe (so Exhibit #139 plaque reflects the real redwood trunks!)
+  const bonsaiIBL = renderer ? new DynamicOfficeIBL(renderer, 'ibl_bonsai', false, 512, 256) : null;
+  const bonsaiEnvMats = [];
 
   const fallbackWet = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
   fallbackWet.needsUpdate = true;
@@ -604,25 +644,40 @@ export function createV4CyclesRoom(textures = null, deskReflectTex = null, deskW
           node.receiveShadow = true;
           node.castShadow = true;
           const nStr = (node.name || '') + ' ' + (node.parent?.name || '');
-          const isArch = nStr.includes('Arch');
-          const lmN = isArch ? lmNightArch : lmNightFurn;
-          const lmD = isArch ? lmDayArch : lmDayFurn;
+          const atlasSet = nStr.includes('Arch')
+            ? atlases.arch
+            : nStr.includes('Desk')
+              ? atlases.desk
+              : nStr.includes('Bonsai')
+                ? atlases.bonsai
+                : atlases.lounge;
 
-          if (Array.isArray(node.material)) {
-            node.material.forEach((m) => patchCyclesLightmapMaterial(m, lmN, lmD, sharedUniforms, textures, frostedHallTex));
-          } else {
-            patchCyclesLightmapMaterial(node.material, lmN, lmD, sharedUniforms, textures, frostedHallTex);
-          }
+          const matsArr = Array.isArray(node.material) ? node.material : [node.material];
+          matsArr.forEach((m) => {
+            patchCyclesLightmapMaterial(m, atlasSet, sharedUniforms, textures, frostedHallTex);
+            if (bonsaiIBL && m?.name && (m.name.includes('MuseumPlaque') || m.name.includes('GraniteTable'))) {
+              bonsaiEnvMats.push(m);
+            }
+          });
         });
         group.add(root);
 
-        // V9 True 3D Solid-Needle Coast Redwood Canopy (ZERO 2D alpha cards! ~57,000+ real 3D keeled needles in 1 draw call!)
+        // V10/V11 True 3D Solid-Needle Coast Redwood Canopy (4 irregular archetypes, ~68,458 3D needles!)
         loadTrue3DRedwoodFoliage(sharedUniforms)
           .then((inst) => {
             if (inst) group.add(inst);
           })
           .catch((err) => {
-            console.warn('[V9 Redwood3D] Could not load redwood_sprigs.bin:', err);
+            console.warn('[V11 Redwood3D] Could not load redwood_sprigs.bin:', err);
+          });
+
+        // V11 True 3D Velvet Kyoto Cushion-Moss Tufts (~12,000 3D moss tufts in 1 draw call!)
+        loadTrue3DKyotoMoss(sharedUniforms)
+          .then((inst) => {
+            if (inst) group.add(inst);
+          })
+          .catch((err) => {
+            console.warn('[V11 KyotoMoss3D] Could not load moss_tufts.bin:', err);
           });
 
         ready = true;
@@ -636,10 +691,19 @@ export function createV4CyclesRoom(textures = null, deskReflectTex = null, deskW
     );
   });
 
-  function update(dayFactor, twilight, lightning, reflectVP = null, heroShadow = null) {
+  function update(dayFactor, twilight, lightning, reflectVP = null, heroShadow = null, cloudCover = 0.2) {
     sharedUniforms.uCyclesDay.value = dayFactor;
     sharedUniforms.uCyclesTwilight.value = twilight;
     sharedUniforms.uCyclesLightning.value = lightning;
+    if (bonsaiIBL && bonsaiEnvMats.length > 0) {
+      const localEnv = bonsaiIBL.update(dayFactor, twilight, cloudCover, lightning);
+      for (const m of bonsaiEnvMats) {
+        if (m.envMap !== localEnv) {
+          m.envMap = localEnv;
+          m.needsUpdate = true;
+        }
+      }
+    }
     if (reflectVP) {
       sharedUniforms.uReflectVP.value.copy(reflectVP);
       sharedUniforms.uReflectEnabled.value = 1.0;

@@ -33,7 +33,7 @@ def fetch_image(url: str) -> Image.Image:
     return Image.open(io.BytesIO(data))
 
 
-def pick_url(files_json: dict, map_keys: list[str], res_pref: list[str] = ["2k", "1k"]) -> str | None:
+def pick_url(files_json: dict, map_keys: list[str], res_pref: list[str] = ["4k", "2k", "1k"]) -> str | None:
     for mk in map_keys:
         if mk not in files_json:
             continue
@@ -85,11 +85,11 @@ def process_material(
             arr[:, :, 1] *= tint[1]
             arr[:, :, 2] *= tint[2]
             img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), mode="RGB")
-        save_webp(img, f"{prefix}_albedo.webp", 88)
+        save_webp(img, f"{prefix}_albedo.webp", 92)
 
     if nor_url:
         img = fetch_image(nor_url).convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
-        save_webp(img, f"{prefix}_normal.webp", 90)
+        save_webp(img, f"{prefix}_normal.webp", 92)
 
     if rough_url:
         img = fetch_image(rough_url)
@@ -99,7 +99,7 @@ def process_material(
         else:
             img = img.convert("L")
         img = img.resize((size, size), Image.Resampling.LANCZOS)
-        save_webp(img, f"{prefix}_roughness.webp", 84)
+        save_webp(img, f"{prefix}_roughness.webp", 88)
 
 
 def fetch_hdri_panorama(slug: str, out_name: str, width: int = 2048) -> None:
@@ -134,7 +134,7 @@ def bake_raked_photographic_sand() -> None:
     print("Fusing real scanned sand with karesansui raked zen garden grooves...")
     files = fetch_json("https://api.polyhaven.com/files/coast_sand_01")
     diff_url = pick_url(files, ["Diffuse"])
-    size = 1024
+    size = 2048
     sand_img = fetch_image(diff_url).convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
     sand_img = ImageEnhance.Color(sand_img).enhance(0.28)
     sand_img = ImageEnhance.Brightness(sand_img).enhance(1.22)
@@ -209,15 +209,15 @@ def bake_bonsai_needle_cluster(size: int = 512) -> None:
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    # 1. Real 2K CC0 scanned photogrammetry PBR materials
-    process_material("black_walnut_veneer_01", "walnut", size=1024, brightness=0.82, contrast=1.08)
-    process_material("granite_tile_02", "granite", size=1024, tint=(0.42, 0.44, 0.48), contrast=1.18, sat=0.35)
-    process_material("wool_boucle", "carpet", size=1024, tint=(0.16, 0.17, 0.20), contrast=1.22, sat=0.25)
-    process_material("rough_linen", "hemp", size=1024, tint=(0.82, 0.64, 0.46), contrast=1.24, sat=1.18)
-    process_material("poly_wool_herringbone", "cushion", size=1024, tint=(0.24, 0.28, 0.38), contrast=1.12, sat=0.65)
-    process_material("pine_bark", "bark", size=1024, brightness=0.85, contrast=1.12)
-    process_material("grey_plaster_02", "wall", size=1024, tint=(0.24, 0.26, 0.30), contrast=1.08, sat=0.30)
-    process_material("asphalt_04", "asphalt", size=1024, brightness=0.72, contrast=1.15, sat=0.45)
+    # 1. V11 TRUE 4K/2K CC0 scanned photogrammetry PBR materials (no-compromise close-up inspection!)
+    process_material("black_walnut_veneer_01", "walnut", size=4096, brightness=0.82, contrast=1.08)
+    process_material("granite_tile_02", "granite", size=4096, tint=(0.42, 0.44, 0.48), contrast=1.18, sat=0.35)
+    process_material("wool_boucle", "carpet", size=4096, tint=(0.16, 0.17, 0.20), contrast=1.22, sat=0.25)
+    process_material("rough_linen", "hemp", size=2048, tint=(0.82, 0.64, 0.46), contrast=1.24, sat=1.18)
+    process_material("poly_wool_herringbone", "cushion", size=2048, tint=(0.24, 0.28, 0.38), contrast=1.12, sat=0.65)
+    process_material("pine_bark", "bark", size=2048, brightness=0.85, contrast=1.12)
+    process_material("grey_plaster_02", "wall", size=2048, tint=(0.24, 0.26, 0.30), contrast=1.08, sat=0.30)
+    process_material("asphalt_04", "asphalt", size=2048, brightness=0.72, contrast=1.15, sat=0.45)
 
     # 2. Real CC0 scanned sand fused with sculpted zen raking + alpha-cutout bonsai pine needles
     bake_raked_photographic_sand()
