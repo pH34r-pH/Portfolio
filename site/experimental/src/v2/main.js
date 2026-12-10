@@ -166,32 +166,32 @@ async function bootstrap() {
   // =========================================================================
   // PHYSICAL OFFICE & EXTERIOR LIGHTING RIG
   // =========================================================================
-  // 1. Panoramic Window Daylight / Moonlight Directional Key Light (casts real 2048px soft shadows!)
+  // 1. Panoramic Window Daylight / Moonlight Directional Key Light (V9 tight 2048px soft frustum!)
   const sunLight = new THREE.DirectionalLight(0xfffaf2, 2.2);
-  sunLight.position.set(1.2, 3.8, -6.5);
-  sunLight.target.position.set(0, 0.35, -0.2);
+  sunLight.position.set(1.5, 4.0, -5.0);
+  sunLight.target.position.set(-0.15, 0.35, -0.35);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(2048, 2048);
-  sunLight.shadow.camera.near = 1.0;
-  sunLight.shadow.camera.far = 16.0;
-  sunLight.shadow.camera.left = -2.2;
-  sunLight.shadow.camera.right = 2.2;
-  sunLight.shadow.camera.top = 2.4;
-  sunLight.shadow.camera.bottom = -1.6;
-  sunLight.shadow.bias = -0.00025;
-  sunLight.shadow.normalBias = 0.018;
+  sunLight.shadow.camera.near = 1.4;
+  sunLight.shadow.camera.far = 13.0;
+  sunLight.shadow.camera.left = -1.95;
+  sunLight.shadow.camera.right = 1.95;
+  sunLight.shadow.camera.top = 2.05;
+  sunLight.shadow.camera.bottom = -1.35;
+  sunLight.shadow.bias = -0.00018;
+  sunLight.shadow.normalBias = 0.012;
   scene.add(sunLight, sunLight.target);
 
-  // 2. Warm Off-Camera Executive Architect Lamp (upper-left-front ~2950K tungsten cone!)
-  const deskLamp = new THREE.SpotLight(0xffb46e, 5.4, 6.8, Math.PI * 0.40, 0.68, 1.40);
-  deskLamp.position.set(-1.38, 1.72, 0.72);
-  deskLamp.target.position.set(0.0, 0.38, DESK_Z);
+  // 2. Warm Executive Architect Lamp (aligned 1:1 with the physical Poly Haven lampshade & Cycles bake!)
+  const deskLamp = new THREE.SpotLight(0xffb46e, 5.4, 6.2, Math.PI * 0.44, 0.72, 1.38);
+  deskLamp.position.set(-1.24, 1.18, -0.18);
+  deskLamp.target.position.set(0.05, 0.36, DESK_Z);
   deskLamp.castShadow = true;
-  deskLamp.shadow.mapSize.set(1024, 1024);
-  deskLamp.shadow.camera.near = 0.4;
-  deskLamp.shadow.camera.far = 5.0;
-  deskLamp.shadow.bias = -0.00025;
-  deskLamp.shadow.normalBias = 0.014;
+  deskLamp.shadow.mapSize.set(2048, 2048);
+  deskLamp.shadow.camera.near = 0.22;
+  deskLamp.shadow.camera.far = 4.2;
+  deskLamp.shadow.bias = -0.00018;
+  deskLamp.shadow.normalBias = 0.010;
   scene.add(deskLamp, deskLamp.target);
   office.hallwaySpot.shadow.normalBias = 0.016;
 

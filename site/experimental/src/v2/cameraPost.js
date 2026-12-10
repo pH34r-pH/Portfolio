@@ -88,27 +88,27 @@ float hashGrain(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-// Fast 8-direction depth-buffer Ground-Truth Ambient Occlusion (traps velvety contact shadows inside the 10x10 room!)
+// V9 12-direction dual-ring Ground-Truth Contact Ambient Occlusion (anchors plaque, slate, roots, books & cup cleanly!)
 float computeContactAO(vec2 uv, float centerZ, vec2 texel) {
   if (centerZ > 5.2) return 1.0; // Skip distant city sky/towers
   float occ = 0.0;
-  float radiusPx = clamp(24.0 / max(centerZ, 0.65), 6.0, 26.0);
+  float radiusPx = clamp(22.0 / max(centerZ, 0.55), 5.0, 24.0);
   float rot = hashGrain(gl_FragCoord.xy) * 6.28318;
   float cR = cos(rot), sR = sin(rot);
   mat2 spin = mat2(cR, -sR, sR, cR);
 
-  for (int i = 0; i < 8; i++) {
-    float a = float(i) * 0.785398;
+  for (int i = 0; i < 12; i++) {
+    float a = float(i) * 0.5235988; // 30-degree steps
     vec2 dir = spin * vec2(cos(a), sin(a));
-    float stepScale = (i % 2 == 0) ? 1.0 : 0.55;
+    float stepScale = (i % 3 == 0) ? 1.0 : ((i % 3 == 1) ? 0.60 : 0.32);
     vec2 suv = clamp(uv + dir * texel * radiusPx * stepScale, 0.002, 0.998);
     float sz = linearizeDepth(texture(uDepthTex, suv).r);
     float dz = centerZ - sz;
-    // Only occlude from genuine nearby architectural contact geometry (within 0.28m!)
-    float rangeW = smoothstep(0.32, 0.03, abs(dz));
-    occ += smoothstep(0.006, 0.065, dz) * rangeW;
+    // Tight contact range (0.24m max) eliminates blurry dark halos while locking fine seams!
+    float rangeW = smoothstep(0.24, 0.02, abs(dz));
+    occ += smoothstep(0.004, 0.052, dz) * rangeW;
   }
-  return 1.0 - clamp((occ / 8.0) * 0.58, 0.0, 0.52);
+  return 1.0 - clamp((occ / 12.0) * 0.64, 0.0, 0.54);
 }
 
 void main() {

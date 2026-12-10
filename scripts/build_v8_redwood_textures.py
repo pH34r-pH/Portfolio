@@ -17,7 +17,7 @@ Generates high-resolution 1024x1024 photorealistic PBR texture sets for close-up
 import math
 from pathlib import Path
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 REPO = Path(r"C:\Users\tyler\source\Portfolio")
 V4_DIR = REPO / "site" / "experimental" / "assets" / "v4"
@@ -173,31 +173,175 @@ def build_redwood_frond_textures():
 
 
 def build_redwood_bark_textures():
-    """1024x1024 deeply furrowed fibrous cinnamon-red Coast Redwood bark PBR set."""
+    """V9 1024x1024 authentic Pacific Bonsai Museum aged Coast Redwood bark (Sequoia sempervirens).
+    Matches real Exhibit #139 (Domoto) & Brooklyn Botanic Garden specimens:
+    deep charred-umber vertical fissures, weathered silvery grey-brown outer bark plates,
+    and warm fibrous cinnamon-reddish inner bark peeking through the peeled vertical ridges!"""
     S = 1024
-    # Strongly vertically elongated stringy bark ridges + deep dark fissures
-    macro_fib = tileable_fbm(S, octaves=6, base_freq=5, seed=101, aniso_x=0.22, aniso_y=1.0)
-    fine_fib = tileable_fbm(S, octaves=6, base_freq=18, seed=202, aniso_x=0.16, aniso_y=1.0)
-    cross_crack = tileable_fbm(S, octaves=4, base_freq=12, seed=303, aniso_x=1.2, aniso_y=0.6)
+    # Strongly vertically elongated stringy bark ridges + deep dark fissures + peeling outer plates
+    macro_fib = tileable_fbm(S, octaves=6, base_freq=5, seed=101, aniso_x=0.20, aniso_y=1.0)
+    fine_fib = tileable_fbm(S, octaves=6, base_freq=22, seed=202, aniso_x=0.14, aniso_y=1.0)
+    cross_crack = tileable_fbm(S, octaves=4, base_freq=14, seed=303, aniso_x=1.4, aniso_y=0.55)
+    weathering = tileable_fbm(S, octaves=5, base_freq=6, seed=314, aniso_x=0.5, aniso_y=0.9)
 
     # Carve deep vertical stringy furrows (Sequoia sempervirens signature!)
-    ridge = np.power(np.clip(macro_fib * 0.72 + fine_fib * 0.28, 0.0, 1.0), 1.25)
-    furrow = np.clip(ridge - 0.14 * np.power(cross_crack, 2.0), 0.0, 1.0)
+    ridge = np.power(np.clip(macro_fib * 0.68 + fine_fib * 0.32, 0.0, 1.0), 1.32)
+    furrow = np.clip(ridge - 0.16 * np.power(cross_crack, 1.8), 0.0, 1.0)
 
-    # Rich cinnamon-mahogany bark ridges -> deep charred espresso crevices -> subtle weathered silver-brown high tips
-    c_deep = np.array([0.09, 0.045, 0.030], dtype=np.float32)
-    c_mid  = np.array([0.36, 0.155, 0.095], dtype=np.float32)
-    c_high = np.array([0.52, 0.285, 0.195], dtype=np.float32)
-    t1 = np.clip(furrow * 1.6, 0.0, 1.0)[:, :, None]
-    t2 = np.clip((furrow - 0.55) / 0.45, 0.0, 1.0)[:, :, None]
-    albedo = c_deep * (1.0 - t1) + c_mid * t1
-    albedo = albedo * (1.0 - t2) + c_high * t2
+    # Authentic aged Sequoia bonsai spectrum (NOT uniform orange-red CG paint!):
+    # Deep charcoal-umber crevices -> warm fibrous cinnamon-brown inner ridge -> weathered silver-taupe outer bark plates
+    c_deep   = np.array([0.055, 0.044, 0.038], dtype=np.float32)
+    c_cinn   = np.array([0.285, 0.165, 0.112], dtype=np.float32)
+    c_weath  = np.array([0.255, 0.228, 0.202], dtype=np.float32)
+    c_silver = np.array([0.340, 0.318, 0.292], dtype=np.float32)
 
-    rough = np.clip(0.96 - furrow * 0.14, 0.78, 0.98)
+    t1 = np.clip(furrow * 1.75, 0.0, 1.0)[:, :, None]
+    t2 = np.clip((furrow - 0.48) / 0.52, 0.0, 1.0)[:, :, None]
+    w_mask = np.clip((weathering - 0.36) / 0.42, 0.0, 1.0)[:, :, None]
+
+    # Mid-ridges show fibrous cinnamon-brown in sheltered areas, weathered grey-brown on exposed plates
+    mid_col = c_cinn * (1.0 - w_mask * 0.62) + c_weath * (w_mask * 0.62)
+    albedo = c_deep * (1.0 - t1) + mid_col * t1
+    albedo = albedo * (1.0 - t2 * 0.65) + c_silver * (t2 * 0.65)
+
+    # Subtle micro-crevice darkening along fine stringy fibers
+    albedo *= (0.86 + 0.24 * fine_fib[:, :, None])
+
+    rough = np.clip(0.97 - furrow * 0.12 + cross_crack * 0.05, 0.80, 0.99)
     Image.fromarray((np.clip(albedo, 0, 1) * 255).astype(np.uint8)).save(V4_DIR / "redwood_bark_albedo.webp", "WEBP", quality=92)
-    height_to_normal(furrow, strength=7.5).save(V4_DIR / "redwood_bark_normal.webp", "WEBP", quality=92)
+    height_to_normal(furrow, strength=9.0).save(V4_DIR / "redwood_bark_normal.webp", "WEBP", quality=92)
     Image.fromarray((rough * 255).astype(np.uint8)).save(V4_DIR / "redwood_bark_roughness.webp", "WEBP", quality=90)
-    print("[Botanical] Saved 1K redwood_bark PBR set.")
+    print("[Botanical] Saved V9 1K authentic weathered redwood_bark PBR set.")
+
+
+def _load_font(candidates, size):
+    for p in candidates:
+        fp = Path(p)
+        if fp.exists():
+            try:
+                return ImageFont.truetype(str(fp), size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def build_bonsai_museum_plaque_textures():
+    """V9 1024x512 Pacific Bonsai Museum Exhibit #139 ('Domoto' Coast Redwood) etched bronze-anodized gallery nameplate!"""
+    W, H = 1024, 512
+    # Deep brushed charcoal-bronze anodized aluminum gallery plate
+    rng = np.random.default_rng(1390)
+    # Horizontal fine brushed metal grain
+    grain_x = rng.normal(0.0, 1.0, (H, 1)) * 0.55 + rng.normal(0.0, 1.0, (H, W)) * 0.45
+    grain_blur = np.asarray(
+        Image.fromarray(np.clip(grain_x * 22 + 128, 0, 255).astype(np.uint8)).filter(ImageFilter.BoxBlur(1)),
+        dtype=np.float32,
+    ) / 255.0
+    # Subtle warm gunmetal-bronze gradient across plate
+    yy, xx = np.mgrid[0:H, 0:W]
+    grad = 0.88 + 0.18 * (1.0 - yy / H) + 0.06 * np.sin(xx / W * math.pi)
+    base = np.zeros((H, W, 3), dtype=np.float32)
+    base[:, :, 0] = (0.095 + 0.022 * grain_blur) * grad
+    base[:, :, 1] = (0.090 + 0.020 * grain_blur) * grad
+    base[:, :, 2] = (0.084 + 0.018 * grain_blur) * grad
+
+    img = Image.fromarray((np.clip(base, 0, 1) * 255).astype(np.uint8), mode="RGB")
+    draw = ImageDraw.Draw(img)
+
+    # Roughness & etched height masks (etched brass/ivory lettering is brighter & slightly smoother/raised!)
+    h_img = Image.new("L", (W, H), 120)
+    r_img = Image.new("L", (W, H), 108)  # ~0.42 brushed anodized roughness
+    hd = ImageDraw.Draw(h_img)
+    rd = ImageDraw.Draw(r_img)
+
+    serif_bold = [
+        r"C:\Windows\Fonts\georgiab.ttf",
+        r"C:\Windows\Fonts\timesbd.ttf",
+        r"C:\Windows\Fonts\cambriab.ttf",
+    ]
+    serif_italic = [
+        r"C:\Windows\Fonts\georgiai.ttf",
+        r"C:\Windows\Fonts\timesi.ttf",
+    ]
+    sans_bold = [
+        r"C:\Windows\Fonts\segoeuib.ttf",
+        r"C:\Windows\Fonts\arialbd.ttf",
+    ]
+    sans_reg = [
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+    ]
+
+    f_num   = _load_font(sans_bold, 50)
+    f_title = _load_font(serif_bold, 44)
+    f_latin = _load_font(serif_italic, 23)
+    f_meta  = _load_font(sans_bold, 22)
+    f_body  = _load_font(sans_reg, 21)
+    f_foot  = _load_font(sans_reg, 19)
+
+    c_brass = (224, 198, 148)
+    c_ivory = (238, 232, 216)
+    c_muted = (176, 168, 152)
+    c_rule  = (166, 140, 98)
+
+    # Double hairline gallery border
+    draw.rectangle([22, 22, W - 23, H - 23], outline=c_rule, width=3)
+    draw.rectangle([32, 32, W - 33, H - 33], outline=(112, 96, 70), width=1)
+    hd.rectangle([22, 22, W - 23, H - 23], outline=185, width=3)
+    rd.rectangle([22, 22, W - 23, H - 23], outline=64, width=3)
+
+    # Top-left catalog number box ("139", directly honoring Pacific Bonsai Museum Exhibit #139!)
+    draw.rectangle([54, 56, 178, 134], outline=c_brass, width=2)
+    draw.text((116, 95), "139", font=f_num, fill=c_brass, anchor="mm")
+    hd.text((116, 95), "139", font=f_num, fill=215, anchor="mm")
+    rd.text((116, 95), "139", font=f_num, fill=58, anchor="mm")
+
+    # Main specimen title & botanical binomial
+    draw.text((206, 62), "COAST REDWOOD  ·  DOMOTO", font=f_title, fill=c_ivory)
+    hd.text((206, 62), "COAST REDWOOD  ·  DOMOTO", font=f_title, fill=220)
+    rd.text((206, 62), "COAST REDWOOD  ·  DOMOTO", font=f_title, fill=62)
+
+    draw.text((208, 118), "Sequoia sempervirens   —   Yose-ue Forest on Cleaved Grey Slate", font=f_latin, fill=c_brass)
+    hd.text((208, 118), "Sequoia sempervirens   —   Yose-ue Forest on Cleaved Grey Slate", font=f_latin, fill=190)
+
+    # Divider rule
+    draw.line([(54, 166), (W - 54, 166)], fill=c_rule, width=2)
+    hd.line([(54, 166), (W - 54, 166)], fill=180, width=2)
+
+    # Curatorial metadata grid (true historical facts from Pacific Bonsai Museum #139 plaque!)
+    rows = [
+        ("ORIGINAL ARTIST:", "Toichi Domoto (Hayward, California)"),
+        ("IN TRAINING SINCE:", "1960 (3-Year-Old Seedling)   ·   INITIAL STYLING: 1967"),
+        ("MUSEUM REFERENCE:", "Pacific Bonsai Museum, Federal Way, WA (Exhibit #139)"),
+    ]
+    y_cur = 192
+    for label, val in rows:
+        draw.text((58, y_cur), label, font=f_meta, fill=c_brass)
+        draw.text((314, y_cur), val, font=f_body, fill=c_ivory)
+        hd.text((58, y_cur), label, font=f_meta, fill=185)
+        hd.text((314, y_cur), val, font=f_body, fill=185)
+        y_cur += 44
+
+    # Subtle bottom rule & curatorial narrative
+    draw.line([(54, 336), (W - 54, 336)], fill=(118, 102, 74), width=1)
+    caption_lines = [
+        "California nursery pioneer Toichi Domoto trained this Coast Redwood from a young",
+        "1960 seedling into a living cathedral grove. Perched upon cleaved grey slate and",
+        "Kyoto cushion moss, its furrowed bark and feathered needles echo ancient coastal fog.",
+    ]
+    cy = 358
+    for line in caption_lines:
+        draw.text((58, cy), line, font=f_foot, fill=c_muted)
+        hd.text((58, cy), line, font=f_foot, fill=165)
+        cy += 34
+
+    albedo_path = V4_DIR / "bonsai_plaque_albedo.webp"
+    norm_path = V4_DIR / "bonsai_plaque_normal.webp"
+    rough_path = V4_DIR / "bonsai_plaque_roughness.webp"
+    img.save(albedo_path, "WEBP", quality=94)
+    h_arr = np.asarray(h_img.filter(ImageFilter.GaussianBlur(radius=0.8)), dtype=np.float32) / 255.0
+    height_to_normal(h_arr, strength=3.6).save(norm_path, "WEBP", quality=92)
+    r_img.save(rough_path, "WEBP", quality=90)
+    print(f"[Botanical] Saved 1024x512 {albedo_path.name} ({albedo_path.stat().st_size/1024:.0f} KB) + normal/roughness!")
 
 
 def build_kyoto_moss_textures():
@@ -255,6 +399,7 @@ def main():
     build_redwood_bark_textures()
     build_kyoto_moss_textures()
     build_grey_slate_textures()
+    build_bonsai_museum_plaque_textures()
 
 
 if __name__ == "__main__":
