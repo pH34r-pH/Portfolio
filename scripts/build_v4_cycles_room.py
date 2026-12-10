@@ -515,100 +515,179 @@ def import_gltf_model(model_name, coll, target_pos_three, scale=1.0, rot_z_deg=0
 
 
 def build_bonsai_and_table(mats, coll):
-    """Low beveled granite display table + glazed stoneware tray + gnarled pine trunk + real scanned pine foliage!"""
+    """V7 Coast Redwood (Sequoia sempervirens) Bonsai Forest (Yose-ue) mounted on an angled natural grey slate slab!
+    Inspired by Pacific Northwest redwood cathedral groves: 9 upright tapered cinnamon-red trunks arranged in
+    odd-numbered asymmetrical perspective depth over undulating Kyoto sheet-moss hillocks and cleft grey slate."""
     bx, bz = -1.32, -0.78
 
     # Low honed granite display table (H = 0.28m)
-    add_beveled_box("Bonsai_TableTop", (0.54, 0.044, 0.46), (bx, 0.26, bz), mats["granite_light"], 0.006, 2, 1.5, coll=coll)
-    for sx in (-0.22, 0.22):
-        for sz in (-0.18, 0.18):
+    add_beveled_box("Bonsai_TableTop", (0.64, 0.044, 0.50), (bx, 0.26, bz), mats["granite_light"], 0.006, 2, 1.5, coll=coll)
+    for sx in (-0.26, 0.26):
+        for sz in (-0.20, 0.20):
             add_beveled_box(f"Bonsai_Leg_{sx}_{sz}", (0.032, 0.24, 0.032), (bx + sx, 0.12, bz + sz), mats["frame_metal"], 0.003, 1, 2.0, coll=coll)
 
-    # Glazed Tokoname stoneware bonsai tray + rim + corner feet
-    add_beveled_box("Bonsai_Pot", (0.34, 0.062, 0.25), (bx, 0.320, bz), mats["pot_glaze"], 0.008, 2, 2.0, coll=coll)
-    add_beveled_box("Bonsai_PotRim", (0.358, 0.014, 0.268), (bx, 0.352, bz), mats["pot_glaze"], 0.004, 2, 2.0, coll=coll)
-    for fx in (-0.12, 0.12):
-        for fz in (-0.085, 0.085):
-            add_beveled_box(f"Bonsai_Foot_{fx}_{fz}", (0.032, 0.014, 0.026), (bx + fx, 0.287, bz + fz), mats["pot_glaze"], 0.003, 1, 2.0, coll=coll)
+    # Low dark stone riser wedges tilting the natural grey slate slab gently (~7.5 deg) toward the desk & viewer!
+    tilt_x = math.radians(4.5)   # Subtle forward tilt toward viewer
+    tilt_z = math.radians(-7.5)  # Natural cliffside slope across the slab
+    slab_center_y = 0.312
+    add_beveled_box("Slate_RiserL", (0.10, 0.042, 0.12), (bx - 0.18, 0.296, bz), mats["volcanic_rock"], 0.006, 2, 2.0, coll=coll)
+    add_beveled_box("Slate_RiserR", (0.09, 0.016, 0.11), (bx + 0.17, 0.286, bz + 0.02), mats["volcanic_rock"], 0.005, 2, 2.0, coll=coll)
 
-    # Kyoto moss mound
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=14, radius=0.145, location=t2b(bx, 0.355, bz))
-    moss = bpy.context.active_object
-    moss.name = "Bonsai_Moss"
-    moss.scale = (1.04, 0.78, 0.18)
-    bpy.ops.object.transform_apply(scale=True)
-    for p in moss.data.polygons:
+    # Sculpted irregular cleft natural charcoal-grey slate slab (rimless cliffside bonsai tray!)
+    s_mesh = bpy.data.meshes.new("Bonsai_GreySlate_mesh")
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=4, radius=1.0)
+    for v in bm.verts:
+        x, y, z = v.co.x, v.co.y, v.co.z
+        ang = math.atan2(y, x)
+        # Organic cleaved slate outline + stepped shale strata along edges
+        edge_jagged = (
+            1.0
+            + 0.12 * math.sin(ang * 3.0 + 0.4)
+            + 0.07 * math.cos(ang * 5.0 - 0.8)
+            + 0.04 * math.sin(ang * 9.0 + 1.7)
+        )
+        px = x * 0.295 * edge_jagged
+        py = y * 0.205 * edge_jagged
+        # Flat cleaved top & bottom with natural slate surface strata ripples
+        strata = 0.0035 * math.sin(px * 38.0 + py * 24.0) + 0.002 * math.cos(px * 65.0 - py * 48.0)
+        pz = max(-0.014, min(0.014, z * 0.018)) + strata
+        v.co = Vector((px, py, pz))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(s_mesh)
+    bm.free()
+    box_uv_project(s_mesh, 3.5)
+    for p in s_mesh.polygons:
         p.use_smooth = True
-    box_uv_project(moss.data, 4.0)
-    moss.data.materials.append(mats["moss"])
-    for c in list(moss.users_collection):
-        c.objects.unlink(moss)
-    coll.objects.link(moss)
+    slab = bpy.data.objects.new("Bonsai_GreySlate", s_mesh)
+    slab.location = t2b(bx, slab_center_y, bz)
+    slab.rotation_euler = Euler((tilt_x, tilt_z, math.radians(12.0)), "XYZ")
+    slab.data.materials.append(mats["slate"])
+    coll.objects.link(slab)
 
-    # Sinuous gnarled Japanese Black Pine trunk & branches using Blender curves converted to tapered meshes
-    branch_defs = [
-        ([(0, 0.35, 0), (0.03, 0.44, 0.02), (-0.04, 0.56, -0.02), (0.02, 0.68, 0.01), (0.05, 0.78, -0.02)], 0.024, 0.007),
-        ([(-0.02, 0.50, 0.0), (-0.12, 0.54, 0.04), (-0.21, 0.58, 0.05)], 0.014, 0.005),
-        ([(0.01, 0.60, -0.01), (0.12, 0.63, -0.04), (0.20, 0.67, -0.02)], 0.012, 0.004),
-        ([(0.02, 0.68, 0.01), (-0.07, 0.74, -0.05), (-0.14, 0.78, -0.04)], 0.010, 0.004),
-        ([(-0.12, 0.54, 0.04), (-0.17, 0.59, -0.02), (-0.23, 0.60, -0.01)], 0.007, 0.003),
-        ([(0.11, 0.63, -0.03), (0.16, 0.68, 0.03), (0.21, 0.69, 0.04)], 0.006, 0.003),
+    # Helper to compute world surface height on the tilted grey slate slab at local offset (ox, oz)
+    def slab_top_y(ox, oz):
+        return slab_center_y + 0.015 - ox * math.tan(abs(tilt_z)) * 0.85 - oz * math.tan(tilt_x) * 0.75
+
+    # Undulating Kyoto sheet-moss terrain hillocks covering the center/left of the slate (exposing raw grey slate rim!)
+    moss_mounds = [
+        (-0.06, -0.02, 0.22, 0.046, 0.155),
+        ( 0.09,  0.02, 0.16, 0.032, 0.125),
+        (-0.14,  0.04, 0.13, 0.034, 0.105),
     ]
-    for idx, (pts, r0, r1) in enumerate(branch_defs):
-        cdata = bpy.data.curves.new(f"Bonsai_Branch_{idx}", "CURVE")
+    for mi, (mx, mz, rx, ry, rz) in enumerate(moss_mounds):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=14, radius=1.0, location=t2b(bx + mx, slab_top_y(mx, mz) + ry * 0.22, bz + mz))
+        m_obj = bpy.context.active_object
+        m_obj.name = f"Bonsai_Moss_{mi}"
+        m_obj.scale = (rx, rz, ry)
+        bpy.ops.object.transform_apply(scale=True)
+        for v in m_obj.data.vertices:
+            if v.co.z < -ry * 0.25:
+                v.co.z = -ry * 0.25
+        for p in m_obj.data.polygons:
+            p.use_smooth = True
+        box_uv_project(m_obj.data, 5.0)
+        m_obj.data.materials.append(mats["moss"])
+        for c in list(m_obj.users_collection):
+            c.objects.unlink(m_obj)
+        coll.objects.link(m_obj)
+
+    # 3 small natural river accent stones tucked into the moss & exposed slate edge
+    for pi, (px, pz, pr) in enumerate(((0.17, 0.07, 0.022), (-0.19, 0.09, 0.018), (0.04, 0.11, 0.015))):
+        add_beveled_box(f"Bonsai_AccentStone_{pi}", (pr * 1.4, pr * 0.7, pr * 1.1), (bx + px, slab_top_y(px, pz) + pr * 0.25, bz + pz), mats["volcanic_rock"], pr * 0.28, 2, 4.0, rot_euler=(0, pi * 0.9, 0), coll=coll)
+
+    # 9 UPRIGHT COAST REDWOOD TRUNKS (Yose-ue odd-numbered cathedral forest grouping!)
+    # (ox, oz, height, base_r, tip_r, lean_x, lean_z)
+    redwood_trees = [
+        # 1. Principal Oyagi (dominant father redwood off-center left)
+        (-0.075, -0.015, 0.56, 0.0195, 0.0038,  0.010,  0.005),
+        # 2. Secondary Mother redwood (right-front)
+        ( 0.078,  0.028, 0.45, 0.0145, 0.0030,  0.016,  0.008),
+        # 3. Left flank companion
+        (-0.165,  0.018, 0.39, 0.0120, 0.0028, -0.018,  0.006),
+        # 4. Center-right companion
+        ( 0.015, -0.045, 0.38, 0.0112, 0.0026,  0.006, -0.008),
+        # 5. Front-left young redwood
+        (-0.115,  0.072, 0.32, 0.0095, 0.0024, -0.010,  0.014),
+        # 6. Far-right slender sentinel
+        ( 0.155, -0.010, 0.31, 0.0088, 0.0022,  0.022, -0.004),
+        # 7. Receding rear-left sapling (creates deep optical forest perspective!)
+        (-0.040, -0.088, 0.28, 0.0072, 0.0020, -0.006, -0.012),
+        # 8. Receding rear-right sapling
+        ( 0.095, -0.082, 0.25, 0.0066, 0.0018,  0.010, -0.010),
+        # 9. Delicate far-left edge sapling
+        (-0.205, -0.040, 0.23, 0.0062, 0.0018, -0.020, -0.006),
+    ]
+
+    rng = random.Random(9042)
+    bm_foliage = bmesh.new()
+    uv_layer = bm_foliage.loops.layers.uv.verify()
+
+    for ti, (ox, oz, h, r0, r1, lx, lz) in enumerate(redwood_trees):
+        base_y = slab_top_y(ox, oz) + 0.010
+        # Flared nebari root buttress tapering into a tall straight Sequoia sempervirens trunk!
+        pts = [
+            (ox, base_y - 0.008, oz),
+            (ox + lx * 0.15, base_y + h * 0.16, oz + lz * 0.15),
+            (ox + lx * 0.45 + rng.uniform(-0.004, 0.004), base_y + h * 0.48, oz + lz * 0.45),
+            (ox + lx * 0.80, base_y + h * 0.78, oz + lz * 0.80),
+            (ox + lx, base_y + h, oz + lz),
+        ]
+        radii = [r0 * 1.45, r0 * 0.88, r0 * 0.56, r0 * 0.32, r1]
+        cdata = bpy.data.curves.new(f"Redwood_Trunk_{ti}", "CURVE")
         cdata.dimensions = "3D"
         cdata.bevel_depth = 1.0
         cdata.bevel_resolution = 4
-        spline = cdata.splines.new("CATMULL_ROM" if hasattr(cdata.splines, "CATMULL_ROM") else "NURBS")
+        spline = cdata.splines.new("NURBS")
         spline.points.add(len(pts) - 1)
-        for j, (px, py, pz) in enumerate(pts):
-            t = j / max(1, len(pts) - 1)
+        for j, ((px, py, pz), rad) in enumerate(zip(pts, radii)):
             bp = t2b(bx + px, py, bz + pz)
             spline.points[j].co = (bp.x, bp.y, bp.z, 1.0)
-            spline.points[j].radius = r0 * (1.0 - t) + r1 * t
+            spline.points[j].radius = rad
         spline.use_endpoint_u = True
-        cobj = bpy.data.objects.new(f"Bonsai_BranchObj_{idx}", cdata)
+        cobj = bpy.data.objects.new(f"Redwood_TrunkObj_{ti}", cdata)
         coll.objects.link(cobj)
         bpy.ops.object.select_all(action="DESELECT")
         cobj.select_set(True)
         bpy.context.view_layer.objects.active = cobj
         bpy.ops.object.convert(target="MESH")
         cobj = bpy.context.active_object
-        box_uv_project(cobj.data, 4.0)
-        cobj.data.materials.append(mats["bark"])
+        box_uv_project(cobj.data, 5.0)
+        cobj.data.materials.append(mats["redwood_bark"])
 
-    # Dense sculpted Kyoto pine needle spray clouds (420 organic alpha-cutout curved sprays!)
-    pads = [
-        ((-0.21, 0.60, 0.04), (0.13, 0.036, 0.10)),
-        (( 0.20, 0.69,-0.01), (0.12, 0.034, 0.09)),
-        ((-0.13, 0.79,-0.04), (0.105, 0.032, 0.085)),
-        (( 0.06, 0.80,-0.02), (0.135, 0.040, 0.105)),
-        (( 0.02, 0.87,-0.01), (0.090, 0.030, 0.075)),
-    ]
-    rng = random.Random(8821)
-    bm = bmesh.new()
-    uv_layer = bm.loops.layers.uv.verify()
-    for (cx, cy, cz), (rx, ry, rz) in pads:
-        for _ in range(72):
-            ang = rng.uniform(0, math.tau)
-            rad = math.sqrt(rng.random())
-            ox = math.cos(ang) * rx * rad
-            oz = math.sin(ang) * rz * rad
-            oy = (1.0 - rad * rad) * ry * rng.uniform(0.25, 1.15)
-            pos = t2b(bx + cx + ox, cy + oy, bz + cz + oz)
-            rot = Euler((rng.uniform(-0.9, 0.4), rng.uniform(-0.5, 0.5), rng.uniform(0, math.tau)), "XYZ").to_matrix()
-            sc = rng.uniform(0.055, 0.095)
-            corners = [(-0.5, -0.5, -0.08), (0.5, -0.5, -0.08), (0.5, 0.5, -0.08), (-0.5, 0.5, -0.08)]
-            uvs = [(0, 0), (1, 0), (1, 1), (0, 1)]
-            vs = [bm.verts.new(pos + rot @ (Vector(c) * sc)) for c in corners]
-            f = bm.faces.new(vs)
-            for lp, uv in zip(f.loops, uvs):
-                lp[uv_layer].uv = uv
-    n_mesh = bpy.data.meshes.new("Bonsai_Needles_mesh")
-    bm.normal_update()
-    bm.to_mesh(n_mesh)
-    bm.free()
-    n_obj = bpy.data.objects.new("Bonsai_Needles", n_mesh)
+        # Delicate horizontal redwood limbs & feathery tiered needle foliage in upper 62% of trunk
+        # (leaving lower 38% bare cinnamon-red trunk columns visible just like a mature redwood grove!)
+        tiers = 5 if h > 0.42 else (4 if h > 0.30 else 3)
+        for tier in range(tiers):
+            ft = 0.38 + (tier / max(1, tiers - 1)) * 0.60
+            ty = base_y + h * ft
+            tx = ox + lx * ft
+            tz = oz + lz * ft
+            # Conical redwood silhouette: widest at lower-mid tier, tapering gracefully to conical apex!
+            spread = h * (0.24 * (1.0 - ft * 0.68) + 0.05)
+            n_sprays = 16 if h > 0.40 else 11
+            for s in range(n_sprays):
+                ang = (s / n_sprays) * math.tau + tier * 0.7 + rng.uniform(-0.35, 0.35)
+                dist = spread * (0.30 + 0.70 * math.sqrt(rng.random()))
+                sx = tx + math.cos(ang) * dist
+                sz = tz + math.sin(ang) * dist
+                # Slight graceful downward redwood bough droop at outer tips
+                sy = ty - dist * 0.14 + rng.uniform(-0.012, 0.018)
+                pos = t2b(bx + sx, sy, bz + sz)
+                rot = Euler((rng.uniform(-0.45, 0.25), rng.uniform(-0.35, 0.35), ang + rng.uniform(-0.4, 0.4)), "XYZ").to_matrix()
+                sc = rng.uniform(0.048, 0.082) * (0.78 + 0.42 * (1.0 - ft))
+                corners = [(-0.5, -0.5, -0.05), (0.5, -0.5, -0.05), (0.5, 0.5, -0.05), (-0.5, 0.5, -0.05)]
+                uvs = [(0, 0), (1, 0), (1, 1), (0, 1)]
+                vs = [bm_foliage.verts.new(pos + rot @ (Vector(c) * sc)) for c in corners]
+                f = bm_foliage.faces.new(vs)
+                for lp, uv in zip(f.loops, uvs):
+                    lp[uv_layer].uv = uv
+
+    n_mesh = bpy.data.meshes.new("Redwood_Needles_mesh")
+    bm_foliage.normal_update()
+    bm_foliage.to_mesh(n_mesh)
+    bm_foliage.free()
+    n_obj = bpy.data.objects.new("Redwood_Needles", n_mesh)
     n_obj.data.materials.append(mats["bonsai_needles"])
     coll.objects.link(n_obj)
 
@@ -1397,6 +1476,24 @@ def main():
             roughness=0.90,
             normal_strength=0.85,
         ),
+        "redwood_bark": make_pbr_mat(
+            "Mat_RedwoodBark",
+            TEX_V3 / "bark_albedo.webp",
+            TEX_V3 / "bark_normal.webp",
+            TEX_V3 / "bark_roughness.webp",
+            tint=(0.66, 0.31, 0.20),
+            roughness=0.92,
+            normal_strength=1.05,
+        ),
+        "slate": make_pbr_mat(
+            "Mat_GreySlate",
+            TEX_V3 / "granite_albedo.webp",
+            TEX_V3 / "granite_normal.webp",
+            TEX_V3 / "granite_roughness.webp",
+            tint=(0.38, 0.41, 0.45),
+            roughness=0.76,
+            normal_strength=0.75,
+        ),
         "bonsai_needles": make_pbr_mat(
             "Mat_BonsaiNeedles",
             TEX_V3 / "bonsai_needles.webp",
@@ -1487,9 +1584,10 @@ def main():
     build_bonsai_and_table(mats, coll_furn)
     build_zen_sand_garden(mats, coll_arch, coll_furn)
 
-    # 6. Import REAL Poly Haven CC0 Articulated Architect Desk Lamp standing off-left of the desk!
+    # 6. Import REAL Poly Haven CC0 Articulated Architect Desk Lamp (cleanly decimated to ~4.3k polys
+    # so the Resolute desk, bookcase books, and redwood forest get 3x higher UV1 Cycles lightmap texel density!)
     add_beveled_box("Lamp_Plinth", (0.26, 0.42, 0.26), (-1.04, 0.21, -0.44), mats["walnut_dark"], 0.005, 2, 1.5, coll=coll_furn)
-    import_gltf_model("desk_lamp_arm_01", coll_furn, (-1.04, 0.42, -0.44), scale=0.82, rot_z_deg=-32, override_mat=mats["frame_metal"])
+    import_gltf_model("desk_lamp_arm_01", coll_furn, (-1.04, 0.42, -0.44), scale=0.82, rot_z_deg=-32, decimate_ratio=0.18, override_mat=mats["frame_metal"])
 
     # Join into 2 clean high-texel-density Lightmap Atlas meshes (UV0 = PBR, UV1 = Non-Overlapping Cycles Lightmap!)
     arch_obj = join_collection_for_atlas(coll_arch, "Room_Arch_Baked")

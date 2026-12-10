@@ -90,10 +90,22 @@
 
       <footer class="pane-footer">
         <span>STONES (1–4) · DRAG CLOCK (T)</span>
-        <span>WEIR (←/→) · CAMERA (C)</span>
+        <span>WALK (WASD / JOYSTICK) · PINCH ZOOM</span>
       </footer>
     </div>
   </aside>
+
+  <!-- Bottom-Center Translucent Virtual Walk Joystick (Walk around the 12x12 ft sanctuary!) -->
+  <div id="walk-joystick" class="walk-joystick" role="slider" aria-label="Walk around the office room" tabindex="0">
+    <div class="joystick-ring" aria-hidden="true">
+      <span class="joy-tick joy-n"></span>
+      <span class="joy-tick joy-s"></span>
+      <span class="joy-tick joy-w"></span>
+      <span class="joy-tick joy-e"></span>
+    </div>
+    <div id="walk-joystick-knob" class="joystick-knob" aria-hidden="true"></div>
+    <span class="joystick-hint">WALK</span>
+  </div>
 
   <!-- Geometry Video [ X | Y | Z ] Luma Stream Inspector Glass Slate -->
   <section id="geom-pip" class="geom-pip" aria-hidden="true" aria-label="Geometry Video Luma Stream Inspector">

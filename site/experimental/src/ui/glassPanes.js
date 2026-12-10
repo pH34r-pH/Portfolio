@@ -8,8 +8,9 @@ import { Spring1D } from '../sim/springPhysics.js';
 import { FABRIC_FINISHES } from './demos.js';
 
 export class GlassPaneController {
-  constructor({ onFabricChange } = {}) {
+  constructor({ onFabricChange, onInspectToggle } = {}) {
     this.onFabricChange = onFabricChange;
+    this.onInspectToggle = onInspectToggle;
 
     this.paneEl = document.getElementById('glass-pane');
     this.sheetToggleBtn = document.getElementById('sheet-toggle');
@@ -62,6 +63,18 @@ export class GlassPaneController {
       this.fabricRowEl.appendChild(btn);
       return btn;
     });
+
+    // V7: Move Raw 3W×H Luma VAT Inspector toggle directly into Demo 01's cloth options row!
+    const vatBtn = document.createElement('button');
+    vatBtn.type = 'button';
+    vatBtn.className = 'fabric-chip fabric-chip--vat';
+    vatBtn.innerHTML = `<span class="fabric-dot" style="background:#1ea4ff;box-shadow:0 0 6px #1ea4ff"></span><span>INSPECT VAT</span>`;
+    vatBtn.title = 'Inspect raw 3W×H grayscale luma Geometry Video stream & UV grid overlay';
+    vatBtn.addEventListener('click', () => {
+      if (this.onInspectToggle) this.onInspectToggle();
+    });
+    this.fabricRowEl.appendChild(vatBtn);
+    this.vatToggleBtn = vatBtn;
   }
 
   setLayoutMode(isMobile) {
@@ -123,6 +136,9 @@ export class GlassPaneController {
   setInspectVisible(show) {
     this.pipEl.classList.toggle('is-open', show);
     this.pipEl.setAttribute('aria-hidden', show ? 'false' : 'true');
+    if (this.vatToggleBtn) {
+      this.vatToggleBtn.classList.toggle('is-active', show);
+    }
   }
 
   updateContextual(param) {

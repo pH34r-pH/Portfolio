@@ -848,7 +848,11 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
   prismGroup.add(prismBack, prismFront);
   group.add(prismGroup);
 
-  // --- 4. CALM TIME-INTEGRATED SLOW WATER CHANNEL ---
+  // --- 4. V7 SANDALWOOD INCENSE + INTERACTIVE VOLUMETRIC CURL-NOISE SMOKE ---
+  const incenseSystem = createIncenseDemo(textures);
+  group.add(incenseSystem.group);
+
+  // --- 5. CALM TIME-INTEGRATED SLOW WATER CHANNEL ---
   const waterUniforms = {
     uRefractTex: { value: refractTex },
     uResolution: { value: initialResolution.clone() },
@@ -873,9 +877,9 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
   waterMesh.userData = { kind: 'water' };
   group.add(waterMesh);
 
-  // Invisible hit-sphere around HERO_CENTER for effortless touch-and-drag hero manipulation!
+  // Invisible hit-volume around HERO_CENTER for effortless touch-and-drag hero & smoke whorl manipulation!
   const heroHitMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.27, 12, 10),
+    new THREE.SphereGeometry(0.32, 12, 10),
     new THREE.MeshBasicMaterial({ visible: false })
   );
   heroHitMesh.position.copy(HERO_CENTER);
@@ -892,9 +896,451 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
     ferroUniforms,
     prismGroup,
     prismUniforms,
+    incense: incenseSystem,
     waterMesh,
     waterUniforms,
     heroHitMesh,
+  };
+}
+
+/**
+ * Procedural wispy multi-lobe curl smoke puff sprite texture (128x128) for silky volumetric ribbons!
+ */
+function createSmokePuffTexture() {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(128, 128);
+  const d = img.data;
+  for (let y = 0; y < 128; y++) {
+    for (let x = 0; x < 128; x++) {
+      const nx = (x - 63.5) / 63.5;
+      const ny = (y - 63.5) / 63.5;
+      const r = Math.hypot(nx, ny);
+      const ang = Math.atan2(ny, nx);
+      // Organic twisted curl-wisp lobes (avoid uniform circular dots!)
+      const swirl =
+        0.52 +
+        0.24 * Math.sin(ang * 2.0 + r * 4.2) +
+        0.16 * Math.cos(ang * 3.0 - r * 5.8 + 0.9) +
+        0.10 * Math.sin(nx * 7.5 + ny * 6.2);
+      const falloff = Math.max(0, 1.0 - r * r);
+      const softEdge = Math.pow(falloff, 1.75) * Math.max(0, Math.min(1, swirl));
+      // Subtle translucent wispy filament rim
+      const filament = Math.exp(-Math.pow((r - 0.42) / 0.16, 2)) * (0.45 + 0.55 * Math.sin(ang * 2.0 + 1.2)) * 0.28;
+      const alpha = Math.max(0, Math.min(1, softEdge * 0.92 + filament));
+      const idx = (y * 128 + x) * 4;
+      d[idx] = 242;
+      d[idx + 1] = 246;
+      d[idx + 2] = 255;
+      d[idx + 3] = Math.round(alpha * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const SMOKE_VS = /* glsl */ `
+precision highp float;
+attribute float aSize;
+attribute float aAlpha;
+attribute float aRot;
+attribute float aAge;
+attribute float aVort;
+
+uniform float uPixelRatio;
+uniform float uGlobalAlpha;
+
+varying float vAlpha;
+varying float vRot;
+varying float vAge;
+varying float vVort;
+varying vec3 vWorldPos;
+
+void main() {
+  vAlpha = aAlpha * uGlobalAlpha;
+  vRot = aRot;
+  vAge = aAge;
+  vVort = aVort;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  vec4 mv = viewMatrix * wp;
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = clamp((aSize * uPixelRatio * 420.0) / max(-mv.z, 0.18), 2.0, 240.0);
+}
+`;
+
+const SMOKE_FS = /* glsl */ `
+precision highp float;
+uniform sampler2D uSmokeTex;
+uniform float uDayFactor;
+uniform float uTwilight;
+
+varying float vAlpha;
+varying float vRot;
+varying float vAge;
+varying float vVort;
+varying vec3 vWorldPos;
+
+void main() {
+  if (vAlpha < 0.004) discard;
+  vec2 uv = gl_PointCoord - vec2(0.5);
+  float c = cos(vRot);
+  float s = sin(vRot);
+  vec2 ruv = vec2(uv.x * c - uv.y * s, uv.x * s + uv.y * c) + vec2(0.5);
+  vec4 tex = texture2D(uSmokeTex, ruv);
+  float a = tex.a * vAlpha;
+  if (a < 0.004) discard;
+
+  // Rayleigh-inspired smoke scattering: cool blue-silver wispy laminar filament near ember,
+  // warming softly under desk lamp (-X) & backlit crisp white-blue from Tokyo window (-Z)!
+  vec3 coolFil = vec3(0.62, 0.74, 0.88);
+  vec3 warmWisp = vec3(0.92, 0.86, 0.80);
+  vec3 baseCol = mix(coolFil, warmWisp, smoothstep(0.08, 0.52, vAge));
+
+  // Directional soft lighting from panoramic window (-Z), warm architect lamp (-X), and hallway (+X)
+  vec3 winTint = mix(vec3(0.32, 0.44, 0.66), vec3(1.18, 1.20, 1.24), uDayFactor);
+  winTint = mix(winTint, vec3(1.15, 0.72, 0.46), uTwilight * 0.65);
+  vec3 lampTint = vec3(1.05, 0.76, 0.48) * mix(0.92, 0.28, uDayFactor);
+  vec3 hallTint = vec3(0.66, 0.78, 0.94) * 0.38;
+
+  // Subtle internal puff shading gradient (brighter on lamp/window rim, smoky core)
+  float rim = clamp(0.62 + uv.x * -0.45 + uv.y * -0.35, 0.25, 1.15);
+  // Extra crisp highlight when user swirls a high-vorticity whorl!
+  float vortGlow = 1.0 + clamp(vVort * 0.32, 0.0, 0.45);
+  vec3 col = baseCol * (winTint * 0.56 + lampTint * 0.44 + hallTint) * rim * vortGlow;
+
+  gl_FragColor = vec4(col, a);
+}
+`;
+
+function createIncenseDemo(textures) {
+  const group = new THREE.Group();
+  group.name = 'demo-04-incense-smoke';
+  group.visible = false;
+
+  const basePos = new THREE.Vector3(0.0, DESK_Y + 0.002, DESK_Z - 0.05);
+
+  // 1. Carved Honed Dark Basalt Kōro Incense Boat (tapered canoe-shaped ash trough!)
+  const boatGeo = new THREE.BoxGeometry(0.29, 0.022, 0.068, 22, 4, 10);
+  const bPos = boatGeo.attributes.position;
+  for (let i = 0; i < bPos.count; i++) {
+    let x = bPos.getX(i);
+    let y = bPos.getY(i);
+    let z = bPos.getZ(i);
+    const nx = x / 0.145; // -1..1
+    const nz = z / 0.034; // -1..1
+    // Boat taper toward prow & stern + gentle upturned tips
+    const taper = Math.max(0.28, 1.0 - nx * nx * 0.58);
+    z *= taper;
+    const upturn = nx * nx * 0.011;
+    // Recessed concave ash channel on top face
+    const channel = y > 0 ? -(1.0 - Math.min(1, nz * nz)) * (1.0 - Math.min(1, nx * nx * 0.92)) * 0.011 : 0;
+    y += upturn + channel;
+    bPos.setXYZ(i, x, y, z);
+  }
+  boatGeo.computeVertexNormals();
+
+  const basaltMat = new THREE.MeshPhysicalMaterial({
+    map: textures.granite.map,
+    normalMap: textures.granite.normalMap,
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    roughnessMap: textures.granite.roughnessMap,
+    color: 0x2a2e35,
+    roughness: 0.52,
+    metalness: 0.06,
+    clearcoat: 0.12,
+  });
+  const boatMesh = new THREE.Mesh(boatGeo, basaltMat);
+  boatMesh.position.set(basePos.x, basePos.y + 0.011, basePos.z);
+  boatMesh.castShadow = true;
+  boatMesh.receiveShadow = true;
+  group.add(boatMesh);
+
+  // Fine pale grey wood-ash bed resting inside the carved basalt trough
+  const ashMat = new THREE.MeshStandardMaterial({ color: 0x8e9196, roughness: 0.96, metalness: 0.0 });
+  const ashBed = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.028), ashMat);
+  ashBed.rotation.x = -Math.PI / 2;
+  ashBed.position.set(basePos.x + 0.015, basePos.y + 0.014, basePos.z);
+  group.add(ashBed);
+
+  // Antique-bronze machined lotus stick holder socket at the left end of the boat
+  const bronzeMat = new THREE.MeshStandardMaterial({
+    color: 0x9b7947,
+    metalness: 0.88,
+    roughness: 0.30,
+  });
+  const holderSocket = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.016, 0.018, 20), bronzeMat);
+  holderSocket.position.set(basePos.x - 0.104, basePos.y + 0.020, basePos.z);
+  holderSocket.castShadow = true;
+  group.add(holderSocket);
+
+  // 2. Slender Japanese Kyara Sandalwood Incense Stick + Ash Collar + Pulsing Blackbody Ember!
+  const stickPivot = new THREE.Group();
+  stickPivot.position.set(basePos.x - 0.104, basePos.y + 0.024, basePos.z);
+  // Tilted 32 degrees upward toward center of dais so smoke rises dead-center above the hero!
+  stickPivot.rotation.z = -Math.PI * 0.32;
+  group.add(stickPivot);
+
+  const stickLen = 0.195;
+  const stickMat = new THREE.MeshStandardMaterial({
+    color: 0x4b3526,
+    roughness: 0.92,
+    metalness: 0.0,
+  });
+  const stickMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.0017, 0.0021, stickLen, 10), stickMat);
+  stickMesh.position.y = stickLen * 0.5;
+  stickMesh.castShadow = true;
+  stickPivot.add(stickMesh);
+
+  // Delicate pale-grey burned ash crust just below the glowing ember tip
+  const ashTipMat = new THREE.MeshStandardMaterial({ color: 0xb6b9be, roughness: 0.98 });
+  const ashCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.0016, 0.0018, 0.012, 10), ashTipMat);
+  ashCollar.position.y = stickLen + 0.004;
+  stickPivot.add(ashCollar);
+
+  // Glowing HDR orange-crimson ember cone tip (triggers authentic AgX micro-halation!)
+  const emberMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.6, 0.88, 0.16) });
+  const emberMesh = new THREE.Mesh(new THREE.ConeGeometry(0.0020, 0.0065, 10), emberMat);
+  emberMesh.position.y = stickLen + 0.012;
+  stickPivot.add(emberMesh);
+
+  // Warm localized ember PointLight casting subtle orange glow onto the ash bed & smoke base
+  const emberLight = new THREE.PointLight(0xff6a1f, 0.0, 0.65, 2.0);
+  emberLight.position.set(0, stickLen + 0.016, 0);
+  stickPivot.add(emberLight);
+
+  // 3. 260-Particle Volumetric Curl-Noise Smoke Plume + Real-Time Swipeable Vortex Whorl Pool!
+  const PARTICLE_COUNT = 260;
+  const pPos = new Float32Array(PARTICLE_COUNT * 3);
+  const pVel = new Float32Array(PARTICLE_COUNT * 3);
+  const pAge = new Float32Array(PARTICLE_COUNT);
+  const pLife = new Float32Array(PARTICLE_COUNT);
+  const pSize = new Float32Array(PARTICLE_COUNT);
+  const pAlpha = new Float32Array(PARTICLE_COUNT);
+  const pRot = new Float32Array(PARTICLE_COUNT);
+  const pRotVel = new Float32Array(PARTICLE_COUNT);
+  const pSeed = new Float32Array(PARTICLE_COUNT);
+  const pVort = new Float32Array(PARTICLE_COUNT);
+
+  const emberWorld = new THREE.Vector3();
+  const MAX_VORTICES = 14;
+  const vortices = []; // { pos: Vector3, axis: Vector3, dir: Vector3, strength: number, radius: number, life: number, maxLife: number }
+
+  function respawnParticle(i, preAge = 0) {
+    emberMesh.getWorldPosition(emberWorld);
+    pPos[i * 3 + 0] = emberWorld.x + (Math.random() - 0.5) * 0.0025;
+    pPos[i * 3 + 1] = emberWorld.y + 0.003 + preAge * 0.34;
+    pPos[i * 3 + 2] = emberWorld.z + (Math.random() - 0.5) * 0.0025;
+    pVel[i * 3 + 0] = (Math.random() - 0.5) * 0.006;
+    pVel[i * 3 + 1] = 0.085 + Math.random() * 0.025;
+    pVel[i * 3 + 2] = (Math.random() - 0.5) * 0.006;
+    pLife[i] = 3.8 + Math.random() * 2.0;
+    pAge[i] = preAge;
+    pSize[i] = 0.014;
+    pAlpha[i] = 0.0;
+    pRot[i] = Math.random() * Math.PI * 2;
+    pRotVel[i] = (Math.random() - 0.5) * 0.65;
+    pSeed[i] = Math.random() * 100.0;
+    pVort[i] = 0.0;
+  }
+
+  // Initialize particles smoothly staggered along the plume
+  stickPivot.updateMatrixWorld(true);
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    respawnParticle(i, i / PARTICLE_COUNT);
+  }
+
+  const smokeGeo = new THREE.BufferGeometry();
+  smokeGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+  smokeGeo.setAttribute('aSize', new THREE.BufferAttribute(pSize, 1));
+  smokeGeo.setAttribute('aAlpha', new THREE.BufferAttribute(pAlpha, 1));
+  smokeGeo.setAttribute('aRot', new THREE.BufferAttribute(pRot, 1));
+  smokeGeo.setAttribute('aAge', new THREE.BufferAttribute(pAge, 1));
+  smokeGeo.setAttribute('aVort', new THREE.BufferAttribute(pVort, 1));
+
+  const smokeUniforms = {
+    uSmokeTex: { value: createSmokePuffTexture() },
+    uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2.0) },
+    uGlobalAlpha: { value: 0.0 },
+    uDayFactor: { value: 0.0 },
+    uTwilight: { value: 0.0 },
+  };
+
+  const smokeMat = new THREE.ShaderMaterial({
+    vertexShader: SMOKE_VS,
+    fragmentShader: SMOKE_FS,
+    uniforms: smokeUniforms,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+  });
+  const smokePoints = new THREE.Points(smokeGeo, smokeMat);
+  smokePoints.frustumCulled = false;
+  smokePoints.renderOrder = 9;
+  group.add(smokePoints);
+
+  const tmpVec = new THREE.Vector3();
+  const tmpSwirl = new THREE.Vector3();
+  let swipeCooldown = 0;
+
+  /**
+   * Called when user drags/swipes across the smoke plume — injects a persistent 3D vortex whorl!
+   */
+  function injectSwipe(worldPos, deltaVec, viewDir) {
+    const speed = deltaVec.length();
+    if (speed < 0.0025) return;
+    const dir = deltaVec.clone().normalize();
+    // Swirl axis perpendicular to swipe direction & camera view ray -> creates visible curling whorls!
+    const axis = new THREE.Vector3().crossVectors(dir, viewDir).normalize();
+    if (axis.lengthSq() < 0.01) axis.set(0, 0, 1);
+
+    if (swipeCooldown <= 0) {
+      swipeCooldown = 0.045;
+      // Spawn twin counter-rotating edge eddies (just like waving a hand through incense smoke!)
+      const offset = axis.clone().multiplyScalar(0.032);
+      for (const sign of [1, -1]) {
+        vortices.push({
+          pos: worldPos.clone().addScaledVector(offset, sign),
+          axis: viewDir.clone().multiplyScalar(sign),
+          dir: dir.clone(),
+          strength: Math.min(2.6, 0.75 + speed * 14.0),
+          radius: 0.145,
+          life: 0,
+          maxLife: 2.6 + Math.random() * 0.9,
+        });
+        if (vortices.length > MAX_VORTICES) vortices.shift();
+      }
+    }
+  }
+
+  function update(dt, time, presence, airflowParam, dayFactor, twilight) {
+    group.visible = presence > 0.015;
+    if (!group.visible) {
+      emberLight.intensity = 0;
+      return;
+    }
+
+    swipeCooldown = Math.max(0, swipeCooldown - dt);
+
+    // Organic pulsing glowing ember tip (brightens slightly with airflow oxygen!)
+    const emberPulse = 0.78 + 0.22 * Math.sin(time * 3.1) * Math.cos(time * 1.9 + 0.7) + airflowParam * 0.35;
+    emberMat.color.setRGB(3.4 * emberPulse, 0.82 * emberPulse, 0.14 * emberPulse);
+    emberLight.intensity = 0.24 * emberPulse * presence;
+
+    smokeUniforms.uGlobalAlpha.value = presence;
+    smokeUniforms.uDayFactor.value = dayFactor;
+    smokeUniforms.uTwilight.value = twilight;
+    smokeUniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 2.0);
+
+    // Advance & decay user-created 3D vortex whorls (drifting upward with the thermal column!)
+    for (let v = vortices.length - 1; v >= 0; v--) {
+      const vt = vortices[v];
+      vt.life += dt;
+      vt.pos.y += dt * 0.055;
+      vt.pos.x += dt * airflowParam * 0.055;
+      vt.radius += dt * 0.025;
+      if (vt.life >= vt.maxLife) {
+        vortices.splice(v, 1);
+      }
+    }
+
+    // Advect all 260 smoke cells through laminar thread -> curl-noise Kelvin-Helmholtz -> user vortices!
+    emberMesh.getWorldPosition(emberWorld);
+    const draftX = airflowParam * 0.16;
+    const draftZ = airflowParam * 0.035;
+
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      pAge[i] += dt / pLife[i];
+      if (pAge[i] >= 1.0) {
+        respawnParticle(i, 0);
+      }
+
+      const age = pAge[i];
+      const seed = pSeed[i];
+      let x = pPos[i * 3 + 0];
+      let y = pPos[i * 3 + 1];
+      let z = pPos[i * 3 + 2];
+
+      // Laminar transition factor: tightly coherent silk thread for first 14% of rise, then curls open!
+      const turb = Math.max(0, Math.min(1, (age - 0.11) / 0.36));
+      const turbSq = turb * turb;
+
+      // Divergence-free 3D trigonometric curl-noise field (Kelvin-Helmholtz smoke ribbons!)
+      const freq = 5.4;
+      const sx = x * freq + time * 0.55;
+      const sy = y * freq - time * 0.85;
+      const sz = z * freq + time * 0.42;
+      const curlX = Math.cos(sy * 1.15 + sz * 0.7 + seed * 0.05) * 0.052 + Math.sin(sy * 2.6 - time * 1.4) * 0.024;
+      const curlZ = Math.sin(sy * 1.25 - sx * 0.8 + seed * 0.04) * 0.048 + Math.cos(sy * 2.3 + time * 1.1) * 0.022;
+      const curlY = Math.sin(sx * 1.4 + sz * 1.3) * 0.018;
+
+      // Target ambient velocity: thermal buoyancy + horizontal airflow draft + curl-noise
+      const targetVx = draftX * (0.18 + 1.05 * turb) + curlX * (0.15 + 1.65 * turbSq);
+      const targetVy = (0.095 - 0.032 * age) + curlY * turb;
+      const targetVz = draftZ * (0.2 + 0.9 * turb) + curlZ * (0.15 + 1.65 * turbSq);
+
+      const damp = Math.min(1, dt * 3.8);
+      pVel[i * 3 + 0] += (targetVx - pVel[i * 3 + 0]) * damp;
+      pVel[i * 3 + 1] += (targetVy - pVel[i * 3 + 1]) * damp;
+      pVel[i * 3 + 2] += (targetVz - pVel[i * 3 + 2]) * damp;
+
+      // Accumulate user-swiped 3D vortex ring whorls & eddies!
+      let vortMag = 0;
+      for (let v = 0; v < vortices.length; v++) {
+        const vt = vortices[v];
+        const fade = 1.0 - vt.life / vt.maxLife;
+        tmpVec.set(x - vt.pos.x, y - vt.pos.y, z - vt.pos.z);
+        const distSq = tmpVec.lengthSq();
+        const r2 = vt.radius * vt.radius;
+        if (distSq < r2 * 4.0) {
+          const w = Math.exp(-distSq / (r2 * 0.72)) * fade * vt.strength;
+          // Tangential curl spin (cross(axis, offset)) creates unmistakable swirling whorls!
+          tmpSwirl.crossVectors(vt.axis, tmpVec);
+          pVel[i * 3 + 0] += (tmpSwirl.x * 3.6 + vt.dir.x * 0.22) * w * dt * 7.5;
+          pVel[i * 3 + 1] += (tmpSwirl.y * 3.6 + vt.dir.y * 0.22) * w * dt * 7.5;
+          pVel[i * 3 + 2] += (tmpSwirl.z * 3.6 + vt.dir.z * 0.22) * w * dt * 7.5;
+          vortMag += w;
+        }
+      }
+
+      x += pVel[i * 3 + 0] * dt;
+      y += pVel[i * 3 + 1] * dt;
+      z += pVel[i * 3 + 2] * dt;
+      pPos[i * 3 + 0] = x;
+      pPos[i * 3 + 1] = y;
+      pPos[i * 3 + 2] = z;
+
+      pVort[i] += (vortMag - pVort[i]) * Math.min(1, dt * 6.0);
+      pRot[i] += (pRotVel[i] + pVort[i] * 2.4) * dt;
+
+      // Silky filament growth: razor-fine 1.4cm thread off ember -> 22cm gossamer curls high up!
+      pSize[i] = 0.013 + Math.pow(age, 1.32) * 0.215 + Math.min(0.06, pVort[i] * 0.025);
+
+      // Smooth fade-in right above ember & graceful upper-room dissipation
+      const fadeIn = Math.min(1, age / 0.055);
+      const fadeOut = Math.pow(Math.max(0, 1.0 - age), 1.45);
+      // Higher opacity in tight laminar core, airy translucent wisps aloft!
+      const coreBoost = 0.42 * (1.0 - turb * 0.58);
+      pAlpha[i] = fadeIn * fadeOut * coreBoost;
+    }
+
+    smokeGeo.attributes.position.needsUpdate = true;
+    smokeGeo.attributes.aSize.needsUpdate = true;
+    smokeGeo.attributes.aAlpha.needsUpdate = true;
+    smokeGeo.attributes.aRot.needsUpdate = true;
+    smokeGeo.attributes.aAge.needsUpdate = true;
+    smokeGeo.attributes.aVort.needsUpdate = true;
+  }
+
+  return {
+    group,
+    emberWorld,
+    injectSwipe,
+    update,
   };
 }
 
