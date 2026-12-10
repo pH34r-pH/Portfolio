@@ -680,20 +680,30 @@ body {
 
 @media (max-width: 860px), (orientation: portrait) {
   .brand-sub,
+  .brand-ext,
   .hud-divider,
   .hud-desktop-only {
     display: none;
   }
 
+  .hud-brand {
+    padding: 6px 9px;
+  }
+
   .brand-title {
     font-size: 9.5px;
-    letter-spacing: 0.13em;
+    letter-spacing: 0.12em;
   }
 
   .hud-pill,
   .hud-btn {
-    padding: 6px 8px;
-    font-size: 9px;
+    padding: 6px 7px;
+    font-size: 8.5px;
+    letter-spacing: 0.08em;
+  }
+
+  .hud-fps {
+    min-width: 46px;
   }
 
   .stone-label {

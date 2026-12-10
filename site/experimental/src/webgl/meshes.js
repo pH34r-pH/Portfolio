@@ -43,10 +43,10 @@ export function createClothGrid(w = 64, h = 64) {
 }
 
 /**
- * High-res carved basalt sanctuary deck with sunken front water channel
- * (z in [0.95, 1.55], x in [-1.75, 1.75]) and smooth architectural bevels.
+ * Executive carved dark basalt desk slab with a real physical beveled back edge (z = -1.78)
+ * overlooking the floor-to-ceiling high-rise window, sunken front water channel, and central dais.
  */
-export function createBasaltDeck(nx = 140, nz = 110, width = 8.4, depth = 6.6) {
+export function createBasaltDeck(nx = 104, nz = 78, width = 7.6, depth = 4.6) {
   const count = nx * nz;
   const positions = new Float32Array(count * 3);
   const normals = new Float32Array(count * 3);
@@ -55,33 +55,36 @@ export function createBasaltDeck(nx = 140, nz = 110, width = 8.4, depth = 6.6) {
 
   function deckHeight(x, z) {
     // Carved water trough in front of the central plinth
-    const cx = Math.abs(x) - 1.62;
-    const cz = Math.abs(z - 1.28) - 0.25;
+    const cx = Math.abs(x) - 1.54;
+    const cz = Math.abs(z - 1.26) - 0.23;
     const dOut = Math.hypot(Math.max(cx, 0), Math.max(cz, 0)) + Math.min(Math.max(cx, cz), 0);
-    // Smooth bevel from 0 at rim down to -0.22 inside channel
-    const channelT = smoothstep(-0.02, 0.11, -dOut);
+    const channelT = smoothstep(-0.02, 0.10, -dOut);
     let y = -0.22 * channelT;
 
-    // Central zen sanctuary dais (subtle raised octagonal/circular basalt terrace)
+    // Central zen sanctuary dais
     const rCenter = Math.hypot(x, z + 0.18);
-    const dais = smoothstep(1.18, 0.92, rCenter);
-    y += 0.08 * dais;
-    // Slight recessed ring around the core
+    const dais = smoothstep(1.14, 0.88, rCenter);
+    y += 0.068 * dais;
     const ringDist = Math.abs(rCenter - 0.68);
-    y -= 0.022 * smoothstep(0.08, 0.0, ringDist);
+    y -= 0.018 * smoothstep(0.07, 0.0, ringDist);
 
-    // Subtle organic slate undulation outside the machined core
+    // Physical architectural chamfered back edge of the executive desk at z = -1.72
+    const backDrop = smoothstep(-1.58, -1.78, z);
+    y -= backDrop * 0.42;
+
+    // Subtle honed basalt surface micro-undulation
     const organic =
-      Math.sin(x * 1.9 + z * 1.3) * 0.004 +
-      Math.cos(x * 4.3 - z * 3.7) * 0.002;
-    y += organic * (1.0 - 0.6 * channelT);
+      Math.sin(x * 1.9 + z * 1.3) * 0.0025 +
+      Math.cos(x * 4.3 - z * 3.7) * 0.0012;
+    y += organic * (1.0 - 0.65 * channelT) * (1.0 - backDrop);
     return y;
   }
 
   let p = 0, t = 0;
   for (let iz = 0; iz < nz; iz++) {
     const v = iz / (nz - 1);
-    const z = (v - 0.5) * depth + 0.35;
+    // Map z from -1.80 (physical desk back drop edge) to +2.80 (foreground under camera)
+    const z = -1.80 + v * depth;
     for (let ix = 0; ix < nx; ix++) {
       const u = ix / (nx - 1);
       const x = (u - 0.5) * width;
@@ -131,9 +134,9 @@ export function createBasaltDeck(nx = 140, nz = 110, width = 8.4, depth = 6.6) {
 /**
  * Water surface mesh filling the carved basalt channel.
  */
-export function createWaterChannelMesh(nx = 128, nz = 32) {
-  const minX = -1.66, maxX = 1.66;
-  const minZ = 1.00, maxZ = 1.56;
+export function createWaterChannelMesh(nx = 96, nz = 24) {
+  const minX = -1.58, maxX = 1.58;
+  const minZ = 1.01, maxZ = 1.51;
   const count = nx * nz;
   const positions = new Float32Array(count * 3);
   const normals = new Float32Array(count * 3);

@@ -48,14 +48,23 @@ float fbm2(vec2 p) {
   return v;
 }
 
-// Slow, subtle natural water caustics
+// Fast 2-octave value noise (3x faster than 4-octave FBM, crisp micro-detail)
+float fbmFast(vec2 p) {
+  float v = 0.62 * noise2(p);
+  p = mat2(0.8, 0.6, -0.6, 0.8) * p * 2.13 + vec2(11.7, 23.4);
+  v += 0.38 * noise2(p);
+  return v;
+}
+
+// Fine-scale dual-layer optical water caustics (delicate sunlit/lamplit filaments, 2x faster)
 float causticsPattern(vec2 p, float t) {
-  vec2 p1 = p * 3.2 + vec2(t * 0.14, t * 0.05);
-  vec2 p2 = p * 4.4 - vec2(t * 0.11, -t * 0.07);
-  float c1 = abs(sin(p1.x + sin(p1.y * 1.3 + t * 0.4)) * cos(p1.y + cos(p1.x * 1.2 - t * 0.35)));
-  float c2 = abs(sin(p2.x * 1.15 - cos(p2.y + t * 0.45)) * cos(p2.y * 1.05 + sin(p2.x - t * 0.3)));
-  float v = 1.0 - min(c1, c2);
-  return pow(clamp(v, 0.0, 1.0), 5.2);
+  vec2 q1 = p * 9.5 + vec2(t * 0.22, t * 0.06);
+  vec2 q2 = mat2(0.82, -0.57, 0.57, 0.82) * p * 12.8 - vec2(t * 0.16, -t * 0.09);
+  float w1 = abs(sin(q1.x + sin(q1.y * 1.15 + t * 0.35)) + cos(q1.y + sin(q1.x * 0.9 - t * 0.28)));
+  float w2 = abs(sin(q2.x - cos(q2.y * 1.1 - t * 0.31)) + cos(q2.y + sin(q2.x * 1.05 + t * 0.24)));
+  float c1 = pow(clamp(1.0 - w1 * 0.62, 0.0, 1.0), 4.2);
+  float c2 = pow(clamp(1.0 - w2 * 0.62, 0.0, 1.0), 4.2);
+  return clamp((c1 + c2 * 0.85) * 0.72, 0.0, 1.0);
 }
 
 vec3 fresnelSchlick(float cosTheta, vec3 F0) {
@@ -85,35 +94,35 @@ vec3 sampleOfficeEnv(vec3 R, float rough, float dayFactor, float twilight) {
   vec3 dir = normalize(R);
   float y = clamp(dir.y, -1.0, 1.0);
 
-  // Dark interior executive office base (warm-neutral charcoal, NOT blue-washed)
-  vec3 ceiling = mix(vec3(0.014, 0.015, 0.018), vec3(0.11, 0.12, 0.14), dayFactor);
-  vec3 floorBounce = mix(vec3(0.010, 0.010, 0.012), vec3(0.045, 0.046, 0.050), dayFactor);
-  vec3 env = y > 0.0 ? mix(floorBounce, ceiling, pow(y, 0.5)) : floorBounce;
+  // Dark interior executive office base (stays rich obsidian charcoal even in daylight!)
+  vec3 ceiling = mix(vec3(0.011, 0.012, 0.015), vec3(0.055, 0.062, 0.075), dayFactor);
+  vec3 floorBounce = mix(vec3(0.008, 0.008, 0.010), vec3(0.024, 0.026, 0.030), dayFactor);
+  vec3 env = y > 0.0 ? mix(floorBounce, ceiling, pow(y, 0.55)) : floorBounce;
 
-  // Panoramic window light pane in the -Z direction (daylight white / twilight gold / night city glow)
-  float winMask = smoothstep(-0.08, 0.55, -dir.z) * smoothstep(-0.22, 0.08, dir.y) * smoothstep(0.88, 0.35, dir.y);
-  vec3 nightWin = vec3(0.045, 0.068, 0.115) + vec3(0.08, 0.05, 0.03) * smoothstep(0.15, -0.05, dir.y);
-  vec3 twilightWin = mix(vec3(0.75, 0.38, 0.18), vec3(0.18, 0.30, 0.58), clamp(dir.y * 2.2, 0.0, 1.0));
-  vec3 dayWin = mix(vec3(0.95, 0.96, 0.98), vec3(0.56, 0.72, 0.94), clamp(dir.y * 1.4, 0.0, 1.0)) * 2.2;
+  // Panoramic window light pane in the -Z direction (daylight white / twilight gold / dark night city)
+  float winMask = smoothstep(0.08, 0.64, -dir.z) * smoothstep(-0.18, 0.08, dir.y) * smoothstep(0.80, 0.30, dir.y);
+  vec3 nightWin = vec3(0.018, 0.026, 0.044) + vec3(0.042, 0.028, 0.016) * smoothstep(0.08, -0.08, dir.y);
+  vec3 twilightWin = mix(vec3(0.68, 0.34, 0.14), vec3(0.12, 0.22, 0.44), clamp(dir.y * 2.2, 0.0, 1.0));
+  vec3 dayWin = mix(vec3(0.92, 0.95, 1.0), vec3(0.36, 0.56, 0.86), clamp(dir.y * 1.4, 0.0, 1.0)) * 1.35;
   vec3 winCol = mix(nightWin, dayWin, dayFactor);
-  winCol = mix(winCol, twilightWin * 1.4, twilight * 0.75);
-  env += winCol * winMask * (1.0 - rough * 0.45);
+  winCol = mix(winCol, twilightWin * 1.25, twilight * 0.75);
+  env += winCol * winMask * (1.0 - rough * 0.58);
 
   // Warm off-camera executive desk lamp reflection (upper-left-front ~3000K tungsten)
-  vec3 lampDir = normalize(vec3(-0.68, 0.58, 0.44));
+  vec3 lampDir = normalize(vec3(-0.72, 0.56, 0.40));
   float lampDot = max(dot(dir, lampDir), 0.0);
-  float lampSpec = pow(lampDot, mix(48.0, 4.0, rough));
-  float lampPower = mix(2.8, 0.85, dayFactor);
-  env += vec3(1.0, 0.70, 0.38) * lampSpec * lampPower;
+  float lampSpec = pow(lampDot, mix(76.0, 7.0, rough));
+  float lampPower = mix(2.3, 0.42, dayFactor);
+  env += vec3(1.0, 0.68, 0.36) * lampSpec * lampPower;
 
-  // Subtle overhead warm-neutral architectural strip
-  vec3 stripDir = normalize(vec3(0.12, 0.96, 0.22));
-  float stripSpec = pow(max(dot(dir, stripDir), 0.0), mix(36.0, 5.0, rough));
-  env += vec3(0.85, 0.88, 0.92) * stripSpec * mix(0.28, 0.75, dayFactor);
+  // Subtle recessed office ceiling downlight (tight specular, never washing surfaces milky grey!)
+  vec3 stripDir = normalize(vec3(0.08, 0.97, 0.20));
+  float stripSpec = pow(max(dot(dir, stripDir), 0.0), mix(110.0, 14.0, rough));
+  env += vec3(0.76, 0.79, 0.84) * stripSpec * mix(0.16, 0.34, dayFactor);
 
-  // Crisp electric-blue accent rim reflection from the dais ring below
-  float blueRim = pow(max(dot(dir, normalize(vec3(0.15, -0.35, -0.1))), 0.0), 4.0);
-  env += vec3(0.05, 0.48, 1.0) * blueRim * 0.18;
+  // Whisper-subtle electric-blue bounce only from below
+  float blueRim = pow(max(dot(dir, normalize(vec3(0.0, -0.85, -0.15))), 0.0), 5.5);
+  env += vec3(0.04, 0.42, 0.95) * blueRim * 0.075;
 
   return env;
 }
@@ -141,10 +150,10 @@ vec3 evalOfficePBR(
   vec3 Lo = vec3(0.0);
   float NdotV = max(dot(N, V), 0.001);
 
-  // 1. Panoramic Window Daylight (from -Z high-rise window direction)
+  // 1. Panoramic Window Daylight (from -Z high-rise window direction — crisp key light without blowing out dark basalt)
   vec3 winDir = normalize(vec3(0.16, 0.52 + 0.18 * dayFactor, -0.84));
-  vec3 winLightCol = mix(vec3(0.14, 0.22, 0.38) * 0.42, vec3(1.0, 0.99, 0.97) * 2.45, dayFactor);
-  winLightCol = mix(winLightCol, vec3(1.15, 0.62, 0.32) * 1.45, twilight * 0.8);
+  vec3 winLightCol = mix(vec3(0.14, 0.22, 0.38) * 0.38, vec3(1.0, 0.99, 0.96) * 1.75, dayFactor);
+  winLightCol = mix(winLightCol, vec3(1.15, 0.60, 0.30) * 1.35, twilight * 0.82);
   {
     vec3 L = winDir;
     vec3 H = normalize(V + L);
@@ -253,124 +262,134 @@ float sdSeg2(vec2 p, vec2 a, vec2 b) {
 }
 
 /**
- * Renders subtle nighttime panoramic window glare + interior scene reflection
- * + our own viewpoint as a physical camera/phone mounted on a tripod!
+ * Evaluates subtle, photographic double-pane architectural window reflection at night:
+ * soft warm lamp glare, faint interior office horizon, and a delicate ghosted
+ * reflection of the viewer's physical camera/phone mounted on a slim tripod.
+ * Returns vec4(additiveReflRGB, glassTintAttenuation).
  */
-vec3 evalWindowInteriorReflection(float az, float el, float frameMask, float nightVis) {
-  if (nightVis < 0.08 || frameMask > 0.8) return vec3(0.0);
+vec4 evalWindowInteriorReflection(float az, float el, float frameMask, float nightVis) {
+  if (nightVis < 0.08 || frameMask > 0.85) return vec4(0.0);
 
   vec3 refl = vec3(0.0);
-  float glassVis = (1.0 - frameMask) * smoothstep(0.08, 0.95, nightVis);
+  float glassVis = (1.0 - frameMask) * smoothstep(0.08, 0.96, nightVis);
 
-  // 1. Soft diagonal panoramic window glass glare from off-camera warm desk lamp
-  float lampGlare = exp(-pow(az + 0.44, 2.0) * 3.8 - pow(el - 0.16, 2.0) * 11.0);
-  float diagSheen = exp(-pow((az * 0.7 + el * 1.4 - 0.12), 2.0) * 9.0) * 0.18;
-  refl += vec3(0.42, 0.27, 0.13) * (lampGlare * 0.34 + diagSheen * 0.25);
+  // 1. Subtle architectural double-pane glass glare from warm off-camera tungsten desk lamp
+  float lampGlare = exp(-pow(az + 0.48, 2.0) * 3.4 - pow(el - 0.14, 2.0) * 10.0);
+  float diagSheen = exp(-pow((az * 0.65 + el * 1.35 - 0.10), 2.0) * 8.5) * 0.12;
+  refl += vec3(0.32, 0.20, 0.095) * (lampGlare * 0.22 + diagSheen * 0.18);
 
-  // 2. Subtle reflected office scene (reflected glowing electric-blue dais oval + warm desk horizon)
-  vec2 rDesk = vec2(az - uReflOffset.x * 0.35, (el - 0.035) * 2.6);
-  float daisOval = exp(-pow(abs(length(rDesk * vec2(1.4, 2.4)) - 0.24), 2.0) * 180.0);
-  float warmPool = exp(-pow(az + 0.22, 2.0) * 6.0 - pow(el - 0.03, 2.0) * 60.0);
-  refl += vec3(0.06, 0.56, 1.25) * daisOval * 0.20;
-  refl += vec3(0.38, 0.24, 0.12) * warmPool * 0.14;
+  // 2. Soft recessed warm office ceiling linear cove reflections (smooth Gaussian ovals, no stars)
+  float coveL = exp(-pow((az + 0.24) * 5.2, 2.0) - pow((el - 0.14) * 42.0, 2.0));
+  float coveR = exp(-pow((az - 0.24) * 5.2, 2.0) - pow((el - 0.14) * 42.0, 2.0));
+  refl += vec3(0.30, 0.20, 0.11) * (coveL + coveR) * 0.14;
 
-  // 3. Viewpoint self-reflection: Camera or Detected Smartphone mounted on a slim tabletop tripod!
-  // Coordinates centered around the reflected viewpoint in the panoramic window glass
-  vec2 p = vec2(az - uReflOffset.x * 0.55, el - (0.145 - uReflOffset.y * 0.22));
-  // Scale into crisp millimeter-like silhouette space
-  vec2 c = p * vec2(1.0, 1.0);
+  // 3. Faint reflected electric-blue dais oval & desk horizon in the lower glass
+  vec2 rDesk = vec2(az - uReflOffset.x * 0.35, (el - 0.025) * 2.8);
+  float daisOval = exp(-pow(abs(length(rDesk * vec2(1.4, 2.5)) - 0.22), 2.0) * 160.0);
+  refl += vec3(0.05, 0.48, 1.05) * daisOval * 0.11;
 
-  // Tripod legs diverging downward from the ball-head mount at (0, -0.042)
-  vec2 mount = vec2(0.0, -0.042);
-  float dLegL = sdSeg2(c, mount, vec2(-0.072, -0.175)) - 0.0024;
-  float dLegC = sdSeg2(c, mount, vec2( 0.000, -0.180)) - 0.0022;
-  float dLegR = sdSeg2(c, mount, vec2( 0.072, -0.175)) - 0.0024;
-  float dHead = sdRoundBox2(c - vec2(0.0, -0.036), vec2(0.014, 0.009), 0.003);
-  float dTripod = min(min(dLegL, dLegR), min(dLegC, dHead));
-  float tripodMask = smoothstep(0.0035, 0.0, dTripod);
+  // 4. Photographic ghost reflection of Camera / Auto-Detected Phone on a slim carbon tripod
+  // Double-pane glass offset creates authentic subtle architectural ghosting!
+  vec2 p = vec2(az - uReflOffset.x * 0.40, el - (-0.010 - uReflOffset.y * 0.18));
+  vec2 c = p * vec2(2.05, 2.05);
 
-  // Matte-dark tripod silhouette rim-lit by warm desk lamp on left edge & faint blue bounce below
-  vec3 tripodRim = mix(vec3(0.32, 0.22, 0.14), vec3(0.10, 0.34, 0.58), smoothstep(-0.02, 0.04, c.x));
-  float tripodEdge = smoothstep(0.004, 0.001, abs(dTripod));
-  refl += (vec3(0.07, 0.08, 0.10) * tripodMask + tripodRim * tripodEdge * 0.42) * 0.52;
+  float occ = 0.0;
+  for (int pane = 0; pane < 2; pane++) {
+    vec2 cp = c - (pane == 0 ? vec2(0.0) : vec2(0.0042, -0.0022));
+    float pWeight = pane == 0 ? 1.0 : 0.32;
 
-  // Device body reflection (switches silhouette to match active camera/phone!)
-  float bodyMask = 0.0;
-  float bodyEdge = 0.0;
-  vec3 details = vec3(0.0);
+    // Slim matte-carbon tripod legs descending from low-profile ball-head
+    vec2 mount = vec2(0.0, -0.044);
+    float dLegL = sdSeg2(cp, mount, vec2(-0.064, -0.21)) - 0.0014;
+    float dLegC = sdSeg2(cp, mount, vec2( 0.000, -0.22)) - 0.0012;
+    float dLegR = sdSeg2(cp, mount, vec2( 0.064, -0.21)) - 0.0014;
+    float dHead = sdRoundBox2(cp - vec2(0.0, -0.036), vec2(0.011, 0.007), 0.0022);
+    float dTripod = min(min(dLegL, dLegR), min(dLegC, dHead));
+    float tripodMask = smoothstep(0.0032, -0.0005, dTripod);
+    float tripodRim = smoothstep(0.0030, 0.0004, abs(dTripod));
 
-  if (uCameraShape == 0) {
-    // --- 0: PRO HD CAMCORDER ON TRIPOD ---
-    float dBody = sdRoundBox2(c - vec2(0.004, 0.002), vec2(0.036, 0.026), 0.006);
-    float dLens = length(c - vec2(0.006, 0.003)) - 0.017;
-    float dLcd  = sdRoundBox2(c - vec2(-0.048, 0.004), vec2(0.016, 0.014), 0.002);
-    bodyMask = smoothstep(0.003, 0.0, min(dBody, dLcd));
-    bodyEdge = smoothstep(0.0035, 0.0006, abs(dBody));
+    // Directional left-warm / right-cool rim light on the tripod legs (never chalky white)
+    vec3 legLit = mix(vec3(0.28, 0.18, 0.10), vec3(0.07, 0.18, 0.32), smoothstep(-0.02, 0.03, cp.x));
+    refl += (vec3(0.015, 0.017, 0.022) * tripodMask + legLit * tripodRim * 0.16) * pWeight * 0.55;
+    occ = max(occ, tripodMask * 0.24 * pWeight);
 
-    // Multi-coated optical lens glass ring glint
-    float lensRing = smoothstep(0.003, 0.0005, abs(dLens));
-    float lensGlass = smoothstep(0.016, 0.004, length(c - vec2(0.006, 0.003)));
-    details += vec3(0.28, 0.58, 0.92) * lensRing * 0.72 + vec3(0.08, 0.18, 0.32) * lensGlass * 0.45;
-    // Blinking red REC tally LED on front bezel
-    float recLed = exp(-dot(c - vec2(0.028, 0.017), c - vec2(0.028, 0.017)) * 22000.0);
-    float recPulse = 0.55 + 0.45 * sin(uTime * 3.5);
-    details += vec3(1.5, 0.14, 0.10) * recLed * recPulse * 0.95;
-    // Soft flip-out LCD viewfinder glow on left side
-    float lcdGlow = smoothstep(0.002, -0.002, dLcd);
-    details += vec3(0.18, 0.38, 0.58) * lcdGlow * 0.36;
-  } else if (uCameraShape == 1) {
-    // --- 1: SAMSUNG GALAXY S26 ULTRA (Sharp-corner titanium slab + vertical quad-lens array) ---
-    float dPhone = sdRoundBox2(c - vec2(0.0, 0.016), vec2(0.025, 0.048), 0.0028);
-    bodyMask = smoothstep(0.0028, 0.0, dPhone);
-    bodyEdge = smoothstep(0.0032, 0.0005, abs(dPhone));
+    // Physical device body silhouette (0=HD Camcorder, 1=S26 Ultra, 2=iPhone Pro, 3=Pixel Pro)
+    float bodyMask = 0.0;
+    float bodyEdge = 0.0;
+    vec3 details = vec3(0.0);
 
-    // Iconic vertical triple primary rings + twin secondary telephoto/laser-AF rings
-    vec2 lenses[5];
-    lenses[0] = vec2(-0.011, 0.048);
-    lenses[1] = vec2(-0.011, 0.032);
-    lenses[2] = vec2(-0.011, 0.016);
-    lenses[3] = vec2( 0.004, 0.040);
-    lenses[4] = vec2( 0.004, 0.024);
-    for (int i = 0; i < 5; i++) {
-      float rad = i < 3 ? 0.0056 : 0.0034;
-      float dl = length(c - lenses[i]) - rad;
-      float ring = smoothstep(0.0022, 0.0004, abs(dl));
-      float glint = exp(-dot(c - (lenses[i] + vec2(-0.001, 0.001)), c - (lenses[i] + vec2(-0.001, 0.001))) * 85000.0);
-      details += vec3(0.32, 0.58, 0.88) * ring * 0.65 + vec3(0.95, 0.82, 0.66) * glint * 0.7;
+    if (uCameraShape == 0) {
+      // 0: PRO HD CAMCORDER ON TRIPOD
+      float dBody = sdRoundBox2(cp - vec2(0.004, 0.002), vec2(0.033, 0.022), 0.005);
+      float dLens = length(cp - vec2(0.006, 0.003)) - 0.0145;
+      float dLcd  = sdRoundBox2(cp - vec2(-0.042, 0.004), vec2(0.013, 0.011), 0.002);
+      bodyMask = smoothstep(0.0032, -0.0005, min(dBody, dLcd));
+      bodyEdge = smoothstep(0.0028, 0.0004, abs(dBody));
+
+      float lensRing = smoothstep(0.0025, 0.0004, abs(dLens));
+      float lensCoat = smoothstep(0.013, 0.003, length(cp - vec2(0.006, 0.003)));
+      details += vec3(0.16, 0.36, 0.62) * lensRing * 0.36 + vec3(0.04, 0.09, 0.18) * lensCoat * 0.28;
+      // Authentic soft warm-red tally LED reflected in glass
+      float recLed = exp(-dot(cp - vec2(0.025, 0.014), cp - vec2(0.025, 0.014)) * 22000.0);
+      float recPulse = 0.55 + 0.45 * sin(uTime * 3.0);
+      details += vec3(1.15, 0.10, 0.06) * recLed * recPulse * 0.52;
+      float lcdGlow = smoothstep(0.002, -0.002, dLcd);
+      details += vec3(0.09, 0.22, 0.36) * lcdGlow * 0.22;
+    } else if (uCameraShape == 1) {
+      // 1: SAMSUNG GALAXY S26 ULTRA (Sharp titanium slab + vertical quad-lens floating rings)
+      float dPhone = sdRoundBox2(cp - vec2(0.0, 0.015), vec2(0.022, 0.044), 0.0022);
+      bodyMask = smoothstep(0.0032, -0.0005, dPhone);
+      bodyEdge = smoothstep(0.0026, 0.0004, abs(dPhone));
+
+      vec2 lenses[5];
+      lenses[0] = vec2(-0.0095, 0.044);
+      lenses[1] = vec2(-0.0095, 0.029);
+      lenses[2] = vec2(-0.0095, 0.014);
+      lenses[3] = vec2( 0.0040, 0.036);
+      lenses[4] = vec2( 0.0040, 0.021);
+      for (int i = 0; i < 5; i++) {
+        float rad = i < 3 ? 0.0050 : 0.0029;
+        float dl = length(cp - lenses[i]) - rad;
+        float ring = smoothstep(0.0020, 0.0003, abs(dl));
+        float glint = exp(-dot(cp - (lenses[i] + vec2(-0.001, 0.001)), cp - (lenses[i] + vec2(-0.001, 0.001))) * 85000.0);
+        details += vec3(0.22, 0.38, 0.62) * ring * 0.34 + vec3(0.85, 0.68, 0.48) * glint * 0.42;
+      }
+    } else if (uCameraShape == 2) {
+      // 2: IPHONE PRO (Rounded titanium frame + triangular triple-lens plateau)
+      float dPhone = sdRoundBox2(cp - vec2(0.0, 0.014), vec2(0.021, 0.042), 0.0072);
+      float dPlat  = sdRoundBox2(cp - vec2(-0.006, 0.035), vec2(0.0115, 0.0125), 0.0030);
+      bodyMask = smoothstep(0.0032, -0.0005, dPhone);
+      bodyEdge = smoothstep(0.0026, 0.0004, abs(dPhone)) + smoothstep(0.0018, 0.0003, abs(dPlat)) * 0.4;
+
+      vec2 lenses[3];
+      lenses[0] = vec2(-0.0105, 0.041);
+      lenses[1] = vec2(-0.0105, 0.029);
+      lenses[2] = vec2(-0.0010, 0.035);
+      for (int i = 0; i < 3; i++) {
+        float dl = length(cp - lenses[i]) - 0.0046;
+        float glint = exp(-dot(cp - (lenses[i] + vec2(-0.001, 0.001)), cp - (lenses[i] + vec2(-0.001, 0.001))) * 85000.0);
+        details += vec3(0.24, 0.38, 0.58) * smoothstep(0.0020, 0.0003, abs(dl)) * 0.38 + vec3(0.85, 0.68, 0.48) * glint * 0.38;
+      }
+    } else {
+      // 3: PIXEL PRO (Signature horizontal camera bar visor)
+      float dPhone = sdRoundBox2(cp - vec2(0.0, 0.014), vec2(0.021, 0.042), 0.0062);
+      float dVisor = sdRoundBox2(cp - vec2(0.0, 0.035), vec2(0.0205, 0.0070), 0.0042);
+      bodyMask = smoothstep(0.0032, -0.0005, dPhone);
+      bodyEdge = smoothstep(0.0026, 0.0004, abs(dPhone));
+      details += vec3(0.30, 0.35, 0.42) * smoothstep(0.0018, 0.0002, abs(dVisor)) * 0.42;
+      float dLensL = length(cp - vec2(-0.007, 0.035)) - 0.0036;
+      float dLensR = length(cp - vec2( 0.006, 0.035)) - 0.0036;
+      details += vec3(0.20, 0.40, 0.66) * (smoothstep(0.0018, 0.0003, abs(dLensL)) + smoothstep(0.0018, 0.0003, abs(dLensR))) * 0.40;
     }
-  } else if (uCameraShape == 2) {
-    // --- 2: IPHONE PRO (Rounded titanium slab + square camera plateau + triangular 3 lenses) ---
-    float dPhone = sdRoundBox2(c - vec2(0.0, 0.015), vec2(0.024, 0.046), 0.008);
-    float dPlat  = sdRoundBox2(c - vec2(-0.007, 0.039), vec2(0.013, 0.014), 0.0035);
-    bodyMask = smoothstep(0.0028, 0.0, dPhone);
-    bodyEdge = smoothstep(0.0032, 0.0005, abs(dPhone)) + smoothstep(0.002, 0.0004, abs(dPlat)) * 0.55;
 
-    vec2 lenses[3];
-    lenses[0] = vec2(-0.012, 0.045);
-    lenses[1] = vec2(-0.012, 0.032);
-    lenses[2] = vec2(-0.001, 0.0385);
-    for (int i = 0; i < 3; i++) {
-      float dl = length(c - lenses[i]) - 0.0052;
-      details += vec3(0.36, 0.56, 0.82) * smoothstep(0.0022, 0.0004, abs(dl)) * 0.70;
-    }
-  } else {
-    // --- 3: PIXEL PRO (Rounded slab + iconic horizontal camera visor bar) ---
-    float dPhone = sdRoundBox2(c - vec2(0.0, 0.015), vec2(0.024, 0.046), 0.007);
-    float dVisor = sdRoundBox2(c - vec2(0.0, 0.038), vec2(0.0235, 0.008), 0.005);
-    bodyMask = smoothstep(0.0028, 0.0, dPhone);
-    bodyEdge = smoothstep(0.0032, 0.0005, abs(dPhone));
-    details += vec3(0.42, 0.48, 0.56) * smoothstep(0.002, 0.0, abs(dVisor)) * 0.75;
-    float dLensL = length(c - vec2(-0.008, 0.038)) - 0.0042;
-    float dLensR = length(c - vec2( 0.007, 0.038)) - 0.0042;
-    details += vec3(0.28, 0.58, 0.92) * (smoothstep(0.002, 0.0004, abs(dLensL)) + smoothstep(0.002, 0.0004, abs(dLensR))) * 0.70;
+    // Subtle left-warm / right-cool satin titanium edge catch on reflected device
+    vec3 bevelCol = mix(vec3(0.42, 0.27, 0.14), vec3(0.14, 0.32, 0.56), smoothstep(-0.018, 0.022, cp.x));
+    vec3 camRefl = vec3(0.020, 0.024, 0.032) * bodyMask + bevelCol * bodyEdge * 0.22 + details;
+    refl += camRefl * pWeight * 0.42;
+    occ = max(occ, bodyMask * 0.32 * pWeight);
   }
 
-  // Warm tungsten edge highlight on left bevel of camera/phone + subtle cool reflection
-  vec3 bevelCol = mix(vec3(0.62, 0.42, 0.24), vec3(0.22, 0.52, 0.85), smoothstep(-0.02, 0.025, c.x));
-  vec3 camRefl = vec3(0.09, 0.10, 0.12) * bodyMask + bevelCol * bodyEdge * 0.55 + details;
-  refl += camRefl * 0.44;
-
-  return refl * glassVis;
+  return vec4(refl * glassVis, occ * glassVis);
 }
 
 vec3 renderSkyAndClouds(vec3 rd) {
@@ -385,9 +404,9 @@ vec3 renderSkyAndClouds(vec3 rd) {
   vec3 twiHor = vec3(0.88, 0.42, 0.22);
   vec3 twiSky = mix(twiHor, twiZen, smoothstep(-0.02, 0.34, el));
 
-  vec3 dayZen = vec3(0.28, 0.50, 0.82);
-  vec3 dayHor = vec3(0.86, 0.91, 0.96);
-  vec3 daySky = mix(dayHor, dayZen, smoothstep(-0.02, 0.48, el));
+  vec3 dayZen = vec3(0.14, 0.36, 0.72);
+  vec3 dayHor = vec3(0.70, 0.80, 0.92);
+  vec3 daySky = mix(dayHor, dayZen, smoothstep(-0.04, 0.46, el));
 
   vec3 sky = mix(nightSky, daySky, uDayFactor);
   sky = mix(sky, twiSky, uTwilight * 0.82);
@@ -434,145 +453,154 @@ void renderCityLayer(
   float r2 = hash11(colId * 2.91 + seedOffset * 7.1);
   float r3 = hash11(colId * 5.13 + seedOffset * 3.7);
 
-  // Gaps between towers reveal distant street canyons & deeper layers
-  float widthPad = 0.08 + 0.14 * r3;
+  // Architectural skyscraper silhouette calibrated to the high-rise camera view frustum
+  float widthPad = 0.14 + 0.22 * r3;
   if (localX < widthPad || localX > 1.0 - widthPad) return;
 
   float bx = (localX - widthPad) / max(1.0 - 2.0 * widthPad, 0.05);
-  float topEl = baseEl + (0.18 + 0.82 * pow(r1, 1.35)) * maxH;
+  // Varied skyline heights leaving generous open sky above the towers!
+  float topEl = baseEl + (0.12 + 0.88 * pow(r1, 1.85)) * maxH;
 
-  // Architectural stepped crown setback on select corporate towers
-  if (r2 > 0.62 && abs(bx - 0.5) > 0.28) {
-    topEl -= 0.025 * maxH;
+  if (r2 > 0.58 && abs(bx - 0.5) > 0.26) {
+    topEl -= 0.12 * maxH;
   }
 
-  // Spire antenna on tallest towers
-  float spireH = (r1 > 0.78) ? 0.045 : 0.0;
-  if (el > topEl && el < topEl + spireH && abs(bx - 0.5) < 0.03) {
-    col = mix(vec3(0.04, 0.05, 0.07), vec3(0.45, 0.50, 0.58), uDayFactor);
-    // Blinking red aviation beacon at spire tip
+  // Slender rooftop spire & blinking aviation beacon on hero towers
+  float spireH = (r1 > 0.76) ? 0.032 : 0.0;
+  if (el > topEl && el < topEl + spireH && abs(bx - 0.5) < 0.022) {
+    col = mix(vec3(0.03, 0.035, 0.045), vec3(0.42, 0.46, 0.52), uDayFactor);
     float tipD = abs(el - (topEl + spireH * 0.92));
-    if (tipD < 0.0045) {
-      float blink = 0.35 + 0.65 * pow(sin(uTime * 2.2 + colId * 3.1) * 0.5 + 0.5, 4.0);
-      col += vec3(1.6, 0.12, 0.08) * blink * (0.4 + 0.9 * nightVis);
+    if (tipD < 0.0032) {
+      float blink = 0.25 + 0.75 * pow(sin(uTime * 2.1 + colId * 3.1) * 0.5 + 0.5, 5.0);
+      col += vec3(1.5, 0.10, 0.06) * blink * (0.3 + 0.9 * nightVis);
     }
     return;
   }
 
   if (el > topEl) return;
 
-  // Facade base color (sunlit glass-concrete in day, dark charcoal silhouette at night)
-  float sideShade = smoothstep(0.65, 0.72, bx);
-  vec3 dayFacade = mix(vec3(0.32, 0.38, 0.46), vec3(0.18, 0.22, 0.29), sideShade);
-  vec3 nightFacade = mix(vec3(0.018, 0.024, 0.036), vec3(0.010, 0.014, 0.022), sideShade);
+  // Architectural glass-curtain-wall facade (crisp dark-tinted glass in daylight + moody slate at night)
+  float sideShade = smoothstep(0.60, 0.64, bx);
+  vec3 dayFacade = mix(vec3(0.18, 0.24, 0.32), vec3(0.075, 0.10, 0.15), sideShade);
+  vec3 nightFacade = mix(vec3(0.015, 0.019, 0.028), vec3(0.008, 0.010, 0.016), sideShade);
   vec3 facade = mix(nightFacade, dayFacade, uDayFactor);
 
-  // Subtle sunlit glass specular bands during daytime
-  float glassBand = smoothstep(0.4, 0.9, sin(el * 260.0 + r2 * 10.0)) * 0.14 * uDayFactor;
-  facade += vec3(0.45, 0.55, 0.68) * glassBand * (1.0 - sideShade);
-
-  // Procedural office window grid glowing at dusk & night
-  float winCols = 4.0 + floor(r2 * 5.0);
-  float winRows = 38.0 + floor(r3 * 28.0);
-  vec2 wCell = vec2(bx * winCols, (topEl - el) * winRows * 6.5);
+  // Fine, photorealistic tiny architectural window panes (visible both as tinted daylight curtain wall & night offices!)
+  float winCols = 14.0 + floor(r2 * 12.0);
+  float winRows = 95.0 + floor(r3 * 55.0);
+  vec2 wCell = vec2(bx * winCols, (topEl - el) * winRows * 4.5);
   vec2 wId = floor(wCell);
   vec2 wF = fract(wCell);
-  float inPane = step(0.16, wF.x) * step(wF.x, 0.84) * step(0.24, wF.y) * step(wF.y, 0.78);
+  float inPane = step(0.22, wF.x) * step(wF.x, 0.78) * step(0.28, wF.y) * step(wF.y, 0.76);
+
+  // Daytime architectural curtain-wall glass reflection & sunlit structural spandrel contrast
+  float spandrel = 1.0 - step(0.26, wF.y) * step(wF.y, 0.78);
+  float skyBand = smoothstep(0.15, 0.88, sin(bx * 11.0 + r2 * 6.28) * 0.5 + 0.5) * (0.45 + 0.55 * hash21(wId * 0.25 + colId));
+  vec3 dayGlassRefl = mix(vec3(0.32, 0.48, 0.70), vec3(0.72, 0.82, 0.94), skyBand);
+  facade = mix(facade, dayGlassRefl * (1.0 - sideShade * 0.55), inPane * uDayFactor * 0.52);
+  facade = mix(facade, mix(vec3(0.40, 0.43, 0.48), vec3(0.12, 0.14, 0.18), sideShade), spandrel * uDayFactor * 0.38);
+
+  // Nighttime lit office clusters
   float floorLit = hash21(vec2(colId * 3.1, wId.y * 1.7 + seedOffset));
-  float roomLit = hash21(vec2(wId.x + colId * 13.0, wId.y * 2.3 + seedOffset));
-  float litMask = inPane * step(0.56, floorLit) * step(0.42, roomLit);
+  float cluster = hash21(vec2(floor(wId.x * 0.35) + colId * 7.0, wId.y * 2.3 + seedOffset));
+  float paneRand = hash21(vec2(wId.x + colId * 13.0, wId.y * 3.1 + seedOffset));
+  float litMask = inPane * step(0.58, floorLit) * step(0.46, cluster) * step(0.32, paneRand);
 
-  // Realistic mix of warm office tungsten, neutral white, and rare electric-blue corporate floors
   float huePick = hash21(wId + vec2(colId, seedOffset));
-  vec3 winLight = huePick < 0.62
-    ? vec3(1.05, 0.78, 0.46)
-    : (huePick < 0.88 ? vec3(0.82, 0.90, 1.0) : vec3(0.14, 0.68, 1.35));
-  facade += winLight * litMask * (0.55 + 0.55 * (1.0 - sideShade)) * nightVis * 0.95;
+  vec3 winLight = huePick < 0.68
+    ? vec3(1.05, 0.76, 0.44)
+    : (huePick < 0.92 ? vec3(0.84, 0.89, 0.98) : vec3(0.12, 0.62, 1.35));
+  facade += winLight * litMask * (0.45 + 0.55 * (1.0 - sideShade)) * nightVis * 0.85;
 
-  // Occasional electric-blue corporate crown strip on modern high-rises
-  if (r2 > 0.72 && (topEl - el) < 0.0055) {
-    facade += vec3(0.10, 0.68, 1.45) * (0.35 + 1.15 * nightVis);
+  // Rare crisp rooftop aviation/corporate accent hairline
+  if (r2 > 0.82 && (topEl - el) < 0.0028) {
+    facade += vec3(0.08, 0.62, 1.35) * (0.20 + 0.85 * nightVis);
   }
 
-  // Atmospheric perspective haze
-  vec3 hazeCol = mix(vec3(0.025, 0.038, 0.065), vec3(0.76, 0.84, 0.93), uDayFactor);
-  hazeCol = mix(hazeCol, vec3(0.65, 0.36, 0.24), uTwilight * 0.65);
-  col = mix(facade, hazeCol, depthFade);
+  // Realistic urban atmospheric perspective (restrained in daylight so glass facades stay crisp!)
+  vec3 hazeCol = mix(vec3(0.020, 0.028, 0.048), vec3(0.62, 0.74, 0.88), uDayFactor);
+  hazeCol = mix(hazeCol, vec3(0.62, 0.34, 0.20), uTwilight * 0.65);
+  float baseMist = smoothstep(baseEl + 0.06, baseEl - 0.04, el) * mix(0.48, 0.28, uDayFactor);
+  float atmFade = depthFade * mix(0.95, 0.58, uDayFactor) + baseMist;
+  col = mix(facade, hazeCol, clamp(atmFade, 0.0, 0.78));
 }
 
 void main() {
-  // Reconstruct world ray for each background pixel
   vec4 target = uInvViewProj * vec4(vNdc, 1.0, 1.0);
   vec3 rd = normalize(target.xyz / target.w - uEyePos);
 
   float az = atan(rd.x, -rd.z);
   float el = rd.y;
-  float nightVis = clamp(uNightFactor + uTwilight * 0.72, 0.05, 1.0);
+  float nightVis = clamp(uNightFactor + uTwilight * 0.72, 0.04, 1.0);
 
   vec3 col = renderSkyAndClouds(rd);
 
-  // Distant street-level canyon haze & moving avenue traffic far below (el < 0.01)
-  if (el < 0.04) {
-    float streetDepth = clamp((0.02 - el) * 14.0, 0.0, 1.0);
-    vec3 canyonBase = mix(vec3(0.018, 0.024, 0.038), vec3(0.28, 0.33, 0.40), uDayFactor);
-    col = mix(col, canyonBase, smoothstep(0.03, -0.02, el));
+  // Subtle city horizon skyglow right behind the skyline
+  float horGlow = exp(-pow(el + 0.08, 2.0) * 45.0);
+  col += mix(vec3(0.06, 0.045, 0.035), vec3(0.02, 0.03, 0.05), 0.5) * horGlow * nightVis;
 
-    // Distant street-level avenue arteries & moving headlights/taillights
-    float roadY = fract(el * 55.0);
-    float roadBand = smoothstep(0.18, 0.0, abs(roadY - 0.5));
-    float laneDir = step(0.5, hash11(floor(el * 55.0) * 7.3)) * 2.0 - 1.0;
-    float carStream = fract(az * 24.0 + uTime * 0.22 * laneDir + hash11(floor(el * 55.0)) * 5.0);
-    float carDot = smoothstep(0.07, 0.0, abs(carStream - 0.5)) * roadBand * streetDepth;
-    vec3 carCol = laneDir > 0.0 ? vec3(1.2, 0.92, 0.65) : vec3(1.3, 0.18, 0.12);
-    // Warm sodium/LED streetlamps
-    float lampGrid = smoothstep(0.09, 0.0, abs(fract(az * 42.0) - 0.5)) * roadBand * streetDepth;
-    col += (carCol * carDot * 1.1 + vec3(1.0, 0.72, 0.36) * lampGrid * 0.32) * nightVis;
+  // Distant street-level urban canyon & moving avenue traffic far below (el < -0.07)
+  if (el < -0.05) {
+    float streetDepth = smoothstep(-0.05, -0.14, el);
+    vec3 canyonBase = mix(vec3(0.012, 0.016, 0.024), vec3(0.24, 0.28, 0.34), uDayFactor);
+    col = mix(col, canyonBase, streetDepth * 0.85);
+
+    // Perspective-foreshortened distant street avenues & moving car lights
+    float perspZ = 1.0 / max(-el - 0.04, 0.015);
+    float roadY = fract(perspZ * 0.55);
+    float roadBand = smoothstep(0.14, 0.0, abs(roadY - 0.5));
+    float rowId = floor(perspZ * 0.55);
+    float laneDir = step(0.5, hash11(rowId * 7.3)) * 2.0 - 1.0;
+    float carStream = fract(az * 34.0 + uTime * 0.16 * laneDir + hash11(rowId) * 5.0);
+    float carDot = smoothstep(0.045, 0.0, abs(carStream - 0.5)) * roadBand * streetDepth;
+    vec3 carCol = laneDir > 0.0 ? vec3(1.15, 0.88, 0.58) : vec3(1.35, 0.16, 0.10);
+    float lampGrid = smoothstep(0.05, 0.0, abs(fract(az * 58.0) - 0.5)) * roadBand * streetDepth;
+    col += (carCol * carDot * 1.15 + vec3(1.0, 0.68, 0.34) * lampGrid * 0.28) * nightVis;
   }
 
-  // Three parallax depth layers of metropolis skyscrapers
-  renderCityLayer(col, az + uEyePos.x * 0.008, el, 7.5, -0.04, 0.30, 0.52, 11.2, nightVis);
-  renderCityLayer(col, az + uEyePos.x * 0.018, el, 5.2, -0.05, 0.26, 0.30, 27.6, nightVis);
+  // Three calibrated skyline tiers leaving real open sky above!
+  renderCityLayer(col, az + uEyePos.x * 0.006, el, 10.5, -0.16, 0.21, 0.58, 11.2, nightVis);
+  renderCityLayer(col, az + uEyePos.x * 0.014, el,  7.2, -0.18, 0.20, 0.34, 27.6, nightVis);
 
-  // Mid-altitude AV (Autonomous Aerial Vehicle) traffic lanes gliding between mid & near towers!
-  for (int i = 0; i < 5; i++) {
+  // Delicate high-altitude AV traffic gliding smoothly across the open sky & between spires
+  for (int i = 0; i < 4; i++) {
     float fi = float(i);
-    float laneEl = 0.045 + fi * 0.048 + sin(az * 1.4 + fi * 2.1) * 0.008;
+    float laneEl = -0.06 + fi * 0.042 + sin(az * 1.2 + fi * 2.1) * 0.005;
     float dirSign = mod(fi, 2.0) < 0.5 ? 1.0 : -1.0;
-    float spd = (0.045 + 0.025 * hash11(fi * 4.7)) * dirSign;
-    float spacing = 3.2 + fi * 0.7;
-    float cell = (az + uEyePos.x * 0.024) * spacing - uTime * spd * spacing + fi * 1.9;
+    float spd = (0.032 + 0.018 * hash11(fi * 4.7)) * dirSign;
+    float spacing = 4.2 + fi * 0.9;
+    float cell = (az + uEyePos.x * 0.020) * spacing - uTime * spd * spacing + fi * 1.9;
     float avId = floor(cell);
     float avX = fract(cell) - 0.5;
-    float avY = (el - laneEl) * 140.0;
+    float avY = (el - laneEl) * 195.0;
 
-    // Only spawn an AV on ~55% of slots for natural cadence
-    if (hash11(avId * 3.9 + fi * 17.0) > 0.45) {
-      float bodyGlow = exp(-(avX * avX * 2200.0 + avY * avY * 1.4));
-      // Subtle fading horizontal flight trail behind the AV
+    if (hash11(avId * 3.9 + fi * 17.0) > 0.48) {
+      float bodyGlow = exp(-(avX * avX * 4200.0 + avY * avY * 1.9));
       float behind = -avX * dirSign;
-      float trail = smoothstep(0.0, 0.01, behind) * exp(-behind * 18.0) * exp(-avY * avY * 2.6);
-      vec3 avHead = dirSign > 0.0 ? vec3(1.4, 1.35, 1.25) : vec3(1.5, 0.22, 0.16);
-      vec3 avTrail = mix(vec3(0.10, 0.65, 1.4), avHead * 0.6, 0.35);
-      float avVis = mix(1.15, 0.38, uDayFactor);
-      col += (avHead * bodyGlow * 1.5 + avTrail * trail * 0.45) * avVis;
+      float trail = smoothstep(0.0, 0.006, behind) * exp(-behind * 28.0) * exp(-avY * avY * 3.5);
+      vec3 avHead = dirSign > 0.0 ? vec3(1.35, 1.30, 1.20) : vec3(1.45, 0.18, 0.12);
+      vec3 avTrail = mix(vec3(0.08, 0.58, 1.3), avHead * 0.5, 0.45);
+      float avVis = mix(1.05, 0.28, uDayFactor);
+      col += (avHead * bodyGlow * 1.35 + avTrail * trail * 0.32) * avVis;
     }
   }
 
-  // Nearest flanking foreground towers
-  renderCityLayer(col, az + uEyePos.x * 0.032, el, 3.6, -0.06, 0.22, 0.14, 53.4, nightVis);
+  // Flanking foreground executive towers on far left & right edges
+  renderCityLayer(col, az + uEyePos.x * 0.026, el, 4.8, -0.20, 0.19, 0.14, 53.4, nightVis);
 
-  // Subtle high-rise office panoramic window mullions (dark brushed aluminum frames)
-  float mullionX = abs(fract((az + 0.38) * 1.15) - 0.5);
-  float vMullion = smoothstep(0.012, 0.006, mullionX);
-  float hTransom = smoothstep(0.008, 0.004, abs(el - 0.34));
+  // Sleek symmetrical high-rise architectural window mullions framing the panoramic glass (never bisecting the hero!)
+  float mullionDist = abs(abs(az) - 0.54);
+  float vMullion = smoothstep(0.013, 0.0085, mullionDist);
+  float vEdgeHighlight = smoothstep(0.0135, 0.0110, mullionDist) * smoothstep(0.0085, 0.0110, mullionDist);
+  float hTransom = smoothstep(0.008, 0.004, abs(el - 0.23));
   float frameMask = clamp(vMullion + hTransom, 0.0, 1.0);
-  vec3 frameCol = mix(vec3(0.015, 0.017, 0.022), vec3(0.09, 0.10, 0.12), uDayFactor);
-  // Subtle warm interior edge glint on mullions
-  frameCol += vec3(0.18, 0.12, 0.07) * smoothstep(0.014, 0.009, mullionX) * nightVis;
-  col = mix(col, frameCol, frameMask * 0.88);
+  vec3 frameCol = mix(vec3(0.008, 0.009, 0.012), vec3(0.055, 0.062, 0.072), uDayFactor);
+  frameCol += vec3(0.18, 0.12, 0.06) * vEdgeHighlight * nightVis;
+  col = mix(col, frameCol, frameMask * 0.94);
 
-  // Nighttime window glare + reflected office scene + camera-on-tripod viewpoint self-reflection!
-  col += evalWindowInteriorReflection(az, el, frameMask, nightVis);
+  // Subtle nighttime window glare + reflected office scene + camera/phone-on-tripod ghost reflection
+  vec4 winRefl = evalWindowInteriorReflection(az, el, frameMask, nightVis);
+  col = col * (1.0 - winRefl.a) + winRefl.rgb;
 
   fragColor = vec4(col, 1.0);
 }
@@ -684,20 +712,40 @@ void main() {
   vec3 N = normalize(vNormal);
   if (!gl_FrontFacing) N = -N;
 
-  // Authentic woven warp & weft yarns with organic slubbed fiber variation
-  vec2 yarnUv = vUv * 165.0;
-  float warp = sin(yarnUv.x * PI) * 0.5 + 0.5;
-  float weft = sin(yarnUv.y * PI) * 0.5 + 0.5;
-  float checker = step(0.5, fract((floor(yarnUv.x) + floor(yarnUv.y)) * 0.5));
-  float weaveHeight = mix(warp, weft, checker);
+  // Anti-aliased, mip-band-limited woven warp & weft yarns (ZERO moire/sparkle at any distance!)
+  vec2 yarnUv = vUv * 88.0;
+  vec2 fw = fwidth(yarnUv);
+  float aa = smoothstep(0.55, 0.08, max(fw.x, fw.y));
 
-  // Natural slubbing (uneven thickness & variegated organic dyeing along threads)
-  float warpSlub = fbm2(vec2(vUv.x * 26.0, vUv.y * 5.0));
-  float weftSlub = fbm2(vec2(vUv.x * 5.0, vUv.y * 28.0));
-  float macroVariegation = fbm2(vUv * 6.5);
+  float warpPhase = yarnUv.x * PI;
+  float weftPhase = yarnUv.y * PI;
+  float warp = sin(warpPhase) * 0.5 + 0.5;
+  float weft = sin(weftPhase) * 0.5 + 0.5;
+  float checker = step(0.5, fract((floor(yarnUv.x) + floor(yarnUv.y)) * 0.5));
+  float weaveHeight = mix(0.5, mix(warp, weft, checker), aa);
+
+  // Natural slubbing (uneven organic yarn thickness & variegated botanical dyeing along threads)
+  float warpSlub = fbmFast(vec2(vUv.x * 24.0, vUv.y * 4.5));
+  float weftSlub = fbmFast(vec2(vUv.x * 4.5, vUv.y * 26.0));
+  float macroVariegation = fbmFast(vUv * 5.8);
   float slub = mix(warpSlub, weftSlub, 0.5);
 
-  vec3 microN = normalize(N + vec3((warp - 0.5) * 0.14, 0.0, (weft - 0.5) * 0.14));
+  // Smooth analytic tangent frame from low-frequency mesh derivatives (never aliases!)
+  vec3 dpdx = dFdx(vWorldPos);
+  vec3 dpdy = dFdy(vWorldPos);
+  vec2 duvdx = dFdx(vUv);
+  vec2 duvdy = dFdy(vUv);
+  vec3 T = normalize(dpdx * duvdy.y - dpdy * duvdx.y + vec3(1e-5, 0.0, 0.0));
+  T = normalize(T - N * dot(N, T));
+  vec3 B = cross(N, T);
+
+  // Analytic woven yarn slope attenuated smoothly by mip-band-limit factor aa
+  float dWeaveU = mix(cos(warpPhase), 0.0, checker) * 0.24 * aa + (warpSlub - 0.5) * 0.12;
+  float dWeaveV = mix(0.0, cos(weftPhase), checker) * 0.24 * aa + (weftSlub - 0.5) * 0.12;
+  vec3 microN = normalize(N - T * dWeaveU - B * dWeaveV);
+
+  // Soft fold self-occlusion inside deep drapery valleys
+  float foldAO = 0.62 + 0.38 * smoothstep(-0.25, 0.70, N.y);
 
   vec3 albedo;
   float metallic = 0.02;
@@ -747,17 +795,17 @@ void main() {
     sheenAmt = 0.18;
   }
 
-  vec3 col = evalOfficePBR(vWorldPos, microN, V, albedo, metallic, roughness, uDayFactor, uTwilight, 1.0, 1.0, 0.95);
+  vec3 col = evalOfficePBR(vWorldPos, microN, V, albedo, metallic, roughness, uDayFactor, uTwilight, 1.0, 1.0, 0.80) * foldAO;
 
   // Natural Charlie-style cloth fiber grazing fuzz sheen
   float NdotV = max(dot(microN, V), 0.0);
-  float sheen = pow(1.0 - NdotV, 3.6);
-  col += sheenColor * sheen * sheenAmt * (0.55 + 0.45 * weaveHeight);
+  float sheen = pow(1.0 - NdotV, 3.4);
+  col += sheenColor * sheen * sheenAmt * (0.55 + 0.45 * weaveHeight) * foldAO;
 
   // Subtle translucent back-lighting through natural woven cloth when backlit by window daylight
   vec3 winDir = normalize(vec3(0.16, 0.56, -0.84));
   float backLight = pow(max(dot(V, -winDir), 0.0), 3.0) * (1.0 - metallic);
-  col += albedo * vec3(1.0, 0.92, 0.80) * backLight * (0.28 * uDayFactor + 0.12);
+  col += albedo * vec3(1.0, 0.92, 0.80) * backLight * (0.24 * uDayFactor + 0.09);
 
   // Optional Geometry Video UV grid inspection overlay
   if (uInspectMode > 0.01) {
@@ -811,6 +859,7 @@ uniform float uWeirParam;
 uniform vec3 uActiveStonePos;
 uniform float uPulseTime;
 uniform vec3 uStonePositions[4];
+uniform vec3 uClockPos;
 uniform float uCenterShadowRadius;
 
 out vec4 fragColor;
@@ -836,34 +885,34 @@ void main() {
   vec3 V = normalize(uEyePos - vWorldPos);
   vec2 xz = vWorldPos.xz;
 
-  // Natural volcanic charcoal basalt grain (earthy neutral dark slate — NOT blue-tinted)
-  float grain = fbm2(xz * 6.8);
-  float fine = noise2(xz * 42.0);
+  // Natural volcanic charcoal basalt grain (fast 2-octave noise + honed slate micro-relief)
+  float grain = fbmFast(xz * 6.8);
+  float fine = noise2(xz * 48.0);
   float rCenter = length(xz - vec2(0.0, -0.18));
-  float inDais = smoothstep(1.22, 0.90, rCenter);
+  float inDais = smoothstep(1.20, 0.88, rCenter);
   float raked = sin(rCenter * 44.0) * 0.5 + 0.5;
 
-  vec3 N = normalize(vNormal + vec3((grain - 0.5) * 0.10 + (fine - 0.5) * 0.04, 0.0, (fine - 0.5) * 0.08));
+  vec3 N = normalize(vNormal + vec3((grain - 0.5) * 0.11 + (fine - 0.5) * 0.05, 0.0, (fine - 0.5) * 0.09));
 
   // Wetness along the carved water channel
-  float inChannelX = smoothstep(1.82, 1.56, abs(xz.x));
-  float inChannelZ = smoothstep(0.40, 0.22, abs(xz.y - 1.28));
+  float inChannelX = smoothstep(1.74, 1.48, abs(xz.x));
+  float inChannelZ = smoothstep(0.38, 0.21, abs(xz.y - 1.26));
   float wetness = clamp(inChannelX * inChannelZ + smoothstep(-0.02, -0.15, vWorldPos.y), 0.0, 1.0);
 
-  vec3 dryBasalt = mix(vec3(0.036, 0.038, 0.042), vec3(0.068, 0.070, 0.075), grain * 0.7 + fine * 0.3);
-  dryBasalt = mix(dryBasalt, dryBasalt * (0.93 + 0.12 * raked), inDais * 0.65);
-  vec3 albedo = mix(dryBasalt, dryBasalt * 0.36, wetness);
-  float roughness = mix(0.64 - grain * 0.14, 0.14, wetness);
-  float metallic = 0.04;
+  vec3 dryBasalt = mix(vec3(0.022, 0.023, 0.026), vec3(0.044, 0.046, 0.050), grain * 0.7 + fine * 0.3);
+  dryBasalt = mix(dryBasalt, dryBasalt * (0.94 + 0.10 * raked), inDais * 0.60);
+  vec3 albedo = mix(dryBasalt, dryBasalt * 0.28, wetness);
+  float roughness = mix(0.64 - grain * 0.12, 0.14, wetness);
+  float metallic = 0.025;
 
   // Dark brushed anodized-titanium chamfer trim framing the water channel
-  float chEdgeX = abs(abs(xz.x) - 1.66);
-  float chEdgeZ = abs(abs(xz.y - 1.28) - 0.29);
+  float chEdgeX = abs(abs(xz.x) - 1.58);
+  float chEdgeZ = abs(abs(xz.y - 1.26) - 0.26);
   float onChannelRim =
-    (smoothstep(0.026, 0.008, chEdgeZ) * smoothstep(1.70, 1.64, abs(xz.x))) +
-    (smoothstep(0.026, 0.008, chEdgeX) * smoothstep(0.32, 0.27, abs(xz.y - 1.28)));
+    (smoothstep(0.024, 0.008, chEdgeZ) * smoothstep(1.62, 1.56, abs(xz.x))) +
+    (smoothstep(0.024, 0.008, chEdgeX) * smoothstep(0.29, 0.24, abs(xz.y - 1.26)));
   onChannelRim = clamp(onChannelRim, 0.0, 1.0);
-  albedo = mix(albedo, vec3(0.22, 0.24, 0.27), onChannelRim);
+  albedo = mix(albedo, vec3(0.20, 0.22, 0.25), onChannelRim);
   metallic = mix(metallic, 0.86, onChannelRim);
   roughness = mix(roughness, 0.26, onChannelRim);
 
@@ -890,49 +939,54 @@ void main() {
     contactAO *= mix(0.34, 1.0, smoothstep(0.12, 0.36, length(xz - sp.xz)));
   }
   float dWeir = length(xz - vec2(uWeirX, 1.28));
-  contactAO *= mix(0.36, 1.0, smoothstep(0.09, 0.28, dWeir));
+  contactAO *= mix(0.32, 1.0, smoothstep(0.08, 0.28, dWeir));
+
+  // Executive Desk Clock contact shadow & occlusion
+  winShadow *= mix(0.28, 1.0, softSphereShadow(vWorldPos, uClockPos, 0.22, winDir));
+  lampShadow *= mix(0.30, 1.0, softSphereShadow(vWorldPos, uClockPos, 0.22, lampDir));
+  contactAO *= mix(0.30, 1.0, smoothstep(0.11, 0.34, length(xz - uClockPos.xz)));
 
   vec3 col = evalOfficePBR(
     vWorldPos, N, V, albedo, metallic, roughness,
-    uDayFactor, uTwilight, winShadow, lampShadow, 0.85
+    uDayFactor, uTwilight, winShadow, lampShadow, 0.72
   ) * contactAO;
 
-  // Subtle natural underwater caustics on the dark wet riverbed (slow & understated!)
+  // Delicate, fine-scale underwater optical caustics on the dark wet basalt basin floor
   float submerged = smoothstep(-0.04, -0.15, vWorldPos.y);
   if (submerged > 0.01) {
-    float slowShift = uTime * (0.10 + 0.14 * uWeirParam);
-    float c = causticsPattern(vec2(xz.x * 1.1 - slowShift, xz.y * 1.35), uTime * 0.42);
-    vec3 caustTint = mix(vec3(0.55, 0.68, 0.85), vec3(0.95, 0.96, 1.0), uDayFactor);
-    // Warm lamp contribution to left-side riverbed caustics
-    caustTint = mix(caustTint, vec3(1.0, 0.76, 0.48), smoothstep(0.4, -1.4, xz.x) * (1.0 - uDayFactor * 0.65) * 0.55);
-    col += caustTint * c * submerged * (0.28 + 0.38 * uDayFactor);
+    float slowShift = uTime * (0.09 + 0.12 * uWeirParam);
+    float c = causticsPattern(vec2(xz.x * 1.0 - slowShift, xz.y * 1.15), uTime * 0.45);
+    vec3 caustTint = mix(vec3(0.42, 0.58, 0.78), vec3(0.88, 0.92, 0.98), uDayFactor);
+    // Warm tungsten lamp accent on left-side basin caustics
+    caustTint = mix(caustTint, vec3(0.95, 0.68, 0.38), smoothstep(0.3, -1.4, xz.x) * (1.0 - uDayFactor * 0.65) * 0.55);
+    col += caustTint * c * submerged * (0.11 + 0.14 * uDayFactor);
   }
 
   // Restrained, crisp ELECTRIC-BLUE architectural accent seams (kintsugi conduit + dais hairline)
   vec3 electricBlue = vec3(0.06, 0.64, 1.35);
-  float ringGlow = smoothstep(0.012, 0.0015, abs(rCenter - 0.68));
-  float outerRing = smoothstep(0.008, 0.001, abs(rCenter - 1.08)) * 0.26;
-  col += electricBlue * (ringGlow * 0.72 + outerRing);
+  float ringGlow = smoothstep(0.011, 0.0015, abs(rCenter - 0.56));
+  float outerRing = smoothstep(0.007, 0.001, abs(rCenter - 0.76)) * 0.20;
+  col += electricBlue * (ringGlow * 0.65 + outerRing);
 
   // Glowing electric-blue conduit connecting active river stone to central dais
   vec2 coreXZ = vec2(0.0, -0.18);
   vec2 stoneXZ = uActiveStonePos.xz;
-  vec2 midXZ = mix(stoneXZ, coreXZ, 0.5) + vec2(0.0, 0.12);
+  vec2 midXZ = mix(stoneXZ, coreXZ, 0.5) + vec2(0.0, 0.10);
   float dSeam = min(sdSegment(xz, stoneXZ, midXZ), sdSegment(xz, midXZ, coreXZ));
-  float seamMask = smoothstep(0.012, 0.0015, dSeam) *
-                   smoothstep(0.18, 0.29, length(xz - stoneXZ)) *
-                   smoothstep(0.56, 0.70, rCenter);
+  float seamMask = smoothstep(0.010, 0.0015, dSeam) *
+                   smoothstep(0.18, 0.24, length(xz - stoneXZ)) *
+                   smoothstep(0.54, 0.64, rCenter);
   float distFromStone = length(xz - stoneXZ);
   float pulseWave = exp(-pow(distFromStone - uPulseTime * 3.4, 2.0) * 14.0);
   float steadyFlow = 0.52 + 0.48 * sin(distFromStone * 7.5 - uTime * 2.6);
-  col += electricBlue * seamMask * (0.55 * steadyFlow + 2.0 * pulseWave);
+  col += electricBlue * seamMask * (0.48 * steadyFlow + 1.8 * pulseWave);
 
-  // Subtle engraved stone-pad rings
+  // Tight non-overlapping engraved stone-pad rings (never intersect on mobile portrait!)
   for (int i = 0; i < 4; i++) {
     float rPad = length(xz - uStonePositions[i].xz);
-    float padRing = smoothstep(0.009, 0.0015, abs(rPad - 0.26));
+    float padRing = smoothstep(0.008, 0.0015, abs(rPad - 0.205));
     float isAct = step(length(uStonePositions[i].xz - stoneXZ), 0.05);
-    col += electricBlue * padRing * (0.14 + 0.85 * isAct);
+    col += electricBlue * padRing * (0.12 + 0.80 * isAct);
   }
 
   // Subtle precision ruler ticks etched along the titanium weir rim
@@ -1018,40 +1072,38 @@ void main() {
   vec3 V = normalize(uEyePos - vWorldPos);
   vec2 xz = vWorldPos.xz;
 
-  // Slow, fine capillary surface ripples
-  float slowSpeed = 0.18 + 0.22 * uWeirParam;
-  float n1 = fbm2(vec2(xz.x * 6.5 - uTime * slowSpeed, xz.y * 9.0));
-  float n2 = fbm2(vec2(xz.x * 11.0 - uTime * slowSpeed * 1.4, xz.y * 13.0 + 4.3));
-  vec3 N = normalize(vNormal + vec3((n1 - 0.5) * 0.075, 0.0, (n2 - 0.5) * 0.075));
+  // Slow, fine capillary surface ripples (fast 2-octave noise)
+  float slowSpeed = 0.14 + 0.16 * uWeirParam;
+  float n1 = fbmFast(vec2(xz.x * 6.0 - uTime * slowSpeed, xz.y * 8.5));
+  float n2 = noise2(vec2(xz.x * 13.0 - uTime * slowSpeed * 1.3, xz.y * 15.0 + 4.3));
+  vec3 N = normalize(vNormal + vec3((n1 - 0.5) * 0.065, 0.0, (n2 - 0.5) * 0.065));
 
-  // True screen-space refraction of the wet basalt riverbed & caustics underneath!
+  // True screen-space refraction of the dark wet basalt riverbed & delicate optical caustics
   vec2 screenUv = gl_FragCoord.xy / uResolution;
-  vec2 refrOffset = N.xz * 0.018;
+  vec2 refrOffset = N.xz * 0.012;
   vec3 refrBed = texture(uRefractTex, clamp(screenUv + refrOffset, 0.002, 0.998)).rgb;
-  // Clear shallow water has slight cool absorption + subtle electric-blue indicator upstream of weir
-  refrBed *= vec3(0.86, 0.92, 0.97);
-  float fillMask = smoothstep(uWeirX + 0.12, uWeirX - 0.14, xz.x);
-  refrBed += vec3(0.015, 0.12, 0.28) * fillMask * 0.42;
+  // Physical Beer-Lambert shallow-water darkening over dark volcanic stone
+  refrBed *= vec3(0.62, 0.70, 0.78);
+  float fillMask = smoothstep(uWeirX + 0.12, uWeirX - 0.16, xz.x);
+  refrBed += vec3(0.004, 0.042, 0.105) * fillMask * 0.30;
 
-  // Physical water Fresnel reflection (F0 = 0.02) of high-rise window sky & warm desk lamp
+  // Physical clear-water Fresnel reflection (dark mirror pool reflecting window & lamp!)
   float NdotV = max(dot(N, V), 0.001);
   vec3 F = fresnelSchlick(NdotV, vec3(0.02));
   vec3 R = reflect(-V, N);
-  vec3 refl = sampleOfficeEnv(R, 0.04, uDayFactor, uTwilight);
+  vec3 refl = sampleOfficeEnv(R, 0.025, uDayFactor, uTwilight) * 0.55;
 
-  // Subtle meniscus shimmer right around the stone weir (very understated—no frothy waves!)
-  float dWeir = length((xz - vec2(uWeirX, 1.28)) * vec2(1.0, 1.2));
-  float meniscus = smoothstep(0.21, 0.15, dWeir) * smoothstep(0.11, 0.15, dWeir) * 0.28;
+  float dWeir = length((xz - vec2(uWeirX, 1.26)) * vec2(1.0, 1.2));
+  float meniscus = smoothstep(0.19, 0.145, dWeir) * smoothstep(0.11, 0.145, dWeir) * 0.16;
 
-  // Crisp specular glints from window daylight & warm off-camera lamp
   vec3 winDir = normalize(vec3(0.16, 0.52 + 0.18 * uDayFactor, -0.84));
   vec3 lampDir = normalize(vec3(-2.55, 2.05, 1.35) - vWorldPos);
-  float winSpec = pow(max(dot(N, normalize(V + winDir)), 0.0), 220.0) * (0.25 + 1.45 * uDayFactor);
-  float lampSpec = pow(max(dot(N, normalize(V + lampDir)), 0.0), 180.0) * mix(1.4, 0.35, uDayFactor);
+  float winSpec = pow(max(dot(N, normalize(V + winDir)), 0.0), 320.0) * (0.18 + 0.95 * uDayFactor);
+  float lampSpec = pow(max(dot(N, normalize(V + lampDir)), 0.0), 260.0) * mix(1.05, 0.25, uDayFactor);
 
-  vec3 col = mix(refrBed, refl, clamp(F.r * 1.35 + 0.06, 0.0, 0.88));
-  col += vec3(1.0, 0.99, 0.96) * winSpec + vec3(1.0, 0.72, 0.40) * lampSpec;
-  col += vec3(0.65, 0.78, 0.92) * meniscus;
+  vec3 col = mix(refrBed, refl, clamp(F.r * 1.10 + 0.03, 0.0, 0.72));
+  col += vec3(1.0, 0.99, 0.96) * winSpec + vec3(1.0, 0.70, 0.38) * lampSpec;
+  col += vec3(0.45, 0.60, 0.76) * meniscus;
 
   float edgeFade = smoothstep(0.0, 0.035, vUv.x) * smoothstep(1.0, 0.965, vUv.x) *
                    smoothstep(0.0, 0.06, vUv.y) * smoothstep(1.0, 0.94, vUv.y);
@@ -1105,29 +1157,32 @@ out vec4 fragColor;
 
 void main() {
   vec3 V = normalize(uEyePos - vWorldPos);
-  float strata = fbm2(vLocalPos.xz * 12.0 + vec2(vLocalPos.y * 18.0));
-  float micro = noise2(vLocalPos.xz * 52.0 + vLocalPos.y * 26.0);
-  vec3 N = normalize(vNormal + vec3((strata - 0.5) * 0.14, (micro - 0.5) * 0.06, (micro - 0.5) * 0.12));
+  // Authentic dark Kyoto river-worn volcanic basalt (smooth honed mineral grain, zero patchy white glare!)
+  float strata = fbmFast(vLocalPos.xz * 12.0 + vec2(vLocalPos.y * 18.0));
+  float micro = noise2(vLocalPos.xz * 64.0 + vLocalPos.y * 36.0);
+  float pores = noise2(vLocalPos.xz * 140.0 - vLocalPos.y * 85.0);
 
-  // Natural dark river-worn basalt/granite tones (earthy neutral charcoal-grey)
-  float wet = smoothstep(uWetLine + 0.032, uWetLine - 0.025, vWorldPos.y);
-  vec3 stoneBase = mix(vec3(0.032, 0.033, 0.035), vec3(0.088, 0.086, 0.084), strata * 0.72 + micro * 0.28);
-  // Subtle natural pale mineral speckle vein
-  float vein = smoothstep(0.04, 0.0, abs(strata - 0.52));
-  stoneBase = mix(stoneBase, vec3(0.14, 0.14, 0.135), vein * 0.45);
-  stoneBase = mix(stoneBase, stoneBase * 0.40, wet);
+  // Subtle organic honed stone micro-normal (prevents lumpy specular blobs while keeping mineral grit)
+  vec3 N = normalize(vNormal + vec3(
+    (strata - 0.5) * 0.075 + (micro - 0.5) * 0.055 + (pores - 0.5) * 0.035,
+    (micro - 0.5) * 0.03,
+    (micro - 0.5) * 0.065 + (pores - 0.5) * 0.035
+  ));
 
-  float roughness = mix(0.68 - strata * 0.14, 0.14, wet);
-  vec3 col = evalOfficePBR(vWorldPos, N, V, stoneBase, 0.03, roughness, uDayFactor, uTwilight, 1.0, 1.0, 0.65);
+  float wet = smoothstep(uWetLine + 0.030, uWetLine - 0.022, vWorldPos.y);
+  vec3 dryRock = mix(vec3(0.018, 0.019, 0.021), vec3(0.052, 0.050, 0.048), strata * 0.65 + micro * 0.35);
+  float mica = smoothstep(0.86, 0.97, pores) * 0.045;
+  dryRock += vec3(mica);
+  vec3 stoneBase = mix(dryRock, dryRock * 0.38, wet);
 
-  // Razor-thin electric-blue inlaid glyph seam across the stone crown when hovered/active
-  vec3 electricBlue = vec3(0.08, 0.68, 1.45);
-  float crownBand = smoothstep(0.011, 0.002, abs(vLocalPos.z)) * smoothstep(0.025, 0.065, vLocalPos.y);
-  col += electricBlue * crownBand * (0.08 + uHover * 0.55 + uActive * 1.25);
+  // Natural satin-honed dry basalt (0.64), dark sleek wet stone below waterline (0.24)
+  float roughness = mix(0.66 - strata * 0.09 - mica * 1.1, 0.24 + (pores - 0.5) * 0.06, wet);
+  vec3 col = evalOfficePBR(vWorldPos, N, V, stoneBase, 0.02, roughness, uDayFactor, uTwilight, 1.0, 1.0, 0.18);
 
-  // Subtle levitation rim when hovered or active
-  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.6);
-  col += electricBlue * rim * (0.04 + 0.35 * uHover + 0.32 * uActive);
+  // Razor-thin engraved electric-blue hairline inlay in a recessed stone groove (active/hover only)
+  vec3 electricBlue = vec3(0.06, 0.65, 1.45);
+  float crownBand = smoothstep(0.007, 0.0012, abs(vLocalPos.z)) * smoothstep(0.03, 0.07, vLocalPos.y);
+  col += electricBlue * crownBand * (0.04 + uHover * 0.45 + uActive * 1.15);
 
   fragColor = vec4(col, 1.0);
 }
@@ -1274,10 +1329,10 @@ void main() {
   float tMax = -b + sqrt(h);
 
   bool hit = false;
-  for (int i = 0; i < 68; i++) {
+  for (int i = 0; i < 52; i++) {
     vec3 p = ro + rd * t;
     float d = mapFerro(p);
-    if (d < 0.002) { hit = true; break; }
+    if (d < 0.0022) { hit = true; break; }
     t += d;
     if (t > tMax) break;
   }
@@ -1288,22 +1343,22 @@ void main() {
   vec3 V = -rd;
 
   // Photorealistic DEEP INKY PITCH-BLACK oily liquid (carrier oil F0 ~0.055, ultra-smooth specular!)
-  vec3 inkAlbedo = vec3(0.0025, 0.0025, 0.003);
+  vec3 inkAlbedo = vec3(0.0020, 0.0020, 0.0026);
   float NdotV = max(dot(N, V), 0.001);
-  vec3 F = fresnelSchlick(NdotV, vec3(0.055));
+  vec3 F = fresnelSchlick(NdotV, vec3(0.058));
 
   // Mirror-sharp reflection of the real high-rise window sky, warm off-camera desk lamp, & subtle blue dais
   vec3 R = reflect(-V, N);
-  vec3 envRefl = sampleOfficeEnv(R, 0.035, uDayFactor, uTwilight);
+  vec3 envRefl = sampleOfficeEnv(R, 0.025, uDayFactor, uTwilight);
 
   // Direct crisp glossy highlights from the window daylight and warm off-camera lamp
   vec3 winDir = normalize(vec3(0.16, 0.52 + 0.18 * uDayFactor, -0.84));
   vec3 lampDir = normalize(vec3(-2.55, 2.05, 1.35) - P);
   vec3 blueDir = normalize(vec3(0.0, 0.20, -0.18) - P);
 
-  float specWin = pow(max(dot(N, normalize(V + winDir)), 0.0), 180.0) * (0.35 + 2.2 * uDayFactor);
-  float specLamp = pow(max(dot(N, normalize(V + lampDir)), 0.0), 140.0) * mix(2.6, 0.75, uDayFactor);
-  float specBlue = pow(max(dot(N, normalize(V + blueDir)), 0.0), 64.0) * 0.45;
+  float specWin = pow(max(dot(N, normalize(V + winDir)), 0.0), 220.0) * (0.28 + 1.85 * uDayFactor);
+  float specLamp = pow(max(dot(N, normalize(V + lampDir)), 0.0), 170.0) * mix(2.2, 0.55, uDayFactor);
+  float specBlue = pow(max(dot(N, normalize(V + blueDir)), 0.0), 72.0) * 0.42;
 
   vec3 col = inkAlbedo + envRefl * F * 1.15;
   col += vec3(1.0, 0.99, 0.97) * specWin + vec3(1.0, 0.70, 0.38) * specLamp + vec3(0.08, 0.62, 1.35) * specBlue;
@@ -1341,50 +1396,59 @@ void main() {
   if (!gl_FrontFacing) N = -N;
 
   float NdotV = max(dot(N, V), 0.001);
-  // Real optical crown/flint glass Fresnel (F0 = 0.045)
-  vec3 F = fresnelSchlick(NdotV, vec3(0.045));
+  // Real optical flint crystal glass Fresnel (IOR ~1.62 -> F0 = 0.056)
+  vec3 F = fresnelSchlick(NdotV, vec3(0.056));
 
-  // Project surface normal into screen-space refraction offsets with physical RGB chromatic dispersion!
+  // Project surface normal into screen-space refraction offsets with vivid physical RGB chromatic dispersion!
   vec2 screenUv = gl_FragCoord.xy / uResolution;
   vec3 viewRight = normalize(cross(vec3(0.0, 1.0, 0.0), V));
   vec3 viewUp = cross(V, viewRight);
   vec2 nScreen = vec2(dot(N, viewRight), dot(N, viewUp));
 
-  float baseRefract = 0.065 + 0.035 * uParam;
-  float dispersion = 0.008 + 0.024 * uParam;
+  float faceSign = gl_FrontFacing ? 1.0 : -0.65;
+  float baseRefract = (0.072 + 0.045 * uParam) * faceSign;
+  float dispersion = (0.014 + 0.032 * uParam) * faceSign;
 
   vec2 uvR = clamp(screenUv - nScreen * (baseRefract - dispersion), 0.002, 0.998);
   vec2 uvG = clamp(screenUv - nScreen * baseRefract, 0.002, 0.998);
   vec2 uvB = clamp(screenUv - nScreen * (baseRefract + dispersion), 0.002, 0.998);
 
-  // Sample the ACTUAL rendered city skyline, warm lamp, and basalt desk behind the crystal!
+  // Sample the ACTUAL rendered city skyline, warm lamp, and basalt desk refracted through the prism!
   vec3 refrScene = vec3(
     texture(uRefractTex, uvR).r,
     texture(uRefractTex, uvG).g,
     texture(uRefractTex, uvB).b
   );
-  // Optical clarity with ultra-faint cold glass edge tint
-  refrScene *= vec3(0.96, 0.985, 1.01);
+  // Crystal clarity boost + subtle internal caustic luminance so refracted city lights pop even at night
+  refrScene *= vec3(1.04, 1.08, 1.14);
 
-  // Crisp mirror Fresnel reflection of the real window sky & warm off-camera lamp
+  // Crisp mirror Fresnel reflection + total-internal-reflection (TIR) facet bounce
   vec3 R = reflect(-V, N);
-  vec3 reflEnv = sampleOfficeEnv(R, 0.02, uDayFactor, uTwilight);
+  vec3 reflEnv = sampleOfficeEnv(R, 0.015, uDayFactor, uTwilight);
+  vec3 tirEnv = sampleOfficeEnv(refract(-V, N, 0.62), 0.04, uDayFactor, uTwilight);
 
-  // Direct sharp specular facet glints from window + warm desk lamp
+  // Direct sharp optical specular glints from window, warm desk lamp, and electric-blue dais
   vec3 winDir = normalize(vec3(0.16, 0.52 + 0.18 * uDayFactor, -0.84));
   vec3 lampDir = normalize(vec3(-2.55, 2.05, 1.35) - vWorldPos);
-  float winGlint = pow(max(dot(N, normalize(V + winDir)), 0.0), 260.0) * (0.4 + 2.2 * uDayFactor);
-  float lampGlint = pow(max(dot(N, normalize(V + lampDir)), 0.0), 220.0) * mix(2.4, 0.65, uDayFactor);
+  vec3 blueDir = normalize(vec3(0.0, 0.15, -0.18) - vWorldPos);
+  float winGlint = pow(max(dot(N, normalize(V + winDir)), 0.0), 320.0) * (0.45 + 2.1 * uDayFactor);
+  float lampGlint = pow(max(dot(N, normalize(V + lampDir)), 0.0), 220.0) * mix(2.6, 0.70, uDayFactor);
+  float blueGlint = pow(max(dot(N, normalize(V + blueDir)), 0.0), 96.0) * 0.95;
 
-  // Subtle spectral edge highlight along crystal bevels
-  float bevel = pow(1.0 - NdotV, 4.2);
-  vec3 specEdge = mix(vec3(0.75, 0.90, 1.05), vec3(0.25, 0.78, 1.25), uParam * 0.6);
+  // Razor-sharp machined optical facet ridge highlights + rainbow spectral dispersion along grazing angles
+  float edgeRidge = clamp(length(fwidth(N)) * 2.2, 0.0, 1.0);
+  float bevel = pow(1.0 - NdotV, 3.2);
+  float specPhase = NdotV * 8.5 + vLocalPos.y * 5.0 + uParam * 4.5;
+  vec3 rainbow = 0.5 + 0.5 * cos(specPhase + vec3(0.0, 2.094, 4.188));
+  vec3 specEdge = mix(vec3(0.68, 0.88, 1.08), rainbow * 1.25, 0.45 + 0.40 * uParam);
 
-  vec3 col = mix(refrScene, reflEnv, clamp(F.r * 1.15, 0.04, 0.85));
-  col += vec3(1.0, 0.99, 0.96) * winGlint + vec3(1.0, 0.72, 0.42) * lampGlint;
-  col += specEdge * bevel * 0.45;
+  vec3 col = mix(refrScene, reflEnv + tirEnv * 0.28, clamp(F.r * 1.25 + 0.06, 0.06, 0.88));
+  col += vec3(1.0, 0.99, 0.96) * winGlint + vec3(1.0, 0.74, 0.44) * lampGlint + vec3(0.10, 0.68, 1.45) * blueGlint;
+  col += specEdge * (bevel * 0.55 + edgeRidge * 0.34);
 
-  fragColor = vec4(col, uAlpha);
+  // Back-face pass renders subtler internal refraction; front-face pass renders crisp crystal exterior
+  float passAlpha = gl_FrontFacing ? uAlpha : uAlpha * 0.48;
+  fragColor = vec4(col, passAlpha);
 }
 `;
 
@@ -1628,29 +1692,31 @@ void main() {
   float farSoft = smoothstep(0.64, 0.96, vUv.y) * uLensDof;
   col = mix(col, nAvg, farSoft);
 
-  // 3. Optical lens bloom + subtle horizontal anamorphic streak (HD Camcorder)
+  // 3. Clean isotropic 8-tap optical halation bloom (ZERO X-shaped star artifacts on point lights!)
   vec3 bloom = vec3(0.0);
   vec2 offs[8];
-  offs[0] = vec2( 2.2,  0.0); offs[1] = vec2(-2.2,  0.0);
-  offs[2] = vec2( 0.0,  2.2); offs[3] = vec2( 0.0, -2.2);
-  offs[4] = vec2( 3.2,  3.2); offs[5] = vec2(-3.2,  3.2);
-  offs[6] = vec2( 3.2, -3.2); offs[7] = vec2(-3.2, -3.2);
+  offs[0] = vec2( 1.5,  0.0); offs[1] = vec2(-1.5,  0.0);
+  offs[2] = vec2( 0.0,  1.5); offs[3] = vec2( 0.0, -1.5);
+  offs[4] = vec2( 2.2,  2.2); offs[5] = vec2(-2.2,  2.2);
+  offs[6] = vec2( 2.2, -2.2); offs[7] = vec2(-2.2, -2.2);
   for (int i = 0; i < 8; i++) {
-    vec3 s = texture(uSceneTex, clamp(vUv + offs[i] * texel * 2.2, 0.001, 0.999)).rgb;
+    vec3 s = texture(uSceneTex, clamp(vUv + offs[i] * texel, 0.001, 0.999)).rgb;
     float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
-    bloom += s * smoothstep(0.65, 1.45, lum) * 0.125;
+    float w = i < 4 ? 0.16 : 0.09;
+    bloom += s * smoothstep(0.92, 2.0, lum) * w;
   }
   col += bloom * uLensBloom;
 
   if (uAnamorphic > 0.01) {
-    vec3 streak = vec3(0.0);
-    for (int i = -3; i <= 3; i++) {
-      if (i == 0) continue;
-      vec3 s = texture(uSceneTex, clamp(vUv + vec2(float(i) * 7.5 * texel.x, 0.0), 0.001, 0.999)).rgb;
-      float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
-      streak += s * smoothstep(1.05, 1.9, lum) * (1.0 / (1.0 + abs(float(i))));
-    }
-    col += streak * vec3(0.72, 0.88, 1.15) * uAnamorphic * 0.16;
+    vec3 sL1 = texture(uSceneTex, clamp(vUv - vec2(4.5 * texel.x, 0.0), 0.001, 0.999)).rgb;
+    vec3 sR1 = texture(uSceneTex, clamp(vUv + vec2(4.5 * texel.x, 0.0), 0.001, 0.999)).rgb;
+    vec3 sL2 = texture(uSceneTex, clamp(vUv - vec2(9.5 * texel.x, 0.0), 0.001, 0.999)).rgb;
+    vec3 sR2 = texture(uSceneTex, clamp(vUv + vec2(9.5 * texel.x, 0.0), 0.001, 0.999)).rgb;
+    vec3 streak = (sL1 * smoothstep(1.15, 2.2, dot(sL1, vec3(0.21, 0.72, 0.07)))
+                 + sR1 * smoothstep(1.15, 2.2, dot(sR1, vec3(0.21, 0.72, 0.07)))) * 0.65
+                + (sL2 * smoothstep(1.15, 2.2, dot(sL2, vec3(0.21, 0.72, 0.07)))
+                 + sR2 * smoothstep(1.15, 2.2, dot(sR2, vec3(0.21, 0.72, 0.07)))) * 0.35;
+    col += streak * vec3(0.75, 0.88, 1.12) * uAnamorphic * 0.14;
   }
 
   // 4. Subtle camera white-balance / color science tilt

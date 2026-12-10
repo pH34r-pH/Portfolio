@@ -48,7 +48,7 @@ export const DEMOS = [
     defaultParam: 0.56,
     shadowRadius: 0.48,
     summary:
-      'Photorealistic deep inky-black ferrofluid suspended above the basalt dais. Rendered with zero vertex buffers via 68-step sphere-traced Signed Distance Fields and analytic gradient normals.',
+      'Photorealistic deep inky-black ferrofluid suspended above the basalt dais. Rendered with zero vertex buffers via 52-step sphere-traced Signed Distance Fields and analytic gradient normals.',
     whyItMatters:
       'Its mirror-smooth oily surface reflects the live high-rise skyline, warm off-camera tungsten lamp, and subtle electric-blue dais bounce—morphing smoothly from a calm black droplet into Rosensweig magnetic spikes.',
     specs: [

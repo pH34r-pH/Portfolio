@@ -61,9 +61,9 @@ import { GlassPaneController } from './ui/glassPanes.js';
 import { DEMOS } from './ui/demos.js';
 import { ZenAudioEngine } from './audio/zenAudio.js';
 
-const WEIR_MIN_X = -1.42;
-const WEIR_MAX_X = 1.42;
-const WEIR_Z = 1.28;
+const WEIR_MIN_X = -1.34;
+const WEIR_MAX_X = 1.34;
+const WEIR_Z = 1.26;
 
 const CLOCK_PRESETS = [
   { id: 'local', label: 'LOCAL', hour: null },
@@ -132,7 +132,7 @@ async function bootstrap() {
   // Build procedural meshes
   const fsQuad = createFullscreenVAO(gl);
   const basaltVao = createMeshVAO(gl, createBasaltDeck());
-  const waterData = createWaterChannelMesh(128, 32);
+  const waterData = createWaterChannelMesh(96, 24);
   const waterVao = createMeshVAO(gl, waterData);
   const clothVao = createMeshVAO(gl, createClothGrid(64, 64));
   const monolithVao = createMeshVAO(gl, createMonolithCore(0.36, 0.78, 8));
@@ -149,18 +149,18 @@ async function bootstrap() {
 
   const DESKTOP_STONE_POS = [
     [-1.76, 0.055, -0.84],
-    [-2.06, 0.055, -0.16],
+    [-2.04, 0.055, -0.16],
     [-1.74, 0.055, 0.52],
-    [0.92, 0.055, -1.12],
+    [0.98, 0.055, 0.54],
   ];
   const PORTRAIT_STONE_POS = [
-    [-1.18, 0.055, 0.44],
-    [-0.41, 0.055, 0.62],
-    [0.41, 0.055, 0.62],
-    [1.18, 0.055, 0.44],
+    [-0.90, 0.055, 0.60],
+    [-0.30, 0.055, 0.76],
+    [0.30, 0.055, 0.76],
+    [0.90, 0.055, 0.60],
   ];
-  const DESKTOP_CLOCK_POS = [1.46, 0.21, -0.52];
-  const PORTRAIT_CLOCK_POS = [1.06, 0.20, -0.78];
+  const DESKTOP_CLOCK_POS = [0.92, 0.21, -1.04];
+  const PORTRAIT_CLOCK_POS = [0.86, 0.20, -0.78];
 
   const stones = [
     new InteractiveStone({
@@ -245,13 +245,9 @@ async function bootstrap() {
 
   camBtn.addEventListener('click', () => {
     audio.init();
-    if (detectedCamInfo.isPhone) {
-      // On a phone: quick toggle between detected phone optics & HD Camcorder (with cycle through others on long/repeat)
-      activeCamId = activeCamId === 'camcorder' ? detectedCamInfo.detectedId : 'camcorder';
-    } else {
-      const idx = CAMERA_ORDER.indexOf(activeCamId);
-      activeCamId = CAMERA_ORDER[(idx + 1) % CAMERA_ORDER.length];
-    }
+    // Always allow cycling across all 3 phone models + HD Camcorder (default initialized to detected device!)
+    const idx = CAMERA_ORDER.indexOf(activeCamId);
+    activeCamId = CAMERA_ORDER[(idx + 1) % CAMERA_ORDER.length];
     updateCamButton();
     audio.playHoverPing();
   });
@@ -518,16 +514,17 @@ async function bootstrap() {
     if (isPortrait) {
       camYawSpring.target = 0.0;
       camPitchSpring.target = 0.34;
-      camDistSpring.target = 5.65;
+      camDistSpring.target = 6.15;
     } else {
       camYawSpring.target = 0.04;
-      camPitchSpring.target = 0.40;
-      camDistSpring.target = 4.72;
+      camPitchSpring.target = 0.37;
+      camDistSpring.target = 4.68;
     }
   }
 
   function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    // Crisp high-DPI up to 2.0x on desktop and 2.5x on high-DPI mobile screens
+    dpr = Math.min(window.devicePixelRatio || 1, window.innerWidth <= 860 ? 2.5 : 2.0);
     vpWidth = window.innerWidth;
     vpHeight = window.innerHeight;
     const w = Math.max(1, Math.floor(vpWidth * dpr));
@@ -838,34 +835,19 @@ async function bootstrap() {
     const camProf = CAMERA_PROFILES[activeCamId] || CAMERA_PROFILES.camcorder;
 
     /* ========================================================================
-     * PASS 1: OPAQUE SCENE -> HDR OFFSCREEN FBO
+     * PASS 1: OPAQUE SCENE -> HDR OFFSCREEN FBO (Early-Z Order: Desk/Objects FIRST, City Sky LAST!)
      * ======================================================================== */
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets.sceneFbo);
     gl.viewport(0, 0, targets.width, targets.height);
     gl.clearColor(0.01, 0.012, 0.018, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    // 1A. High-Rise City Vista + Nighttime Window Glare + Camera/Phone-on-Tripod Self-Reflection
-    gl.disable(gl.DEPTH_TEST);
-    gl.depthMask(false);
-    gl.disable(gl.BLEND);
-    gl.useProgram(progCity.program);
-    gl.uniformMatrix4fv(progCity.uniforms.uInvViewProj, false, invViewProj);
-    gl.uniform3fv(progCity.uniforms.uEyePos, eyePos);
-    gl.uniform1f(progCity.uniforms.uTime, time);
-    gl.uniform1f(progCity.uniforms.uDayFactor, dayFactor);
-    gl.uniform1f(progCity.uniforms.uTwilight, twilight);
-    gl.uniform1f(progCity.uniforms.uNightFactor, nightFactor);
-    gl.uniform1i(progCity.uniforms.uCameraShape, camProf.shapeId);
-    gl.uniform2f(progCity.uniforms.uReflOffset, yaw, pitch - 0.36);
-    gl.bindVertexArray(fsQuad.vao);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
+    gl.disable(gl.BLEND);
 
-    // 1B. Executive Charcoal Basalt Desk
+    // 1A. Executive Charcoal Basalt Desk (fills depth buffer for Early-Z sky rejection!)
     gl.useProgram(progBasalt.program);
     gl.uniformMatrix4fv(progBasalt.uniforms.uViewProj, false, viewProj);
     gl.uniform3fv(progBasalt.uniforms.uEyePos, eyePos);
@@ -884,6 +866,7 @@ async function bootstrap() {
       flatStonePos[i * 3 + 2] = s.basePos[2];
     });
     gl.uniform3fv(progBasalt.uniforms.uStonePositions, flatStonePos);
+    gl.uniform3fv(progBasalt.uniforms.uClockPos, clockPos);
     drawMesh(basaltVao);
 
     // 1C. Natural Dark River Stones + Weir Stone
@@ -943,15 +926,36 @@ async function bootstrap() {
     gl.uniform1f(progClockFace.uniforms.uTwilight, twilight);
     drawMesh(clockFaceVao);
 
+    // 1E. High-Rise City Vista + Nighttime Window Glare + Tripod Self-Reflection
+    // Drawn AFTER opaque desk/stones/clock so hardware Early-Z skips ~60% of skyline pixels,
+    // and BEFORE blended cloth/ferrofluid so demo crossfades blend cleanly over the skyline!
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(false);
+    gl.disable(gl.BLEND);
+    gl.useProgram(progCity.program);
+    gl.uniformMatrix4fv(progCity.uniforms.uInvViewProj, false, invViewProj);
+    gl.uniform3fv(progCity.uniforms.uEyePos, eyePos);
+    gl.uniform1f(progCity.uniforms.uTime, time);
+    gl.uniform1f(progCity.uniforms.uDayFactor, dayFactor);
+    gl.uniform1f(progCity.uniforms.uTwilight, twilight);
+    gl.uniform1f(progCity.uniforms.uNightFactor, nightFactor);
+    gl.uniform1i(progCity.uniforms.uCameraShape, camProf.shapeId);
+    gl.uniform2f(progCity.uniforms.uReflOffset, yaw, pitch - 0.36);
+    gl.bindVertexArray(fsQuad.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.depthMask(true);
+
     // 1E. Demo I — Obsidian Monolith + Geometry Video Fabric
     if (clothPresence.value > 0.02) {
       const reveal = Math.max(0, Math.min(1, (weirParam - 0.35) / 0.65));
       gl.useProgram(progMonolith.program);
+      const mScale = clothPresence.value * 0.68;
       mat4.fromTranslationRotationScale(
         modelMat,
-        [0.0, 0.08 + Math.sin(time * 1.1) * 0.012, -0.18],
+        [0.0, 0.05 + Math.sin(time * 1.1) * 0.010, -0.18],
         [0, time * 0.20, 0],
-        [clothPresence.value, clothPresence.value, clothPresence.value]
+        [mScale, clothPresence.value * 0.74, mScale]
       );
       gl.uniformMatrix4fv(progMonolith.uniforms.uViewProj, false, viewProj);
       gl.uniformMatrix4fv(progMonolith.uniforms.uModel, false, modelMat);
@@ -986,7 +990,7 @@ async function bootstrap() {
         gl.uniform3fv(progCloth.uniforms.uCursorWorld, cursorWorld);
         gl.uniform1f(progCloth.uniforms.uCursorInfluence, cursorInfluence.value);
         gl.uniform1f(progCloth.uniforms.uClothScale, 0.72);
-        gl.uniform3f(progCloth.uniforms.uClothOffset, 0.0, 0.02, -0.18);
+        gl.uniform3f(progCloth.uniforms.uClothOffset, 0.0, 0.095, -0.18);
         gl.uniform3fv(progCloth.uniforms.uEyePos, eyePos);
         gl.uniform1f(progCloth.uniforms.uOpacity, clothPresence.value);
         gl.uniform1f(progCloth.uniforms.uInspectMode, inspectSpring.value);
@@ -1046,6 +1050,8 @@ async function bootstrap() {
     if (prismPresence.value > 0.02) {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.enable(gl.CULL_FACE);
+      gl.depthMask(false);
       gl.useProgram(progPrism.program);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, targets.refractTex);
@@ -1065,7 +1071,13 @@ async function bootstrap() {
       gl.uniform1f(progPrism.uniforms.uDayFactor, dayFactor);
       gl.uniform1f(progPrism.uniforms.uTwilight, twilight);
       gl.uniform2f(progPrism.uniforms.uResolution, targets.width, targets.height);
+      // Pass 2A: Back crystal facets (internal refraction), then Pass 2B: Front facets (exterior dispersion)
+      gl.cullFace(gl.FRONT);
       drawMesh(prismVao);
+      gl.cullFace(gl.BACK);
+      drawMesh(prismVao);
+      gl.depthMask(true);
+      gl.disable(gl.CULL_FACE);
       gl.disable(gl.BLEND);
     }
 
@@ -1121,7 +1133,9 @@ async function bootstrap() {
     gl.uniform1f(progPost.uniforms.uLensSharpen, L.sharpen);
     gl.uniform1f(progPost.uniforms.uLensDof, L.dof);
     gl.uniform1f(progPost.uniforms.uLensVig, L.vig);
-    gl.uniform1f(progPost.uniforms.uLensExposure, L.exposure);
+    // Physical camera Auto-Exposure: stops down aperture in bright daylight so dark basalt & glass stay rich!
+    const autoExposure = L.exposure * (1.06 - 0.34 * dayFactor);
+    gl.uniform1f(progPost.uniforms.uLensExposure, autoExposure);
     gl.uniform1f(progPost.uniforms.uLensWarmth, L.warmth);
     gl.bindVertexArray(fsQuad.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
