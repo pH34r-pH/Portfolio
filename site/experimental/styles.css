@@ -1,0 +1,786 @@
+/* ==========================================================================
+   SANCTUARY // High-Rise Executive Zen — Mobile-First (Galaxy S26 Ultra)
+   Neutral Charcoal Obsidian Glass + Crisp Electric-Blue Accents
+   ========================================================================== */
+
+:root {
+  --bg-abyss: #07090e;
+  --accent-blue: #1ea4ff;
+  --accent-bright: #66d4ff;
+  --ink-white: #eef4fa;
+  --ink-dim: rgba(212, 224, 236, 0.72);
+  --glass-bg: linear-gradient(
+    150deg,
+    rgba(16, 20, 27, 0.56) 0%,
+    rgba(9, 12, 17, 0.72) 55%,
+    rgba(14, 18, 25, 0.58) 100%
+  );
+  --glass-border: rgba(160, 196, 232, 0.20);
+  --font-sans: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-abyss);
+  color: var(--ink-white);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#sanctuary-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+/* -------------------- Minimal Executive Top Bar -------------------- */
+
+.corpo-hud {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: max(14px, env(safe-area-inset-left));
+  right: max(14px, env(safe-area-inset-right));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.hud-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  background: rgba(10, 13, 18, 0.62);
+  border: 1px solid rgba(170, 205, 240, 0.18);
+  border-radius: 4px;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  pointer-events: auto;
+  text-decoration: none;
+  transition: border-color 180ms ease;
+}
+
+.hud-brand:hover {
+  border-color: rgba(30, 164, 255, 0.58);
+}
+
+.brand-glyph {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-blue);
+  box-shadow: 0 0 8px var(--accent-blue), 0 0 16px rgba(30, 164, 255, 0.55);
+  flex-shrink: 0;
+}
+
+.brand-title {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  font-weight: 600;
+  color: var(--ink-white);
+  white-space: nowrap;
+}
+
+.hud-divider {
+  color: rgba(170, 205, 240, 0.28);
+  font-size: 10px;
+}
+
+.brand-sub {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  color: rgba(196, 210, 224, 0.65);
+}
+
+.hud-telemetry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.hud-pill,
+.hud-btn {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.10em;
+  padding: 7px 9px;
+  border-radius: 4px;
+  background: rgba(10, 13, 18, 0.64);
+  border: 1px solid rgba(170, 205, 240, 0.18);
+  color: rgba(220, 232, 245, 0.86);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  white-space: nowrap;
+}
+
+.hud-fps {
+  color: var(--accent-bright);
+  min-width: 56px;
+  text-align: center;
+}
+
+.hud-btn {
+  cursor: pointer;
+  transition: border-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.hud-btn:hover {
+  border-color: rgba(30, 164, 255, 0.65);
+  color: #fff;
+}
+
+.hud-btn.is-active {
+  border-color: rgba(30, 164, 255, 0.55);
+  color: #fff;
+  box-shadow: inset 0 0 10px rgba(30, 164, 255, 0.20);
+}
+
+/* -------------------- Contextual Etched Glass Pane (Desktop Default) -------------------- */
+
+.glass-pane {
+  --sheen-x: 50%;
+  --sheen-y: 25%;
+  position: fixed;
+  top: 68px;
+  right: 22px;
+  width: min(384px, calc(100vw - 44px));
+  padding: 20px 22px 16px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  backdrop-filter: blur(22px) saturate(130%);
+  -webkit-backdrop-filter: blur(22px) saturate(130%);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.60),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(30, 164, 255, 0.18);
+  overflow: hidden;
+  will-change: transform, opacity;
+  z-index: 15;
+  user-select: text;
+}
+
+.sheet-handle {
+  display: none;
+}
+
+.glass-bevel {
+  position: absolute;
+  inset: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.glass-bevel::before,
+.glass-bevel::after {
+  content: "";
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-color: rgba(30, 164, 255, 0.72);
+  border-style: solid;
+}
+
+.glass-bevel::before {
+  top: -1px;
+  left: -1px;
+  border-width: 1.5px 0 0 1.5px;
+}
+
+.glass-bevel::after {
+  bottom: -1px;
+  right: -1px;
+  border-width: 0 1.5px 1.5px 0;
+}
+
+.glass-sheen {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    420px circle at var(--sheen-x) var(--sheen-y),
+    rgba(255, 255, 255, 0.08),
+    rgba(30, 164, 255, 0.03) 45%,
+    transparent 72%
+  );
+  pointer-events: none;
+}
+
+.pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  position: relative;
+}
+
+.etch-kicker {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.18em;
+  color: var(--accent-bright);
+  text-shadow: 0 0 10px rgba(30, 164, 255, 0.50);
+}
+
+.weir-badge {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid rgba(30, 164, 255, 0.32);
+  background: rgba(14, 26, 42, 0.55);
+  border-radius: 3px;
+}
+
+.weir-badge-k {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  color: rgba(202, 220, 238, 0.74);
+}
+
+.weir-badge-v {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: 0 0 10px rgba(30, 164, 255, 0.80);
+}
+
+.etch-title {
+  position: relative;
+  font-size: 19px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  color: #f4f8fc;
+  text-shadow:
+    0 0 14px rgba(30, 164, 255, 0.45),
+    1px 2px 2px rgba(0, 0, 0, 0.55);
+  margin-bottom: 4px;
+}
+
+.etch-subtitle {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: rgba(190, 212, 232, 0.80);
+}
+
+/* Selectable Organic Fabric Finish Chips */
+.fabric-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 11px;
+}
+
+.fabric-row[hidden] {
+  display: none;
+}
+
+.fabric-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 3px;
+  border: 1px solid rgba(180, 200, 220, 0.22);
+  background: rgba(12, 16, 22, 0.62);
+  color: rgba(220, 230, 240, 0.82);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.10em;
+  cursor: pointer;
+  transition: border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.fabric-chip:hover {
+  border-color: rgba(30, 164, 255, 0.55);
+  color: #fff;
+}
+
+.fabric-chip.is-active {
+  border-color: var(--accent-blue);
+  color: #fff;
+  background: rgba(16, 32, 52, 0.72);
+  box-shadow: 0 0 10px rgba(30, 164, 255, 0.28);
+}
+
+.fabric-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+
+.etch-rule {
+  height: 1px;
+  margin: 12px 0;
+  background: linear-gradient(90deg, rgba(30, 164, 255, 0.65), rgba(255, 255, 255, 0.12) 60%, transparent);
+}
+
+.etch-body {
+  font-size: 12.4px;
+  line-height: 1.56;
+  color: rgba(232, 240, 248, 0.90);
+  margin-bottom: 9px;
+}
+
+.etch-body--muted {
+  font-size: 11.6px;
+  color: var(--ink-dim);
+  margin-bottom: 12px;
+}
+
+.context-box {
+  position: relative;
+  padding: 10px 12px;
+  background: rgba(14, 20, 30, 0.56);
+  border-left: 2px solid var(--accent-blue);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 2px;
+  margin-bottom: 12px;
+}
+
+.context-tag {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.18em;
+  color: var(--accent-bright);
+  margin-bottom: 4px;
+}
+
+.etch-context {
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: #e4f0fa;
+}
+
+.etch-flash {
+  animation: etchPulse 400ms ease-out;
+}
+
+@keyframes etchPulse {
+  0% {
+    color: #ffffff;
+    text-shadow: 0 0 14px rgba(102, 212, 255, 0.85);
+  }
+  100% {
+    color: #e4f0fa;
+    text-shadow: none;
+  }
+}
+
+.specs-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+  margin-bottom: 12px;
+}
+
+.spec-cell {
+  padding: 7px 8px;
+  background: rgba(10, 14, 20, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.spec-k {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.10em;
+  color: rgba(186, 202, 218, 0.62);
+}
+
+.spec-v {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--ink-white);
+}
+
+.pane-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.11em;
+  color: rgba(186, 202, 218, 0.56);
+}
+
+/* -------------------- 3D-Projected Diegetic Stone Labels -------------------- */
+
+.stone-labels {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.stone-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 5px 8px;
+  background: rgba(10, 13, 18, 0.64);
+  border: 1px solid rgba(180, 206, 232, 0.22);
+  border-radius: 4px;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: rgba(228, 236, 245, 0.88);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: border-color 180ms ease, box-shadow 180ms ease, background 180ms ease;
+}
+
+.stone-label .sl-main {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.stone-label .sl-sub {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  letter-spacing: 0.14em;
+  color: rgba(176, 198, 220, 0.64);
+}
+
+.stone-label.is-hover,
+.stone-label:hover {
+  border-color: rgba(30, 164, 255, 0.72);
+  background: rgba(14, 22, 34, 0.78);
+  box-shadow: 0 0 14px rgba(30, 164, 255, 0.28);
+}
+
+.stone-label.is-active {
+  border-color: var(--accent-blue);
+  color: #ffffff;
+  background: rgba(14, 28, 46, 0.80);
+  box-shadow: 0 0 16px rgba(30, 164, 255, 0.36), inset 0 0 8px rgba(30, 164, 255, 0.18);
+}
+
+.stone-label.is-active .sl-sub {
+  color: var(--accent-bright);
+}
+
+.weir-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.15em;
+  color: rgba(220, 232, 244, 0.84);
+  background: rgba(10, 13, 18, 0.68);
+  border: 1px solid rgba(180, 206, 232, 0.24);
+  border-radius: 3px;
+  backdrop-filter: blur(8px);
+  white-space: nowrap;
+  pointer-events: none;
+  transition: border-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.weir-tag.is-dragging {
+  border-color: var(--accent-blue);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(30, 164, 255, 0.42);
+}
+
+/* -------------------- Raw Geometry Video PiP Inspector -------------------- */
+
+.geom-pip {
+  position: fixed;
+  top: 64px;
+  left: 20px;
+  width: 274px;
+  padding: 10px 12px;
+  background: rgba(10, 14, 20, 0.78);
+  border: 1px solid rgba(30, 164, 255, 0.38);
+  border-radius: 5px;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.68), 0 0 18px rgba(30, 164, 255, 0.18);
+  z-index: 16;
+  opacity: 0;
+  transform: translateY(-14px);
+  pointer-events: none;
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+.geom-pip.is-open {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.pip-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 7px;
+}
+
+.pip-title {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: var(--accent-bright);
+}
+
+.pip-frame {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--ink-white);
+}
+
+#geom-pip-canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+  border: 1px solid rgba(180, 206, 232, 0.24);
+  border-radius: 2px;
+  image-rendering: pixelated;
+  background: #04060a;
+}
+
+.pip-axes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin-top: 5px;
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  letter-spacing: 0.10em;
+  color: rgba(196, 214, 232, 0.74);
+  text-align: center;
+}
+
+.pip-note {
+  margin-top: 7px;
+  font-size: 10px;
+  line-height: 1.42;
+  color: rgba(196, 210, 224, 0.74);
+}
+
+/* -------------------- Mobile-First Bottom Sheet (Galaxy S26 Ultra & Portrait Phones) -------------------- */
+
+.glass-pane.is-mobile {
+  top: auto;
+  left: max(10px, env(safe-area-inset-left));
+  right: max(10px, env(safe-area-inset-right));
+  bottom: max(10px, env(safe-area-inset-bottom));
+  width: auto;
+  padding: 8px 15px 12px;
+  border-radius: 12px;
+  max-height: 76px;
+  transition: max-height 320ms cubic-bezier(0.22, 1, 0.36, 1), padding 260ms ease;
+}
+
+.glass-pane.is-mobile.is-expanded {
+  max-height: 62vh;
+  overflow-y: auto;
+  padding-bottom: 16px;
+}
+
+.glass-pane.is-mobile .sheet-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 2px 0 6px;
+  cursor: pointer;
+  color: var(--accent-bright);
+}
+
+.sheet-bar {
+  width: 36px;
+  height: 3.5px;
+  border-radius: 2px;
+  background: rgba(200, 220, 240, 0.35);
+}
+
+.sheet-chevron {
+  font-size: 9px;
+  opacity: 0.85;
+}
+
+.glass-pane.is-mobile .pane-header {
+  margin-bottom: 2px;
+}
+
+.glass-pane.is-mobile .etch-title {
+  font-size: 15px;
+  margin-bottom: 2px;
+}
+
+.glass-pane.is-mobile .etch-subtitle {
+  display: none;
+}
+
+.glass-pane.is-mobile.is-expanded .etch-subtitle {
+  display: block;
+}
+
+.glass-pane.is-mobile:not(.is-expanded) .fabric-row,
+.glass-pane.is-mobile:not(.is-expanded) .pane-collapsible {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.glass-pane.is-mobile.is-expanded .fabric-row,
+.glass-pane.is-mobile.is-expanded .pane-collapsible {
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 220ms ease 80ms;
+}
+
+@media (max-width: 860px), (orientation: portrait) {
+  .brand-sub,
+  .brand-ext,
+  .hud-divider,
+  .hud-desktop-only {
+    display: none;
+  }
+
+  .hud-brand {
+    padding: 6px 9px;
+  }
+
+  .brand-title {
+    font-size: 9.5px;
+    letter-spacing: 0.12em;
+  }
+
+  .hud-pill,
+  .hud-btn {
+    padding: 6px 7px;
+    font-size: 8.5px;
+    letter-spacing: 0.08em;
+  }
+
+  .hud-fps {
+    min-width: 46px;
+  }
+
+  .stone-label {
+    padding: 4px 6px;
+  }
+
+  .stone-label .sl-main {
+    font-size: 8px;
+    letter-spacing: 0.08em;
+  }
+
+  .stone-label .sl-sub {
+    font-size: 6.8px;
+  }
+
+  .geom-pip {
+    top: max(56px, calc(env(safe-area-inset-top) + 46px));
+    left: 12px;
+    width: min(260px, calc(100vw - 24px));
+  }
+}
+
+/* -------------------- Motion Parallax Permission Card -------------------- */
+
+.motion-prompt[hidden] {
+  display: none;
+}
+
+.motion-prompt {
+  position: fixed;
+  top: max(62px, calc(env(safe-area-inset-top) + 52px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(340px, calc(100vw - 28px));
+  padding: 12px 14px;
+  background: rgba(10, 14, 21, 0.82);
+  border: 1px solid rgba(30, 164, 255, 0.42);
+  border-radius: 8px;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.62);
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.motion-prompt-text {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: rgba(232, 240, 248, 0.90);
+}
+
+.motion-prompt-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.clock-label .sl-main {
+  color: #ffffff;
+  letter-spacing: 0.16em;
+}
+
+/* -------------------- Fallback -------------------- */
+
+.fallback-msg[hidden] {
+  display: none;
+}
+
+.fallback-msg {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--bg-abyss);
+  text-align: center;
+  padding: 24px;
+  z-index: 99;
+}

@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="canonical" href="https://tyharbin.com/experimental/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Tyler J.H.G." />
+  <meta property="og:title" content="Experimental Sanctuary // Tyler J.H.G." />
+  <meta property="og:url" content="https://tyharbin.com/experimental/" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#07090e" />
+  <meta name="description" content="Experimental physical-space portfolio sanctuary by Tyler Harbin-Giuntoli — Geometry Video cloth, inky ferrofluid, refractive crystal prism, shallow-water weir, and live high-rise skyline." />
+  <title>Experimental Sanctuary // Tyler J.H.G.</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Full-viewport WebGL2 High-Rise Executive Sanctuary -->
+  <canvas id="sanctuary-canvas" aria-label="Interactive 3D High-Rise Zen Sanctuary with desk clock, river stone controls, calm water weir slider, and live city view"></canvas>
+
+  <!-- 3D-Projected Diegetic Stone & Desk Clock Labels -->
+  <div id="stone-labels" class="stone-labels" aria-label="Sanctuary physical controls"></div>
+
+  <!-- Minimal Executive Corpo Top Bar (Mobile-First) -->
+  <header class="corpo-hud">
+    <a class="hud-brand" href="/" aria-label="Return to tyharbin.com homepage">
+      <span class="brand-glyph" aria-hidden="true"></span>
+      <span class="brand-title">← TYHARBIN<span class="brand-ext"> // EXPERIMENTAL</span></span>
+      <span class="hud-divider">|</span>
+      <span class="brand-sub">SANCTUARY</span>
+    </a>
+    <div class="hud-telemetry">
+      <span id="hud-vat-status" class="hud-pill hud-desktop-only">LOADING VAT…</span>
+      <button id="btn-camera" class="hud-btn" type="button" title="Switch camera lens & window reflection (C)">CAM: HD CAM</button>
+      <button id="btn-gyro" class="hud-btn" type="button" hidden title="Toggle subtle phone orientation parallax">GYRO: OFF</button>
+      <span id="hud-fps" class="hud-pill hud-fps">-- FPS</span>
+      <button id="btn-autoplay" class="hud-btn hud-desktop-only" type="button" title="Toggle gentle automatic stream flow">FLOW: MANUAL</button>
+      <button id="btn-pane" class="hud-btn is-active hud-desktop-only" type="button" title="Toggle contextual etched glass pane (G)">GLASS: OPEN</button>
+      <button id="btn-sound" class="hud-btn is-active" type="button" title="Toggle procedural WebAudio foley">SOUND: ON</button>
+    </div>
+  </header>
+
+  <!-- Subtle Mobile Orientation Parallax Permission Prompt -->
+  <div id="motion-prompt" class="motion-prompt" role="dialog" aria-label="Enable motion parallax" hidden>
+    <p class="motion-prompt-text">Enable subtle <strong>motion parallax</strong> to tilt your phone and look around the sanctuary &amp; window reflection.</p>
+    <div class="motion-prompt-actions">
+      <button id="btn-motion-enable" class="hud-btn is-active" type="button">ENABLE PARALLAX</button>
+      <button id="btn-motion-dismiss" class="hud-btn" type="button">LATER</button>
+    </div>
+  </div>
+
+  <!-- Contextual Etched Glass Pane (Mobile Collapsible Bottom Sheet + Desktop Right Slab) -->
+  <aside id="glass-pane" class="glass-pane" role="region" aria-live="polite" aria-label="Demonstration explanation">
+    <div class="glass-bevel" aria-hidden="true"></div>
+    <div class="glass-sheen" aria-hidden="true"></div>
+
+    <button id="sheet-toggle" class="sheet-handle" type="button" aria-expanded="false" aria-label="Expand or collapse etched glass notes">
+      <span class="sheet-bar" aria-hidden="true"></span>
+      <span class="sheet-chevron" aria-hidden="true">▲</span>
+    </button>
+
+    <div class="pane-header">
+      <span id="pane-code" class="etch-kicker">DEMO 01 // HIGH-RISE SANCTUARY</span>
+      <div class="weir-badge">
+        <span id="weir-label" class="weir-badge-k">VEIL PHASE</span>
+        <span id="weir-readout" class="weir-badge-v">042%</span>
+      </div>
+    </div>
+
+    <h1 id="pane-title" class="etch-title">GEOMETRY VIDEO CLOTH</h1>
+    <p id="pane-subtitle" class="etch-subtitle">3W×H Luma-Packed Cloth VAT · Selectable Organic Weaves</p>
+
+    <div id="fabric-row" class="fabric-row" role="group" aria-label="Select fabric finish"></div>
+
+    <div class="pane-collapsible">
+      <div class="etch-rule" aria-hidden="true"></div>
+
+      <p id="pane-summary" class="etch-body"></p>
+      <p id="pane-why" class="etch-body etch-body--muted"></p>
+
+      <div class="context-box">
+        <span class="context-tag">LIVE CONTEXT</span>
+        <p id="pane-context" class="etch-context"></p>
+      </div>
+
+      <div id="pane-specs" class="specs-grid"></div>
+
+      <footer class="pane-footer">
+        <span>STONES (1–4) · DRAG CLOCK (T)</span>
+        <span>WEIR (←/→) · CAMERA (C)</span>
+      </footer>
+    </div>
+  </aside>
+
+  <!-- Geometry Video [ X | Y | Z ] Luma Stream Inspector Glass Slate -->
+  <section id="geom-pip" class="geom-pip" aria-hidden="true" aria-label="Geometry Video Luma Stream Inspector">
+    <div class="pip-header">
+      <span class="pip-title">RAW 3W×H LUMA GEOMETRY VIDEO</span>
+      <span id="pip-frame-readout" class="pip-frame">FRAME 00 / 89</span>
+    </div>
+    <canvas id="geom-pip-canvas" width="192" height="64"></canvas>
+    <div class="pip-axes">
+      <span>X-CHANNEL</span>
+      <span>Y-CHANNEL</span>
+      <span>Z-CHANNEL</span>
+    </div>
+    <p class="pip-note">80 KB grayscale H.264 luma avoids 4:2:0 chroma blur · Unpacked into 1.1 MB VRAM · Normals computed live.</p>
+  </section>
+
+  <!-- WebGL2 Fallback -->
+  <div id="fallback-msg" class="fallback-msg" hidden>
+    <h2>WebGL2 Required</h2>
+    <p>This physical-space portfolio prototype requires a WebGL2-capable browser.</p>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
