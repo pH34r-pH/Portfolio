@@ -218,24 +218,74 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
     }
     lmMul = 0.86;
   } else if (name === 'Mat_Walnut' || name === 'Mat_WalnutDark') {
-    // V6 Hand-rubbed distressed satin-lacquer espresso walnut patina
-    mat.roughness = name === 'Mat_WalnutDark' ? 0.42 : 0.46;
-    mat.envMapIntensity = 0.54;
+    // V6/V7 Hand-rubbed distressed satin-lacquer espresso walnut patina
+    mat.roughness = name === 'Mat_WalnutDark' ? 0.44 : 0.48;
+    mat.envMapIntensity = 0.46;
     if ('clearcoat' in mat) {
-      mat.clearcoat = 0.14;
-      mat.clearcoatRoughness = 0.36;
+      mat.clearcoat = 0.12;
+      mat.clearcoatRoughness = 0.38;
     }
     if (textures?.wood) {
       mat.normalMap = textures.wood.normalMap;
       mat.roughnessMap = textures.wood.roughnessMap;
       mat.normalScale = new THREE.Vector2(0.32, 0.32);
     }
+  } else if (name.includes('BooksSpine')) {
+    // V7 Matte cloth & paper bookbindings: prevent artificial plastic specular on overlapped bookcase faces!
+    mat.roughness = 0.84;
+    mat.metalness = 0.0;
+    mat.envMapIntensity = 0.14;
+    if ('clearcoat' in mat) mat.clearcoat = 0.0;
+    lmMul = 0.96;
+  } else if (name.includes('RedwoodBark')) {
+    // V7 Coast Redwood (Sequoia sempervirens) fibrous cinnamon-red furrowed bark
+    mat.roughness = 0.92;
+    mat.metalness = 0.0;
+    mat.envMapIntensity = 0.20;
+    if (textures?.wood) {
+      mat.normalMap = textures.wood.normalMap;
+      mat.normalScale = new THREE.Vector2(1.15, 1.15);
+    }
+    lmFloor = 0.07;
+  } else if (name.includes('GreySlate')) {
+    // V7 Natural cleft grey slate slab (yose-ue redwood bonsai forest mount)
+    mat.color.set('#4c515c');
+    mat.roughness = 0.74;
+    mat.metalness = 0.04;
+    mat.envMapIntensity = 0.34;
+    if (textures?.granite) {
+      mat.normalMap = textures.granite.normalMap;
+      mat.roughnessMap = textures.granite.roughnessMap;
+      mat.normalScale = new THREE.Vector2(0.95, 0.95);
+    }
+    lmFloor = 0.08;
+  } else if (name.includes('Moss')) {
+    mat.roughness = 0.96;
+    mat.metalness = 0.0;
+    mat.envMapIntensity = 0.14;
+    lmFloor = 0.09;
+  } else if (name.includes('BonsaiNeedles')) {
+    mat.roughness = 0.78;
+    mat.metalness = 0.0;
+    mat.envMapIntensity = 0.22;
+    lmFloor = 0.11;
   } else {
-    mat.envMapIntensity = mat.metalness > 0.5 ? 1.15 : 0.62;
+    mat.envMapIntensity = mat.metalness > 0.5 ? 1.10 : 0.55;
   }
 
   const isPlanarReflectDesk = name === 'Mat_GraniteTop';
   const isWalnutPatina = name === 'Mat_Walnut' || name === 'Mat_WalnutDark';
+  const isCavityOccluded =
+    name.includes('BooksSpine') ||
+    isWalnutPatina ||
+    name.includes('Cushion') ||
+    name.includes('KotatsuQuilt') ||
+    name.includes('Carpet') ||
+    name.includes('RedwoodBark') ||
+    name.includes('GreySlate') ||
+    name.includes('VolcanicRock') ||
+    name.includes('LanternStone');
+  const isBookMat = name.includes('BooksSpine');
 
   if (name.includes('BonsaiNeedles')) {
     mat.side = THREE.DoubleSide;
@@ -341,6 +391,15 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         cyclesIrrad = cyclesIrrad * twiTint + vec3(0.32, 0.42, 0.62) * uCyclesLightning * 0.45;
         // True 8-bounce Cycles Path-Traced Global Illumination replaces flat ambient!
         reflectedLight.indirectDiffuse = cyclesIrrad * diffuseColor.rgb * uCyclesIntensity * uLmMul;
+        ${isCavityOccluded ? `
+        // V7 Cycles Cavity & Shadow Specular Occlusion:
+        // Recessed bookcase faces, overlapped book sides, under-shelf cavities, and shaded wood
+        // crevices where Cycles GI is dark must NOT catch unoccluded direct or IBL specular glare!
+        float cyclesLum = dot(cyclesIrrad, vec3(0.2126, 0.7152, 0.0722));
+        float cyclesVis = smoothstep(0.014, 0.24, cyclesLum);
+        reflectedLight.directSpecular *= mix(${isBookMat ? '0.02' : '0.08'}, ${isBookMat ? '0.32' : '1.0'}, cyclesVis);
+        reflectedLight.indirectSpecular *= mix(${isBookMat ? '0.04' : '0.12'}, ${isBookMat ? '0.45' : '1.0'}, cyclesVis);
+        reflectedLight.directDiffuse *= mix(${isBookMat ? '0.12' : '0.26'}, 1.0, cyclesVis);` : ''}
         ${isPlanarReflectDesk ? `
         // V6 Dynamic Soft Area-Shadow GI Coupling directly beneath the active floating hero!
         float heroGiOcc = 1.0;
@@ -385,7 +444,7 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         }` : ''}`
       );
   };
-  mat.customProgramCacheKey = () => `v6-cycles-lm-${name || 'mat'}-${lmFloor.toFixed(2)}-${lmMul.toFixed(2)}-${isPlanarReflectDesk ? 'refl' : (isWalnutPatina ? 'walnut' : 'std')}`;
+  mat.customProgramCacheKey = () => `v7-cycles-lm-${name || 'mat'}-${lmFloor.toFixed(2)}-${lmMul.toFixed(2)}-${isPlanarReflectDesk ? 'refl' : (isWalnutPatina ? 'walnut' : (isBookMat ? 'book' : (isCavityOccluded ? 'cav' : 'std')))}`;
   mat.needsUpdate = true;
 }
 
@@ -423,8 +482,8 @@ export function createV4CyclesRoom(textures = null, deskReflectTex = null) {
         root.traverse((node) => {
           if (!node.isMesh) return;
           node.receiveShadow = true;
-          // Allow dynamic hero lights to cast crisp shadows onto the Resolute desk & carpet
-          node.castShadow = false;
+          // V7: Enable true geometric shadow casting from bookcase shelves, books, desk, and walls!
+          node.castShadow = true;
           const isArch = (node.name || '').includes('Arch') || (node.parent?.name || '').includes('Arch');
           const lmN = isArch ? lmNightArch : lmNightFurn;
           const lmD = isArch ? lmDayArch : lmDayFurn;

@@ -94,4 +94,32 @@ export const DEMOS = [
       return 'HIGH DISPERSION — FLINT SPECTRUM: Maximum refractive index separates distant city lights and lamp highlights into spectral prism edges.';
     },
   },
+  {
+    id: 'incense',
+    code: '04',
+    stoneLabel: 'INCENSE',
+    title: 'SANDALWOOD INCENSE',
+    subtitle: 'Glowing Ember Core · Interactive Curl-Noise Vortex Smoke',
+    weirLabel: 'AIRFLOW DRAFT',
+    defaultParam: 0.30,
+    shadowRadius: 0.22,
+    summary:
+      'A slender Japanese kyara sandalwood incense stick smoldering inside a carved basalt kōro boat. A 260-cell volumetric curl-noise particle fluid rises from a glassy laminar thread into buoyant Kelvin-Helmholtz wisps lit by the window and desk lamp.',
+    whyItMatters:
+      'Swipe or drag directly through the rising smoke plume to inject real-time 3D vortex rings and curling eddies—while the recessed water weir adjusts sanctuary air draft from serene vertical stillness to sweeping calligraphic curls.',
+    specs: [
+      { k: 'SMOKE FLUID', v: '260-CELL CURL PDE' },
+      { k: 'INTERACTION', v: 'LIVE VORTEX WHORLS' },
+      { k: 'EMBER', v: 'BLACKBODY GLOW' },
+    ],
+    contextualNote(param) {
+      if (param < 0.28) {
+        return 'STILL AIR — LAMINAR FILAMENT: Calm sanctuary air lets the smoke rise in an unbroken translucent thread before blooming into soft curls. Swipe across the plume to whip whorls.';
+      }
+      if (param < 0.68) {
+        return 'GENTLE DRAFT — KELVIN-HELMHOLTZ ROLLS: Buoyant thermal plumes fold into curling ribbons; drag through the smoke to spin lingering vortex eddies.';
+      }
+      return 'BRISK CROSS-BREEZE — CALLIGRAPHIC TURBULENCE: Airflow shears the smoldering plume across the window backlight while your swipes carve counter-rotating spirals.';
+    },
+  },
 ];

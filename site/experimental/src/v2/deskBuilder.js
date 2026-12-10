@@ -502,7 +502,7 @@ export function buildResoluteSittingDesk(textures) {
     { id: 'cloth', label: '01 · HEMP VEIL', sublabel: 'GEOM VIDEO', local: [-0.43, 0.022, -0.15], seed: 1.4 },
     { id: 'ferro', label: '02 · FERROFLUID', sublabel: 'INKY SDF', local: [-0.50, 0.022, 0.08], seed: 3.1 },
     { id: 'prism', label: '03 · PRISM', sublabel: 'REFRACT', local: [0.50, 0.022, 0.08], seed: 5.2 },
-    { id: 'inspect', label: '04 · VAT', sublabel: '3W×H LUMA', local: [0.43, 0.022, -0.15], seed: 7.7, isToggle: true },
+    { id: 'incense', label: '04 · INCENSE', sublabel: 'VORTEX SMOKE', local: [0.43, 0.022, -0.15], seed: 7.7 },
   ];
 
   const stoneMeshes = [];
