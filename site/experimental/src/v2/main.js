@@ -1,0 +1,1019 @@
+/**
+ * High-Rise Japanese-Modern Executive Sanctuary — V2 Photorealistic Three.js Engine.
+ *
+ * Unifies:
+ *  - Complete 10x10 ft enclosed office (black corporate carpet, solid wood door, full-height
+ *    1/3-width permanently illuminated frosted hallway window, real-title bookcase, bonsai on
+ *    stone table, corner zen sand garden with stainless grate/rocks/lantern, kotatsu + cushions)
+ *  - Full 3D Resolute-styled granite sitting desk (Japanese height) + zabuton cushion
+ *  - Real 3D varied downtown city (5 architectural styles) + street canyon with cars & people
+ *  - Real weather engine (6 regimes, window raindrops, 3D rain/snow, storm lightning, live
+ *    Open-Meteo geolocation sync) + interactive 3D Desk Barometer & 3D Desk Clock
+ *  - Unified direct touch-and-drag hero controls + consistent weir slider + slow time-integrated water
+ *  - Auto-detected phone + 4-camera swap (HD Camcorder, S26 Ultra, iPhone Pro, Pixel Pro)
+ */
+
+import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { createTextureLibrary, DynamicOfficeIBL } from './pbrTextures.js';
+import { buildResoluteSittingDesk, DESK_Y, DESK_Z, WEIR_MIN_X, WEIR_MAX_X, WEIR_Z } from './deskBuilder.js';
+import { buildExecutiveOfficeRoom } from './roomBuilder.js';
+import { buildDowntownCity } from './cityBuilder.js';
+import { WeatherSystem } from './weatherSystem.js';
+import { createHeroShowcase, HERO_CENTER } from './heroShowcase.js';
+import { ThreeGeometryVideo } from './geomVideoThree.js';
+import { createCameraPostPass } from './cameraPost.js';
+import { Spring1D } from '../sim/springPhysics.js';
+import { CAMERA_PROFILES, CAMERA_ORDER, detectUserCameraProfile } from '../sim/cameraProfiles.js';
+import { OrientationParallax } from '../sim/orientationParallax.js';
+import { GlassPaneController } from '../ui/glassPanes.js';
+import { DEMOS } from '../ui/demos.js';
+import { ZenAudioEngine } from '../audio/zenAudio.js';
+
+const CLOCK_PRESETS = [
+  { id: 'local', label: 'LOCAL', hour: null },
+  { id: 'dawn', label: 'DAWN', hour: 6.4 },
+  { id: 'day', label: 'DAY', hour: 13.0 },
+  { id: 'dusk', label: 'DUSK', hour: 18.4 },
+  { id: 'night', label: 'NIGHT', hour: 22.5 },
+];
+
+function computeSolarFactors(hourFloat) {
+  const h = ((hourFloat % 24) + 24) % 24;
+  const clamp01 = (x) => Math.max(0, Math.min(1, x));
+  const smooth = (e0, e1, x) => {
+    const t = clamp01((x - e0) / (e1 - e0));
+    return t * t * (3 - 2 * t);
+  };
+  const morning = smooth(5.5, 8.2, h);
+  const evening = 1.0 - smooth(17.2, 20.0, h);
+  const dayFactor = morning * evening;
+  const dawnBell = Math.exp(-Math.pow((h - 6.5) / 1.15, 2));
+  const duskBell = Math.exp(-Math.pow((h - 18.4) / 1.15, 2));
+  const twilight = clamp01(Math.max(dawnBell, duskBell));
+  const nightFactor = clamp01(1.0 - dayFactor - twilight * 0.45);
+  return { dayFactor, twilight, nightFactor };
+}
+
+function formatClock(hourFloat) {
+  const norm = ((hourFloat % 24) + 24) % 24;
+  const h = Math.floor(norm);
+  const m = Math.floor((norm - h) * 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function getLocalHour() {
+  const now = new Date();
+  return now.getHours() + now.getMinutes() / 60 + now.getSeconds() / 3600;
+}
+
+function projectToScreen(worldVec, camera, width, height) {
+  const v = worldVec.clone().project(camera);
+  if (v.z > 1.0 || v.z < -1.0) return null;
+  return {
+    x: (v.x * 0.5 + 0.5) * width,
+    y: (-v.y * 0.5 + 0.5) * height,
+  };
+}
+
+async function bootstrap() {
+  const canvas = document.getElementById('sanctuary-canvas');
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+  } catch {
+    document.getElementById('fallback-msg').hidden = false;
+    return;
+  }
+
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.NoToneMapping; // ACES Filmic applied cleanly in cameraPost!
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x0b101b, 0.0045);
+
+  const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.05, 420);
+
+  // Offscreen Linear HDR scene render target + refraction copy target
+  const rtParams = {
+    type: THREE.HalfFloatType,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    depthBuffer: true,
+  };
+  let sceneRT = new THREE.WebGLRenderTarget(1, 1, rtParams);
+  let refractRT = new THREE.WebGLRenderTarget(1, 1, rtParams);
+
+  // Load 1K–2K baked PBR textures & build dynamic office/city IBL
+  const textures = createTextureLibrary(renderer);
+  const officeIBL = new DynamicOfficeIBL(renderer);
+
+  const initRes = new THREE.Vector2(window.innerWidth, window.innerHeight);
+
+  // Build world: Resolute Sitting Desk + 10x10 Office + 3D Downtown City + Weather + Hero Showcase
+  const desk = buildResoluteSittingDesk(textures);
+  scene.add(desk.group);
+
+  const office = buildExecutiveOfficeRoom(textures, desk.cushionMat, refractRT.texture, initRes);
+  scene.add(office.room);
+
+  const city = buildDowntownCity(textures);
+  scene.add(city.group);
+
+  const weather = new WeatherSystem();
+  scene.add(weather.group);
+
+  const hero = createHeroShowcase(textures, refractRT.texture, initRes);
+  scene.add(hero.group);
+
+  const post = createCameraPostPass(sceneRT.texture, window.innerWidth, window.innerHeight);
+
+  // =========================================================================
+  // PHYSICAL OFFICE & EXTERIOR LIGHTING RIG
+  // =========================================================================
+  // 1. Panoramic Window Daylight / Moonlight Directional Key Light (casts real 2048px soft shadows!)
+  const sunLight = new THREE.DirectionalLight(0xfffaf2, 2.2);
+  sunLight.position.set(1.2, 3.8, -6.5);
+  sunLight.target.position.set(0, 0.35, -0.2);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.camera.near = 1.0;
+  sunLight.shadow.camera.far = 16.0;
+  sunLight.shadow.camera.left = -2.2;
+  sunLight.shadow.camera.right = 2.2;
+  sunLight.shadow.camera.top = 2.4;
+  sunLight.shadow.camera.bottom = -1.6;
+  sunLight.shadow.bias = -0.0004;
+  scene.add(sunLight, sunLight.target);
+
+  // 2. Warm Off-Camera Executive Architect Lamp (upper-left-front ~2950K tungsten cone!)
+  const deskLamp = new THREE.SpotLight(0xffb46e, 5.2, 6.2, Math.PI * 0.38, 0.68, 1.45);
+  deskLamp.position.set(-1.18, 1.62, 0.88);
+  deskLamp.target.position.set(0.0, 0.38, -0.34);
+  deskLamp.castShadow = true;
+  deskLamp.shadow.mapSize.set(1024, 1024);
+  deskLamp.shadow.bias = -0.0004;
+  scene.add(deskLamp, deskLamp.target);
+
+  // 3. Restrained Electric-Blue Dais Accent Glow
+  const daisLight = new THREE.PointLight(0x1496ff, 0.85, 1.8, 2.0);
+  daisLight.position.set(0, DESK_Y + 0.14, DESK_Z - 0.05);
+  scene.add(daisLight);
+
+  // 4. Subtle Ambient Hemisphere Fill (dark charcoal carpet bounce + sky/office ceiling)
+  const hemiLight = new THREE.HemisphereLight(0x6e85a8, 0x12141a, 0.42);
+  scene.add(hemiLight);
+
+  // 5. Storm Lightning Flash Light outside window
+  const lightningLight = new THREE.DirectionalLight(0xc8dcff, 0.0);
+  lightningLight.position.set(-2.0, 4.0, -8.0);
+  scene.add(lightningLight);
+
+  // =========================================================================
+  // AUDIO, GYRO, GLASS PANE, GEOMETRY VIDEO & CAMERA PROFILE CONTROLLERS
+  // =========================================================================
+  const audio = new ZenAudioEngine();
+  const gyro = new OrientationParallax();
+  const geomVideo = new ThreeGeometryVideo();
+
+  let activeFabricFinish = 0;
+  const glassUI = new GlassPaneController({
+    onFabricChange: (finishId) => {
+      activeFabricFinish = finishId;
+      audio.init();
+      audio.playHoverPing();
+    },
+  });
+
+  // Auto-detect phone as default, while ALWAYS allowing swap across all 4 models!
+  let detectedCamInfo = { detectedId: 'camcorder', isPhone: false, detectedModelLabel: 'HD CAMCORDER' };
+  let activeCamId = 'camcorder';
+  const camBtn = document.getElementById('btn-camera');
+  function updateCamButton() {
+    const prof = CAMERA_PROFILES[activeCamId] || CAMERA_PROFILES.camcorder;
+    const isDet = detectedCamInfo.isPhone && activeCamId === detectedCamInfo.detectedId;
+    camBtn.textContent = isDet ? `CAM: ${detectedCamInfo.detectedModelLabel}` : `CAM: ${prof.shortLabel}`;
+    camBtn.title = `${prof.label} — ${prof.desc}. Click or press C to swap across all 4 camera models.`;
+    camBtn.classList.toggle('is-active', activeCamId !== 'camcorder');
+  }
+
+  detectUserCameraProfile().then((info) => {
+    detectedCamInfo = info;
+    activeCamId = info.detectedId;
+    updateCamButton();
+  });
+
+  camBtn.addEventListener('click', () => {
+    audio.init();
+    const idx = CAMERA_ORDER.indexOf(activeCamId);
+    activeCamId = CAMERA_ORDER[(idx + 1) % CAMERA_ORDER.length];
+    updateCamButton();
+    audio.playHoverPing();
+  });
+
+  // Geolocation live weather button in HUD + Barometer label
+  const wxBtn = document.getElementById('btn-weather');
+  function updateWeatherBtn() {
+    if (!wxBtn) return;
+    const st = weather.target;
+    wxBtn.textContent = weather.mode === 'live' ? `WX: ${st.label} (LIVE)` : `WX: ${st.label}`;
+    wxBtn.classList.toggle('is-active', weather.mode === 'live' || st.id !== 'clear');
+  }
+  if (wxBtn) {
+    wxBtn.addEventListener('click', async () => {
+      audio.init();
+      wxBtn.textContent = 'WX: LOCATING…';
+      try {
+        await weather.syncFromGeolocation();
+        audio.playStoneClick(2);
+      } catch {
+        weather.cyclePreset();
+        audio.playClockTick();
+      }
+      updateWeatherBtn();
+    });
+  }
+
+  // Motion Parallax prompt & HUD toggle
+  const motionPromptEl = document.getElementById('motion-prompt');
+  const motionEnableBtn = document.getElementById('btn-motion-enable');
+  const motionDismissBtn = document.getElementById('btn-motion-dismiss');
+  const gyroHudBtn = document.getElementById('btn-gyro');
+  async function toggleGyro() {
+    audio.init();
+    if (gyro.active) {
+      gyro.disable();
+      if (gyroHudBtn) {
+        gyroHudBtn.textContent = 'GYRO: OFF';
+        gyroHudBtn.classList.remove('is-active');
+      }
+    } else {
+      const ok = await gyro.enable();
+      if (gyroHudBtn) {
+        gyroHudBtn.textContent = ok ? 'GYRO: ON' : 'GYRO: N/A';
+        gyroHudBtn.classList.toggle('is-active', ok);
+      }
+    }
+  }
+  if (motionEnableBtn) {
+    motionEnableBtn.addEventListener('click', async () => {
+      audio.init();
+      const ok = await gyro.enable();
+      if (motionPromptEl) motionPromptEl.hidden = true;
+      if (gyroHudBtn) {
+        gyroHudBtn.hidden = false;
+        gyroHudBtn.textContent = ok ? 'GYRO: ON' : 'GYRO: OFF';
+        gyroHudBtn.classList.toggle('is-active', ok);
+      }
+    });
+  }
+  if (motionDismissBtn) {
+    motionDismissBtn.addEventListener('click', () => {
+      if (motionPromptEl) motionPromptEl.hidden = true;
+      if (gyroHudBtn && gyro.supported) gyroHudBtn.hidden = false;
+    });
+  }
+  if (gyroHudBtn) gyroHudBtn.addEventListener('click', toggleGyro);
+
+  // =========================================================================
+  // INTERACTIVE STATE & SPRINGS
+  // =========================================================================
+  let clockMode = 'local';
+  let clockPresetIdx = 0;
+  let manualHour = getLocalHour();
+  const clockHourSpring = new Spring1D(manualHour, 65, 16);
+  let lastClockDrawMinute = -1;
+  let lastBaroDrawKey = '';
+
+  const daySpring = new Spring1D(0, 35, 11);
+  const twilightSpring = new Spring1D(0, 35, 11);
+  const nightSpring = new Spring1D(1, 35, 11);
+  {
+    const s = computeSolarFactors(manualHour);
+    daySpring.value = daySpring.target = s.dayFactor;
+    twilightSpring.value = twilightSpring.target = s.twilight;
+    nightSpring.value = nightSpring.target = s.nightFactor;
+  }
+
+  let activeDemoIdx = 0;
+  let inspectMode = false;
+  const inspectSpring = new Spring1D(0, 180, 24);
+  const clothPresence = new Spring1D(1, 180, 24);
+  const ferroPresence = new Spring1D(0, 180, 24);
+  const prismPresence = new Spring1D(0, 180, 24);
+
+  const weirParamSpring = new Spring1D(DEMOS[0].defaultParam, 140, 20);
+  let autoPlayFlow = false;
+  let waterPhase = 0.0; // Properly time-integrated water phase (ZERO speed jump!)
+
+  // Unified direct touch-and-drag hero interaction state!
+  const dragStrengthSpring = new Spring1D(0, 110, 16);
+  const dragWorld = HERO_CENTER.clone();
+  const dragDelta = new THREE.Vector3();
+  const dragDeltaSmoothed = new THREE.Vector3();
+  const prismRot = new THREE.Euler(0.08, 0.4, 0.04);
+  const prismAngVel = { x: 0, y: 0.28 };
+
+  // Camera orbit framing + curated room viewpoints (DESK / OFFICE / GARDEN / STREET)
+  const CAMERA_VIEWS = [
+    { id: 'desk',   label: 'DESK',   yaw: 0.0,   pitch: 0.24, distD: 1.84, distP: 2.06, tgtD: [0.22, DESK_Y + 0.05, DESK_Z], tgtP: [0.0, DESK_Y + 0.06, DESK_Z] },
+    { id: 'office', label: 'OFFICE', yaw: -0.92, pitch: 0.24, distD: 2.08, distP: 2.22, tgtD: [0.46, 0.68, 0.38],             tgtP: [0.36, 0.68, 0.38] },
+    { id: 'garden', label: 'GARDEN', yaw: 1.02,  pitch: 0.38, distD: 1.72, distP: 1.92, tgtD: [-0.95, 0.28, 0.68],            tgtP: [-0.95, 0.28, 0.68] },
+    { id: 'street', label: 'STREET', yaw: 0.0,   pitch: 0.42, distD: 0.88, distP: 0.98, tgtD: [0.0, 0.28, -1.62],             tgtP: [0.0, 0.28, -1.62] },
+  ];
+  let viewIdx = 0;
+  const camYawSpring = new Spring1D(0.0, 58, 13);
+  const camPitchSpring = new Spring1D(0.24, 58, 13);
+  const camDistSpring = new Spring1D(1.86, 58, 13);
+  const camTgtX = new Spring1D(0.22, 58, 13);
+  const camTgtY = new Spring1D(DESK_Y + 0.05, 58, 13);
+  const camTgtZ = new Spring1D(DESK_Z, 58, 13);
+
+  const viewBtn = document.getElementById('btn-view');
+  function applyCameraView(idx) {
+    viewIdx = ((idx % CAMERA_VIEWS.length) + CAMERA_VIEWS.length) % CAMERA_VIEWS.length;
+    const v = CAMERA_VIEWS[viewIdx];
+    camYawSpring.target = v.yaw;
+    camPitchSpring.target = v.pitch;
+    camDistSpring.target = isPortrait ? v.distP : v.distD;
+    const t = isPortrait ? v.tgtP : v.tgtD;
+    camTgtX.target = t[0];
+    camTgtY.target = t[1];
+    camTgtZ.target = t[2];
+    if (viewBtn) {
+      viewBtn.textContent = `VIEW: ${v.label}`;
+      viewBtn.classList.toggle('is-active', viewIdx !== 0);
+    }
+  }
+  if (viewBtn) {
+    viewBtn.addEventListener('click', () => {
+      audio.init();
+      applyCameraView(viewIdx + 1);
+      audio.playHoverPing();
+    });
+  }
+
+  let vpWidth = window.innerWidth;
+  let vpHeight = window.innerHeight;
+  let isPortrait = vpHeight > vpWidth * 1.05;
+  let dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+
+  function applyLayout() {
+    vpWidth = window.innerWidth;
+    vpHeight = window.innerHeight;
+    isPortrait = vpHeight > vpWidth * 1.05;
+    dpr = Math.min(window.devicePixelRatio || 1, isPortrait ? 2.5 : 2.0);
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(vpWidth, vpHeight, false);
+
+    const w = Math.max(1, Math.floor(vpWidth * dpr));
+    const h = Math.max(1, Math.floor(vpHeight * dpr));
+    sceneRT.setSize(w, h);
+    refractRT.setSize(w, h);
+    post.uniforms.uResolution.value.set(w, h);
+    hero.prismUniforms.uResolution.value.set(w, h);
+    hero.waterUniforms.uResolution.value.set(w, h);
+    office.windowGlassUniforms.uResolution.value.set(w, h);
+
+    camera.aspect = vpWidth / vpHeight;
+    camera.fov = isPortrait ? 58 : 50;
+    camera.updateProjectionMatrix();
+
+    // Frame full 3D Resolute desk front, bonsai left, bookcase+frosted hallway right, and city+street!
+    applyCameraView(viewIdx);
+
+    glassUI.setLayoutMode(isPortrait);
+    if (isPortrait && gyro.supported && !gyro.active && motionPromptEl && !sessionStorage.getItem('gyroPromptShown')) {
+      sessionStorage.setItem('gyroPromptShown', '1');
+      motionPromptEl.hidden = false;
+    } else if (gyro.supported && gyroHudBtn) {
+      gyroHudBtn.hidden = false;
+    }
+  }
+  window.addEventListener('resize', applyLayout);
+  applyLayout();
+
+  // =========================================================================
+  // DIEGETIC 3D-PROJECTED LABELS (4 Stones + Desk Clock + Desk Barometer + Weir)
+  // =========================================================================
+  const labelsContainer = document.getElementById('stone-labels');
+  const stoneLabelEls = desk.stoneMeshes.map((mesh, idx) => {
+    const s = mesh.userData;
+    const btn = document.createElement('button');
+    btn.className = 'stone-label';
+    btn.type = 'button';
+    btn.innerHTML = `<span class="sl-main">${s.label}</span><span class="sl-sub">${s.sublabel}</span>`;
+    btn.addEventListener('click', () => activateStone(idx));
+    labelsContainer.appendChild(btn);
+    return btn;
+  });
+
+  const clockLabelEl = document.createElement('button');
+  clockLabelEl.className = 'stone-label clock-label';
+  clockLabelEl.type = 'button';
+  clockLabelEl.innerHTML = `<span class="sl-main" id="clock-readout">22:00</span><span class="sl-sub" id="clock-sub">CLOCK · DRAG DIAL</span>`;
+  clockLabelEl.addEventListener('click', () => cycleClockPreset());
+  labelsContainer.appendChild(clockLabelEl);
+  const clockReadoutSpan = clockLabelEl.querySelector('#clock-readout');
+  const clockSubSpan = clockLabelEl.querySelector('#clock-sub');
+
+  const baroLabelEl = document.createElement('button');
+  baroLabelEl.className = 'stone-label baro-label';
+  baroLabelEl.type = 'button';
+  baroLabelEl.innerHTML = `<span class="sl-main" id="baro-readout">CLEAR · 1024</span><span class="sl-sub" id="baro-sub">BAROMETER · TAP/DRAG</span>`;
+  baroLabelEl.addEventListener('click', () => {
+    audio.init();
+    weather.cyclePreset();
+    audio.playClockTick();
+    updateWeatherBtn();
+  });
+  labelsContainer.appendChild(baroLabelEl);
+  const baroReadoutSpan = baroLabelEl.querySelector('#baro-readout');
+  const baroSubSpan = baroLabelEl.querySelector('#baro-sub');
+
+  const weirTag = document.createElement('div');
+  weirTag.className = 'weir-tag';
+  weirTag.innerHTML = `<span id="weir-tag-text">SLIDER: VEIL PHASE</span>`;
+  labelsContainer.appendChild(weirTag);
+  const weirTagText = weirTag.querySelector('#weir-tag-text');
+
+  function cycleClockPreset() {
+    audio.init();
+    clockPresetIdx = (clockPresetIdx + 1) % CLOCK_PRESETS.length;
+    const p = CLOCK_PRESETS[clockPresetIdx];
+    if (p.hour === null) {
+      clockMode = 'local';
+      manualHour = getLocalHour();
+    } else {
+      clockMode = 'manual';
+      manualHour = p.hour;
+    }
+    clockHourSpring.target = manualHour;
+    audio.playClockTick();
+  }
+
+  function selectDemo(idx, withSound = true) {
+    activeDemoIdx = idx;
+    const demo = DEMOS[idx];
+    desk.stonePadRings.forEach((ring, i) => {
+      if (i < 3) ring.material.opacity = i === idx ? 0.95 : 0.22;
+    });
+    clothPresence.target = idx === 0 ? 1 : 0;
+    ferroPresence.target = idx === 1 ? 1 : 0;
+    prismPresence.target = idx === 2 ? 1 : 0;
+    weirParamSpring.target = demo.defaultParam;
+    weirTagText.textContent = `SLIDER: ${demo.weirLabel}`;
+    glassUI.presentDemo(demo, demo.defaultParam);
+    if (withSound) audio.playStoneClick(idx);
+  }
+
+  function activateStone(idx) {
+    audio.init();
+    if (idx === 3) {
+      inspectMode = !inspectMode;
+      inspectSpring.target = inspectMode ? 1 : 0;
+      desk.stonePadRings[3].material.opacity = inspectMode ? 0.95 : 0.22;
+      glassUI.setInspectVisible(inspectMode);
+      audio.playStoneClick(3);
+      return;
+    }
+    selectDemo(idx, true);
+  }
+
+  // Load Geometry Video MP4 in background
+  const vatPill = document.getElementById('hud-vat-status');
+  geomVideo
+    .load((loaded, total) => {
+      if (geomVideo.meta) {
+        hero.clothUniforms.uGeomFrames.value = geomVideo.texture;
+        hero.clothUniforms.uBoundsMin.value.set(...geomVideo.meta.boundsMin);
+        hero.clothUniforms.uBoundsMax.value.set(...geomVideo.meta.boundsMax);
+        hero.clothUniforms.uGridSize.value.set(geomVideo.meta.width, geomVideo.meta.height);
+      }
+      if (vatPill) {
+        vatPill.textContent = loaded >= total ? 'VAT: 79.8 KB MP4 (54.2×)' : `UNPACKING ${loaded}/${total}`;
+      }
+    })
+    .then(() => {
+      if (geomVideo.meta) {
+        hero.clothUniforms.uGeomFrames.value = geomVideo.texture;
+        hero.clothUniforms.uBoundsMin.value.set(...geomVideo.meta.boundsMin);
+        hero.clothUniforms.uBoundsMax.value.set(...geomVideo.meta.boundsMax);
+        hero.clothUniforms.uGridSize.value.set(geomVideo.meta.width, geomVideo.meta.height);
+      }
+      if (vatPill) vatPill.textContent = 'VAT: 79.8 KB MP4 (54.2×)';
+    })
+    .catch((err) => {
+      console.warn(err);
+      if (vatPill) vatPill.textContent = 'VAT: FALLBACK';
+    });
+
+  // HUD Controls & Keyboard shortcuts
+  const autoBtn = document.getElementById('btn-autoplay');
+  const paneBtn = document.getElementById('btn-pane');
+  const soundBtn = document.getElementById('btn-sound');
+  const fpsEl = document.getElementById('hud-fps');
+
+  autoBtn.addEventListener('click', () => {
+    audio.init();
+    autoPlayFlow = !autoPlayFlow;
+    autoBtn.textContent = autoPlayFlow ? 'FLOW: AUTO' : 'FLOW: MANUAL';
+    autoBtn.classList.toggle('is-active', autoPlayFlow);
+  });
+  paneBtn.addEventListener('click', () => {
+    const open = !glassUI.visible;
+    glassUI.setVisible(open);
+    paneBtn.textContent = open ? 'GLASS: OPEN' : 'GLASS: HIDDEN';
+    paneBtn.classList.toggle('is-active', open);
+  });
+  soundBtn.addEventListener('click', () => {
+    audio.init();
+    const muted = audio.toggleMute();
+    soundBtn.textContent = muted ? 'SOUND: OFF' : 'SOUND: ON';
+    soundBtn.classList.toggle('is-active', !muted);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === '1') activateStone(0);
+    else if (e.key === '2') activateStone(1);
+    else if (e.key === '3') activateStone(2);
+    else if (e.key === '4') activateStone(3);
+    else if (e.key === 'g' || e.key === 'G') paneBtn.click();
+    else if (e.key === 't' || e.key === 'T') cycleClockPreset();
+    else if (e.key === 'w' || e.key === 'W') {
+      audio.init();
+      weather.cyclePreset();
+      audio.playClockTick();
+      updateWeatherBtn();
+    } else if (e.key === 'c' || e.key === 'C') camBtn.click();
+    else if (e.key === 'v' || e.key === 'V') applyCameraView(viewIdx + 1);
+    else if (e.key === 'ArrowLeft') {
+      autoPlayFlow = false;
+      weirParamSpring.target = Math.max(0, weirParamSpring.target - 0.08);
+    } else if (e.key === 'ArrowRight') {
+      autoPlayFlow = false;
+      weirParamSpring.target = Math.min(1, weirParamSpring.target + 0.08);
+    }
+  });
+
+  // =========================================================================
+  // UNIFIED TOUCH-AND-DRAG INTERACTION (Raycaster: Hero / Weir / Clock / Barometer / Stones / Orbit!)
+  // =========================================================================
+  const raycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2();
+  const dragPlaneY = new THREE.Plane(new THREE.Vector3(0, 1, 0), -DESK_Y);
+  const dragPlaneHero = new THREE.Plane(new THREE.Vector3(0, 0, 1), -HERO_CENTER.z);
+  const hitPoint = new THREE.Vector3();
+
+  let dragMode = 'none'; // 'none' | 'hero' | 'weir' | 'clock' | 'barometer' | 'orbit'
+  let dragMoved = false;
+  let lastPtr = { x: 0, y: 0 };
+  let lastTickStep = 0;
+
+  const pickables = [
+    desk.weirStone,
+    hero.waterMesh,
+    ...desk.stoneMeshes,
+    desk.clockGroup,
+    desk.baroGroup,
+    hero.heroHitMesh,
+  ];
+
+  function raycastScene(clientX, clientY) {
+    pointerNdc.x = (clientX / vpWidth) * 2 - 1;
+    pointerNdc.y = -(clientY / vpHeight) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+    const hits = raycaster.intersectObjects(pickables, true);
+    for (const h of hits) {
+      let obj = h.object;
+      while (obj && !obj.userData?.kind) obj = obj.parent;
+      if (obj?.userData?.kind) return { kind: obj.userData.kind, data: obj.userData, point: h.point };
+    }
+    return null;
+  }
+
+  function tryCapture(pid) {
+    try { canvas.setPointerCapture(pid); } catch { /* synthetic events */ }
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    audio.init();
+    lastPtr.x = e.clientX;
+    lastPtr.y = e.clientY;
+    dragMoved = false;
+    const hit = raycastScene(e.clientX, e.clientY);
+
+    if (!hit) {
+      dragMode = 'orbit';
+      tryCapture(e.pointerId);
+      return;
+    }
+
+    if (hit.kind === 'clock') {
+      dragMode = 'clock';
+      audio.playClockTick();
+      tryCapture(e.pointerId);
+    } else if (hit.kind === 'barometer') {
+      dragMode = 'barometer';
+      audio.playClockTick();
+      tryCapture(e.pointerId);
+    } else if (hit.kind === 'weir' || hit.kind === 'water') {
+      dragMode = 'weir';
+      autoPlayFlow = false;
+      autoBtn.textContent = 'FLOW: MANUAL';
+      autoBtn.classList.remove('is-active');
+      if (hit.kind === 'water') {
+        const clampedX = Math.max(WEIR_MIN_X, Math.min(WEIR_MAX_X, hit.point.x));
+        weirParamSpring.target = (clampedX - WEIR_MIN_X) / (WEIR_MAX_X - WEIR_MIN_X);
+      }
+      audio.playStoneClick(1);
+      tryCapture(e.pointerId);
+    } else if (hit.kind === 'stone') {
+      activateStone(hit.data.index);
+    } else if (hit.kind === 'hero') {
+      // Direct tactile touch-and-drag manipulation of the active 3D sculpture!
+      dragMode = 'hero';
+      dragWorld.copy(hit.point);
+      dragDelta.set(0, 0, 0);
+      dragStrengthSpring.target = 1.0;
+      audio.playHoverPing();
+      tryCapture(e.pointerId);
+    }
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    const dx = e.clientX - lastPtr.x;
+    const dy = e.clientY - lastPtr.y;
+    lastPtr.x = e.clientX;
+    lastPtr.y = e.clientY;
+    if (Math.abs(dx) + Math.abs(dy) > 2) dragMoved = true;
+
+    pointerNdc.x = (e.clientX / vpWidth) * 2 - 1;
+    pointerNdc.y = -(e.clientY / vpHeight) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+
+    if (dragMode === 'clock') {
+      clockMode = 'manual';
+      manualHour = (((manualHour + (dx - dy * 0.4) * 0.045) % 24) + 24) % 24;
+      clockHourSpring.target = manualHour;
+      const stepQ = Math.floor(manualHour * 4);
+      if (stepQ !== lastTickStep) {
+        lastTickStep = stepQ;
+        audio.playClockTick();
+      }
+      return;
+    }
+
+    if (dragMode === 'barometer') {
+      if (Math.abs(dx) > 14) {
+        weather.setPreset(weather.presetIdx + (dx > 0 ? 1 : -1), false);
+        audio.playClockTick();
+        updateWeatherBtn();
+      }
+      return;
+    }
+
+    if (dragMode === 'weir') {
+      if (raycaster.ray.intersectPlane(dragPlaneY, hitPoint)) {
+        const cx = Math.max(WEIR_MIN_X, Math.min(WEIR_MAX_X, hitPoint.x));
+        weirParamSpring.target = (cx - WEIR_MIN_X) / (WEIR_MAX_X - WEIR_MIN_X);
+      }
+      return;
+    }
+
+    if (dragMode === 'hero') {
+      if (activeDemoIdx === 2) {
+        // Crystal Prism: tactile 3D rotational drag with angular inertia!
+        prismAngVel.y = dx * 0.045;
+        prismAngVel.x = dy * 0.032;
+        prismRot.y += dx * 0.012;
+        prismRot.x = Math.max(-0.9, Math.min(0.9, prismRot.x + dy * 0.010));
+      } else {
+        // Cloth & Ferrofluid: project finger/cursor onto hero interaction plane
+        dragPlaneHero.setFromNormalAndCoplanarPoint(
+          camera.getWorldDirection(new THREE.Vector3()).negate(),
+          HERO_CENTER
+        );
+        if (raycaster.ray.intersectPlane(dragPlaneHero, hitPoint)) {
+          dragDelta.copy(hitPoint).sub(dragWorld).clampLength(0, 0.16);
+          dragWorld.lerp(hitPoint, 0.45);
+        }
+      }
+      return;
+    }
+
+    if (dragMode === 'orbit') {
+      // Smooth full 10x10 office exploration! Look at bookcase, bonsai, zen garden, kotatsu, door & street!
+      camYawSpring.target = Math.max(-1.65, Math.min(1.65, camYawSpring.target - dx * 0.0052));
+      camPitchSpring.target = Math.max(0.06, Math.min(0.88, camPitchSpring.target + dy * 0.0042));
+      return;
+    }
+
+    // Hover cursor feedback
+    const h = raycastScene(e.clientX, e.clientY);
+    canvas.style.cursor = h
+      ? h.kind === 'stone' ? 'pointer' : 'grab'
+      : 'default';
+  });
+
+  window.addEventListener('pointerup', () => {
+    if (dragMode === 'clock' && !dragMoved) cycleClockPreset();
+    if (dragMode === 'barometer' && !dragMoved) {
+      weather.cyclePreset();
+      audio.playClockTick();
+      updateWeatherBtn();
+    }
+    dragMode = 'none';
+    dragStrengthSpring.target = 0.0;
+    dragDelta.set(0, 0, 0);
+  });
+
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      camDistSpring.target = Math.max(0.85, Math.min(2.35, camDistSpring.target + e.deltaY * 0.0012));
+    },
+    { passive: false }
+  );
+
+  selectDemo(0, false);
+  updateWeatherBtn();
+
+  // =========================================================================
+  // MAIN RENDER LOOP (120–240Hz Ready!)
+  // =========================================================================
+  let lastTime = performance.now();
+  let fpsAccum = 0;
+  let fpsFrames = 0;
+
+  function animate(now) {
+    requestAnimationFrame(animate);
+    const dt = Math.min((now - lastTime) * 0.001, 0.05);
+    lastTime = now;
+    const time = now * 0.001;
+
+    fpsAccum += dt;
+    fpsFrames++;
+    if (fpsAccum >= 0.45) {
+      fpsEl.textContent = `${Math.round(fpsFrames / fpsAccum)} FPS`;
+      fpsAccum = 0;
+      fpsFrames = 0;
+    }
+
+    // 1. Update Solar Time & Interactive Desk Clock
+    if (clockMode === 'local') {
+      manualHour = getLocalHour();
+      clockHourSpring.target = manualHour;
+    }
+    let diffH = clockHourSpring.target - clockHourSpring.value;
+    if (diffH > 12) clockHourSpring.value += 24;
+    if (diffH < -12) clockHourSpring.value -= 24;
+    const activeHour = ((clockHourSpring.step(dt) % 24) + 24) % 24;
+
+    const solar = computeSolarFactors(activeHour);
+    daySpring.target = solar.dayFactor;
+    twilightSpring.target = solar.twilight;
+    nightSpring.target = solar.nightFactor;
+    const dayFactor = Math.max(0, Math.min(1, daySpring.step(dt)));
+    const twilight = Math.max(0, Math.min(1, twilightSpring.step(dt)));
+    const nightFactor = Math.max(0, Math.min(1, nightSpring.step(dt)));
+
+    const minuteBucket = Math.floor(activeHour * 60);
+    if (minuteBucket !== lastClockDrawMinute) {
+      lastClockDrawMinute = minuteBucket;
+      desk.clockDial.redraw(activeHour, dayFactor, dragMode === 'clock' ? 1 : 0);
+    }
+
+    // 2. Update Weather System & Interactive Desk Barometer
+    const wx = weather.update(dt, time, dayFactor);
+    const baroKey = `${Math.round(wx.pressure)}_${wx.label}_${dragMode === 'barometer' ? 1 : 0}`;
+    if (baroKey !== lastBaroDrawKey) {
+      lastBaroDrawKey = baroKey;
+      desk.baroDial.redraw(wx.pressure, wx.label, dragMode === 'barometer' ? 1 : 0);
+    }
+
+    // 3. Update Dynamic Office/City PMREM IBL & Physical Room Lighting
+    scene.environment = officeIBL.update(dayFactor, twilight, wx.cloudCover, wx.lightning);
+    scene.environmentIntensity = 0.72 + 0.35 * dayFactor;
+
+    const sunStrength = (0.35 + 2.55 * dayFactor) * (1.0 - wx.cloudCover * 0.58) + twilight * 1.1;
+    sunLight.intensity = sunStrength;
+    sunLight.color.setRGB(
+      1.0,
+      0.98 - twilight * 0.36 - wx.cloudCover * 0.04,
+      0.94 - twilight * 0.58 + (1.0 - dayFactor) * 0.06
+    );
+    deskLamp.intensity = 5.4 - 3.4 * dayFactor;
+    office.lanternLight.intensity = 0.85 + 0.15 * Math.sin(time * 4.2) + (1.0 - dayFactor) * 0.45;
+    lightningLight.intensity = wx.lightning * 6.5;
+
+    // Update exterior atmospheric fog color & density to match time of day + weather
+    const fogNight = new THREE.Color(0x0a0f1c);
+    const fogDay = new THREE.Color(0x9cb4cc).lerp(new THREE.Color(0x7c8a98), wx.cloudCover);
+    const fogTwi = new THREE.Color(0x8a5238);
+    scene.fog.color.copy(fogNight).lerp(fogDay, dayFactor).lerp(fogTwi, twilight * 0.55);
+    scene.fog.density = 0.0032 + wx.fogDensity * 0.0155;
+
+    // 4. Update Calm Time-Integrated Water & Consistent Weir Slider
+    if (autoPlayFlow && dragMode !== 'weir') {
+      weirParamSpring.target = 0.5 + 0.44 * Math.sin(time * 0.28);
+    }
+    const prevWeir = weirParamSpring.value;
+    const weirParam = Math.max(0, Math.min(1, weirParamSpring.step(dt)));
+    const weirVel = (weirParam - prevWeir) / Math.max(dt, 0.001);
+    const weirX = WEIR_MIN_X + weirParam * (WEIR_MAX_X - WEIR_MIN_X);
+    desk.weirStone.position.x = weirX;
+    desk.weirStone.rotation.z = Math.max(-0.14, Math.min(0.14, -weirVel * 0.04));
+
+    // Properly time-integrated water phase — ALWAYS slow & calm, NEVER warps on slider drag!
+    waterPhase += dt * (0.14 + 0.07 * weirParam);
+    hero.waterUniforms.uWaterPhase.value = waterPhase;
+    hero.waterUniforms.uWeirX.value = weirX;
+    hero.waterUniforms.uDayFactor.value = dayFactor;
+    audio.updateWater(weirParam * 0.55, Math.abs(weirVel) * 0.35);
+
+    // 5. Update City Canyon (Cars, Pedestrians, AVs, Sky, Wet Streets) & Window Glass Shader
+    city.update(dt, time, dayFactor, twilight, wx);
+
+    const gyroOff = gyro.step(dt);
+    const yaw = camYawSpring.step(dt) + gyroOff.yaw;
+    const pitch = Math.max(0.05, Math.min(0.92, camPitchSpring.step(dt) + gyroOff.pitch));
+    const dist = camDistSpring.step(dt);
+    const target = new THREE.Vector3(camTgtX.step(dt), camTgtY.step(dt), camTgtZ.step(dt));
+    camera.position.set(
+      Math.max(-1.42, Math.min(1.42, target.x + Math.sin(yaw) * Math.cos(pitch) * dist)),
+      Math.max(0.20, Math.min(2.65, target.y + Math.sin(pitch) * dist)),
+      Math.max(-1.38, Math.min(1.44, target.z + Math.cos(yaw) * Math.cos(pitch) * dist))
+    );
+    camera.lookAt(target);
+
+    const camProf = CAMERA_PROFILES[activeCamId] || CAMERA_PROFILES.camcorder;
+    office.windowGlassUniforms.uTime.value = time;
+    office.windowGlassUniforms.uNightVis.value = Math.max(0.0, nightFactor + twilight * 0.65);
+    office.windowGlassUniforms.uRainAmt.value = wx.rain;
+    office.windowGlassUniforms.uSnowAmt.value = wx.snow;
+    office.windowGlassUniforms.uFogAmt.value = wx.fogDensity;
+    office.windowGlassUniforms.uCameraShape.value = camProf.shapeId;
+    office.windowGlassUniforms.uReflShift.value.set(yaw, pitch - 0.24);
+
+    // 6. Update Hero Demonstrations & Direct Touch-and-Drag Physics
+    inspectSpring.step(dt);
+    const cVis = Math.max(0, Math.min(1, clothPresence.step(dt)));
+    const fVis = Math.max(0, Math.min(1, ferroPresence.step(dt)));
+    const pVis = Math.max(0, Math.min(1, prismPresence.step(dt)));
+    const dStr = Math.max(0, Math.min(1, dragStrengthSpring.step(dt)));
+    dragDeltaSmoothed.lerp(dragDelta, Math.min(1, dt * 12));
+
+    // Demo 01: Geometry Video Cloth
+    hero.clothMesh.visible = cVis > 0.02;
+    if (hero.clothMesh.visible && geomVideo.meta) {
+      const totalF = geomVideo.meta.frames;
+      const exactF = weirParam * (totalF - 1);
+      const fA = Math.floor(exactF);
+      const fB = Math.min(totalF - 1, fA + 1);
+      hero.clothUniforms.uFrameA.value = fA;
+      hero.clothUniforms.uFrameB.value = fB;
+      hero.clothUniforms.uFrameBlend.value = exactF - fA;
+      hero.clothUniforms.uTime.value = time;
+      hero.clothUniforms.uOpacity.value = cVis;
+      hero.clothUniforms.uInspectMode.value = inspectSpring.value;
+      hero.clothUniforms.uDayFactor.value = dayFactor;
+      hero.clothUniforms.uTwilight.value = twilight;
+      hero.clothUniforms.uCloudCover.value = wx.cloudCover;
+      hero.clothUniforms.uFabricFinish.value = activeFabricFinish;
+      hero.clothUniforms.uDragWorld.value.copy(dragWorld);
+      hero.clothUniforms.uDragDelta.value.copy(dragDeltaSmoothed);
+      hero.clothUniforms.uDragStrength.value = dStr;
+      if (inspectMode) {
+        geomVideo.drawInspectorCanvas(glassUI.pipCanvas, weirParam);
+        glassUI.pipFrameEl.textContent = `FRAME ${String(fA).padStart(2, '0')} / ${totalF - 1}`;
+      }
+    } else if (inspectMode && geomVideo.ready) {
+      const fA = Math.floor(weirParam * (geomVideo.meta.frames - 1));
+      geomVideo.drawInspectorCanvas(glassUI.pipCanvas, weirParam);
+      glassUI.pipFrameEl.textContent = `FRAME ${String(fA).padStart(2, '0')} / ${geomVideo.meta.frames - 1}`;
+    }
+
+    // Demo 02: Deep Inky-Black Raymarched Ferrofluid
+    hero.ferroMesh.visible = fVis > 0.02;
+    if (hero.ferroMesh.visible) {
+      hero.ferroUniforms.uTime.value = time;
+      hero.ferroUniforms.uFlux.value = weirParam;
+      hero.ferroUniforms.uAlpha.value = fVis;
+      hero.ferroUniforms.uDayFactor.value = dayFactor;
+      hero.ferroUniforms.uTwilight.value = twilight;
+      hero.ferroUniforms.uCloudCover.value = wx.cloudCover;
+      hero.ferroUniforms.uMagnetWorld.value.copy(dragWorld);
+      hero.ferroUniforms.uMagnetStrength.value = dStr;
+    }
+
+    // Demo 03: Dual-Pass Refractive Crystal Prism (with tactile rotational inertia!)
+    hero.prismGroup.visible = pVis > 0.02;
+    if (hero.prismGroup.visible) {
+      if (dragMode !== 'hero') {
+        prismAngVel.y += (0.28 + 0.35 * weirParam - prismAngVel.y) * Math.min(1, dt * 1.8);
+        prismAngVel.x *= Math.exp(-dt * 3.0);
+        prismRot.y += prismAngVel.y * dt;
+        prismRot.x += prismAngVel.x * dt;
+      }
+      hero.prismGroup.rotation.copy(prismRot);
+      hero.prismGroup.position.y = HERO_CENTER.y + Math.sin(time * 1.2) * 0.012;
+      hero.prismGroup.scale.setScalar(pVis);
+      hero.prismUniforms.uDispersion.value = weirParam;
+      hero.prismUniforms.uAlpha.value = pVis;
+      hero.prismUniforms.uDayFactor.value = dayFactor;
+      hero.prismUniforms.uTwilight.value = twilight;
+    }
+
+    // 7. TWO-PASS HDR RENDERING FOR TRUE CRYSTAL, WATER & WINDOW RAINDROP REFRACTION -> CAMERA POST!
+    // Pass A: Render Room + City + Weather + Opaque Hero into refractRT (hide water, prism & window glass)
+    const prismWasVis = hero.prismGroup.visible;
+    hero.prismGroup.visible = false;
+    hero.waterMesh.visible = false;
+    office.windowGlass.visible = false;
+    renderer.setRenderTarget(refractRT);
+    renderer.render(scene, camera);
+
+    // Pass B: Render complete scene (with live refractive Prism + Calm Water + Refractive Window Raindrops!)
+    hero.prismGroup.visible = prismWasVis;
+    hero.waterMesh.visible = true;
+    office.windowGlass.visible = true;
+    renderer.setRenderTarget(sceneRT);
+    renderer.render(scene, camera);
+
+    // Pass C: Camera-Matched Optical Post-Processing -> Screen
+    const L = camProf.lens;
+    post.uniforms.uTime.value = time;
+    post.uniforms.uLensCA.value = L.ca;
+    post.uniforms.uLensBloom.value = L.bloom;
+    post.uniforms.uAnamorphic.value = L.anamorphic;
+    post.uniforms.uLensGrain.value = L.grain;
+    post.uniforms.uLensSharpen.value = L.sharpen;
+    post.uniforms.uLensDof.value = L.dof;
+    post.uniforms.uLensVig.value = L.vig;
+    post.uniforms.uLensWarmth.value = L.warmth;
+    // Physical auto-exposure: stops down lens iris in bright daylight so dark carpet & granite stay rich!
+    post.uniforms.uLensExposure.value = L.exposure * (1.04 - 0.30 * dayFactor);
+
+    renderer.setRenderTarget(null);
+    renderer.render(post.postScene, post.postCam);
+
+    // 8. Update Etched Glass Pane & 3D-Projected Diegetic Labels
+    glassUI.updateContextual(weirParam);
+    glassUI.update(dt, isPortrait ? gyroOff.yaw * 3.0 : pointerNdc.x, isPortrait ? gyroOff.pitch * 3.0 : pointerNdc.y);
+
+    desk.stoneMeshes.forEach((m, i) => {
+      const p = projectToScreen(new THREE.Vector3(m.position.x, m.position.y + 0.055, m.position.z), camera, vpWidth, vpHeight);
+      const el = stoneLabelEls[i];
+      if (p) {
+        el.style.display = '';
+        const cx = Math.max(46, Math.min(vpWidth - 46, p.x));
+        el.style.transform = `translate3d(${cx.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        el.classList.toggle('is-active', i === 3 ? inspectMode : i === activeDemoIdx);
+      } else {
+        el.style.display = 'none';
+      }
+    });
+
+    const cp = projectToScreen(new THREE.Vector3(desk.clockGroup.position.x, desk.clockGroup.position.y + 0.095, desk.clockGroup.position.z), camera, vpWidth, vpHeight);
+    if (cp) {
+      clockLabelEl.style.display = '';
+      clockLabelEl.style.transform = `translate3d(${Math.max(54, Math.min(vpWidth - 54, cp.x)).toFixed(1)}px, ${cp.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      clockReadoutSpan.textContent = formatClock(activeHour);
+      clockSubSpan.textContent = clockMode === 'local' ? 'LOCAL · DRAG DIAL' : 'MANUAL · TAP SYNC';
+    } else {
+      clockLabelEl.style.display = 'none';
+    }
+
+    const bp = projectToScreen(new THREE.Vector3(desk.baroGroup.position.x, desk.baroGroup.position.y + 0.095, desk.baroGroup.position.z), camera, vpWidth, vpHeight);
+    if (bp) {
+      baroLabelEl.style.display = '';
+      baroLabelEl.style.transform = `translate3d(${Math.max(58, Math.min(vpWidth - 58, bp.x)).toFixed(1)}px, ${bp.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      baroReadoutSpan.textContent = `${wx.label} · ${Math.round(wx.pressure)}`;
+      baroSubSpan.textContent = weather.mode === 'live' ? 'LIVE GEO · DRAG' : 'BAROMETER · TAP';
+    } else {
+      baroLabelEl.style.display = 'none';
+    }
+
+    const wp = projectToScreen(new THREE.Vector3(weirX, DESK_Y - 0.04, WEIR_Z + 0.11), camera, vpWidth, vpHeight);
+    if (wp) {
+      weirTag.style.display = '';
+      const wy = Math.min(vpHeight - (isPortrait ? 92 : 24), wp.y);
+      weirTag.style.transform = `translate3d(${Math.max(76, Math.min(vpWidth - 76, wp.x)).toFixed(1)}px, ${wy.toFixed(1)}px, 0) translate(-50%, 0)`;
+      weirTag.classList.toggle('is-dragging', dragMode === 'weir');
+    } else {
+      weirTag.style.display = 'none';
+    }
+  }
+
+  requestAnimationFrame(animate);
+}
+
+bootstrap();

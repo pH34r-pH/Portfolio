@@ -679,6 +679,17 @@ body {
 }
 
 @media (max-width: 860px), (orientation: portrait) {
+  .corpo-hud {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .hud-telemetry {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 5px;
+  }
+
   .brand-sub,
   .brand-ext,
   .hud-divider,
@@ -697,13 +708,13 @@ body {
 
   .hud-pill,
   .hud-btn {
-    padding: 6px 7px;
-    font-size: 8.5px;
-    letter-spacing: 0.08em;
+    padding: 5px 6px;
+    font-size: 8px;
+    letter-spacing: 0.06em;
   }
 
   .hud-fps {
-    min-width: 46px;
+    display: none;
   }
 
   .stone-label {
@@ -763,9 +774,14 @@ body {
   justify-content: flex-end;
 }
 
-.clock-label .sl-main {
+.clock-label .sl-main,
+.baro-label .sl-main {
   color: #ffffff;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.14em;
+}
+
+.baro-label {
+  border-color: rgba(212, 166, 90, 0.36);
 }
 
 /* -------------------- Fallback -------------------- */
