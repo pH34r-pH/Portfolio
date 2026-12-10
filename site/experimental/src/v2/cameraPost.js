@@ -163,18 +163,21 @@ void main() {
   float ao = computeContactAO(vUv, z, texel);
   col *= ao;
 
-  // 4. Dual-Radius Isotropic HDR Optical Halation Bloom (tight glow + wide soft cinema halation!)
+  // 4. Smooth Golden-Angle 16-Tap Vogel-Disk Optical Halation Bloom (ZERO discrete ghost dots on night windows!)
   vec3 bloom = vec3(0.0);
-  for (int i = 0; i < 8; i++) {
-    float a = float(i) * 0.785398;
-    vec2 dir = vec2(cos(a), sin(a));
-    vec3 s1 = texture(uSceneTex, clamp(vUv + dir * texel * 2.2, 0.001, 0.999)).rgb;
-    vec3 s2 = texture(uSceneTex, clamp(vUv + dir * texel * 6.5, 0.001, 0.999)).rgb;
-    float l1 = dot(s1, vec3(0.2126, 0.7152, 0.0722));
-    float l2 = dot(s2, vec3(0.2126, 0.7152, 0.0722));
-    bloom += s1 * smoothstep(0.85, 2.2, l1) * 0.09 + s2 * smoothstep(0.95, 2.4, l2) * 0.055;
+  float bWeightSum = 0.0;
+  for (int i = 0; i < 16; i++) {
+    float fi = float(i) + 0.5;
+    float rN = sqrt(fi / 16.0);
+    float ang = fi * 2.39996323; // Golden angle (137.508 deg) — uniform isotropic disk with zero ring artifacts!
+    vec2 off = vec2(cos(ang), sin(ang)) * texel * (rN * 8.2);
+    vec3 s = texture(uSceneTex, clamp(vUv + off, 0.001, 0.999)).rgb;
+    float l = dot(s, vec3(0.2126, 0.7152, 0.0722));
+    float w = exp(-rN * rN * 2.8);
+    bloom += s * smoothstep(0.95, 2.5, l) * w;
+    bWeightSum += w;
   }
-  col += bloom * uLensBloom * 1.15;
+  col += (bloom / max(bWeightSum, 0.001)) * uLensBloom * 1.15;
 
   if (uAnamorphic > 0.01) {
     vec3 sL = texture(uSceneTex, clamp(vUv - vec2(7.5 * texel.x, 0.0), 0.001, 0.999)).rgb;

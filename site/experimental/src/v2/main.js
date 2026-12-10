@@ -114,6 +114,13 @@ async function bootstrap() {
     depthTexture: sceneDepthTex,
   });
   let refractRT = new THREE.WebGLRenderTarget(1, 1, rtParams);
+  // V5 Real-Time Planar Mirror Reflection buffer for the honed dark basalt desktop!
+  const deskReflectRT = new THREE.WebGLRenderTarget(512, 512, rtParams);
+  const dummyReflectTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+  dummyReflectTex.needsUpdate = true;
+  const reflectCamera = new THREE.PerspectiveCamera(44, 1, 0.05, 420);
+  const reflectVP = new THREE.Matrix4();
+  const deskClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(DESK_Y - 0.006));
 
   // Load 1K–4K CC0 photogrammetry PBR textures & build dynamic office/city IBL
   const textures = createTextureLibrary(renderer);
@@ -128,9 +135,9 @@ async function bootstrap() {
   const office = buildExecutiveOfficeRoom(textures, desk.cushionMat, refractRT.texture, initRes);
   scene.add(office.room);
 
-  // V4 Blender Cycles Path-Traced 12x12 Room + 8-Bounce Dual HDR Lightmaps!
+  // V5 Blender Cycles Path-Traced 12x12 Room + 8-Bounce Dual HDR Lightmaps + Planar Desk Reflections!
   // Smoothly swaps out procedural fallback geometry as soon as room_v4.glb finishes streaming.
-  const v4Room = createV4CyclesRoom(textures);
+  const v4Room = createV4CyclesRoom(textures, deskReflectRT.texture);
   scene.add(v4Room.group);
   v4Room.loadPromise.then(() => {
     desk.setStaticVisible(false);
@@ -179,9 +186,9 @@ async function bootstrap() {
   deskLamp.shadow.bias = -0.0004;
   scene.add(deskLamp, deskLamp.target);
 
-  // 3. Restrained Electric-Blue Dais Accent Glow (subtle rim bounce from dais surface — preserves raw brown hemp!)
-  const daisLight = new THREE.PointLight(0x1496ff, 0.24, 1.35, 2.0);
-  daisLight.position.set(0, DESK_Y + 0.045, DESK_Z - 0.05);
+  // 3. Restrained Electric-Blue Dais Accent Glow (gentle decay=1.0 prevents inverse-square cyan hotspot on cloth!)
+  const daisLight = new THREE.PointLight(0x1888f0, 0.12, 1.25, 1.0);
+  daisLight.position.set(0, DESK_Y + 0.09, DESK_Z - 0.05);
   scene.add(daisLight);
 
   // 4. Subtle Ambient Hemisphere Fill (dark charcoal carpet bounce + sky/office ceiling)
@@ -837,8 +844,9 @@ async function bootstrap() {
       desk.clockDial.redraw(activeHour, dayFactor, dragMode === 'clock' ? 1 : 0);
     }
 
-    // 2. Update Weather System & Interactive Desk Barometer
+    // 2. Update Weather System & Interactive Physical 3D Desk Clock + Brass Barometer
     const wx = weather.update(dt, time, dayFactor);
+    desk.updateInstruments(activeHour, wx.pressure, time);
     const baroKey = `${Math.round(wx.pressure)}_${wx.label}_${dragMode === 'barometer' ? 1 : 0}`;
     if (baroKey !== lastBaroDrawKey) {
       lastBaroDrawKey = baroKey;
@@ -988,9 +996,41 @@ async function bootstrap() {
       hero.prismUniforms.uTwilight.value = twilight;
     }
 
-    // 7. TWO-PASS HDR RENDERING FOR TRUE CRYSTAL, WATER & WINDOW RAINDROP REFRACTION -> CAMERA POST!
-    // Pass A: Render Room + City + Weather + Opaque Hero into refractRT (hide water, prism & window glass)
+    // 7. THREE-PASS HDR RENDERING: PLANAR DESK REFLECTION -> REFRACTION -> MAIN SCENE -> CAMERA POST!
+    // Pass 0: Render real-time mirrored reflection above Y = DESK_Y into deskReflectRT (512x512 HDR)!
     const prismWasVis = hero.prismGroup.visible;
+    if (v4Room.isReady() && camera.position.y > DESK_Y + 0.04) {
+      reflectCamera.fov = camera.fov;
+      reflectCamera.aspect = camera.aspect;
+      reflectCamera.near = camera.near;
+      reflectCamera.far = camera.far;
+      reflectCamera.updateProjectionMatrix();
+      reflectCamera.position.set(camera.position.x, 2.0 * DESK_Y - camera.position.y, camera.position.z);
+      reflectCamera.lookAt(target.x, 2.0 * DESK_Y - target.y, target.z);
+      reflectCamera.updateMatrixWorld(true);
+      reflectVP.multiplyMatrices(reflectCamera.projectionMatrix, reflectCamera.matrixWorldInverse);
+
+      // Unbind deskReflectRT from Mat_GraniteTop during Pass 0 (prevents WebGL2 framebuffer feedback loop!)
+      v4Room.sharedUniforms.uReflectEnabled.value = 0.0;
+      v4Room.sharedUniforms.uDeskReflectTex.value = dummyReflectTex;
+      hero.waterMesh.visible = false;
+      office.windowGlass.visible = false;
+      renderer.clippingPlanes = [deskClipPlane];
+      renderer.setRenderTarget(deskReflectRT);
+      renderer.render(scene, reflectCamera);
+      renderer.clippingPlanes = [];
+      v4Room.sharedUniforms.uDeskReflectTex.value = deskReflectRT.texture;
+      // Dynamic soft area-shadow GI coupling directly beneath the active floating hero!
+      const heroShadowStrength = Math.max(cVis * 0.92, fVis * 0.96, pVis * 0.42);
+      const heroShadowRadius = cVis > 0.5 ? 0.27 : (fVis > 0.5 ? 0.21 : 0.16);
+      v4Room.update(dayFactor, twilight, wx.lightning, reflectVP, {
+        pos: HERO_CENTER,
+        strength: heroShadowStrength,
+        radius: heroShadowRadius,
+      });
+    }
+
+    // Pass A: Render Room + City + Weather + Opaque Hero into refractRT (hide water, prism & window glass)
     hero.prismGroup.visible = false;
     hero.waterMesh.visible = false;
     office.windowGlass.visible = false;

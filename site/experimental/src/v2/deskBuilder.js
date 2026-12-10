@@ -103,29 +103,32 @@ function createClockDialCanvas() {
     ctx.fillStyle = '#cbe7ff';
     ctx.fillText(`${hh}:${mm}`, cx, cy + 142);
 
-    // Hour & minute dauphine hands
+    // Soft drop-shadow cast onto the recessed dial by the physical 3D metallic hands!
     const hAng = ((norm % 12) / 12) * Math.PI * 2 - Math.PI / 2;
     const mAng = (norm - Math.floor(norm)) * Math.PI * 2 - Math.PI / 2;
-
+    ctx.save();
     ctx.lineCap = 'round';
-    ctx.strokeStyle = '#f0f5fc';
-    ctx.lineWidth = 13;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.52)';
+    ctx.lineWidth = 14;
     ctx.beginPath();
-    ctx.moveTo(cx - Math.cos(hAng) * 26, cy - Math.sin(hAng) * 26);
-    ctx.lineTo(cx + Math.cos(hAng) * 118, cy + Math.sin(hAng) * 118);
+    ctx.moveTo(cx + 5 - Math.cos(hAng) * 20, cy + 7 - Math.sin(hAng) * 20);
+    ctx.lineTo(cx + 5 + Math.cos(hAng) * 116, cy + 7 + Math.sin(hAng) * 116);
     ctx.stroke();
 
-    ctx.strokeStyle = '#47beff';
-    ctx.lineWidth = 8;
+    ctx.lineWidth = 9;
     ctx.beginPath();
-    ctx.moveTo(cx - Math.cos(mAng) * 32, cy - Math.sin(mAng) * 32);
-    ctx.lineTo(cx + Math.cos(mAng) * 168, cy + Math.sin(mAng) * 168);
+    ctx.moveTo(cx + 6 - Math.cos(mAng) * 26, cy + 8 - Math.sin(mAng) * 26);
+    ctx.lineTo(cx + 6 + Math.cos(mAng) * 164, cy + 8 + Math.sin(mAng) * 164);
     ctx.stroke();
+    ctx.restore();
 
-    // Center cap pin
-    ctx.fillStyle = '#dce7f5';
+    // Subtle dark bezel inner shadow vignette around dial rim
+    const rimGrad = ctx.createRadialGradient(cx, cy, r - 28, cx, cy, r);
+    rimGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    rimGrad.addColorStop(1, 'rgba(0, 0, 0, 0.65)');
+    ctx.fillStyle = rimGrad;
     ctx.beginPath();
-    ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
 
     tex.needsUpdate = true;
@@ -213,20 +216,26 @@ function createBarometerDialCanvas() {
     ctx.fillStyle = '#5ac4ff';
     ctx.fillText(weatherLabel, cx, cy + 156);
 
-    // Needle mapped from pressure (970..1040)
+    // Soft drop-shadow cast onto the recessed maritime dial by the physical 3D antique-bronze needle!
     const pNorm = Math.max(0, Math.min(1, (pressureHpa - 970) / 70));
     const nAng = -Math.PI * 0.78 + pNorm * Math.PI * 1.56 - Math.PI / 2;
+    ctx.save();
     ctx.lineCap = 'round';
-    ctx.strokeStyle = '#f0c574';
-    ctx.lineWidth = 8;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.52)';
+    ctx.lineWidth = 9;
     ctx.beginPath();
-    ctx.moveTo(cx - Math.cos(nAng) * 34, cy - Math.sin(nAng) * 34);
-    ctx.lineTo(cx + Math.cos(nAng) * 165, cy + Math.sin(nAng) * 165);
+    ctx.moveTo(cx + 5 - Math.cos(nAng) * 30, cy + 7 - Math.sin(nAng) * 30);
+    ctx.lineTo(cx + 5 + Math.cos(nAng) * 162, cy + 7 + Math.sin(nAng) * 162);
     ctx.stroke();
+    ctx.restore();
 
-    ctx.fillStyle = '#d4a65a';
+    // Recessed bezel rim ambient occlusion shadow
+    const rimGrad = ctx.createRadialGradient(cx, cy, r - 28, cx, cy, r);
+    rimGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    rimGrad.addColorStop(1, 'rgba(0, 0, 0, 0.65)');
+    ctx.fillStyle = rimGrad;
     ctx.beginPath();
-    ctx.arc(cx, cy, 15, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
 
     tex.needsUpdate = true;
@@ -274,9 +283,9 @@ export function buildResoluteSittingDesk(textures) {
   });
 
   const brassMat = new THREE.MeshStandardMaterial({
-    color: 0xb99152,
-    metalness: 0.88,
-    roughness: 0.26,
+    color: 0x82653c,
+    metalness: 0.86,
+    roughness: 0.36,
   });
 
   const titaniumMat = new THREE.MeshStandardMaterial({
@@ -285,9 +294,39 @@ export function buildResoluteSittingDesk(textures) {
     roughness: 0.28,
   });
 
-  const electricBlueEmissive = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.08, 0.72, 1.8),
+  // Subtle recessed titanium hairline inlay with restrained electric-blue micro-edge glow (realistic in daylight & night!)
+  const electricBlueEmissive = new THREE.MeshStandardMaterial({
+    color: 0x3d556e,
+    metalness: 0.72,
+    roughness: 0.34,
+    emissive: new THREE.Color(0x0d7ce8),
+    emissiveIntensity: 0.42,
   });
+
+  // Soft radial ambient-occlusion contact-shadow texture grounding every desk object onto the basalt slab!
+  const aoCanvas = document.createElement('canvas');
+  aoCanvas.width = 128;
+  aoCanvas.height = 128;
+  const aoCtx = aoCanvas.getContext('2d');
+  const aoGrad = aoCtx.createRadialGradient(64, 64, 14, 64, 64, 62);
+  aoGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.78)');
+  aoGrad.addColorStop(0.52, 'rgba(0, 0, 0, 0.36)');
+  aoGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  aoCtx.fillStyle = aoGrad;
+  aoCtx.fillRect(0, 0, 128, 128);
+  const deskContactAoTex = new THREE.CanvasTexture(aoCanvas);
+  const deskContactAoMat = new THREE.MeshBasicMaterial({
+    map: deskContactAoTex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.88,
+  });
+  function addDeskContactAO(x, z, sx, sz) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(sx, sz), deskContactAoMat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, DESK_Y + 0.0012, z);
+    group.add(m);
+  }
 
   // =========================================================================
   // 1. FULL 3D RESOLUTE-STYLED BASE (Japanese Sitting Height: 0.42m total!)
@@ -433,29 +472,37 @@ export function buildResoluteSittingDesk(textures) {
   }
 
   // =========================================================================
-  // 3. CENTRAL CARVED DAIS RING & ELECTRIC-BLUE ACCENT HAIRLINES
+  // 3. CENTRAL CARVED DAIS RING & RECESSED TITANIUM / BLUE HAIRLINE INLAYS
   // =========================================================================
-  const daisRingInner = new THREE.Mesh(new THREE.RingGeometry(0.228, 0.236, 72), electricBlueEmissive);
+  const daisRingInner = new THREE.Mesh(new THREE.RingGeometry(0.229, 0.234, 72), electricBlueEmissive);
   daisRingInner.rotation.x = -Math.PI / 2;
-  daisRingInner.position.set(0, DESK_Y + 0.0025, -0.05);
+  daisRingInner.position.set(0, DESK_Y + 0.0018, -0.05);
   interactiveGroup.add(daisRingInner);
 
   const daisRingOuter = new THREE.Mesh(
-    new THREE.RingGeometry(0.305, 0.310, 72),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(0.05, 0.45, 0.95), transparent: true, opacity: 0.42 })
+    new THREE.RingGeometry(0.306, 0.309, 72),
+    new THREE.MeshStandardMaterial({
+      color: 0x485260,
+      metalness: 0.80,
+      roughness: 0.32,
+      emissive: new THREE.Color(0x0a5cb8),
+      emissiveIntensity: 0.18,
+      transparent: true,
+      opacity: 0.65,
+    })
   );
   daisRingOuter.rotation.x = -Math.PI / 2;
-  daisRingOuter.position.set(0, DESK_Y + 0.0025, -0.05);
+  daisRingOuter.position.set(0, DESK_Y + 0.0018, -0.05);
   interactiveGroup.add(daisRingOuter);
 
   // =========================================================================
   // 4. FOUR TACTILE RIVER BASALT SELECTOR STONES + DRAGGABLE WEIR STONE
   // =========================================================================
   const stoneSpecs = [
-    { id: 'cloth', label: '01 · HEMP VEIL', sublabel: 'GEOM VIDEO', local: [-0.52, 0.022, -0.14], seed: 1.4 },
-    { id: 'ferro', label: '02 · FERROFLUID', sublabel: 'INKY SDF', local: [-0.62, 0.022, 0.11], seed: 3.1 },
-    { id: 'prism', label: '03 · PRISM', sublabel: 'REFRACT', local: [0.62, 0.022, 0.11], seed: 5.2 },
-    { id: 'inspect', label: '04 · VAT', sublabel: '3W×H LUMA', local: [0.52, 0.022, -0.14], seed: 7.7, isToggle: true },
+    { id: 'cloth', label: '01 · HEMP VEIL', sublabel: 'GEOM VIDEO', local: [-0.43, 0.022, -0.15], seed: 1.4 },
+    { id: 'ferro', label: '02 · FERROFLUID', sublabel: 'INKY SDF', local: [-0.50, 0.022, 0.08], seed: 3.1 },
+    { id: 'prism', label: '03 · PRISM', sublabel: 'REFRACT', local: [0.50, 0.022, 0.08], seed: 5.2 },
+    { id: 'inspect', label: '04 · VAT', sublabel: '3W×H LUMA', local: [0.43, 0.022, -0.15], seed: 7.7, isToggle: true },
   ];
 
   const stoneMeshes = [];
@@ -480,16 +527,18 @@ export function buildResoluteSittingDesk(textures) {
     mesh.userData = { kind: 'stone', index: i, ...s };
     group.add(mesh);
     stoneMeshes.push(mesh);
+    // Soft grounded contact shadow beneath each tactile basalt river stone
+    addDeskContactAO(s.local[0], DESK_Z + s.local[2], 0.19, 0.16);
 
-    // Engraved glowing ring inlaid around each stone pad
+    // Subtle recessed titanium + blue hairline ring inlaid around each stone pad
     const ringMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0.08, 0.70, 1.55),
+      color: new THREE.Color(0.14, 0.56, 1.05),
       transparent: true,
-      opacity: i === 0 ? 0.92 : 0.24,
+      opacity: i === 0 ? 0.52 : 0.12,
     });
-    const padRing = new THREE.Mesh(new THREE.RingGeometry(0.076, 0.082, 48), ringMat);
+    const padRing = new THREE.Mesh(new THREE.RingGeometry(0.077, 0.080, 48), ringMat);
     padRing.rotation.x = -Math.PI / 2;
-    padRing.position.set(s.local[0], DESK_Y + 0.002, DESK_Z + s.local[2]);
+    padRing.position.set(s.local[0], DESK_Y + 0.0018, DESK_Z + s.local[2]);
     group.add(padRing);
     stonePadRings.push(padRing);
   }
@@ -521,6 +570,7 @@ export function buildResoluteSittingDesk(textures) {
   clockGroup.position.set(0.56, DESK_Y + 0.068, DESK_Z - 0.27);
   clockGroup.rotation.set(-0.22, -0.34, 0);
   group.add(clockGroup);
+  addDeskContactAO(0.56, DESK_Z - 0.27, 0.17, 0.13);
 
   const clockHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.072, 0.032, 40), titaniumMat);
   clockHousing.rotation.x = Math.PI / 2;
@@ -536,23 +586,76 @@ export function buildResoluteSittingDesk(textures) {
 
   const clockFace = new THREE.Mesh(
     new THREE.CircleGeometry(0.060, 40),
-    new THREE.MeshBasicMaterial({ map: clockDial.texture })
+    new THREE.MeshStandardMaterial({
+      map: clockDial.texture,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: clockDial.texture,
+      emissiveIntensity: 0.42,
+      roughness: 0.46,
+      metalness: 0.08,
+    })
   );
-  clockFace.position.z = 0.017;
+  clockFace.position.z = 0.0145;
+  clockFace.receiveShadow = true;
   clockFace.userData = { kind: 'clock' };
   clockGroup.add(clockFace);
 
+  // Machined 3D stepped titanium bezel ring framing the recessed enamel dial
+  const clockBezelRing = new THREE.Mesh(new THREE.TorusGeometry(0.063, 0.0052, 14, 44), titaniumMat);
+  clockBezelRing.position.z = 0.0175;
+  clockGroup.add(clockBezelRing);
+
+  // Physical 3D metallic horological hands hovering 3mm above the dial face!
+  const steelHandMat = new THREE.MeshStandardMaterial({ color: 0xe6edf6, metalness: 0.92, roughness: 0.18 });
+  const blueHandMat = new THREE.MeshStandardMaterial({
+    color: 0x45b8ff,
+    emissive: new THREE.Color(0x1b78d6),
+    emissiveIntensity: 0.55,
+    metalness: 0.65,
+    roughness: 0.22,
+  });
+  const clockHourPivot = new THREE.Group();
+  clockHourPivot.position.z = 0.0172;
+  const clockHourBlade = new THREE.Mesh(new THREE.BoxGeometry(0.0036, 0.032, 0.0012), steelHandMat);
+  clockHourBlade.position.y = 0.011;
+  clockHourPivot.add(clockHourBlade);
+  clockGroup.add(clockHourPivot);
+
+  const clockMinPivot = new THREE.Group();
+  clockMinPivot.position.z = 0.0184;
+  const clockMinBlade = new THREE.Mesh(new THREE.BoxGeometry(0.0024, 0.046, 0.0011), blueHandMat);
+  clockMinBlade.position.y = 0.017;
+  clockMinPivot.add(clockMinBlade);
+  clockGroup.add(clockMinPivot);
+
+  const clockSecPivot = new THREE.Group();
+  clockSecPivot.position.z = 0.0193;
+  const clockSecBlade = new THREE.Mesh(new THREE.BoxGeometry(0.0011, 0.050, 0.0008), steelHandMat);
+  clockSecBlade.position.y = 0.016;
+  clockSecPivot.add(clockSecBlade);
+  clockGroup.add(clockSecPivot);
+
+  const clockCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0038, 0.0044, 0.0048, 16), steelHandMat);
+  clockCap.rotation.x = Math.PI / 2;
+  clockCap.position.z = 0.0185;
+  clockGroup.add(clockCap);
+
+  // Curved domed sapphire crystal lens catching authentic specular highlights!
   const sapphireMat = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
+    color: 0xf4f9ff,
     transparent: true,
-    opacity: 0.16,
-    roughness: 0.04,
+    opacity: 0.22,
+    roughness: 0.025,
     metalness: 0.0,
     clearcoat: 1.0,
-    reflectivity: 0.9,
+    clearcoatRoughness: 0.02,
+    ior: 1.77,
+    reflectivity: 0.96,
   });
-  const clockGlass = new THREE.Mesh(new THREE.CircleGeometry(0.062, 40), sapphireMat);
-  clockGlass.position.z = 0.019;
+  const domeGeo = new THREE.SphereGeometry(0.115, 28, 12, 0, Math.PI * 2, 0, 0.56);
+  domeGeo.rotateX(Math.PI / 2);
+  const clockGlass = new THREE.Mesh(domeGeo, sapphireMat);
+  clockGlass.position.z = -0.079;
   clockGroup.add(clockGlass);
 
   // =========================================================================
@@ -565,6 +668,7 @@ export function buildResoluteSittingDesk(textures) {
   baroGroup.position.set(-0.56, DESK_Y + 0.068, DESK_Z - 0.27);
   baroGroup.rotation.set(-0.22, 0.34, 0);
   group.add(baroGroup);
+  addDeskContactAO(-0.56, DESK_Z - 0.27, 0.17, 0.13);
 
   const baroBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.072, 0.032, 40), brassMat);
   baroBezel.rotation.x = Math.PI / 2;
@@ -580,15 +684,53 @@ export function buildResoluteSittingDesk(textures) {
 
   const baroFace = new THREE.Mesh(
     new THREE.CircleGeometry(0.060, 40),
-    new THREE.MeshBasicMaterial({ map: baroDial.texture })
+    new THREE.MeshStandardMaterial({
+      map: baroDial.texture,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: baroDial.texture,
+      emissiveIntensity: 0.42,
+      roughness: 0.48,
+      metalness: 0.08,
+    })
   );
-  baroFace.position.z = 0.017;
+  baroFace.position.z = 0.0145;
+  baroFace.receiveShadow = true;
   baroFace.userData = { kind: 'barometer' };
   baroGroup.add(baroFace);
 
-  const baroGlass = new THREE.Mesh(new THREE.CircleGeometry(0.062, 40), sapphireMat);
-  baroGlass.position.z = 0.019;
+  const baroBezelRing = new THREE.Mesh(new THREE.TorusGeometry(0.063, 0.0054, 14, 44), brassMat);
+  baroBezelRing.position.z = 0.0175;
+  baroGroup.add(baroBezelRing);
+
+  // Physical 3D tapered antique-bronze barometer needle + cap
+  const baroNeedlePivot = new THREE.Group();
+  baroNeedlePivot.position.z = 0.0180;
+  const baroNeedleBlade = new THREE.Mesh(new THREE.BoxGeometry(0.0024, 0.048, 0.0012), brassMat);
+  baroNeedleBlade.position.y = 0.015;
+  baroNeedlePivot.add(baroNeedleBlade);
+  baroGroup.add(baroNeedlePivot);
+
+  const baroCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0048, 0.0048, 16), brassMat);
+  baroCap.rotation.x = Math.PI / 2;
+  baroCap.position.z = 0.0185;
+  baroGroup.add(baroCap);
+
+  const baroGlass = new THREE.Mesh(domeGeo, sapphireMat);
+  baroGlass.position.z = -0.079;
   baroGroup.add(baroGlass);
+
+  function updateInstruments(hourFloat, pressureHpa, timeSec) {
+    const norm = ((hourFloat % 24) + 24) % 24;
+    const hAngle = -((norm % 12) / 12) * Math.PI * 2;
+    const mAngle = -(norm - Math.floor(norm)) * Math.PI * 2;
+    const sAngle = -((timeSec % 60) / 60) * Math.PI * 2;
+    clockHourPivot.rotation.z = hAngle;
+    clockMinPivot.rotation.z = mAngle;
+    clockSecPivot.rotation.z = sAngle;
+
+    const pNorm = Math.max(0, Math.min(1, (pressureHpa - 970) / 70));
+    baroNeedlePivot.rotation.z = -(-Math.PI * 0.78 + pNorm * Math.PI * 1.56);
+  }
 
   // =========================================================================
   // 7. TAILORED DARK ZABUTON SITTING CUSHION IN FRONT OF THE DESK
@@ -625,6 +767,7 @@ export function buildResoluteSittingDesk(textures) {
     baroDial,
     cushionMat,
     setStaticVisible,
+    updateInstruments,
   };
 }
 

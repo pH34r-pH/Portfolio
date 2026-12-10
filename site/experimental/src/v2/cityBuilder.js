@@ -60,11 +60,12 @@ void main() {
   // Deepen nocturnal sky contrast slightly during clear nights
   nightHDR = mix(nightHDR, nightHDR * vec3(0.84, 0.88, 0.96), smoothstep(0.55, 0.95, uv.y) * 0.35);
 
-  // Expand dynamic range of daytime Tokyo sky & bright sunlit skyscraper facades so real window glare blooms naturally!
+  // Expand dynamic range of daytime Tokyo sky & sunlit skyscraper facades (+1.6 EV exterior separation!)
+  // so the camera exhibits authentic bright-window halation vs. moody interior shadow depth!
   float dLum = dot(dayTex, vec3(0.2126, 0.7152, 0.0722));
-  vec3 dayHDR = dayTex * (1.25 + smoothstep(0.58, 0.96, dLum) * 1.85);
+  vec3 dayHDR = dayTex * (1.72 + smoothstep(0.50, 0.94, dLum) * 2.85);
   // Darken & cool slightly during heavy overcast / rain / storm
-  dayHDR = mix(dayHDR, dayHDR * vec3(0.68, 0.74, 0.84), uCloudCover * 0.62);
+  dayHDR = mix(dayHDR, dayHDR * vec3(0.66, 0.72, 0.84), uCloudCover * 0.62);
 
   // Golden-hour twilight color grade bridging Night & Day seamlessly!
   vec3 duskCol = mix(nightHDR * 1.15, dayHDR * vec3(1.18, 0.74, 0.46), 0.52);
