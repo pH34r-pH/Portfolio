@@ -33,6 +33,8 @@
       <span id="hud-vat-status" class="hud-pill hud-desktop-only">LOADING VAT…</span>
       <button id="btn-view" class="hud-btn" type="button" title="Switch room camera angle: Desk, Office, Zen Garden, Street (V)">VIEW: DESK</button>
       <button id="btn-weather" class="hud-btn" type="button" title="Sync real local weather via geolocation or cycle barometer (W)">WX: CLEAR</button>
+      <button id="btn-feed" class="hud-btn is-active" type="button" title="Switch camera feed mode: LIVE TOKYO remote cam vs HD HYPERREAL (F)">FEED: LIVE TOKYO</button>
+      <button id="btn-ring" class="hud-btn" type="button" title="Toggle camera-mounted LED ring light (R)">RING: OFF</button>
       <button id="btn-camera" class="hud-btn" type="button" title="Switch camera lens & window reflection (C)">CAM: HD CAM</button>
       <button id="btn-labels" class="hud-btn hud-desktop-only" type="button" title="Toggle diegetic 3D control labels: Hover-only vs Always visible (L)">LABELS: HOVER</button>
       <button id="btn-gyro" class="hud-btn" type="button" hidden title="Toggle subtle phone orientation parallax">GYRO: OFF</button>
@@ -94,6 +96,20 @@
       </footer>
     </div>
   </aside>
+
+  <!-- Subtle Remote Tokyo 45F Broadcast Camera OSD (shown in FEED: LIVE TOKYO mode) -->
+  <div id="live-tokyo-osd" class="live-tokyo-osd" aria-hidden="true">
+    <div class="osd-row osd-row-top">
+      <span class="osd-rec-dot"></span>
+      <span>LIVE · CAM-04 // SHINJUKU-KU 45F</span>
+    </div>
+    <div class="osd-row osd-row-sub">
+      <span id="osd-jst">--:--:-- JST</span>
+      <span>·</span>
+      <span id="osd-ae">AE +0.0 EV</span>
+      <span class="osd-desktop-only">· 4:2:0 · 50Hz · 42ms</span>
+    </div>
+  </div>
 
   <!-- Bottom-Center Translucent Virtual Walk Joystick (Walk around the 12x12 ft sanctuary!) -->
   <div id="walk-joystick" class="walk-joystick" role="slider" aria-label="Walk around the office room" tabindex="0">

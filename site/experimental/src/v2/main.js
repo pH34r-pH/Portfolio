@@ -223,6 +223,98 @@ async function bootstrap() {
   lanternFireLight.position.set(-1.42, 0.36, 0.72);
   scene.add(lanternFireLight);
 
+  // 7. V12 Camera-Mounted Studio LED Ring Light (5200K soft beauty-dish SpotLight + close fill!)
+  const ringSpotLight = new THREE.SpotLight(0xfff6eb, 0.0, 5.4, Math.PI * 0.36, 0.88, 1.42);
+  ringSpotLight.castShadow = false;
+  scene.add(ringSpotLight, ringSpotLight.target);
+  const ringFillLight = new THREE.PointLight(0xfff4e6, 0.0, 2.8, 1.6);
+  scene.add(ringFillLight);
+
+  // 8. V12 Airborne Sunlit & Lamp-Lit Office Dust Motes (140 soft bokeh motes drifting lazily in 3D!)
+  const dustCount = 140;
+  const dustPos = new Float32Array(dustCount * 3);
+  const dustSeed = new Float32Array(dustCount * 3);
+  for (let i = 0; i < dustCount; i++) {
+    dustPos[i * 3 + 0] = (Math.random() - 0.5) * 3.1;
+    dustPos[i * 3 + 1] = 0.18 + Math.random() * 2.15;
+    dustPos[i * 3 + 2] = -1.55 + Math.random() * 2.85;
+    dustSeed[i * 3 + 0] = Math.random() * Math.PI * 2;
+    dustSeed[i * 3 + 1] = 0.4 + Math.random() * 0.9;
+    dustSeed[i * 3 + 2] = 0.6 + Math.random() * 1.1;
+  }
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+  dustGeo.setAttribute('aSeed', new THREE.BufferAttribute(dustSeed, 3));
+  const dustUniforms = {
+    uTime: { value: 0 },
+    uDayFactor: { value: 0 },
+    uTwilight: { value: 0 },
+    uRingLight: { value: 0 },
+    uCamPos: { value: new THREE.Vector3() },
+    uCamFwd: { value: new THREE.Vector3(0, 0, -1) },
+    uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2.0) },
+  };
+  const dustMat = new THREE.ShaderMaterial({
+    uniforms: dustUniforms,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */ `
+      attribute vec3 aSeed;
+      uniform float uTime;
+      uniform float uDayFactor;
+      uniform float uTwilight;
+      uniform float uRingLight;
+      uniform vec3 uCamPos;
+      uniform vec3 uCamFwd;
+      uniform float uPixelRatio;
+      varying float vAlpha;
+      varying vec3 vTint;
+      void main() {
+        vec3 p = position;
+        float t = uTime * 0.14 * aSeed.y;
+        p.x += sin(t + aSeed.x) * 0.14 + cos(t * 0.6 + aSeed.z * 4.0) * 0.06;
+        p.y += sin(t * 0.75 + aSeed.x * 1.7) * 0.09;
+        p.z += cos(t * 0.85 + aSeed.x * 0.9) * 0.12;
+
+        // Motes catch light ONLY inside the daytime/golden window beam, warm architect lamp cone, or active Ring Light!
+        float winBeam = smoothstep(0.45, -1.45, p.z) * (uDayFactor * 0.78 + uTwilight * 0.95);
+        float lampDist = length(p - vec3(-0.62, 0.72, -0.34));
+        float lampBeam = exp(-lampDist * lampDist * 1.45) * (0.95 - uDayFactor * 0.45);
+        vec3 toMote = p - uCamPos;
+        float camD = length(toMote);
+        float ringCone = smoothstep(0.68, 0.96, dot(normalize(toMote + 1e-5), uCamFwd)) * exp(-camD * 0.85) * uRingLight * 1.15;
+
+        float sparkle = 0.55 + 0.45 * sin(uTime * 1.8 * aSeed.y + aSeed.x * 5.0);
+        float lit = clamp(winBeam + lampBeam + ringCone, 0.0, 1.35);
+        vAlpha = lit * sparkle * 0.24 * smoothstep(0.22, 0.65, camD);
+        vec3 dayCol = mix(vec3(0.95, 0.97, 1.0), vec3(1.0, 0.78, 0.50), uTwilight * 0.85);
+        vec3 lampCol = vec3(1.0, 0.82, 0.58);
+        vTint = mix(lampCol, dayCol, clamp(winBeam / max(lit, 0.01), 0.0, 1.0));
+        vTint = mix(vTint, vec3(1.0, 0.97, 0.93), clamp(ringCone * 0.75, 0.0, 1.0));
+
+        vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mvPos;
+        gl_PointSize = clamp((2.6 * aSeed.z * uPixelRatio) / max(-mvPos.z, 0.35), 1.2, 6.5);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      varying float vAlpha;
+      varying vec3 vTint;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        float a = smoothstep(0.5, 0.06, d) * vAlpha;
+        if (a < 0.004) discard;
+        gl_FragColor = vec4(vTint, a);
+      }
+    `,
+  });
+  const dustPoints = new THREE.Points(dustGeo, dustMat);
+  dustPoints.frustumCulled = false;
+  dustPoints.renderOrder = 8;
+  scene.add(dustPoints);
+
   // =========================================================================
   // AUDIO, GYRO, GLASS PANE, GEOMETRY VIDEO & CAMERA PROFILE CONTROLLERS
   // =========================================================================
@@ -609,6 +701,8 @@ async function bootstrap() {
 
   function activateStone(idx) {
     audio.init();
+    vibImpulse = 0.48;
+    afHuntPulse = 0.45;
     selectDemo(idx, true);
   }
 
@@ -641,10 +735,63 @@ async function bootstrap() {
     });
 
   // HUD Controls & Keyboard shortcuts
+  const feedBtn = document.getElementById('btn-feed');
+  const ringBtn = document.getElementById('btn-ring');
+  const osdEl = document.getElementById('live-tokyo-osd');
+  const osdJstEl = document.getElementById('osd-jst');
+  const osdAeEl = document.getElementById('osd-ae');
   const autoBtn = document.getElementById('btn-autoplay');
   const paneBtn = document.getElementById('btn-pane');
   const soundBtn = document.getElementById('btn-sound');
   const fpsEl = document.getElementById('hud-fps');
+
+  // V12 Default to FEED: LIVE TOKYO with FEED: HD HYPERREAL toggle + Camera Ring Light + Dynamic AE!
+  let liveFeedMode = true;
+  const liveFeedSpring = new Spring1D(1.0, 95, 18);
+  let ringLightOn = false;
+  const ringLightSpring = new Spring1D(0.0, 140, 20); // Fast ~0.12s LED snap-on so AE visibly reacts!
+  const aeSpring = new Spring1D(1.0, 22, 8.8);         // Realistic ~0.65s physical iris breathing!
+  const isoSpring = new Spring1D(0.55, 20, 8.5);
+  let afHuntPulse = 0.0;
+  let vibImpulse = 0.0;
+
+  function toggleFeedMode() {
+    audio.init();
+    liveFeedMode = !liveFeedMode;
+    liveFeedSpring.target = liveFeedMode ? 1.0 : 0.0;
+    audio.setLiveFeedMode(liveFeedMode);
+    if (feedBtn) {
+      feedBtn.textContent = liveFeedMode ? 'FEED: LIVE TOKYO' : 'FEED: HD HYPERREAL';
+      feedBtn.classList.toggle('is-active', liveFeedMode);
+    }
+    if (osdEl) osdEl.classList.toggle('is-hidden', !liveFeedMode);
+    audio.playHoverPing();
+  }
+
+  function toggleRingLight() {
+    audio.init();
+    ringLightOn = !ringLightOn;
+    ringLightSpring.target = ringLightOn ? 1.0 : 0.0;
+    afHuntPulse = 1.0; // Camera AF briefly verifies focus when illumination shifts!
+    vibImpulse = 0.65; // Tiny tactile switch micro-impulse on tripod
+    if (ringBtn) {
+      ringBtn.textContent = ringLightOn ? 'RING: ON' : 'RING: OFF';
+      ringBtn.classList.toggle('is-active', ringLightOn);
+    }
+    audio.playRingSwitch(ringLightOn);
+  }
+
+  if (feedBtn) feedBtn.addEventListener('click', toggleFeedMode);
+  if (ringBtn) ringBtn.addEventListener('click', toggleRingLight);
+
+  // Unlock quiet 45th-floor Tokyo jazz & muffled hallway audio seamlessly on the very first user gesture
+  const unlockAmbientOnce = () => {
+    audio.init();
+    window.removeEventListener('pointerdown', unlockAmbientOnce);
+    window.removeEventListener('keydown', unlockAmbientOnce);
+  };
+  window.addEventListener('pointerdown', unlockAmbientOnce, { passive: true });
+  window.addEventListener('keydown', unlockAmbientOnce, { passive: true });
 
   autoBtn.addEventListener('click', () => {
     audio.init();
@@ -686,6 +833,8 @@ async function bootstrap() {
       audio.playClockTick();
       updateWeatherBtn();
     } else if (k === 'c') camBtn.click();
+    else if (k === 'f') toggleFeedMode();
+    else if (k === 'r') toggleRingLight();
     else if (k === 'l') toggleLabelsMode();
     else if (k === 'v') applyCameraView(walkMode ? 0 : viewIdx + 1);
     else if (e.key === 'ArrowLeft') {
@@ -1039,6 +1188,9 @@ async function bootstrap() {
   let lastTime = performance.now();
   let fpsAccum = 0;
   let fpsFrames = 0;
+  let osdAccum = 0;
+  const camFwdVec = new THREE.Vector3(0, 0, -1);
+  const ringTargetPos = new THREE.Vector3();
 
   function animate(now) {
     requestAnimationFrame(animate);
@@ -1212,8 +1364,41 @@ async function bootstrap() {
     }
 
     const camProf = CAMERA_PROFILES[activeCamId] || CAMERA_PROFILES.camcorder;
+    const liveVal = Math.max(0, Math.min(1, liveFeedSpring.step(dt)));
+    const ringVal = Math.max(0, Math.min(1, ringLightSpring.step(dt)));
+
+    // V12 Subtle 45th-Floor High-Rise Micro-Vibration & Tactile Tripod Impulse (LIVE TOKYO mode!)
+    vibImpulse *= Math.exp(-dt * 9.0);
+    if (liveVal > 0.01) {
+      const microX = (Math.sin(time * 1.15) * 0.00042 + Math.sin(time * 2.85) * 0.00018) * liveVal;
+      const microY = (Math.cos(time * 1.65) * 0.00036 + Math.sin(time * 18.0) * 0.0014 * vibImpulse) * liveVal;
+      camera.position.x += microX;
+      camera.position.y += microY;
+      camera.lookAt(target);
+    }
+
+    camera.getWorldDirection(camFwdVec);
+
+    // V12 Camera-Mounted LED Ring Light (tracks active camera viewpoint & illuminates desk/bonsai/plaque!)
+    ringSpotLight.position.copy(camera.position);
+    ringTargetPos.copy(camera.position).addScaledVector(camFwdVec, 2.2);
+    ringSpotLight.target.position.copy(ringTargetPos);
+    ringSpotLight.target.updateMatrixWorld();
+    ringSpotLight.intensity = ringVal * (baked ? 6.8 : 9.2);
+    ringFillLight.position.copy(camera.position);
+    ringFillLight.intensity = ringVal * (baked ? 0.65 : 1.05);
+
+    // Update 140 Airborne Sunlit / Lamp-Lit / Ring-Lit Dust Motes!
+    dustUniforms.uTime.value = time;
+    dustUniforms.uDayFactor.value = dayFactor;
+    dustUniforms.uTwilight.value = twilight;
+    dustUniforms.uRingLight.value = ringVal;
+    dustUniforms.uCamPos.value.copy(camera.position);
+    dustUniforms.uCamFwd.value.copy(camFwdVec);
+
     tripod.setCameraShape(camProf.shapeId);
     tripod.update(time, camera.position);
+    tripod.setRingLight(ringVal);
 
     office.windowGlassUniforms.uTime.value = time;
     office.windowGlassUniforms.uNightVis.value = Math.max(0.0, nightFactor + twilight * 0.65);
@@ -1221,6 +1406,7 @@ async function bootstrap() {
     office.windowGlassUniforms.uSnowAmt.value = wx.snow;
     office.windowGlassUniforms.uFogAmt.value = wx.fogDensity;
     office.windowGlassUniforms.uCameraShape.value = camProf.shapeId;
+    office.windowGlassUniforms.uRingLight.value = ringVal;
     office.windowGlassUniforms.uReflShift.value.set(
       (camera.position.x - TRIPOD_LENS_POS.x) * 0.35 + Math.sin(activeYaw) * 0.22,
       (camera.position.y - TRIPOD_LENS_POS.y) * 0.35
@@ -1353,12 +1539,35 @@ async function bootstrap() {
     renderer.setRenderTarget(sceneRT);
     renderer.render(scene, camera);
 
-    // Pass C: V3 Cinema Camera-Matched Optical Post-Processing (GTAO + Bokeh DoF + AgX Filmic) -> Screen
+    // Pass C: V12 Remote Tokyo Live Feed + Physical AE Iris + AgX Filmic Post-Processing -> Screen
+    // Meter real scene brightness from view direction (window -Z, frosted hallway +X), solar phase & Ring Light!
+    const winLook = Math.max(0, -camFwdVec.z);
+    const hallLook = Math.max(0, camFwdVec.x);
+    const nearDeskBoost = Math.max(0, 1.0 - camera.position.distanceTo(HERO_CENTER) / 3.2);
+    const meteredLum =
+      winLook * (dayFactor * 0.56 + twilight * 0.24) * (1.0 - wx.cloudCover * 0.35) +
+      hallLook * 0.32 +
+      ringVal * (0.48 + 0.34 * nearDeskBoost) +
+      wx.lightning * 0.85;
+    aeSpring.target = Math.max(0.58, Math.min(1.22, 1.06 / (1.0 + meteredLum * 0.68)));
+    const aeVal = aeSpring.step(dt);
+
+    // Night CMOS ISO noise lifts naturally in darkness and cleans up cleanly when Ring Light is ON or in daylight!
+    isoSpring.target = Math.max(
+      0.12,
+      Math.min(1.0, (1.0 - dayFactor * 0.78 - twilight * 0.35) * (1.0 - ringVal * 0.68) - hallLook * 0.22)
+    );
+    const isoVal = isoSpring.step(dt);
+
+    // Subtle AF micro-hunt when lighting shifts (e.g. Ring Light toggled) in LIVE TOKYO mode
+    afHuntPulse *= Math.exp(-dt * 4.5);
+    const afOffset = liveVal * afHuntPulse * Math.sin(time * 17.0) * 0.14;
+
     const L = camProf.lens;
     post.uniforms.uTime.value = time;
     post.uniforms.uNear.value = camera.near;
     post.uniforms.uFar.value = camera.far;
-    post.uniforms.uFocusDist.value = focusDistSpring.step(dt);
+    post.uniforms.uFocusDist.value = Math.max(0.35, focusDistSpring.step(dt) + afOffset);
     post.uniforms.uLensCA.value = L.ca;
     post.uniforms.uLensBloom.value = L.bloom;
     post.uniforms.uAnamorphic.value = L.anamorphic;
@@ -1367,8 +1576,26 @@ async function bootstrap() {
     post.uniforms.uLensDof.value = L.dof;
     post.uniforms.uLensVig.value = L.vig;
     post.uniforms.uLensWarmth.value = L.warmth;
-    // Physical AgX auto-exposure: rich deep blacks & natural cinema highlight rolloff across day/night!
+    post.uniforms.uLiveFeed.value = liveVal;
+    post.uniforms.uAutoExposure.value = aeVal;
+    post.uniforms.uIsoNoise.value = isoVal;
+    post.uniforms.uRingGlare.value = ringVal;
+    // Physical AgX base exposure paired with dynamic real-time AE iris multiplier!
     post.uniforms.uLensExposure.value = L.exposure * (1.22 - 0.34 * dayFactor);
+
+    // Refresh live Tokyo Shinjuku JST clock & live AE EV readout on remote camera OSD (~4 Hz)
+    osdAccum += dt;
+    if (osdAccum >= 0.25 && osdJstEl && osdAeEl) {
+      osdAccum = 0;
+      const nowUtc = Date.now();
+      const jst = new Date(nowUtc + 9 * 3600 * 1000);
+      const hh = String(jst.getUTCHours()).padStart(2, '0');
+      const mm = String(jst.getUTCMinutes()).padStart(2, '0');
+      const ss = String(jst.getUTCSeconds()).padStart(2, '0');
+      osdJstEl.textContent = `${hh}:${mm}:${ss} JST`;
+      const ev = Math.log2(Math.max(0.25, aeVal));
+      osdAeEl.textContent = `AE ${ev >= 0 ? '+' : ''}${ev.toFixed(1)} EV`;
+    }
 
     renderer.setRenderTarget(null);
     renderer.render(post.postScene, post.postCam);

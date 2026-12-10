@@ -248,18 +248,72 @@ export function buildPhysicalCameraTripod(lookTarget) {
     addLensRing(g,  0.016, 0.095, 0.0055, anodizedMat);
   });
 
+  // =========================================================================
+  // 3. V12 PHYSICAL CAMERA-MOUNTED LED RING LIGHT (5200K Studio Daylight!)
+  //    Mounts cleanly around the tripod camera/phone lens & glows physically!
+  // =========================================================================
+  const ringGroup = new THREE.Group();
+  ringGroup.position.set(0, 0.045, 0.042);
+
+  // Dark anodized aluminum outer housing torus + subtle rear cooling rim
+  const ringHousing = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.0105, 16, 48), anodizedMat);
+  ringHousing.position.z = -0.005;
+  ringHousing.castShadow = true;
+  ringGroup.add(ringHousing);
+
+  // Frosted milky acrylic LED diffuser ring (faces +Z toward the desk!)
+  const ringDiffuserMat = new THREE.MeshStandardMaterial({
+    color: 0xe6e8ec,
+    roughness: 0.35,
+    metalness: 0.04,
+    emissive: new THREE.Color(0xfff5e8),
+    emissiveIntensity: 0.0,
+  });
+  const ringDiffuser = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.0082, 16, 48), ringDiffuserMat);
+  ringDiffuser.position.z = 0.003;
+  ringGroup.add(ringDiffuser);
+
+  // Precision aluminum gooseneck/bracket arm attaching ring light to the Arca-Swiss plate
+  const ringStem = new THREE.Mesh(new THREE.CylinderGeometry(0.0055, 0.0065, 0.046, 10), anodizedMat);
+  ringStem.position.set(0, -0.106, -0.008);
+  const ringFoot = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.012, 0.046), anodizedMat);
+  ringFoot.position.set(0, -0.125, -0.026);
+  ringGroup.add(ringStem, ringFoot);
+
+  // Localized glowing point light on the physical tripod head (visible when viewing tripod from across the room!)
+  const tripodRingGlow = new THREE.PointLight(0xfff6eb, 0.0, 2.2, 1.8);
+  tripodRingGlow.position.set(0, 0, 0.06);
+  ringGroup.add(tripodRingGlow);
+
+  headPivot.add(ringGroup);
+
   // Tag all meshes so clicking the physical tripod glides the user cleanly back into the tripod eyepiece!
   root.traverse((obj) => {
     if (obj.isMesh) obj.userData = { kind: 'tripod' };
   });
 
   const headsByShape = [camcorderHead, s26Head, iphoneHead, pixelHead];
+  let currentShapeIdx = 0;
 
   function setCameraShape(shapeId) {
     const idx = Math.max(0, Math.min(headsByShape.length - 1, shapeId | 0));
+    currentShapeIdx = idx;
     headsByShape.forEach((h, i) => {
       h.visible = i === idx;
     });
+    // Align LED ring around the camcorder matte box (+Z = 0.095) or phone lens array (+Z = 0.036, Y = 0.062)
+    if (idx === 0) {
+      ringGroup.position.set(0, 0.006, 0.092);
+    } else {
+      ringGroup.position.set(0, 0.064, 0.036);
+    }
+  }
+
+  function setRingLight(intensity01) {
+    const v = Math.max(0, Math.min(1, intensity01));
+    ringDiffuserMat.emissiveIntensity = v * 6.8;
+    ringDiffuserMat.color.setHex(v > 0.05 ? 0xfffaf2 : 0xd0d4dc);
+    tripodRingGlow.intensity = root.visible ? v * 1.45 : 0.0;
   }
 
   function update(time, cameraPos) {
@@ -271,12 +325,14 @@ export function buildPhysicalCameraTripod(lookTarget) {
     // The instant the user swipes/orbits or walks away, the tripod stays planted in the room!
     const d = cameraPos.distanceTo(TRIPOD_LENS_POS);
     root.visible = d >= 0.24;
+    if (!root.visible) tripodRingGlow.intensity = 0.0;
   }
 
   return {
     group: root,
     lensPos: TRIPOD_LENS_POS,
     setCameraShape,
+    setRingLight,
     update,
   };
 }
