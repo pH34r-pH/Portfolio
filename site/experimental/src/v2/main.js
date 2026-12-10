@@ -237,6 +237,11 @@ async function bootstrap() {
       glassUI.setInspectVisible(inspectMode);
       audio.playStoneClick(0);
     },
+    onRelightIncense: () => {
+      audio.init();
+      hero.incense.relight();
+      audio.playStoneClick(3);
+    },
   });
 
   // Auto-detect phone as default, while ALWAYS allowing swap across all 4 models!
@@ -849,6 +854,14 @@ async function bootstrap() {
       dragWorld.copy(hit.point);
       dragDelta.set(0, 0, 0);
       dragStrengthSpring.target = 1.0;
+      if (activeDemoIdx === 3) {
+        // Tapping/puffing near the incense ember stokes oxygen onto the coal (or relights an extinguished stick!)
+        hero.incense.injectSwipe(
+          hit.point,
+          new THREE.Vector3(0.014, 0.018, 0),
+          camera.getWorldDirection(new THREE.Vector3())
+        );
+      }
       audio.playHoverPing();
       tryCapture(e.pointerId);
     }
@@ -1261,8 +1274,12 @@ async function bootstrap() {
       hero.prismUniforms.uTwilight.value = twilight;
     }
 
-    // Demo 04: Burning Sandalwood Incense + Interactive Volumetric Curl-Noise Smoke Whorls!
-    hero.incense.update(dt, time, iVis, weirParam, dayFactor, twilight);
+    // Demo 04: Burning Sandalwood Incense (15-min live burn + laminar silk ribbons + oxygen ember stoking!)
+    hero.incense.update(dt, time, iVis, weirParam, dayFactor, twilight, camera.position);
+    if (activeDemoIdx === 3) {
+      const incSt = hero.incense.getStatus();
+      glassUI.updateIncenseStatus(incSt.remainingSec, incSt.isLit, incSt.emberStoke);
+    }
 
     // 7. THREE-PASS HDR RENDERING: PLANAR DESK REFLECTION -> REFRACTION -> MAIN SCENE -> CAMERA POST!
     // Pass 0: Render real-time mirrored reflection above Y = DESK_Y into deskReflectRT (512x512 HDR)!

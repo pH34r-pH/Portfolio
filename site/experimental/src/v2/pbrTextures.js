@@ -125,79 +125,162 @@ export function createTextureLibrary(renderer) {
 }
 
 /**
- * Generates a physically grounded PMREM IBL environment cubemap combining the enclosed 10x10
- * office light sources (4800K frosted hallway glass, warm 2950K desk lamp, dark carpet bounce,
- * warm stone lantern) with the panoramic high-rise city/sky luminance.
+ * V8 TRUE Blender Cycles Path-Traced 360° HDR Office Environment IBL!
+ *
+ * Loads two 1024x512 RGBM HDR equirectangular probes path-traced directly inside our exact
+ * 12x12 ft office (with the real Shinjuku skyline outside the panoramic window!), smoothly
+ * crossfading Night <-> Day + twilight/storm shifts on the GPU and compiling into Three.js PMREM!
+ * Falls back transparently to the procedural office box during the initial ~150ms load.
  */
+const V4_IBL_BASE = new URL('../../assets/v4/', import.meta.url).href;
+
+const IBL_BLEND_VS = /* glsl */ `
+out vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`;
+
+const IBL_BLEND_FS = /* glsl */ `
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uIblNight;
+uniform sampler2D uIblDay;
+uniform float uDayFactor;
+uniform float uTwilight;
+uniform float uCloudCover;
+uniform float uLightning;
+out vec4 fragColor;
+
+vec3 decodeRGBM(vec4 c) {
+  return (c.rgb * c.a) * 10.0;
+}
+
+void main() {
+  vec3 nCol = decodeRGBM(texture(uIblNight, vUv));
+  vec3 dCol = decodeRGBM(texture(uIblDay, vUv));
+  // Modulate daylight exterior brightness during heavy overcast
+  dCol *= mix(vec3(1.0), vec3(0.72, 0.78, 0.88), uCloudCover * 0.55);
+  vec3 col = mix(nCol, dCol, uDayFactor);
+  // Warm golden-hour twilight color grade
+  vec3 twiCol = mix(nCol * 1.15, dCol * vec3(1.25, 0.74, 0.42), 0.52);
+  col = mix(col, twiCol, uTwilight * 0.65);
+  // Storm lightning flash across upper hemisphere
+  if (uLightning > 0.02) {
+    col += vec3(0.9, 1.05, 1.45) * uLightning * smoothstep(0.35, 0.85, vUv.y) * 1.4;
+  }
+  fragColor = vec4(col, 1.0);
+}
+`;
+
 export class DynamicOfficeIBL {
   constructor(renderer) {
     this.renderer = renderer;
     this.pmrem = new THREE.PMREMGenerator(renderer);
     this.pmrem.compileEquirectangularShader();
 
+    // Load TRUE 360° Blender Cycles Path-Traced Office HDR IBL probes (Night + Day)
+    const loader = new THREE.TextureLoader();
+    this.iblReadyCount = 0;
+    const onIblLoad = () => {
+      this.iblReadyCount++;
+      if (this.iblReadyCount >= 2) this.lastKey = ''; // Force immediate PMREM upgrade!
+    };
+    const loadIbl = (name) => {
+      const t = loader.load(V4_IBL_BASE + name, onIblLoad);
+      t.colorSpace = THREE.NoColorSpace;
+      t.minFilter = THREE.LinearFilter;
+      t.magFilter = THREE.LinearFilter;
+      t.wrapS = THREE.RepeatWrapping;
+      t.wrapT = THREE.ClampToEdgeWrapping;
+      return t;
+    };
+    this.iblNightTex = loadIbl('ibl_office_night.webp');
+    this.iblDayTex = loadIbl('ibl_office_day.webp');
+
+    // Offscreen linear HDR equirectangular blend target -> fed directly into PMREMGenerator!
+    this.iblRT = new THREE.WebGLRenderTarget(512, 256, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+    });
+    this.iblRT.texture.mapping = THREE.EquirectangularReflectionMapping;
+    this.iblScene = new THREE.Scene();
+    this.iblCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.iblUniforms = {
+      uIblNight: { value: this.iblNightTex },
+      uIblDay: { value: this.iblDayTex },
+      uDayFactor: { value: 0.0 },
+      uTwilight: { value: 0.0 },
+      uCloudCover: { value: 0.2 },
+      uLightning: { value: 0.0 },
+    };
+    this.iblScene.add(
+      new THREE.Mesh(
+        new THREE.PlaneGeometry(2, 2),
+        new THREE.ShaderMaterial({
+          vertexShader: IBL_BLEND_VS,
+          fragmentShader: IBL_BLEND_FS,
+          uniforms: this.iblUniforms,
+          depthTest: false,
+          depthWrite: false,
+          glslVersion: THREE.GLSL3,
+        })
+      )
+    );
+
+    // Lightweight instant fallback box used only during first ~150ms before HDR probes finish decoding
     this.envScene = new THREE.Scene();
     this.roomMat = new THREE.MeshBasicMaterial({ color: 0x0b0d12, side: THREE.BackSide });
-    this.roomBox = new THREE.Mesh(new THREE.BoxGeometry(10, 8, 10), this.roomMat);
-    this.envScene.add(this.roomBox);
-
-    // Front panoramic window light panel (-Z)
+    this.envScene.add(new THREE.Mesh(new THREE.BoxGeometry(10, 8, 10), this.roomMat));
     this.winMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    this.winPanel = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 6.4), this.winMat);
-    this.winPanel.position.set(0, 0.5, -4.9);
-    this.envScene.add(this.winPanel);
-
-    // Permanently illuminated creamy 4800K frosted hallway window panel (+X)
-    this.hallMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 2.05, 2.25) });
-    this.hallPanel = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 6.8), this.hallMat);
-    this.hallPanel.position.set(4.9, 0.3, 1.2);
-    this.hallPanel.rotation.y = -Math.PI / 2;
-    this.envScene.add(this.hallPanel);
-
-    // Off-camera warm 2950K executive desk lamp softbox (upper-left-front)
+    const winPanel = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 6.4), this.winMat);
+    winPanel.position.set(0, 0.5, -4.9);
+    this.envScene.add(winPanel);
+    const hallPanel = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 6.8), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 2.05, 2.25) }));
+    hallPanel.position.set(4.9, 0.3, 1.2);
+    hallPanel.rotation.y = -Math.PI / 2;
+    this.envScene.add(hallPanel);
     this.lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.95, 0.95) });
-    this.lampPanel = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.6), this.lampMat);
-    this.lampPanel.position.set(-4.2, 2.6, 1.8);
-    this.lampPanel.lookAt(0, 0, 0);
-    this.envScene.add(this.lampPanel);
-
-    // Subtle warm ceiling bounce & electric-blue dais strip reflection
-    this.blueMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.14, 0.80, 1.75) });
-    this.bluePanel = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.15, 32), this.blueMat);
-    this.bluePanel.position.set(0, -3.2, -0.5);
-    this.bluePanel.rotation.x = -Math.PI / 2;
-    this.envScene.add(this.bluePanel);
+    const lampPanel = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.6), this.lampMat);
+    lampPanel.position.set(-4.2, 2.6, 1.8);
+    lampPanel.lookAt(0, 0, 0);
+    this.envScene.add(lampPanel);
 
     this.currentRT = null;
     this.lastKey = '';
   }
 
   update(dayFactor, twilight, cloudCover, lightning = 0) {
-    const key = `${Math.round(dayFactor * 14)}_${Math.round(twilight * 10)}_${Math.round(cloudCover * 8)}_${lightning > 0.1 ? 1 : 0}`;
+    const useCyclesIbl = this.iblReadyCount >= 2;
+    const key = `${useCyclesIbl ? 'C' : 'F'}_${Math.round(dayFactor * 16)}_${Math.round(twilight * 10)}_${Math.round(cloudCover * 8)}_${lightning > 0.1 ? 1 : 0}`;
     if (key === this.lastKey && this.currentRT) return this.currentRT.texture;
     this.lastKey = key;
 
-    const nightC = new THREE.Color(0.22, 0.28, 0.42);
-    const dayClear = new THREE.Color(2.5, 2.75, 3.25);
-    const dayOvercast = new THREE.Color(1.4, 1.52, 1.72);
-    const dayC = dayClear.clone().lerp(dayOvercast, cloudCover);
-    const twiC = new THREE.Color(2.2, 1.12, 0.55);
-
-    const winC = nightC.clone().lerp(dayC, dayFactor).lerp(twiC, twilight * 0.72);
-    if (lightning > 0.05) {
-      winC.add(new THREE.Color(3.0 * lightning, 3.4 * lightning, 4.2 * lightning));
+    let nextRT;
+    if (useCyclesIbl) {
+      this.iblUniforms.uDayFactor.value = dayFactor;
+      this.iblUniforms.uTwilight.value = twilight;
+      this.iblUniforms.uCloudCover.value = cloudCover;
+      this.iblUniforms.uLightning.value = lightning;
+      const prevTarget = this.renderer.getRenderTarget();
+      this.renderer.setRenderTarget(this.iblRT);
+      this.renderer.render(this.iblScene, this.iblCam);
+      this.renderer.setRenderTarget(prevTarget);
+      nextRT = this.pmrem.fromEquirectangular(this.iblRT.texture);
+    } else {
+      const nightC = new THREE.Color(0.22, 0.28, 0.42);
+      const dayC = new THREE.Color(2.5, 2.75, 3.25).lerp(new THREE.Color(1.4, 1.52, 1.72), cloudCover);
+      const winC = nightC.clone().lerp(dayC, dayFactor).lerp(new THREE.Color(2.2, 1.12, 0.55), twilight * 0.72);
+      this.winMat.color.copy(winC);
+      this.roomMat.color.setRGB(0.032 + 0.068 * dayFactor, 0.035 + 0.074 * dayFactor, 0.044 + 0.088 * dayFactor);
+      const lampScale = 1.0 - 0.55 * dayFactor;
+      this.lampMat.color.setRGB(3.2 * lampScale, 1.95 * lampScale, 0.95 * lampScale);
+      nextRT = this.pmrem.fromScene(this.envScene, 0.045);
     }
-    this.winMat.color.copy(winC);
 
-    this.roomMat.color.setRGB(
-      0.032 + 0.068 * dayFactor,
-      0.035 + 0.074 * dayFactor,
-      0.044 + 0.088 * dayFactor
-    );
-
-    const lampScale = 1.0 - 0.55 * dayFactor;
-    this.lampMat.color.setRGB(3.2 * lampScale, 1.95 * lampScale, 0.95 * lampScale);
-
-    const nextRT = this.pmrem.fromScene(this.envScene, 0.045);
     if (this.currentRT) this.currentRT.dispose();
     this.currentRT = nextRT;
     return this.currentRT.texture;
@@ -205,6 +288,7 @@ export class DynamicOfficeIBL {
 
   dispose() {
     if (this.currentRT) this.currentRT.dispose();
+    this.iblRT.dispose();
     this.pmrem.dispose();
   }
 }
