@@ -217,11 +217,25 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
       mat.normalScale = new THREE.Vector2(0.30, 0.30);
     }
     lmMul = 0.86;
+  } else if (name === 'Mat_Walnut' || name === 'Mat_WalnutDark') {
+    // V6 Hand-rubbed distressed satin-lacquer espresso walnut patina
+    mat.roughness = name === 'Mat_WalnutDark' ? 0.42 : 0.46;
+    mat.envMapIntensity = 0.54;
+    if ('clearcoat' in mat) {
+      mat.clearcoat = 0.14;
+      mat.clearcoatRoughness = 0.36;
+    }
+    if (textures?.wood) {
+      mat.normalMap = textures.wood.normalMap;
+      mat.roughnessMap = textures.wood.roughnessMap;
+      mat.normalScale = new THREE.Vector2(0.32, 0.32);
+    }
   } else {
     mat.envMapIntensity = mat.metalness > 0.5 ? 1.15 : 0.62;
   }
 
   const isPlanarReflectDesk = name === 'Mat_GraniteTop';
+  const isWalnutPatina = name === 'Mat_Walnut' || name === 'Mat_WalnutDark';
 
   if (name.includes('BonsaiNeedles')) {
     mat.side = THREE.DoubleSide;
@@ -242,6 +256,9 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
       shader.uniforms.uDeskReflectTex = sharedUniforms.uDeskReflectTex;
       shader.uniforms.uReflectVP = sharedUniforms.uReflectVP;
       shader.uniforms.uReflectEnabled = sharedUniforms.uReflectEnabled;
+      shader.uniforms.uHeroPos = sharedUniforms.uHeroPos;
+      shader.uniforms.uHeroShadowStrength = sharedUniforms.uHeroShadowStrength;
+      shader.uniforms.uHeroShadowRadius = sharedUniforms.uHeroShadowRadius;
     }
 
     // Pass TEXCOORD_1 (Three.js r186 names UV1 attribute `uv1`) from vertex to fragment
@@ -251,13 +268,13 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         `#include <common>
         attribute vec2 uv1;
         varying vec2 vCyclesLmUv;
-        ${isPlanarReflectDesk ? 'varying vec3 vDeskWorldPos; varying vec3 vDeskWorldNorm;' : ''}`
+        ${(isPlanarReflectDesk || isWalnutPatina) ? 'varying vec3 vDeskWorldPos; varying vec3 vDeskWorldNorm;' : ''}`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vCyclesLmUv = uv1;
-        ${isPlanarReflectDesk ? 'vDeskWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vDeskWorldNorm = normalize(mat3(modelMatrix) * objectNormal);' : ''}`
+        ${(isPlanarReflectDesk || isWalnutPatina) ? 'vDeskWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vDeskWorldNorm = normalize(mat3(modelMatrix) * objectNormal);' : ''}`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -273,10 +290,7 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         uniform float uLmFloor;
         uniform float uLmMul;
         varying vec2 vCyclesLmUv;
-        ${isPlanarReflectDesk ? `
-        uniform sampler2D uDeskReflectTex;
-        uniform mat4 uReflectVP;
-        uniform float uReflectEnabled;
+        ${(isPlanarReflectDesk || isWalnutPatina) ? `
         varying vec3 vDeskWorldPos;
         varying vec3 vDeskWorldNorm;
 
@@ -293,10 +307,26 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
             f.y
           );
         }` : ''}
+        ${isPlanarReflectDesk ? `
+        uniform sampler2D uDeskReflectTex;
+        uniform mat4 uReflectVP;
+        uniform float uReflectEnabled;
+        uniform vec3 uHeroPos;
+        uniform float uHeroShadowStrength;
+        uniform float uHeroShadowRadius;` : ''}
 
         vec3 decodeRGBM(vec4 c) {
           return (c.rgb * c.a) * ${RGBM_MAX_RANGE.toFixed(1)};
         }`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        ${isWalnutPatina ? `
+        // Subtle hand-rubbed lacquer & age wear roughness breakup on espresso walnut!
+        float woodWear = deskSmoothNoise(vDeskWorldPos.xy * 11.0 + vDeskWorldPos.zy * 9.0) * 0.65
+                       + deskSmoothNoise(vDeskWorldPos.xy * 31.0 - vDeskWorldPos.zy * 27.0) * 0.35;
+        roughnessFactor = clamp(roughnessFactor * mix(0.76, 1.28, woodWear), 0.18, 0.92);` : ''}`
       )
       .replace(
         '#include <lights_fragment_end>',
@@ -312,6 +342,17 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         // True 8-bounce Cycles Path-Traced Global Illumination replaces flat ambient!
         reflectedLight.indirectDiffuse = cyclesIrrad * diffuseColor.rgb * uCyclesIntensity * uLmMul;
         ${isPlanarReflectDesk ? `
+        // V6 Dynamic Soft Area-Shadow GI Coupling directly beneath the active floating hero!
+        float heroGiOcc = 1.0;
+        if (uHeroShadowStrength > 0.01 && vDeskWorldNorm.y > 0.78) {
+          // Shift soft ambient penumbra subtly away from dominant window (-Z) & lamp (-X) light!
+          vec2 shadowShift = mix(vec2(0.055, 0.035), vec2(-0.025, 0.075), uCyclesDay);
+          vec2 hd = (vDeskWorldPos.xz - (uHeroPos.xz + shadowShift)) / max(uHeroShadowRadius, 0.08);
+          float r2 = dot(hd, hd);
+          float softPenumbra = exp(-r2 * 1.45) * 0.72 + exp(-r2 * 4.8) * 0.28;
+          heroGiOcc = 1.0 - clamp(softPenumbra * uHeroShadowStrength * 0.64, 0.0, 0.72);
+          reflectedLight.indirectDiffuse *= heroGiOcc;
+        }
         // V5 Real-Time Honed Basalt Planar Mirror Reflection (with stone-vein & subtle patina roughness breakup!)
         if (uReflectEnabled > 0.5 && vDeskWorldNorm.y > 0.78) {
           vec4 rClip = uReflectVP * vec4(vDeskWorldPos, 1.0);
@@ -336,15 +377,15 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
               vec3 viewW = normalize(cameraPosition - vDeskWorldPos);
               float ndotv = clamp(dot(vDeskWorldNorm, viewW), 0.0, 1.0);
               float fres = 0.055 + 0.34 * pow(1.0 - ndotv, 3.6);
-              // Natural honed-stone sheen modulation (never uniform CG mirror!)
+              // Natural honed-stone sheen modulation + soft ambient shadow coupling!
               float stoneGloss = mix(0.68, 1.18, 1.0 - patina);
-              reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol * fres * stoneGloss * 1.35, 0.88);
+              reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol * fres * stoneGloss * 1.35 * mix(0.62, 1.0, heroGiOcc), 0.88);
             }
           }
         }` : ''}`
       );
   };
-  mat.customProgramCacheKey = () => `v5-cycles-lm-${name || 'mat'}-${lmFloor.toFixed(2)}-${lmMul.toFixed(2)}-${isPlanarReflectDesk ? 'refl' : 'std'}`;
+  mat.customProgramCacheKey = () => `v6-cycles-lm-${name || 'mat'}-${lmFloor.toFixed(2)}-${lmMul.toFixed(2)}-${isPlanarReflectDesk ? 'refl' : (isWalnutPatina ? 'walnut' : 'std')}`;
   mat.needsUpdate = true;
 }
 
@@ -367,6 +408,9 @@ export function createV4CyclesRoom(textures = null, deskReflectTex = null) {
     uDeskReflectTex: { value: deskReflectTex },
     uReflectVP: { value: new THREE.Matrix4() },
     uReflectEnabled: { value: deskReflectTex ? 1.0 : 0.0 },
+    uHeroPos: { value: new THREE.Vector3(0, 0.67, -0.63) },
+    uHeroShadowStrength: { value: 0.85 },
+    uHeroShadowRadius: { value: 0.24 },
   };
 
   let ready = false;
@@ -403,13 +447,18 @@ export function createV4CyclesRoom(textures = null, deskReflectTex = null) {
     );
   });
 
-  function update(dayFactor, twilight, lightning, reflectVP = null) {
+  function update(dayFactor, twilight, lightning, reflectVP = null, heroShadow = null) {
     sharedUniforms.uCyclesDay.value = dayFactor;
     sharedUniforms.uCyclesTwilight.value = twilight;
     sharedUniforms.uCyclesLightning.value = lightning;
     if (reflectVP) {
       sharedUniforms.uReflectVP.value.copy(reflectVP);
       sharedUniforms.uReflectEnabled.value = 1.0;
+    }
+    if (heroShadow) {
+      sharedUniforms.uHeroPos.value.copy(heroShadow.pos);
+      sharedUniforms.uHeroShadowStrength.value = heroShadow.strength;
+      sharedUniforms.uHeroShadowRadius.value = heroShadow.radius;
     }
   }
 

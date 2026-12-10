@@ -715,22 +715,82 @@ def build_bookcase(mats, coll):
         if i > 0:
             add_beveled_box(f"BC_LED_{i}", (0.008, 0.005, bc_w - 0.10), (bx - bc_d * 0.36, sy - 0.017, bz), mats["shelf_led"], 0.0, 1, 1.0, coll=coll)
 
-    # Populate all 6 shelves with individually proportioned 3D books mapped to our 24 real titles!
+    # Populate all 6 shelves with natural lived-in variation:
+    # - Horizontal stack of 3 architecture monographs on shelf 2
+    # - Brushed antique-bronze sculptural bookend & stoneware vessel breaking up the grid
+    # - Casually leaning end-of-group volumes alongside real-title 3D books!
     rng = random.Random(1337)
     title_idx = 0
     for row in range(6):
         base_y = shelf_ys[row] + 0.014
         cur_z = bz - bc_w * 0.5 + 0.052
         max_z = bz + bc_w * 0.5 - 0.055
+
+        # Curated lived-in shelf accents on eye-level rows (rows 1, 2, 3)
+        skip_zone = None
+        if row == 1:
+            # Brushed antique-bronze architectural torus/ring bookend sculpture on dark walnut base!
+            skip_zone = (bz - 0.14, bz + 0.14)
+            add_beveled_box("BC_SculptBase", (0.14, 0.022, 0.14), (bx - 0.02, base_y + 0.011, bz), mats["walnut_dark"], 0.003, 2, 2.0, coll=coll)
+            add_cylinder("BC_SculptPost", 0.012, 0.016, 0.06, 16, (bx - 0.02, base_y + 0.052, bz), mats["brass"], coll=coll)
+            bpy.ops.mesh.primitive_torus_add(
+                major_radius=0.068,
+                minor_radius=0.013,
+                major_segments=28,
+                minor_segments=14,
+                location=t2b(bx - 0.02, base_y + 0.142, bz),
+            )
+            tor = bpy.context.active_object
+            tor.name = "BC_SculptRing"
+            tor.rotation_euler = Euler((math.radians(14), math.radians(78), math.radians(22)), "XYZ")
+            bpy.ops.object.transform_apply(rotation=True)
+            for p in tor.data.polygons:
+                p.use_smooth = True
+            box_uv_project(tor.data, 4.0)
+            tor.data.materials.append(mats["brass"])
+            for c in list(tor.users_collection):
+                c.objects.unlink(tor)
+            coll.objects.link(tor)
+        elif row == 2:
+            # Horizontal stack of 3 oversized architecture monographs + small matte ceramic vase on top!
+            skip_zone = (bz + 0.10, bz + 0.42)
+            hz = bz + 0.26
+            stack_y = base_y
+            for si, (sw, sh, sd, srot) in enumerate(((0.22, 0.036, 0.28, 0.04), (0.20, 0.032, 0.26, -0.06), (0.18, 0.028, 0.23, 0.09))):
+                add_beveled_box(
+                    f"BC_HorizBook_{si}",
+                    (sw, sh, sd),
+                    (bx - 0.02, stack_y + sh * 0.5, hz),
+                    mats["leather"] if si == 0 else mats["walnut_dark"],
+                    0.003, 2, 2.0,
+                    rot_euler=(0, srot, 0),
+                    coll=coll,
+                )
+                stack_y += sh + 0.001
+            # Minimalist dark stoneware bud vase resting on the horizontal book stack
+            vase_prof = [
+                (0.001, 0.0), (0.028, 0.0), (0.042, 0.032), (0.044, 0.072),
+                (0.026, 0.108), (0.018, 0.132), (0.021, 0.146), (0.016, 0.146), (0.001, 0.04),
+            ]
+            add_lathe("BC_BudVase", vase_prof, 24, (bx - 0.03, stack_y, hz - 0.02), mats["pot_glaze"], 3.5, coll=coll)
+
         while cur_z < max_z - 0.045:
-            if rng.random() > 0.90 and (bz - 0.25) < cur_z < (bz + 0.25):
-                cur_z += 0.06
+            if skip_zone and skip_zone[0] <= cur_z <= skip_zone[1]:
+                cur_z = skip_zone[1] + 0.028
                 continue
-            bw = 0.032 + rng.random() * 0.022  # spine thickness along Z
-            bh = 0.235 + rng.random() * 0.095  # book height along Y
-            bd = 0.175 + rng.random() * 0.055  # book depth along X
+            if rng.random() > 0.89 and (bz - 0.30) < cur_z < (bz + 0.30):
+                cur_z += 0.065
+                continue
+            bw = 0.030 + rng.random() * 0.024  # spine thickness along Z
+            bh = 0.225 + rng.random() * 0.105  # book height along Y
+            bd = 0.172 + rng.random() * 0.058  # book depth along X
             if cur_z + bw > max_z:
                 break
+
+            # Occasionally lean the last book before a gap/accent for genuine lived-in realism!
+            next_is_gap = skip_zone and (skip_zone[0] - 0.07 <= cur_z + bw <= skip_zone[0] + 0.01)
+            lean_x = rng.uniform(0.16, 0.24) if next_is_gap else rng.uniform(-0.045, 0.045)
+            z_shift = (math.sin(lean_x) * bh * 0.45) if next_is_gap else 0.0
 
             col_idx = title_idx % 12
             atlas_row = (title_idx % 24) // 12
@@ -739,12 +799,12 @@ def build_bookcase(mats, coll):
             b_obj = add_beveled_box(
                 f"Book_{row}_{title_idx}",
                 (bd, bh, bw),
-                (bx - bc_d * 0.5 + bd * 0.5 + 0.015 + rng.random() * 0.022, base_y + bh * 0.5, cur_z + bw * 0.5),
+                (bx - bc_d * 0.5 + bd * 0.5 + 0.012 + rng.random() * 0.026, base_y + bh * 0.5, cur_z + bw * 0.5 + z_shift),
                 mats["books_spine"],
                 bevel=0.0025,
                 segs=1,
                 uv_scale=2.0,
-                rot_euler=(rng.uniform(-0.035, 0.035), 0, 0),
+                rot_euler=(lean_x, rng.uniform(-0.02, 0.02), 0),
                 coll=coll,
             )
             # Map spine face (-X normal in Blender) cleanly to exact title cell in 12x2 atlas!
@@ -768,7 +828,7 @@ def build_bookcase(mats, coll):
                         lp[uv_l].uv = (u0 + 0.004, v0 + 0.02)
             bm.to_mesh(b_obj.data)
             bm.free()
-            cur_z += bw + 0.003
+            cur_z += bw + 0.003 + (0.045 if next_is_gap else 0.0)
 
 
 def build_zen_sand_garden(mats, coll_arch, coll_furn):
@@ -1436,18 +1496,18 @@ def main():
     furn_obj = join_collection_for_atlas(coll_furn, "Room_Furn_Baked")
 
     # =========================================================================
-    # BAKE NIGHT 8-BOUNCE CYCLES LIGHTMAPS (224 SAMPLES CUDA + OIDN)!
+    # BAKE NIGHT 8-BOUNCE CYCLES LIGHTMAPS (256 SAMPLES CUDA + OIDN)!
     # =========================================================================
     setup_cycles_lighting("night")
-    bake_irradiance_atlas(arch_obj, "LM_Night_Arch", 2048, 224, OUT_V4 / "lm_night_arch.png")
-    bake_irradiance_atlas(furn_obj, "LM_Night_Furn", 2048, 224, OUT_V4 / "lm_night_furn.png")
+    bake_irradiance_atlas(arch_obj, "LM_Night_Arch", 2048, 256, OUT_V4 / "lm_night_arch.png")
+    bake_irradiance_atlas(furn_obj, "LM_Night_Furn", 2048, 256, OUT_V4 / "lm_night_furn.png")
 
     # =========================================================================
-    # BAKE DAY 8-BOUNCE CYCLES LIGHTMAPS (224 SAMPLES CUDA + OIDN)!
+    # BAKE DAY 8-BOUNCE CYCLES LIGHTMAPS (256 SAMPLES CUDA + OIDN)!
     # =========================================================================
     setup_cycles_lighting("day")
-    bake_irradiance_atlas(arch_obj, "LM_Day_Arch", 2048, 224, OUT_V4 / "lm_day_arch.png")
-    bake_irradiance_atlas(furn_obj, "LM_Day_Furn", 2048, 224, OUT_V4 / "lm_day_furn.png")
+    bake_irradiance_atlas(arch_obj, "LM_Day_Arch", 2048, 256, OUT_V4 / "lm_day_arch.png")
+    bake_irradiance_atlas(furn_obj, "LM_Day_Furn", 2048, 256, OUT_V4 / "lm_day_furn.png")
 
     # Remove lights before GLB export (Three.js drives dynamic reflections/specular/hero shadows!)
     for obj in list(bpy.data.objects):

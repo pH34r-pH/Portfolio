@@ -844,8 +844,9 @@ async function bootstrap() {
       desk.clockDial.redraw(activeHour, dayFactor, dragMode === 'clock' ? 1 : 0);
     }
 
-    // 2. Update Weather System & Interactive Desk Barometer
+    // 2. Update Weather System & Interactive Physical 3D Desk Clock + Brass Barometer
     const wx = weather.update(dt, time, dayFactor);
+    desk.updateInstruments(activeHour, wx.pressure, time);
     const baroKey = `${Math.round(wx.pressure)}_${wx.label}_${dragMode === 'barometer' ? 1 : 0}`;
     if (baroKey !== lastBaroDrawKey) {
       lastBaroDrawKey = baroKey;
@@ -1019,7 +1020,14 @@ async function bootstrap() {
       renderer.render(scene, reflectCamera);
       renderer.clippingPlanes = [];
       v4Room.sharedUniforms.uDeskReflectTex.value = deskReflectRT.texture;
-      v4Room.update(dayFactor, twilight, wx.lightning, reflectVP);
+      // Dynamic soft area-shadow GI coupling directly beneath the active floating hero!
+      const heroShadowStrength = Math.max(cVis * 0.92, fVis * 0.96, pVis * 0.42);
+      const heroShadowRadius = cVis > 0.5 ? 0.27 : (fVis > 0.5 ? 0.21 : 0.16);
+      v4Room.update(dayFactor, twilight, wx.lightning, reflectVP, {
+        pos: HERO_CENTER,
+        strength: heroShadowStrength,
+        radius: heroShadowRadius,
+      });
     }
 
     // Pass A: Render Room + City + Weather + Opaque Hero into refractRT (hide water, prism & window glass)

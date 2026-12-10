@@ -103,29 +103,32 @@ function createClockDialCanvas() {
     ctx.fillStyle = '#cbe7ff';
     ctx.fillText(`${hh}:${mm}`, cx, cy + 142);
 
-    // Hour & minute dauphine hands
+    // Soft drop-shadow cast onto the recessed dial by the physical 3D metallic hands!
     const hAng = ((norm % 12) / 12) * Math.PI * 2 - Math.PI / 2;
     const mAng = (norm - Math.floor(norm)) * Math.PI * 2 - Math.PI / 2;
-
+    ctx.save();
     ctx.lineCap = 'round';
-    ctx.strokeStyle = '#f0f5fc';
-    ctx.lineWidth = 13;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.52)';
+    ctx.lineWidth = 14;
     ctx.beginPath();
-    ctx.moveTo(cx - Math.cos(hAng) * 26, cy - Math.sin(hAng) * 26);
-    ctx.lineTo(cx + Math.cos(hAng) * 118, cy + Math.sin(hAng) * 118);
+    ctx.moveTo(cx + 5 - Math.cos(hAng) * 20, cy + 7 - Math.sin(hAng) * 20);
+    ctx.lineTo(cx + 5 + Math.cos(hAng) * 116, cy + 7 + Math.sin(hAng) * 116);
     ctx.stroke();
 
-    ctx.strokeStyle = '#47beff';
-    ctx.lineWidth = 8;
+    ctx.lineWidth = 9;
     ctx.beginPath();
-    ctx.moveTo(cx - Math.cos(mAng) * 32, cy - Math.sin(mAng) * 32);
-    ctx.lineTo(cx + Math.cos(mAng) * 168, cy + Math.sin(mAng) * 168);
+    ctx.moveTo(cx + 6 - Math.cos(mAng) * 26, cy + 8 - Math.sin(mAng) * 26);
+    ctx.lineTo(cx + 6 + Math.cos(mAng) * 164, cy + 8 + Math.sin(mAng) * 164);
     ctx.stroke();
+    ctx.restore();
 
-    // Center cap pin
-    ctx.fillStyle = '#dce7f5';
+    // Subtle dark bezel inner shadow vignette around dial rim
+    const rimGrad = ctx.createRadialGradient(cx, cy, r - 28, cx, cy, r);
+    rimGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    rimGrad.addColorStop(1, 'rgba(0, 0, 0, 0.65)');
+    ctx.fillStyle = rimGrad;
     ctx.beginPath();
-    ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
 
     tex.needsUpdate = true;
@@ -213,20 +216,26 @@ function createBarometerDialCanvas() {
     ctx.fillStyle = '#5ac4ff';
     ctx.fillText(weatherLabel, cx, cy + 156);
 
-    // Needle mapped from pressure (970..1040)
+    // Soft drop-shadow cast onto the recessed maritime dial by the physical 3D antique-bronze needle!
     const pNorm = Math.max(0, Math.min(1, (pressureHpa - 970) / 70));
     const nAng = -Math.PI * 0.78 + pNorm * Math.PI * 1.56 - Math.PI / 2;
+    ctx.save();
     ctx.lineCap = 'round';
-    ctx.strokeStyle = '#f0c574';
-    ctx.lineWidth = 8;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.52)';
+    ctx.lineWidth = 9;
     ctx.beginPath();
-    ctx.moveTo(cx - Math.cos(nAng) * 34, cy - Math.sin(nAng) * 34);
-    ctx.lineTo(cx + Math.cos(nAng) * 165, cy + Math.sin(nAng) * 165);
+    ctx.moveTo(cx + 5 - Math.cos(nAng) * 30, cy + 7 - Math.sin(nAng) * 30);
+    ctx.lineTo(cx + 5 + Math.cos(nAng) * 162, cy + 7 + Math.sin(nAng) * 162);
     ctx.stroke();
+    ctx.restore();
 
-    ctx.fillStyle = '#d4a65a';
+    // Recessed bezel rim ambient occlusion shadow
+    const rimGrad = ctx.createRadialGradient(cx, cy, r - 28, cx, cy, r);
+    rimGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    rimGrad.addColorStop(1, 'rgba(0, 0, 0, 0.65)');
+    ctx.fillStyle = rimGrad;
     ctx.beginPath();
-    ctx.arc(cx, cy, 15, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
 
     tex.needsUpdate = true;
@@ -577,23 +586,76 @@ export function buildResoluteSittingDesk(textures) {
 
   const clockFace = new THREE.Mesh(
     new THREE.CircleGeometry(0.060, 40),
-    new THREE.MeshBasicMaterial({ map: clockDial.texture })
+    new THREE.MeshStandardMaterial({
+      map: clockDial.texture,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: clockDial.texture,
+      emissiveIntensity: 0.42,
+      roughness: 0.46,
+      metalness: 0.08,
+    })
   );
-  clockFace.position.z = 0.017;
+  clockFace.position.z = 0.0145;
+  clockFace.receiveShadow = true;
   clockFace.userData = { kind: 'clock' };
   clockGroup.add(clockFace);
 
+  // Machined 3D stepped titanium bezel ring framing the recessed enamel dial
+  const clockBezelRing = new THREE.Mesh(new THREE.TorusGeometry(0.063, 0.0052, 14, 44), titaniumMat);
+  clockBezelRing.position.z = 0.0175;
+  clockGroup.add(clockBezelRing);
+
+  // Physical 3D metallic horological hands hovering 3mm above the dial face!
+  const steelHandMat = new THREE.MeshStandardMaterial({ color: 0xe6edf6, metalness: 0.92, roughness: 0.18 });
+  const blueHandMat = new THREE.MeshStandardMaterial({
+    color: 0x45b8ff,
+    emissive: new THREE.Color(0x1b78d6),
+    emissiveIntensity: 0.55,
+    metalness: 0.65,
+    roughness: 0.22,
+  });
+  const clockHourPivot = new THREE.Group();
+  clockHourPivot.position.z = 0.0172;
+  const clockHourBlade = new THREE.Mesh(new THREE.BoxGeometry(0.0036, 0.032, 0.0012), steelHandMat);
+  clockHourBlade.position.y = 0.011;
+  clockHourPivot.add(clockHourBlade);
+  clockGroup.add(clockHourPivot);
+
+  const clockMinPivot = new THREE.Group();
+  clockMinPivot.position.z = 0.0184;
+  const clockMinBlade = new THREE.Mesh(new THREE.BoxGeometry(0.0024, 0.046, 0.0011), blueHandMat);
+  clockMinBlade.position.y = 0.017;
+  clockMinPivot.add(clockMinBlade);
+  clockGroup.add(clockMinPivot);
+
+  const clockSecPivot = new THREE.Group();
+  clockSecPivot.position.z = 0.0193;
+  const clockSecBlade = new THREE.Mesh(new THREE.BoxGeometry(0.0011, 0.050, 0.0008), steelHandMat);
+  clockSecBlade.position.y = 0.016;
+  clockSecPivot.add(clockSecBlade);
+  clockGroup.add(clockSecPivot);
+
+  const clockCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0038, 0.0044, 0.0048, 16), steelHandMat);
+  clockCap.rotation.x = Math.PI / 2;
+  clockCap.position.z = 0.0185;
+  clockGroup.add(clockCap);
+
+  // Curved domed sapphire crystal lens catching authentic specular highlights!
   const sapphireMat = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
+    color: 0xf4f9ff,
     transparent: true,
-    opacity: 0.16,
-    roughness: 0.04,
+    opacity: 0.22,
+    roughness: 0.025,
     metalness: 0.0,
     clearcoat: 1.0,
-    reflectivity: 0.9,
+    clearcoatRoughness: 0.02,
+    ior: 1.77,
+    reflectivity: 0.96,
   });
-  const clockGlass = new THREE.Mesh(new THREE.CircleGeometry(0.062, 40), sapphireMat);
-  clockGlass.position.z = 0.019;
+  const domeGeo = new THREE.SphereGeometry(0.115, 28, 12, 0, Math.PI * 2, 0, 0.56);
+  domeGeo.rotateX(Math.PI / 2);
+  const clockGlass = new THREE.Mesh(domeGeo, sapphireMat);
+  clockGlass.position.z = -0.079;
   clockGroup.add(clockGlass);
 
   // =========================================================================
@@ -622,15 +684,53 @@ export function buildResoluteSittingDesk(textures) {
 
   const baroFace = new THREE.Mesh(
     new THREE.CircleGeometry(0.060, 40),
-    new THREE.MeshBasicMaterial({ map: baroDial.texture })
+    new THREE.MeshStandardMaterial({
+      map: baroDial.texture,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: baroDial.texture,
+      emissiveIntensity: 0.42,
+      roughness: 0.48,
+      metalness: 0.08,
+    })
   );
-  baroFace.position.z = 0.017;
+  baroFace.position.z = 0.0145;
+  baroFace.receiveShadow = true;
   baroFace.userData = { kind: 'barometer' };
   baroGroup.add(baroFace);
 
-  const baroGlass = new THREE.Mesh(new THREE.CircleGeometry(0.062, 40), sapphireMat);
-  baroGlass.position.z = 0.019;
+  const baroBezelRing = new THREE.Mesh(new THREE.TorusGeometry(0.063, 0.0054, 14, 44), brassMat);
+  baroBezelRing.position.z = 0.0175;
+  baroGroup.add(baroBezelRing);
+
+  // Physical 3D tapered antique-bronze barometer needle + cap
+  const baroNeedlePivot = new THREE.Group();
+  baroNeedlePivot.position.z = 0.0180;
+  const baroNeedleBlade = new THREE.Mesh(new THREE.BoxGeometry(0.0024, 0.048, 0.0012), brassMat);
+  baroNeedleBlade.position.y = 0.015;
+  baroNeedlePivot.add(baroNeedleBlade);
+  baroGroup.add(baroNeedlePivot);
+
+  const baroCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0048, 0.0048, 16), brassMat);
+  baroCap.rotation.x = Math.PI / 2;
+  baroCap.position.z = 0.0185;
+  baroGroup.add(baroCap);
+
+  const baroGlass = new THREE.Mesh(domeGeo, sapphireMat);
+  baroGlass.position.z = -0.079;
   baroGroup.add(baroGlass);
+
+  function updateInstruments(hourFloat, pressureHpa, timeSec) {
+    const norm = ((hourFloat % 24) + 24) % 24;
+    const hAngle = -((norm % 12) / 12) * Math.PI * 2;
+    const mAngle = -(norm - Math.floor(norm)) * Math.PI * 2;
+    const sAngle = -((timeSec % 60) / 60) * Math.PI * 2;
+    clockHourPivot.rotation.z = hAngle;
+    clockMinPivot.rotation.z = mAngle;
+    clockSecPivot.rotation.z = sAngle;
+
+    const pNorm = Math.max(0, Math.min(1, (pressureHpa - 970) / 70));
+    baroNeedlePivot.rotation.z = -(-Math.PI * 0.78 + pNorm * Math.PI * 1.56);
+  }
 
   // =========================================================================
   // 7. TAILORED DARK ZABUTON SITTING CUSHION IN FRONT OF THE DESK
@@ -667,6 +767,7 @@ export function buildResoluteSittingDesk(textures) {
     baroDial,
     cushionMat,
     setStaticVisible,
+    updateInstruments,
   };
 }
 
