@@ -8,6 +8,7 @@
 
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { GLTFLoader } from '../../../assets/vendor/three@0.186.1/GLTFLoader.js';
+import { loadTrue3DRedwoodFoliage } from './redwoodFoliage3D.js';
 
 const V4_BASE = new URL('../../assets/v4/', import.meta.url).href;
 const RGBM_MAX_RANGE = 6.0;
@@ -218,64 +219,77 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
     }
     lmMul = 0.86;
   } else if (name === 'Mat_Walnut' || name === 'Mat_WalnutDark') {
-    // V6/V7 Hand-rubbed distressed satin-lacquer espresso walnut patina
+    // V9 Dual-Lobe Hand-Rubbed Espresso Walnut: sharp satin lacquer coat over open-pore warm wood absorption!
     mat.roughness = name === 'Mat_WalnutDark' ? 0.44 : 0.48;
-    mat.envMapIntensity = 0.46;
+    mat.envMapIntensity = 0.54;
     if ('clearcoat' in mat) {
-      mat.clearcoat = 0.12;
-      mat.clearcoatRoughness = 0.38;
+      mat.clearcoat = 0.24;
+      mat.clearcoatRoughness = 0.28;
     }
     if (textures?.wood) {
       mat.normalMap = textures.wood.normalMap;
       mat.roughnessMap = textures.wood.roughnessMap;
-      mat.normalScale = new THREE.Vector2(0.32, 0.32);
+      mat.normalScale = new THREE.Vector2(0.30, 0.30);
     }
   } else if (name.includes('BooksSpine')) {
-    // V7 Matte cloth & paper bookbindings: prevent artificial plastic specular on overlapped bookcase faces!
-    mat.roughness = 0.84;
+    // V9 Matte linen-cloth & paper bookbindings: Oren-Nayar matte diffusion, zero artificial plastic glare!
+    mat.roughness = 0.88;
     mat.metalness = 0.0;
-    mat.envMapIntensity = 0.14;
+    mat.envMapIntensity = 0.12;
     if ('clearcoat' in mat) mat.clearcoat = 0.0;
     lmMul = 0.96;
   } else if (name.includes('RedwoodBark')) {
-    // V8 Coast Redwood (Sequoia sempervirens) deeply furrowed fibrous cinnamon-red bark (1K embedded PBR!)
-    mat.roughness = 0.92;
+    // V9 Pacific Bonsai Museum weathered dark-charcoal/grey-brown/cinnamon Coast Redwood bark!
+    mat.roughness = 0.94;
+    mat.metalness = 0.0;
+    mat.envMapIntensity = 0.18;
+    mat.normalScale = new THREE.Vector2(1.45, 1.45);
+    lmFloor = 0.05;
+  } else if (name.includes('MuseumPlaque')) {
+    // V9 Pacific Bonsai Museum Exhibit #139 etched dark-bronze & brass nameplate
+    mat.roughness = 0.42;
+    mat.metalness = 0.35;
+    mat.envMapIntensity = 0.72;
+    mat.normalScale = new THREE.Vector2(0.55, 0.55);
+    if ('clearcoat' in mat) {
+      mat.clearcoat = 0.22;
+      mat.clearcoatRoughness = 0.26;
+    }
+    lmFloor = 0.14;
+    lmMul = 1.05;
+  } else if (name.includes('GreySlate')) {
+    // V9 Natural cleft dark grey slate slab with crystalline mineral cleavage facets!
+    mat.roughness = 0.68;
+    mat.metalness = 0.04;
+    mat.envMapIntensity = 0.48;
+    mat.normalScale = new THREE.Vector2(1.22, 1.22);
+    lmFloor = 0.06;
+  } else if (name.includes('Moss')) {
+    // V9 Velvety Kyoto cushion moss (Oren-Nayar absorption + dark olive velvet grazing sheen!)
+    mat.roughness = 0.97;
+    mat.metalness = 0.0;
+    mat.envMapIntensity = 0.14;
+    mat.normalScale = new THREE.Vector2(1.30, 1.30);
+    if ('sheen' in mat) {
+      mat.sheen = 0.36;
+      mat.sheenRoughness = 0.86;
+      if (mat.sheenColor) mat.sheenColor.set('#2a421c');
+    }
+    lmFloor = 0.06;
+  } else if (name.includes('WallPlaster') || name.includes('Ceiling')) {
+    // V9 Refined matte dark charcoal Venetian gypsum plaster (soft Oren-Nayar diffusion, NO raw concrete glare!)
+    mat.roughness = 0.95;
     mat.metalness = 0.0;
     mat.envMapIntensity = 0.22;
-    mat.normalScale = new THREE.Vector2(1.35, 1.35);
-    lmFloor = 0.06;
-  } else if (name.includes('GreySlate')) {
-    // V8 Natural cleft dark grey slate slab with mineral cleavage planes (1K embedded PBR!)
-    mat.roughness = 0.70;
-    mat.metalness = 0.05;
-    mat.envMapIntensity = 0.44;
-    mat.normalScale = new THREE.Vector2(1.15, 1.15);
-    lmFloor = 0.07;
-  } else if (name.includes('Moss')) {
-    // V8 Velvety Kyoto cushion moss (1K embedded PBR + soft dark olive velvet sheen!)
-    mat.roughness = 0.96;
-    mat.metalness = 0.0;
-    mat.envMapIntensity = 0.16;
-    mat.normalScale = new THREE.Vector2(1.25, 1.25);
-    if ('sheen' in mat) {
-      mat.sheen = 0.34;
-      mat.sheenRoughness = 0.85;
-      if (mat.sheenColor) mat.sheenColor.set('#2c441e');
-    }
-    lmFloor = 0.08;
-  } else if (name.includes('BonsaiNeedles')) {
-    // V8 Pacific Bonsai Museum flat two-ranked feathery Sequoia frond sprays
-    mat.roughness = 0.72;
-    mat.metalness = 0.0;
-    mat.envMapIntensity = 0.28;
-    mat.normalScale = new THREE.Vector2(1.05, 1.05);
-    lmFloor = 0.10;
-  } else if (name.includes('WallPlaster') || name.includes('Ceiling')) {
-    mat.roughness = 0.91;
-    mat.metalness = 0.0;
-    mat.envMapIntensity = 0.34;
+    mat.normalScale = new THREE.Vector2(0.18, 0.18);
+  } else if (name.includes('FrameMetal')) {
+    // V9 Dark anodized machined steel/aluminum (architect lamp, mullions, baseboards): true conductor zero-diffuse!
+    mat.color.set('#22262e');
+    mat.roughness = 0.28;
+    mat.metalness = 0.88;
+    mat.envMapIntensity = 1.15;
   } else {
-    mat.envMapIntensity = mat.metalness > 0.5 ? 1.18 : 0.58;
+    mat.envMapIntensity = mat.metalness > 0.5 ? 1.24 : 0.48;
   }
 
   const isPlanarReflectDesk = name === 'Mat_GraniteTop';
@@ -283,26 +297,10 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
   const isWallPlaster = name.includes('WallPlaster') || name.includes('Ceiling');
   const isCarpetNap = name.includes('Carpet');
   const isBrushedMetal = name.includes('Stainless') || name.includes('Aluminum') || name.includes('FrameMetal') || name.includes('Brass') || name.includes('Titanium');
-  const isRedwoodFoliage = name.includes('BonsaiNeedles');
-  const needsWorldPos = isPlanarReflectDesk || isWalnutPatina || isWallPlaster || isCarpetNap || isBrushedMetal || isRedwoodFoliage;
-  const isCavityOccluded =
-    name.includes('BooksSpine') ||
-    isWalnutPatina ||
-    name.includes('Cushion') ||
-    name.includes('KotatsuQuilt') ||
-    isCarpetNap ||
-    name.includes('RedwoodBark') ||
-    name.includes('GreySlate') ||
-    name.includes('Moss') ||
-    name.includes('VolcanicRock') ||
-    name.includes('LanternStone');
+  const isMatteFibrous = isWallPlaster || isCarpetNap || name.includes('Moss') || name.includes('Cushion') || name.includes('KotatsuQuilt') || name.includes('BooksSpine') || name.includes('RedwoodBark') || name.includes('ZenSand');
+  const isMineralStone = name.includes('GreySlate') || name.includes('Granite') || name.includes('VolcanicRock') || name.includes('LanternStone');
   const isBookMat = name.includes('BooksSpine');
-
-  if (isRedwoodFoliage) {
-    mat.side = THREE.DoubleSide;
-    mat.alphaTest = 0.34;
-    mat.transparent = false;
-  }
+  const isCavityOccluded = !name.includes('FrostedHall') && !name.includes('MuseumPlaque');
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uLmNight = { value: lmNightTex };
@@ -322,20 +320,22 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
       shader.uniforms.uHeroShadowRadius = sharedUniforms.uHeroShadowRadius;
     }
 
-    // Pass TEXCOORD_1 (Three.js r186 names UV1 attribute `uv1`) from vertex to fragment
+    // Pass TEXCOORD_1 (Three.js r186 names UV1 attribute `uv1`) & world pos/normal for Lagarde Specular Occlusion!
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
         attribute vec2 uv1;
         varying vec2 vCyclesLmUv;
-        ${needsWorldPos ? 'varying vec3 vDeskWorldPos; varying vec3 vDeskWorldNorm;' : ''}`
+        varying vec3 vDeskWorldPos;
+        varying vec3 vDeskWorldNorm;`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vCyclesLmUv = uv1;
-        ${needsWorldPos ? 'vDeskWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vDeskWorldNorm = normalize(mat3(modelMatrix) * objectNormal);' : ''}`
+        vDeskWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vDeskWorldNorm = normalize(mat3(modelMatrix) * objectNormal);`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -351,7 +351,6 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         uniform float uLmFloor;
         uniform float uLmMul;
         varying vec2 vCyclesLmUv;
-        ${needsWorldPos ? `
         varying vec3 vDeskWorldPos;
         varying vec3 vDeskWorldNorm;
 
@@ -367,7 +366,7 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
             mix(deskNoise(i + vec2(0.0, 1.0)), deskNoise(i + vec2(1.0, 1.0)), f.x),
             f.y
           );
-        }` : ''}
+        }
         ${isPlanarReflectDesk ? `
         uniform sampler2D uDeskReflectTex;
         uniform mat4 uReflectVP;
@@ -384,28 +383,31 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         ${isWalnutPatina ? `
-        // V8 Hand-rubbed satin lacquer & open-pore wood grain roughness breakup on espresso walnut!
-        float woodWear = deskSmoothNoise(vDeskWorldPos.xy * 11.0 + vDeskWorldPos.zy * 9.0) * 0.58
+        // V9 Dual-Lobe Hand-Rubbed Satin Lacquer & Open-Pore Grain Roughness Breakup on Espresso Walnut!
+        float woodWear = deskSmoothNoise(vDeskWorldPos.xy * 11.0 + vDeskWorldPos.zy * 9.0) * 0.56
                        + deskSmoothNoise(vDeskWorldPos.xy * 34.0 - vDeskWorldPos.zy * 28.0) * 0.28
-                       + deskSmoothNoise(vDeskWorldPos.xz * 82.0 + vDeskWorldPos.yy * 18.0) * 0.14;
-        roughnessFactor = clamp(roughnessFactor * mix(0.70, 1.32, woodWear), 0.16, 0.92);` : ''}
+                       + deskSmoothNoise(vDeskWorldPos.xz * 82.0 + vDeskWorldPos.yy * 18.0) * 0.16;
+        roughnessFactor = clamp(roughnessFactor * mix(0.68, 1.36, woodWear), 0.16, 0.90);` : ''}
         ${isWallPlaster ? `
-        // V8 Architectural hand-rolled matte gypsum paint sheen variation + roller stipple breakup!
-        float wallMacro = deskSmoothNoise(vDeskWorldPos.xy * 2.4 + vDeskWorldPos.zy * 2.4) * 0.65
+        // V9 Refined Architectural Matte Gypsum Plaster: soften harsh contrast & break specular into fine roller stipple!
+        float wallMacro = deskSmoothNoise(vDeskWorldPos.xy * 2.2 + vDeskWorldPos.zy * 2.2) * 0.65
                         + deskSmoothNoise(vDeskWorldPos.xy * 14.0 - vDeskWorldPos.zy * 12.0) * 0.35;
-        float wallMicro = deskSmoothNoise(vDeskWorldPos.xy * 95.0 + vDeskWorldPos.zy * 95.0);
-        roughnessFactor = clamp(mix(0.80, 0.97, wallMacro * 0.72 + wallMicro * 0.28), 0.76, 0.98);` : ''}
+        float wallMicro = deskSmoothNoise(vDeskWorldPos.xy * 110.0 + vDeskWorldPos.zy * 110.0);
+        roughnessFactor = clamp(mix(0.86, 0.98, wallMacro * 0.70 + wallMicro * 0.30), 0.84, 0.99);
+        // Compress excessive concrete mottling into clean architectural Venetian charcoal plaster
+        vec3 plasterMean = vec3(0.068, 0.075, 0.090);
+        diffuseColor.rgb = mix(plasterMean, diffuseColor.rgb, 0.42);` : ''}
         ${isCarpetNap ? `
-        // V8 Directional corporate carpet vacuum-track pile nap sheen & micro-loop depth!
+        // V9 Directional Corporate Carpet Vacuum-Track Pile Nap & Micro-Loop Depth!
         float vacBand = 0.5 + 0.5 * sin(vDeskWorldPos.x * 7.8 + deskSmoothNoise(vDeskWorldPos.xz * 2.2) * 1.1);
-        float pileMic = deskSmoothNoise(vDeskWorldPos.xz * 140.0);
-        roughnessFactor = clamp(mix(0.84, 0.98, vacBand * 0.55 + pileMic * 0.45), 0.80, 0.99);
-        diffuseColor.rgb *= mix(0.93, 1.07, vacBand);` : ''}
+        float pileMic = deskSmoothNoise(vDeskWorldPos.xz * 145.0);
+        roughnessFactor = clamp(mix(0.86, 0.99, vacBand * 0.52 + pileMic * 0.48), 0.84, 0.99);
+        diffuseColor.rgb *= mix(0.92, 1.08, vacBand);` : ''}
         ${isBrushedMetal ? `
-        // V8 Fine anisotropic-style linear brushed metal grain + subtle hand-patina roughness variation!
-        float brushGrain = deskSmoothNoise(vec2(vDeskWorldPos.x * 160.0 + vDeskWorldPos.z * 160.0, vDeskWorldPos.y * 14.0)) * 0.60
-                         + deskSmoothNoise(vDeskWorldPos.xy * 9.0 + vDeskWorldPos.zy * 9.0) * 0.40;
-        roughnessFactor = clamp(roughnessFactor * mix(0.72, 1.38, brushGrain), 0.12, 0.78);` : ''}`
+        // V9 Anisotropic Linear Brushed Conductor Grain & Hand-Patina Micro-Roughness!
+        float brushGrain = deskSmoothNoise(vec2(vDeskWorldPos.x * 185.0 + vDeskWorldPos.z * 185.0, vDeskWorldPos.y * 16.0)) * 0.64
+                         + deskSmoothNoise(vDeskWorldPos.xy * 10.0 + vDeskWorldPos.zy * 10.0) * 0.36;
+        roughnessFactor = clamp(roughnessFactor * mix(0.68, 1.42, brushGrain), 0.12, 0.76);` : ''}`
       )
       .replace(
         '#include <lights_fragment_end>',
@@ -413,35 +415,43 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         vec3 lmN = decodeRGBM(texture2D(uLmNight, vCyclesLmUv));
         vec3 lmD = decodeRGBM(texture2D(uLmDay, vCyclesLmUv));
         vec3 cyclesIrrad = mix(lmN, lmD, uCyclesDay);
-        // Optional soft floor clamp eliminates dark UV-seam margin shadows on bright raked sand/cloth
         cyclesIrrad = max(cyclesIrrad, vec3(uLmFloor));
-        // Subtle warm golden-hour tint during dawn/dusk + storm lightning flash lift
         vec3 twiTint = mix(vec3(1.0), vec3(1.16, 0.90, 0.72), uCyclesTwilight * 0.65);
         cyclesIrrad = cyclesIrrad * twiTint + vec3(0.32, 0.42, 0.62) * uCyclesLightning * 0.45;
-        // True 8-bounce Cycles Path-Traced Global Illumination replaces flat ambient!
-        reflectedLight.indirectDiffuse = cyclesIrrad * diffuseColor.rgb * uCyclesIntensity * uLmMul;
-        ${isRedwoodFoliage ? `
-        // V8 Translucent Botanical Leaf Subsurface Scattering (living Sequoia needles glowing in window/lamp backlight!)
-        vec3 leafV = normalize(cameraPosition - vDeskWorldPos);
-        vec3 winLDir = normalize(vec3(0.10, 0.42, -1.0));
-        vec3 lampLDir = normalize(vec3(-1.02, 1.18, -0.22) - vDeskWorldPos);
-        float winSSS = pow(clamp(dot(leafV, -winLDir), 0.0, 1.0), 2.2) * (0.28 + 0.95 * uCyclesDay);
-        float lampSSS = pow(clamp(dot(leafV, -lampLDir), 0.0, 1.0), 2.4) * mix(0.55, 0.18, uCyclesDay);
-        reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.52, 0.92, 0.28) * (winSSS * 0.36 + lampSSS * 0.28);` : ''}
-        ${isCavityOccluded ? `
-        // V7 Cycles Cavity & Shadow Specular Occlusion:
-        // Recessed bookcase faces, overlapped book sides, under-shelf cavities, and shaded wood
-        // crevices where Cycles GI is dark must NOT catch unoccluded direct or IBL specular glare!
+
+        // V9 CRITICAL PHYSICAL ENERGY CONSERVATION:
+        // Conductors (metals) have ZERO diffuse albedo! Multiplying by (1.0 - metalnessFactor)
+        // turns the architect lamp, mullions, brass pulls, stainless grate, and bronze plaque into
+        // genuine reflective metals instead of chalky diffuse-lit CG plastic!
+        vec3 viewW = normalize(cameraPosition - vDeskWorldPos);
+        float ndotv = clamp(dot(normalize(vDeskWorldNorm), viewW), 0.0, 1.0);
+        vec3 spectralTint = vec3(1.0);
+        ${isWalnutPatina ? `
+        // Warm amber-mahogany subsurface wood fiber absorption spectrum!
+        spectralTint = mix(vec3(1.08, 0.91, 0.76), vec3(1.0), ndotv * 0.55);` : ''}
+        ${isMatteFibrous ? `
+        // Oren-Nayar rough diffuse retro-reflection response (velvety matte plaster/carpet/moss/linen!)
+        float orenNayar = mix(0.84, 1.06, pow(1.0 - ndotv, 1.4) * 0.55 + 0.45);
+        spectralTint *= orenNayar;` : ''}
+        reflectedLight.indirectDiffuse = cyclesIrrad * diffuseColor.rgb * (1.0 - metalnessFactor) * spectralTint * uCyclesIntensity * uLmMul;
+
+        // V9 Lagarde/Frostbite Physically Based Specular & Cavity Occlusion (ALL surfaces!)
+        // Trapped crevices, under-desk shadows, bookcase recesses, and shaded lamp undersides lose fake IBL glare!
         float cyclesLum = dot(cyclesIrrad, vec3(0.2126, 0.7152, 0.0722));
-        float cyclesVis = smoothstep(0.014, 0.24, cyclesLum);
-        reflectedLight.directSpecular *= mix(${isBookMat ? '0.02' : '0.08'}, ${isBookMat ? '0.32' : '1.0'}, cyclesVis);
-        reflectedLight.indirectSpecular *= mix(${isBookMat ? '0.04' : '0.12'}, ${isBookMat ? '0.45' : '1.0'}, cyclesVis);
-        reflectedLight.directDiffuse *= mix(${isBookMat ? '0.12' : '0.26'}, 1.0, cyclesVis);` : ''}
+        float cyclesAO = smoothstep(0.008, 0.30, cyclesLum);
+        float specOcc = clamp(pow(ndotv + cyclesAO, exp2(-16.0 * roughnessFactor - 1.0)) - 1.0 + cyclesAO, 0.0, 1.0);
+        ${isCavityOccluded ? `
+        reflectedLight.indirectSpecular *= mix(${isBookMat ? '0.03' : (isBrushedMetal ? '0.26' : '0.10')}, ${isBookMat ? '0.36' : '1.0'}, specOcc);
+        reflectedLight.directSpecular *= mix(${isBookMat ? '0.02' : '0.12'}, ${isBookMat ? '0.28' : '1.0'}, cyclesAO);
+        reflectedLight.directDiffuse *= mix(${isBookMat ? '0.10' : '0.28'}, 1.0, cyclesAO);` : ''}
+        ${isMineralStone && !isPlanarReflectDesk ? `
+        // Subtle natural crystalline quartz/mica micro-facet sparkle on cleaved grey slate & granite!
+        float slateMica = pow(deskNoise(floor(vDeskWorldPos.xz * 360.0 + vDeskWorldPos.yy * 180.0 + viewW.xz * 5.0)), 20.0);
+        reflectedLight.indirectSpecular += vec3(slateMica * (0.14 + 0.28 * uCyclesDay) * cyclesAO);` : ''}
         ${isPlanarReflectDesk ? `
         // V6 Dynamic Soft Area-Shadow GI Coupling directly beneath the active floating hero!
         float heroGiOcc = 1.0;
         if (uHeroShadowStrength > 0.01 && vDeskWorldNorm.y > 0.78) {
-          // Shift soft ambient penumbra subtly away from dominant window (-Z) & lamp (-X) light!
           vec2 shadowShift = mix(vec2(0.055, 0.035), vec2(-0.025, 0.075), uCyclesDay);
           vec2 hd = (vDeskWorldPos.xz - (uHeroPos.xz + shadowShift)) / max(uHeroShadowRadius, 0.08);
           float r2 = dot(hd, hd);
@@ -455,12 +465,10 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
           if (rClip.w > 0.01) {
             vec2 rUv = (rClip.xy / rClip.w) * 0.5 + 0.5;
             if (rUv.x > 0.005 && rUv.x < 0.995 && rUv.y > 0.005 && rUv.y < 0.995) {
-              // Subtle natural honed-basalt mineral micro-veining & hand-patina roughness variation
               float patina = deskSmoothNoise(vDeskWorldPos.xz * 7.5) * 0.6 + deskSmoothNoise(vDeskWorldPos.xz * 23.0) * 0.4;
               vec2 microDistort = (vec2(deskSmoothNoise(vDeskWorldPos.xz * 38.0), deskSmoothNoise(vDeskWorldPos.xz * 38.0 + 13.7)) - 0.5) * 0.0045;
               float blurRad = mix(0.0042, 0.0115, patina);
               vec2 baseUv = clamp(rUv + microDistort, vec2(0.006), vec2(0.994));
-              // 9-tap soft honed-stone reflection blur (crisp near objects, silky diffused for distant skyline!)
               vec3 reflCol = texture2D(uDeskReflectTex, baseUv).rgb * 0.24;
               reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2( blurRad, 0.0), 0.004, 0.996)).rgb * 0.11;
               reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2(-blurRad, 0.0), 0.004, 0.996)).rgb * 0.11;
@@ -470,10 +478,7 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
               reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2(-blurRad * 0.75,  blurRad * 1.05), 0.004, 0.996)).rgb * 0.08;
               reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2( blurRad * 0.75, -blurRad * 1.05), 0.004, 0.996)).rgb * 0.08;
               reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2(-blurRad * 0.75, -blurRad * 1.05), 0.004, 0.996)).rgb * 0.08;
-              vec3 viewW = normalize(cameraPosition - vDeskWorldPos);
-              float ndotv = clamp(dot(vDeskWorldNorm, viewW), 0.0, 1.0);
-              float fres = 0.055 + 0.34 * pow(1.0 - ndotv, 3.6);
-              // Natural honed-stone sheen modulation + fine mineral mica specular flecks + soft ambient shadow coupling!
+              float fres = 0.048 + 0.36 * pow(1.0 - ndotv, 4.2);
               float stoneGloss = mix(0.68, 1.18, 1.0 - patina);
               float micaFleck = pow(deskNoise(floor(vDeskWorldPos.xz * 420.0 + viewW.xz * 6.0)), 18.0) * 0.45;
               reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol * fres * stoneGloss * 1.35 * mix(0.62, 1.0, heroGiOcc), 0.88) + vec3(micaFleck * (0.18 + 0.35 * uCyclesDay));
@@ -482,7 +487,7 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         }` : ''}`
       );
   };
-  mat.customProgramCacheKey = () => `v8-cycles-lm-${name || 'mat'}-${lmFloor.toFixed(2)}-${lmMul.toFixed(2)}-${isPlanarReflectDesk ? 'refl' : (isWalnutPatina ? 'walnut' : (isWallPlaster ? 'wall' : (isCarpetNap ? 'carpet' : (isBrushedMetal ? 'metal' : (isRedwoodFoliage ? 'foliage' : (isBookMat ? 'book' : (isCavityOccluded ? 'cav' : 'std')))))))}`;
+  mat.customProgramCacheKey = () => `v9-cycles-optics-${name || 'mat'}-${lmFloor.toFixed(2)}-${lmMul.toFixed(2)}-${isPlanarReflectDesk ? 'refl' : (isWalnutPatina ? 'walnut' : (isWallPlaster ? 'wall' : (isCarpetNap ? 'carpet' : (isBrushedMetal ? 'metal' : (isMineralStone ? 'stone' : (isBookMat ? 'book' : (isMatteFibrous ? 'matte' : 'std')))))))}`;
   mat.needsUpdate = true;
 }
 
@@ -493,10 +498,8 @@ export function createV4CyclesRoom(textures = null, deskReflectTex = null) {
   const texLoader = new THREE.TextureLoader();
   const lmNightArch = loadRgbmlightmap(texLoader, 'lm_night_arch.webp');
   const lmNightFurn = loadRgbmlightmap(texLoader, 'lm_night_furn.webp');
-  const lmNightFol = loadRgbmlightmap(texLoader, 'lm_night_fol.webp');
   const lmDayArch = loadRgbmlightmap(texLoader, 'lm_day_arch.webp');
   const lmDayFurn = loadRgbmlightmap(texLoader, 'lm_day_furn.webp');
-  const lmDayFol = loadRgbmlightmap(texLoader, 'lm_day_fol.webp');
   const frostedHallTex = createFrostedHallwayTexture();
 
   const sharedUniforms = {
@@ -522,13 +525,11 @@ export function createV4CyclesRoom(textures = null, deskReflectTex = null) {
         root.traverse((node) => {
           if (!node.isMesh) return;
           node.receiveShadow = true;
-          // V7: Enable true geometric shadow casting from bookcase shelves, books, desk, and walls!
           node.castShadow = true;
           const nStr = (node.name || '') + ' ' + (node.parent?.name || '');
           const isArch = nStr.includes('Arch');
-          const isFol = nStr.includes('Foliage');
-          const lmN = isArch ? lmNightArch : (isFol ? lmNightFol : lmNightFurn);
-          const lmD = isArch ? lmDayArch : (isFol ? lmDayFol : lmDayFurn);
+          const lmN = isArch ? lmNightArch : lmNightFurn;
+          const lmD = isArch ? lmDayArch : lmDayFurn;
 
           if (Array.isArray(node.material)) {
             node.material.forEach((m) => patchCyclesLightmapMaterial(m, lmN, lmD, sharedUniforms, textures, frostedHallTex));
@@ -537,6 +538,16 @@ export function createV4CyclesRoom(textures = null, deskReflectTex = null) {
           }
         });
         group.add(root);
+
+        // V9 True 3D Solid-Needle Coast Redwood Canopy (ZERO 2D alpha cards! ~57,000+ real 3D keeled needles in 1 draw call!)
+        loadTrue3DRedwoodFoliage(sharedUniforms)
+          .then((inst) => {
+            if (inst) group.add(inst);
+          })
+          .catch((err) => {
+            console.warn('[V9 Redwood3D] Could not load redwood_sprigs.bin:', err);
+          });
+
         ready = true;
         resolve(root);
       },
