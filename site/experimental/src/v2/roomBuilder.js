@@ -111,6 +111,7 @@ uniform float uRainAmt;
 uniform float uSnowAmt;
 uniform float uFogAmt;
 uniform int uCameraShape;
+uniform float uRingLight;
 uniform vec2 uReflShift;
 uniform sampler2D uRefractTex;
 uniform vec2 uResolution;
@@ -167,11 +168,12 @@ void main() {
   // 1. Subtle architectural double-pane nighttime interior reflection + tripod camera/phone ghost
   if (uNightVis > 0.06) {
     float nv = smoothstep(0.06, 0.96, uNightVis);
-    // Warm off-camera lamp diagonal sheen on left pane & cool hallway reflection on right pane
+    // Warm off-camera lamp diagonal sheen on left pane & cool hallway reflection on right pane (50Hz Tokyo AC shimmer!)
     float lampSheen = exp(-pow(vUv.x - 0.24, 2.0) * 8.0 - pow(vUv.y - 0.62, 2.0) * 7.0);
     float hallRefl = exp(-pow(vUv.x - 0.86, 2.0) * 14.0 - pow(vUv.y - 0.52, 2.0) * 2.4);
+    float acBeat = 1.0 + 0.028 * sin(uTime * 11.4 + vUv.y * 4.0);
     col += vec3(0.36, 0.22, 0.10) * lampSheen * 0.14 * nv;
-    col += vec3(0.55, 0.65, 0.80) * hallRefl * 0.12 * nv;
+    col += vec3(0.55, 0.65, 0.80) * hallRefl * 0.12 * nv * acBeat;
 
     // Double-pane ghost reflection of the user's phone/camcorder on a slim carbon tripod
     vec2 baseP = (vUv - vec2(0.50 + uReflShift.x * 0.16, 0.56 + uReflShift.y * 0.12)) * vec2(2.4, 2.2);
@@ -251,7 +253,26 @@ void main() {
 
       col += (rimCol * bodyEdge * 0.24 + details * 0.42) * pw * nv;
       alpha += (bodyMask * 0.11 + bodyEdge * 0.16) * pw * nv;
+
+      // V12 Glowing LED Ring Light double-pane reflection right around the camera/phone silhouette!
+      if (uRingLight > 0.01) {
+        vec2 ringCenter = (uCameraShape == 0) ? vec2(0.012, 0.008) : vec2(0.0, 0.064);
+        float ringD = abs(length(cp - ringCenter) - 0.112);
+        float ringCore = smoothstep(0.014, 0.003, ringD);
+        float ringHalo = exp(-ringD * 22.0) * 0.36;
+        vec3 ringCol = vec3(1.18, 1.12, 1.04) * (ringCore * 0.85 + ringHalo) * uRingLight * pw * (0.28 + 0.72 * nv);
+        col += ringCol;
+        alpha += (ringCore * 0.34 + ringHalo * 0.14) * uRingLight * pw * (0.35 + 0.65 * nv);
+      }
     }
+  } else if (uRingLight > 0.01) {
+    // Even during daytime, a bright camera-mounted LED ring light casts a subtle ghost ring on double-pane glass!
+    vec2 baseP = (vUv - vec2(0.50 + uReflShift.x * 0.16, 0.56 + uReflShift.y * 0.12)) * vec2(2.4, 2.2);
+    vec2 ringCenter = (uCameraShape == 0) ? vec2(0.012, 0.008) : vec2(0.0, 0.064);
+    float ringD = abs(length(baseP - ringCenter) - 0.112);
+    float ringCore = smoothstep(0.014, 0.003, ringD);
+    col += vec3(1.0, 0.96, 0.90) * ringCore * 0.24 * uRingLight;
+    alpha += ringCore * 0.12 * uRingLight;
   }
 
   // 2. Hyperrealistic REFRACTIVE exterior raindrops & running rivulets distorting the live city lights!
@@ -1012,6 +1033,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     uSnowAmt: { value: 0.0 },
     uFogAmt: { value: 0.0 },
     uCameraShape: { value: 0 },
+    uRingLight: { value: 0.0 },
     uReflShift: { value: new THREE.Vector2(0, 0) },
     uRefractTex: { value: refractTex },
     uResolution: { value: initialResolution.clone() },

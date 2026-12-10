@@ -897,6 +897,79 @@ body {
   }
 }
 
+/* -------------------- Remote Tokyo 45F Live Camera OSD & Ring Light Button -------------------- */
+
+#btn-ring.is-active {
+  border-color: rgba(255, 224, 176, 0.72);
+  color: #fff6e6;
+  background: rgba(255, 206, 140, 0.16);
+  box-shadow: 0 0 14px rgba(255, 204, 132, 0.26);
+}
+
+.live-tokyo-osd {
+  position: fixed;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 12;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  color: rgba(226, 234, 244, 0.62);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85), 0 0 12px rgba(0, 0, 0, 0.65);
+  transition: opacity 280ms ease, transform 280ms ease;
+}
+
+.live-tokyo-osd.is-hidden {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.osd-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.osd-row-top {
+  color: rgba(236, 242, 250, 0.76);
+  font-weight: 500;
+}
+
+.osd-row-sub {
+  font-size: 8.5px;
+  color: rgba(196, 210, 228, 0.56);
+}
+
+.osd-rec-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ff3b30;
+  box-shadow: 0 0 8px rgba(255, 59, 48, 0.85);
+  animation: osd-rec-pulse 2.0s ease-in-out infinite;
+}
+
+@keyframes osd-rec-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.28; }
+}
+
+@media (max-width: 860px), (orientation: portrait) {
+  .live-tokyo-osd {
+    top: max(58px, calc(env(safe-area-inset-top) + 52px));
+    bottom: auto;
+    left: max(12px, env(safe-area-inset-left));
+    font-size: 8.5px;
+  }
+  .osd-desktop-only {
+    display: none;
+  }
+}
+
 /* -------------------- Fallback -------------------- */
 
 .fallback-msg[hidden] {
