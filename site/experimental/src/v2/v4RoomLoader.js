@@ -202,24 +202,26 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
       mat.normalScale = new THREE.Vector2(1.0, 1.0);
     }
     lmFloor = 0.10;
-  } else if (name === 'Mat_Granite') {
-    // Deep honed dark basalt granite Resolute desktop (stays rich dark basalt even at midday)
-    mat.color.set('#363b43');
-    mat.roughness = 0.34;
+  } else if (name === 'Mat_GraniteTop' || name === 'Mat_Granite') {
+    // Deep honed dark basalt granite Resolute desktop with REAL-TIME PLANAR MIRROR REFLECTIONS!
+    mat.color.set('#30353d');
+    mat.roughness = name === 'Mat_GraniteTop' ? 0.30 : 0.42;
     mat.metalness = 0.04;
-    mat.envMapIntensity = 0.44;
+    mat.envMapIntensity = name === 'Mat_GraniteTop' ? 0.24 : 0.42;
     if ('clearcoat' in mat) {
-      mat.clearcoat = 0.08;
-      mat.clearcoatRoughness = 0.30;
+      mat.clearcoat = name === 'Mat_GraniteTop' ? 0.06 : 0.04;
+      mat.clearcoatRoughness = 0.26;
     }
     if (textures?.granite?.normalMap) {
       mat.normalMap = textures.granite.normalMap;
-      mat.normalScale = new THREE.Vector2(0.32, 0.32);
+      mat.normalScale = new THREE.Vector2(0.30, 0.30);
     }
-    lmMul = 0.88;
+    lmMul = 0.86;
   } else {
     mat.envMapIntensity = mat.metalness > 0.5 ? 1.15 : 0.62;
   }
+
+  const isPlanarReflectDesk = name === 'Mat_GraniteTop';
 
   if (name.includes('BonsaiNeedles')) {
     mat.side = THREE.DoubleSide;
@@ -236,6 +238,11 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
     shader.uniforms.uCyclesIntensity = sharedUniforms.uCyclesIntensity;
     shader.uniforms.uLmFloor = { value: lmFloor };
     shader.uniforms.uLmMul = { value: lmMul };
+    if (isPlanarReflectDesk) {
+      shader.uniforms.uDeskReflectTex = sharedUniforms.uDeskReflectTex;
+      shader.uniforms.uReflectVP = sharedUniforms.uReflectVP;
+      shader.uniforms.uReflectEnabled = sharedUniforms.uReflectEnabled;
+    }
 
     // Pass TEXCOORD_1 (Three.js r186 names UV1 attribute `uv1`) from vertex to fragment
     shader.vertexShader = shader.vertexShader
@@ -243,12 +250,14 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         '#include <common>',
         `#include <common>
         attribute vec2 uv1;
-        varying vec2 vCyclesLmUv;`
+        varying vec2 vCyclesLmUv;
+        ${isPlanarReflectDesk ? 'varying vec3 vDeskWorldPos; varying vec3 vDeskWorldNorm;' : ''}`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vCyclesLmUv = uv1;`
+        vCyclesLmUv = uv1;
+        ${isPlanarReflectDesk ? 'vDeskWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vDeskWorldNorm = normalize(mat3(modelMatrix) * objectNormal);' : ''}`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -264,6 +273,26 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         uniform float uLmFloor;
         uniform float uLmMul;
         varying vec2 vCyclesLmUv;
+        ${isPlanarReflectDesk ? `
+        uniform sampler2D uDeskReflectTex;
+        uniform mat4 uReflectVP;
+        uniform float uReflectEnabled;
+        varying vec3 vDeskWorldPos;
+        varying vec3 vDeskWorldNorm;
+
+        float deskNoise(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float deskSmoothNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(deskNoise(i), deskNoise(i + vec2(1.0, 0.0)), f.x),
+            mix(deskNoise(i + vec2(0.0, 1.0)), deskNoise(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }` : ''}
 
         vec3 decodeRGBM(vec4 c) {
           return (c.rgb * c.a) * ${RGBM_MAX_RANGE.toFixed(1)};
@@ -281,14 +310,45 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         vec3 twiTint = mix(vec3(1.0), vec3(1.16, 0.90, 0.72), uCyclesTwilight * 0.65);
         cyclesIrrad = cyclesIrrad * twiTint + vec3(0.32, 0.42, 0.62) * uCyclesLightning * 0.45;
         // True 8-bounce Cycles Path-Traced Global Illumination replaces flat ambient!
-        reflectedLight.indirectDiffuse = cyclesIrrad * diffuseColor.rgb * uCyclesIntensity * uLmMul;`
+        reflectedLight.indirectDiffuse = cyclesIrrad * diffuseColor.rgb * uCyclesIntensity * uLmMul;
+        ${isPlanarReflectDesk ? `
+        // V5 Real-Time Honed Basalt Planar Mirror Reflection (with stone-vein & subtle patina roughness breakup!)
+        if (uReflectEnabled > 0.5 && vDeskWorldNorm.y > 0.78) {
+          vec4 rClip = uReflectVP * vec4(vDeskWorldPos, 1.0);
+          if (rClip.w > 0.01) {
+            vec2 rUv = (rClip.xy / rClip.w) * 0.5 + 0.5;
+            if (rUv.x > 0.005 && rUv.x < 0.995 && rUv.y > 0.005 && rUv.y < 0.995) {
+              // Subtle natural honed-basalt mineral micro-veining & hand-patina roughness variation
+              float patina = deskSmoothNoise(vDeskWorldPos.xz * 7.5) * 0.6 + deskSmoothNoise(vDeskWorldPos.xz * 23.0) * 0.4;
+              vec2 microDistort = (vec2(deskSmoothNoise(vDeskWorldPos.xz * 38.0), deskSmoothNoise(vDeskWorldPos.xz * 38.0 + 13.7)) - 0.5) * 0.0045;
+              float blurRad = mix(0.0042, 0.0115, patina);
+              vec2 baseUv = clamp(rUv + microDistort, vec2(0.006), vec2(0.994));
+              // 9-tap soft honed-stone reflection blur (crisp near objects, silky diffused for distant skyline!)
+              vec3 reflCol = texture2D(uDeskReflectTex, baseUv).rgb * 0.24;
+              reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2( blurRad, 0.0), 0.004, 0.996)).rgb * 0.11;
+              reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2(-blurRad, 0.0), 0.004, 0.996)).rgb * 0.11;
+              reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2(0.0,  blurRad * 1.4), 0.004, 0.996)).rgb * 0.11;
+              reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2(0.0, -blurRad * 1.4), 0.004, 0.996)).rgb * 0.11;
+              reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2( blurRad * 0.75,  blurRad * 1.05), 0.004, 0.996)).rgb * 0.08;
+              reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2(-blurRad * 0.75,  blurRad * 1.05), 0.004, 0.996)).rgb * 0.08;
+              reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2( blurRad * 0.75, -blurRad * 1.05), 0.004, 0.996)).rgb * 0.08;
+              reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2(-blurRad * 0.75, -blurRad * 1.05), 0.004, 0.996)).rgb * 0.08;
+              vec3 viewW = normalize(cameraPosition - vDeskWorldPos);
+              float ndotv = clamp(dot(vDeskWorldNorm, viewW), 0.0, 1.0);
+              float fres = 0.055 + 0.34 * pow(1.0 - ndotv, 3.6);
+              // Natural honed-stone sheen modulation (never uniform CG mirror!)
+              float stoneGloss = mix(0.68, 1.18, 1.0 - patina);
+              reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol * fres * stoneGloss * 1.35, 0.88);
+            }
+          }
+        }` : ''}`
       );
   };
-  mat.customProgramCacheKey = () => `v4-cycles-lm-${name || 'mat'}-${lmFloor.toFixed(2)}-${lmMul.toFixed(2)}`;
+  mat.customProgramCacheKey = () => `v5-cycles-lm-${name || 'mat'}-${lmFloor.toFixed(2)}-${lmMul.toFixed(2)}-${isPlanarReflectDesk ? 'refl' : 'std'}`;
   mat.needsUpdate = true;
 }
 
-export function createV4CyclesRoom(textures = null) {
+export function createV4CyclesRoom(textures = null, deskReflectTex = null) {
   const group = new THREE.Group();
   group.name = 'v4-cycles-room-12x12';
 
@@ -304,6 +364,9 @@ export function createV4CyclesRoom(textures = null) {
     uCyclesTwilight: { value: 0.0 },
     uCyclesLightning: { value: 0.0 },
     uCyclesIntensity: { value: 1.05 },
+    uDeskReflectTex: { value: deskReflectTex },
+    uReflectVP: { value: new THREE.Matrix4() },
+    uReflectEnabled: { value: deskReflectTex ? 1.0 : 0.0 },
   };
 
   let ready = false;
@@ -340,10 +403,14 @@ export function createV4CyclesRoom(textures = null) {
     );
   });
 
-  function update(dayFactor, twilight, lightning) {
+  function update(dayFactor, twilight, lightning, reflectVP = null) {
     sharedUniforms.uCyclesDay.value = dayFactor;
     sharedUniforms.uCyclesTwilight.value = twilight;
     sharedUniforms.uCyclesLightning.value = lightning;
+    if (reflectVP) {
+      sharedUniforms.uReflectVP.value.copy(reflectVP);
+      sharedUniforms.uReflectEnabled.value = 1.0;
+    }
   }
 
   return {
@@ -351,5 +418,6 @@ export function createV4CyclesRoom(textures = null) {
     loadPromise,
     isReady: () => ready,
     update,
+    sharedUniforms,
   };
 }

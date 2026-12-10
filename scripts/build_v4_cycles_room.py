@@ -614,28 +614,38 @@ def build_bonsai_and_table(mats, coll):
 
 
 def build_resolute_desk(mats, coll):
-    """Full 3D beveled Resolute-styled granite & espresso-walnut sitting desk (Y = 0.42m, Z = -0.58m)."""
+    """V5 Full 3D Sculpted Resolute-styled honed basalt & espresso-walnut sitting desk (Y = 0.42m, Z = -0.58m)
+    with fluted corner pilasters, stepped raised walnut drawer panels, tarnished oil-rubbed bronze hardware,
+    dedicated planar-reflective desktop slab (`Mat_GraniteTop`), and lived-in executive props (ceramic yunomi
+    teacup on walnut coaster + leather notebook + bronze fountain pen)!"""
     ped_w, ped_h, ped_d = 0.44, 0.34, 0.74
     for side in (-1, 1):
         px = side * 0.53
-        add_beveled_box(f"Desk_Ped_{side}", (ped_w, ped_h, ped_d), (px, ped_h * 0.5 + 0.028, DESK_Z), mats["granite"], 0.004, 2, 1.4, coll=coll)
-        add_beveled_box(f"Desk_Plinth_{side}", (ped_w + 0.044, 0.036, ped_d + 0.044), (px, 0.018, DESK_Z), mats["walnut_dark"], 0.004, 2, 1.4, coll=coll)
-        add_beveled_box(f"Desk_Cornice_{side}", (ped_w + 0.032, 0.024, ped_d + 0.032), (px, ped_h + 0.028, DESK_Z), mats["walnut_dark"], 0.004, 2, 1.4, coll=coll)
+        # Espresso-walnut pedestal body with stepped plinth & cornice molding
+        add_beveled_box(f"Desk_Ped_{side}", (ped_w, ped_h, ped_d), (px, ped_h * 0.5 + 0.028, DESK_Z), mats["walnut_dark"], 0.005, 2, 1.4, coll=coll)
+        add_beveled_box(f"Desk_Plinth_{side}", (ped_w + 0.046, 0.034, ped_d + 0.046), (px, 0.017, DESK_Z), mats["walnut_dark"], 0.005, 2, 1.4, coll=coll)
+        add_beveled_box(f"Desk_PlinthStep_{side}", (ped_w + 0.026, 0.014, ped_d + 0.026), (px, 0.038, DESK_Z), mats["walnut"], 0.003, 2, 1.5, coll=coll)
+        add_beveled_box(f"Desk_Cornice_{side}", (ped_w + 0.028, 0.020, ped_d + 0.028), (px, ped_h + 0.028, DESK_Z), mats["walnut_dark"], 0.004, 2, 1.4, coll=coll)
 
+        # Classic Resolute fluted corner pilasters flanking each pedestal front face
+        for fx in (-ped_w * 0.5 + 0.016, ped_w * 0.5 - 0.016):
+            add_beveled_box(f"Desk_Pilaster_{side}_{fx}", (0.028, ped_h - 0.02, 0.026), (px + fx, ped_h * 0.5 + 0.028, DESK_Z + ped_d * 0.5 + 0.004), mats["walnut"], 0.004, 2, 1.6, coll=coll)
+
+        # Stepped raised-panel walnut drawers + tarnished antique bronze bail pulls & keyhole escutcheons
         for row in range(2):
-            dy = 0.115 + row * 0.155
-            add_beveled_box(f"Desk_DrwFrame_{side}_{row}", (ped_w - 0.06, 0.125, 0.024), (px, dy, DESK_Z + ped_d * 0.5 + 0.008), mats["walnut_dark"], 0.004, 2, 1.8, coll=coll)
-            add_beveled_box(f"Desk_DrwInset_{side}_{row}", (ped_w - 0.10, 0.092, 0.018), (px, dy, DESK_Z + ped_d * 0.5 + 0.016), mats["granite"], 0.003, 2, 1.8, coll=coll)
-            # Antique brass bail handle & bosses
-            add_cylinder(f"Desk_PullBar_{side}_{row}", 0.005, 0.005, 0.088, 12, (px, dy, DESK_Z + ped_d * 0.5 + 0.032), mats["brass"], rot_blender=(0, math.pi / 2, 0), coll=coll)
-            for hx in (-0.036, 0.036):
-                add_cylinder(f"Desk_PullPost_{side}_{row}_{hx}", 0.007, 0.008, 0.014, 10, (px + hx, dy, DESK_Z + ped_d * 0.5 + 0.024), mats["brass"], rot_blender=(math.pi / 2, 0, 0), coll=coll)
+            dy = 0.115 + row * 0.152
+            add_beveled_box(f"Desk_DrwOuter_{side}_{row}", (ped_w - 0.078, 0.122, 0.016), (px, dy, DESK_Z + ped_d * 0.5 + 0.006), mats["walnut_dark"], 0.004, 2, 1.8, coll=coll)
+            add_beveled_box(f"Desk_DrwRaised_{side}_{row}", (ped_w - 0.112, 0.088, 0.014), (px, dy, DESK_Z + ped_d * 0.5 + 0.014), mats["walnut"], 0.005, 2, 1.8, coll=coll)
+            # Tarnished antique bronze backplate + curved bail pull
+            add_beveled_box(f"Desk_PullPlate_{side}_{row}", (0.106, 0.026, 0.004), (px, dy, DESK_Z + ped_d * 0.5 + 0.022), mats["brass"], 0.0015, 1, 2.5, coll=coll)
+            add_cylinder(f"Desk_PullBar_{side}_{row}", 0.0042, 0.0042, 0.076, 12, (px, dy - 0.004, DESK_Z + ped_d * 0.5 + 0.032), mats["brass"], rot_blender=(0, math.pi / 2, 0), coll=coll)
+            for hx in (-0.034, 0.034):
+                add_cylinder(f"Desk_PullPost_{side}_{row}_{hx}", 0.006, 0.0065, 0.012, 10, (px + hx, dy, DESK_Z + ped_d * 0.5 + 0.025), mats["brass"], rot_blender=(math.pi / 2, 0, 0), coll=coll)
 
-        add_beveled_box(f"Desk_SidePanel_{side}", (0.018, 0.25, ped_d - 0.12), (px + side * (ped_w * 0.5 + 0.004), 0.19, DESK_Z), mats["walnut_dark"], 0.004, 2, 1.6, coll=coll)
+        add_beveled_box(f"Desk_SidePanel_{side}", (0.018, 0.25, ped_d - 0.12), (px + side * (ped_w * 0.5 + 0.004), 0.19, DESK_Z), mats["walnut"], 0.005, 2, 1.6, coll=coll)
 
     # Central carved Resolute shield modesty panel (explicit 0..1 front UV for resolute_panel_albedo.webp!)
     c_obj = add_beveled_box("Desk_CenterPanel", (0.64, 0.30, 0.038), (0, 0.20, DESK_Z + 0.24), mats["resolute_panel"], 0.004, 2, 1.0, coll=coll)
-    # Remap front face (-Y in Blender = +Z in Three.js) cleanly to 0..1 UV!
     bm = bmesh.new()
     bm.from_mesh(c_obj.data)
     uv_l = bm.loops.layers.uv.verify()
@@ -650,15 +660,17 @@ def build_resolute_desk(mats, coll):
 
     add_beveled_box("Desk_FrameTop", (0.68, 0.026, 0.055), (0, 0.355, DESK_Z + 0.245), mats["walnut_dark"], 0.004, 2, 1.6, coll=coll)
     add_beveled_box("Desk_FrameBot", (0.68, 0.026, 0.055), (0, 0.045, DESK_Z + 0.245), mats["walnut_dark"], 0.004, 2, 1.6, coll=coll)
-    add_beveled_box("Desk_BrassFrieze", (1.52, 0.008, 0.012), (0, 0.365, DESK_Z + 0.395), mats["brass"], 0.002, 1, 2.0, coll=coll)
+    # Recessed dark walnut shadow-reveal frieze + subtle thin tarnished bronze bead (NO neon bar!)
+    add_beveled_box("Desk_ShadowFrieze", (1.50, 0.014, 0.022), (0, 0.364, DESK_Z + 0.382), mats["walnut_dark"], 0.002, 1, 1.6, coll=coll)
+    add_beveled_box("Desk_BronzeBead", (1.48, 0.004, 0.006), (0, 0.356, DESK_Z + 0.391), mats["brass"], 0.001, 1, 2.0, coll=coll)
 
-    # Mitered beveled granite desktop slab framing the recessed slow-water weir trough (Y = 0.42m)
+    # Dedicated planar-reflective honed dark basalt granite desktop slab framing the recessed slow-water weir trough (Y = 0.42m)
     slab_y = DESK_Y - 0.024
     slab_h = 0.048
-    add_beveled_box("Desk_BackSlab", (1.56, slab_h, 0.615), (0, slab_y, DESK_Z - 0.1025), mats["granite"], 0.005, 2, 1.4, coll=coll)
-    add_beveled_box("Desk_FrontLip", (1.56, slab_h, 0.052), (0, slab_y, DESK_Z + 0.390), mats["granite"], 0.005, 2, 1.4, coll=coll)
+    add_beveled_box("Desk_BackSlab", (1.56, slab_h, 0.615), (0, slab_y, DESK_Z - 0.1025), mats["granite_top"], 0.005, 2, 1.4, coll=coll)
+    add_beveled_box("Desk_FrontLip", (1.56, slab_h, 0.052), (0, slab_y, DESK_Z + 0.390), mats["granite_top"], 0.005, 2, 1.4, coll=coll)
     for side in (-1, 1):
-        add_beveled_box(f"Desk_Cheek_{side}", (0.26, slab_h, 0.164), (side * 0.65, slab_y, DESK_Z + 0.285), mats["granite"], 0.005, 2, 1.4, coll=coll)
+        add_beveled_box(f"Desk_Cheek_{side}", (0.26, slab_h, 0.164), (side * 0.65, slab_y, DESK_Z + 0.285), mats["granite_top"], 0.005, 2, 1.4, coll=coll)
 
     # Wet basalt riverbed + brushed titanium weir trough trim
     add_beveled_box("Desk_Riverbed", (1.06, 0.016, 0.170), (0, DESK_Y - 0.048, DESK_Z + 0.285), mats["riverbed"], 0.002, 1, 2.0, coll=coll)
@@ -666,6 +678,24 @@ def build_resolute_desk(mats, coll):
     add_beveled_box("Desk_RimFront", (1.055, 0.006, 0.008), (0, DESK_Y + 0.002, DESK_Z + 0.365), mats["titanium"], 0.001, 1, 2.0, coll=coll)
     add_beveled_box("Desk_RimL", (0.008, 0.006, 0.168), (-0.522, DESK_Y + 0.002, DESK_Z + 0.285), mats["titanium"], 0.001, 1, 2.0, coll=coll)
     add_beveled_box("Desk_RimR", (0.008, 0.006, 0.168), ( 0.522, DESK_Y + 0.002, DESK_Z + 0.285), mats["titanium"], 0.001, 1, 2.0, coll=coll)
+
+    # --- V5 LIVED-IN PHOTOGRAPHIC DESK MICRO-PROPS ---
+    # 1. Hand-thrown black-iron glazed Japanese Yunomi teacup on chamfered walnut coaster (left desk edge)
+    tx, tz = -0.64, DESK_Z + 0.14
+    add_cylinder("Desk_TeaCoaster", 0.048, 0.045, 0.008, 24, (tx, DESK_Y + 0.004, tz), mats["walnut"], coll=coll)
+    cup_prof = [
+        (0.001, 0.008), (0.023, 0.008), (0.024, 0.014), (0.032, 0.026),
+        (0.037, 0.052), (0.036, 0.078), (0.034, 0.086), (0.030, 0.086),
+        (0.029, 0.072), (0.026, 0.022), (0.001, 0.018),
+    ]
+    add_lathe("Desk_YunomiCup", cup_prof, 28, (tx, DESK_Y, tz), mats["pot_glaze"], 4.0, coll=coll)
+    add_cylinder("Desk_TeaLiquid", 0.031, 0.031, 0.002, 20, (tx, DESK_Y + 0.068, tz), mats["tea_liquid"], coll=coll)
+
+    # 2. Dark saddle-leather executive journal + cream deckle pages + antique bronze fountain pen (right-rear corner)
+    nx, nz = 0.61, DESK_Z - 0.17
+    add_beveled_box("Desk_NotebookCover", (0.145, 0.016, 0.205), (nx, DESK_Y + 0.008, nz), mats["leather"], 0.003, 2, 2.5, rot_euler=(0, -0.24, 0), coll=coll)
+    add_beveled_box("Desk_NotebookPages", (0.136, 0.012, 0.196), (nx + 0.004, DESK_Y + 0.008, nz + 0.002), mats["paper_cream"], 0.001, 1, 2.0, rot_euler=(0, -0.24, 0), coll=coll)
+    add_cylinder("Desk_FountainPen", 0.0052, 0.0046, 0.138, 14, (nx - 0.015, DESK_Y + 0.021, nz + 0.012), mats["brass"], rot_blender=(math.pi / 2, 0, -0.58), coll=coll)
 
 
 def build_bookcase(mats, coll):
@@ -862,10 +892,17 @@ def build_room_architecture(mats, coll_arch):
     # Fire sprinkler chrome escutcheon
     add_cylinder("Ceil_Sprinkler", 0.028, 0.028, 0.010, 18, (0.0, ROOM_H - 0.005, 0.08), mats["stainless"], coll=coll_arch)
 
-    # FRONT PANORAMIC CURTAIN-WALL WINDOW (-Z = -1.83m): Deep sill, floor convector grille, stepped mullions + EPDM rubber gaskets!
+    # FRONT PANORAMIC CURTAIN-WALL WINDOW (-Z = -1.83m): Deep sill, floor convector grille, motorized roller-shade valance, stepped mullions + EPDM rubber gaskets!
     add_beveled_box("Win_Sill", (ROOM_W, 0.088, 0.16), (0, 0.044, -HALF_D + 0.04), mats["frame_metal"], 0.004, 2, 1.2, coll=coll_arch)
     add_beveled_box("Win_ConvectorGrille", (ROOM_W - 0.16, 0.008, 0.095), (0, 0.006, -HALF_D + 0.19), mats["stainless"], 0.001, 1, 3.0, coll=coll_arch)
     add_beveled_box("Win_Header", (ROOM_W, 0.125, 0.16), (0, ROOM_H - 0.062, -HALF_D + 0.04), mats["frame_metal"], 0.004, 2, 1.2, coll=coll_arch)
+    # Recessed motorized solar-shade valance & rolled fabric tube (signature real Tokyo high-rise detail!)
+    add_beveled_box("Win_ShadeValance", (ROOM_W - 0.12, 0.055, 0.095), (0, ROOM_H - 0.142, -HALF_D + 0.09), mats["frame_metal"], 0.002, 1, 1.4, coll=coll_arch)
+    add_cylinder("Win_ShadeRoll", 0.022, 0.022, ROOM_W - 0.18, 16, (0, ROOM_H - 0.162, -HALF_D + 0.082), mats["dark_recess"], rot_blender=(0, math.pi / 2, 0), coll=coll_arch)
+    # Subtle framed minimalist architectural gallery artwork on left plaster wall above zen garden!
+    add_beveled_box("Wall_ArtFrame", (0.026, 0.68, 0.54), (-HALF_W + 0.015, 1.34, 0.92), mats["frame_metal"], 0.003, 2, 1.5, coll=coll_arch)
+    add_beveled_box("Wall_ArtMat", (0.010, 0.62, 0.48), (-HALF_W + 0.025, 1.34, 0.92), mats["paper_cream"], 0.001, 1, 1.5, coll=coll_arch)
+    add_beveled_box("Wall_ArtPrint", (0.006, 0.44, 0.34), (-HALF_W + 0.028, 1.34, 0.92), mats["dark_recess"], 0.0, 1, 1.5, coll=coll_arch)
 
     for i, mx in enumerate((-HALF_W + 0.04, -1.16, 1.16, HALF_W - 0.04)):
         add_beveled_box(f"Win_Mullion_{i}", (0.066, ROOM_H, 0.12), (mx, ROOM_H * 0.5, -HALF_D + 0.025), mats["frame_metal"], 0.004, 2, 1.0, coll=coll_arch)
@@ -1010,7 +1047,7 @@ def setup_cycles_lighting(state="night"):
     win_l = add_light(
         "Light_WindowPortal",
         "AREA",
-        energy=22.0 if state == "night" else 420.0,
+        energy=22.0 if state == "night" else 520.0,
         color=(0.45, 0.56, 0.85) if state == "night" else (0.90, 0.95, 1.0),
         pos_three=(0.0, ROOM_H * 0.52, -HALF_D + 0.14),
         size=3.20,
@@ -1020,7 +1057,7 @@ def setup_cycles_lighting(state="night"):
     win_l.rotation_euler = win_dir.to_track_quat("-Z", "Y").to_euler()
 
     if state == "day":
-        sun = add_light("Light_DaySun", "SUN", energy=4.2, color=(1.0, 0.97, 0.91), pos_three=(1.5, 4.0, -5.0), angle_deg=3.2)
+        sun = add_light("Light_DaySun", "SUN", energy=5.2, color=(1.0, 0.97, 0.91), pos_three=(1.5, 4.0, -5.0), angle_deg=3.0)
         sun_dir = t2b(0.0, 0.3, 0.1) - sun.location
         sun.rotation_euler = sun_dir.to_track_quat("-Z", "Y").to_euler()
     else:
@@ -1219,11 +1256,22 @@ def main():
             TEX_V3 / "granite_albedo.webp",
             TEX_V3 / "granite_normal.webp",
             TEX_V3 / "granite_roughness.webp",
-            tint=(0.28, 0.31, 0.36),
-            roughness=0.40,
-            normal_strength=0.30,
-            coat=0.25,
-            coat_rough=0.26,
+            tint=(0.24, 0.27, 0.31),
+            roughness=0.44,
+            normal_strength=0.32,
+            coat=0.06,
+            coat_rough=0.32,
+        ),
+        "granite_top": make_pbr_mat(
+            "Mat_GraniteTop",
+            TEX_V3 / "granite_albedo.webp",
+            TEX_V3 / "granite_normal.webp",
+            TEX_V3 / "granite_roughness.webp",
+            tint=(0.20, 0.23, 0.27),
+            roughness=0.30,
+            normal_strength=0.28,
+            coat=0.10,
+            coat_rough=0.22,
         ),
         "granite_light": make_pbr_mat(
             "Mat_GraniteTable",
@@ -1327,7 +1375,10 @@ def main():
             emission_color=(1.0, 0.68, 0.30),
             emission_strength=2.6,
         ),
-        "brass": make_pbr_mat("Mat_Brass", tint=(0.74, 0.58, 0.32), roughness=0.26, metallic=0.88),
+        "brass": make_pbr_mat("Mat_Brass", tint=(0.44, 0.34, 0.20), roughness=0.38, metallic=0.86),
+        "leather": make_pbr_mat("Mat_Leather", normal_path=TEX_V3 / "cushion_normal.webp", tint=(0.14, 0.08, 0.05), roughness=0.46, normal_strength=0.35, coat=0.14, coat_rough=0.34),
+        "paper_cream": make_pbr_mat("Mat_PaperCream", tint=(0.76, 0.72, 0.64), roughness=0.92),
+        "tea_liquid": make_pbr_mat("Mat_TeaLiquid", tint=(0.18, 0.10, 0.03), roughness=0.06, coat=0.9, coat_rough=0.04),
         "titanium": make_pbr_mat("Mat_Titanium", tint=(0.24, 0.27, 0.31), roughness=0.28, metallic=0.86),
         "frame_metal": make_pbr_mat("Mat_FrameMetal", tint=(0.13, 0.15, 0.18), roughness=0.30, metallic=0.84),
         "aluminum": make_pbr_mat("Mat_Aluminum", tint=(0.64, 0.68, 0.74), roughness=0.26, metallic=0.88),
@@ -1385,21 +1436,18 @@ def main():
     furn_obj = join_collection_for_atlas(coll_furn, "Room_Furn_Baked")
 
     # =========================================================================
-    # BAKE NIGHT 8-BOUNCE CYCLES LIGHTMAPS + RENDER GROUND-TRUTH NIGHT PHOTO!
+    # BAKE NIGHT 8-BOUNCE CYCLES LIGHTMAPS (224 SAMPLES CUDA + OIDN)!
     # =========================================================================
     setup_cycles_lighting("night")
-    render_cycles_ground_truth(SCRATCH_PREVIEW / "cycles_gt_night_desk.png", (0.22, 0.94, 1.34), (0.22, DESK_Y + 0.05, DESK_Z))
-    render_cycles_ground_truth(SCRATCH_PREVIEW / "cycles_gt_night_office.png", (-1.30, 1.30, 1.72), (0.62, 0.72, 0.36))
-    bake_irradiance_atlas(arch_obj, "LM_Night_Arch", 2048, 160, OUT_V4 / "lm_night_arch.png")
-    bake_irradiance_atlas(furn_obj, "LM_Night_Furn", 2048, 160, OUT_V4 / "lm_night_furn.png")
+    bake_irradiance_atlas(arch_obj, "LM_Night_Arch", 2048, 224, OUT_V4 / "lm_night_arch.png")
+    bake_irradiance_atlas(furn_obj, "LM_Night_Furn", 2048, 224, OUT_V4 / "lm_night_furn.png")
 
     # =========================================================================
-    # BAKE DAY 8-BOUNCE CYCLES LIGHTMAPS + RENDER GROUND-TRUTH DAY PHOTO!
+    # BAKE DAY 8-BOUNCE CYCLES LIGHTMAPS (224 SAMPLES CUDA + OIDN)!
     # =========================================================================
     setup_cycles_lighting("day")
-    render_cycles_ground_truth(SCRATCH_PREVIEW / "cycles_gt_day_desk.png", (0.22, 0.94, 1.34), (0.22, DESK_Y + 0.05, DESK_Z))
-    bake_irradiance_atlas(arch_obj, "LM_Day_Arch", 2048, 160, OUT_V4 / "lm_day_arch.png")
-    bake_irradiance_atlas(furn_obj, "LM_Day_Furn", 2048, 160, OUT_V4 / "lm_day_furn.png")
+    bake_irradiance_atlas(arch_obj, "LM_Day_Arch", 2048, 224, OUT_V4 / "lm_day_arch.png")
+    bake_irradiance_atlas(furn_obj, "LM_Day_Furn", 2048, 224, OUT_V4 / "lm_day_furn.png")
 
     # Remove lights before GLB export (Three.js drives dynamic reflections/specular/hero shadows!)
     for obj in list(bpy.data.objects):

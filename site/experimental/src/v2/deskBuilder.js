@@ -274,9 +274,9 @@ export function buildResoluteSittingDesk(textures) {
   });
 
   const brassMat = new THREE.MeshStandardMaterial({
-    color: 0xb99152,
-    metalness: 0.88,
-    roughness: 0.26,
+    color: 0x82653c,
+    metalness: 0.86,
+    roughness: 0.36,
   });
 
   const titaniumMat = new THREE.MeshStandardMaterial({
@@ -285,9 +285,39 @@ export function buildResoluteSittingDesk(textures) {
     roughness: 0.28,
   });
 
-  const electricBlueEmissive = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.08, 0.72, 1.8),
+  // Subtle recessed titanium hairline inlay with restrained electric-blue micro-edge glow (realistic in daylight & night!)
+  const electricBlueEmissive = new THREE.MeshStandardMaterial({
+    color: 0x3d556e,
+    metalness: 0.72,
+    roughness: 0.34,
+    emissive: new THREE.Color(0x0d7ce8),
+    emissiveIntensity: 0.42,
   });
+
+  // Soft radial ambient-occlusion contact-shadow texture grounding every desk object onto the basalt slab!
+  const aoCanvas = document.createElement('canvas');
+  aoCanvas.width = 128;
+  aoCanvas.height = 128;
+  const aoCtx = aoCanvas.getContext('2d');
+  const aoGrad = aoCtx.createRadialGradient(64, 64, 14, 64, 64, 62);
+  aoGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.78)');
+  aoGrad.addColorStop(0.52, 'rgba(0, 0, 0, 0.36)');
+  aoGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  aoCtx.fillStyle = aoGrad;
+  aoCtx.fillRect(0, 0, 128, 128);
+  const deskContactAoTex = new THREE.CanvasTexture(aoCanvas);
+  const deskContactAoMat = new THREE.MeshBasicMaterial({
+    map: deskContactAoTex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.88,
+  });
+  function addDeskContactAO(x, z, sx, sz) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(sx, sz), deskContactAoMat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, DESK_Y + 0.0012, z);
+    group.add(m);
+  }
 
   // =========================================================================
   // 1. FULL 3D RESOLUTE-STYLED BASE (Japanese Sitting Height: 0.42m total!)
@@ -433,29 +463,37 @@ export function buildResoluteSittingDesk(textures) {
   }
 
   // =========================================================================
-  // 3. CENTRAL CARVED DAIS RING & ELECTRIC-BLUE ACCENT HAIRLINES
+  // 3. CENTRAL CARVED DAIS RING & RECESSED TITANIUM / BLUE HAIRLINE INLAYS
   // =========================================================================
-  const daisRingInner = new THREE.Mesh(new THREE.RingGeometry(0.228, 0.236, 72), electricBlueEmissive);
+  const daisRingInner = new THREE.Mesh(new THREE.RingGeometry(0.229, 0.234, 72), electricBlueEmissive);
   daisRingInner.rotation.x = -Math.PI / 2;
-  daisRingInner.position.set(0, DESK_Y + 0.0025, -0.05);
+  daisRingInner.position.set(0, DESK_Y + 0.0018, -0.05);
   interactiveGroup.add(daisRingInner);
 
   const daisRingOuter = new THREE.Mesh(
-    new THREE.RingGeometry(0.305, 0.310, 72),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(0.05, 0.45, 0.95), transparent: true, opacity: 0.42 })
+    new THREE.RingGeometry(0.306, 0.309, 72),
+    new THREE.MeshStandardMaterial({
+      color: 0x485260,
+      metalness: 0.80,
+      roughness: 0.32,
+      emissive: new THREE.Color(0x0a5cb8),
+      emissiveIntensity: 0.18,
+      transparent: true,
+      opacity: 0.65,
+    })
   );
   daisRingOuter.rotation.x = -Math.PI / 2;
-  daisRingOuter.position.set(0, DESK_Y + 0.0025, -0.05);
+  daisRingOuter.position.set(0, DESK_Y + 0.0018, -0.05);
   interactiveGroup.add(daisRingOuter);
 
   // =========================================================================
   // 4. FOUR TACTILE RIVER BASALT SELECTOR STONES + DRAGGABLE WEIR STONE
   // =========================================================================
   const stoneSpecs = [
-    { id: 'cloth', label: '01 · HEMP VEIL', sublabel: 'GEOM VIDEO', local: [-0.52, 0.022, -0.14], seed: 1.4 },
-    { id: 'ferro', label: '02 · FERROFLUID', sublabel: 'INKY SDF', local: [-0.62, 0.022, 0.11], seed: 3.1 },
-    { id: 'prism', label: '03 · PRISM', sublabel: 'REFRACT', local: [0.62, 0.022, 0.11], seed: 5.2 },
-    { id: 'inspect', label: '04 · VAT', sublabel: '3W×H LUMA', local: [0.52, 0.022, -0.14], seed: 7.7, isToggle: true },
+    { id: 'cloth', label: '01 · HEMP VEIL', sublabel: 'GEOM VIDEO', local: [-0.43, 0.022, -0.15], seed: 1.4 },
+    { id: 'ferro', label: '02 · FERROFLUID', sublabel: 'INKY SDF', local: [-0.50, 0.022, 0.08], seed: 3.1 },
+    { id: 'prism', label: '03 · PRISM', sublabel: 'REFRACT', local: [0.50, 0.022, 0.08], seed: 5.2 },
+    { id: 'inspect', label: '04 · VAT', sublabel: '3W×H LUMA', local: [0.43, 0.022, -0.15], seed: 7.7, isToggle: true },
   ];
 
   const stoneMeshes = [];
@@ -480,16 +518,18 @@ export function buildResoluteSittingDesk(textures) {
     mesh.userData = { kind: 'stone', index: i, ...s };
     group.add(mesh);
     stoneMeshes.push(mesh);
+    // Soft grounded contact shadow beneath each tactile basalt river stone
+    addDeskContactAO(s.local[0], DESK_Z + s.local[2], 0.19, 0.16);
 
-    // Engraved glowing ring inlaid around each stone pad
+    // Subtle recessed titanium + blue hairline ring inlaid around each stone pad
     const ringMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0.08, 0.70, 1.55),
+      color: new THREE.Color(0.14, 0.56, 1.05),
       transparent: true,
-      opacity: i === 0 ? 0.92 : 0.24,
+      opacity: i === 0 ? 0.52 : 0.12,
     });
-    const padRing = new THREE.Mesh(new THREE.RingGeometry(0.076, 0.082, 48), ringMat);
+    const padRing = new THREE.Mesh(new THREE.RingGeometry(0.077, 0.080, 48), ringMat);
     padRing.rotation.x = -Math.PI / 2;
-    padRing.position.set(s.local[0], DESK_Y + 0.002, DESK_Z + s.local[2]);
+    padRing.position.set(s.local[0], DESK_Y + 0.0018, DESK_Z + s.local[2]);
     group.add(padRing);
     stonePadRings.push(padRing);
   }
@@ -521,6 +561,7 @@ export function buildResoluteSittingDesk(textures) {
   clockGroup.position.set(0.56, DESK_Y + 0.068, DESK_Z - 0.27);
   clockGroup.rotation.set(-0.22, -0.34, 0);
   group.add(clockGroup);
+  addDeskContactAO(0.56, DESK_Z - 0.27, 0.17, 0.13);
 
   const clockHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.072, 0.032, 40), titaniumMat);
   clockHousing.rotation.x = Math.PI / 2;
@@ -565,6 +606,7 @@ export function buildResoluteSittingDesk(textures) {
   baroGroup.position.set(-0.56, DESK_Y + 0.068, DESK_Z - 0.27);
   baroGroup.rotation.set(-0.22, 0.34, 0);
   group.add(baroGroup);
+  addDeskContactAO(-0.56, DESK_Z - 0.27, 0.17, 0.13);
 
   const baroBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.072, 0.032, 40), brassMat);
   baroBezel.rotation.x = Math.PI / 2;

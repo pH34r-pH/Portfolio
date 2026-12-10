@@ -624,6 +624,7 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
         uniform vec3 uDragDelta;
         uniform float uDragStrength;
         varying vec2 vClothRawUv;
+        varying vec3 vClothWorldPos;
 
         vec3 sampleClothGeom(vec2 uvc, float layer) {
           vec2 texel = vec2(0.5) + clamp(uvc, vec2(0.0), vec2(1.0)) * (uGridSize - vec2(1.0));
@@ -664,7 +665,8 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
       )
       .replace(
         '#include <begin_vertex>',
-        `vec3 transformed = cP;`
+        `vec3 transformed = cP;
+        vClothWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -672,7 +674,10 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
         '#include <common>',
         `#include <common>
         uniform float uInspectMode;
-        varying vec2 vClothRawUv;`
+        uniform float uDayFactor;
+        uniform float uTwilight;
+        varying vec2 vClothRawUv;
+        varying vec3 vClothWorldPos;`
       )
       .replace(
         '#include <color_fragment>',
@@ -687,6 +692,17 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
+        // V5 Backlit Woven Flax Subsurface Translucency from Panoramic Tokyo Window (-Z) & Warm Architect Lamp (-X)!
+        vec3 clothV = normalize(cameraPosition - vClothWorldPos);
+        vec3 winDir = normalize(vec3(0.12, 0.36, -1.0));
+        vec3 lampDir = normalize(vec3(-1.02, 1.18, -0.22) - vClothWorldPos);
+        float winBack = pow(clamp(dot(clothV, -winDir), 0.0, 1.0), 2.4);
+        float lampBack = pow(clamp(dot(clothV, -lampDir), 0.0, 1.0), 2.2);
+        float thinWeave = mix(0.55, 1.25, macroSlub);
+        vec3 sssDay = vec3(0.95, 0.80, 0.58) * winBack * uDayFactor * 0.42;
+        vec3 sssTwi = vec3(1.00, 0.58, 0.28) * winBack * uTwilight * 0.48;
+        vec3 sssLamp = vec3(1.00, 0.68, 0.34) * lampBack * (1.0 - uDayFactor * 0.65) * 0.22;
+        totalEmissiveRadiance += diffuseColor.rgb * (sssDay + sssTwi + sssLamp) * thinWeave;
         if (uInspectMode > 0.01) {
           vec2 g = abs(fract(vClothRawUv * 32.0 - 0.5) - 0.5) / max(fwidth(vClothRawUv * 32.0), vec2(1e-4));
           float line = 1.0 - min(min(g.x, g.y), 1.0);
@@ -715,12 +731,13 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
     if (finishId === lastFinishApplied) return;
     lastFinishApplied = finishId;
     if (finishId === 0) {
-      // RAW HEMP (warm organic variegated flax/umber)
-      clothMat.color.setHex(0x8e7255);
-      clothMat.roughness = 0.90;
+      // RAW HEMP (warm organic variegated raw flax/umber with soft botanical sheen!)
+      clothMat.color.setHex(0x9a7852);
+      clothMat.roughness = 0.92;
       clothMat.metalness = 0.0;
-      clothMat.sheen = 0.72;
-      clothMat.sheenColor.setHex(0xbfa688);
+      clothMat.sheen = 0.45;
+      clothMat.sheenColor.setHex(0xcab08a);
+      clothMat.envMapIntensity = 0.42;
     } else if (finishId === 1) {
       // OBSIDIAN SILK
       clothMat.color.setHex(0x1b202b);
