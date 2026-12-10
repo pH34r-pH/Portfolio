@@ -84,6 +84,68 @@ void main() {
 }
 `;
 
+const CLOTH_DEPTH_VS = /* glsl */ `
+precision highp float;
+precision highp sampler2DArray;
+
+uniform sampler2DArray uGeomFrames;
+uniform float uFrameA;
+uniform float uFrameB;
+uniform float uFrameBlend;
+uniform vec3 uBoundsMin;
+uniform vec3 uBoundsMax;
+uniform vec2 uGridSize;
+uniform float uTime;
+uniform float uScale;
+uniform vec3 uOffset;
+uniform vec3 uDragWorld;
+uniform vec3 uDragDelta;
+uniform float uDragStrength;
+
+vec3 sampleGeomPos(vec2 uvc, float layer) {
+  vec2 texel = vec2(0.5) + clamp(uvc, vec2(0.0), vec2(1.0)) * (uGridSize - vec2(1.0));
+  float inv3W = 1.0 / (uGridSize.x * 3.0);
+  float vCoord = texel.y / uGridSize.y;
+  float x = texture(uGeomFrames, vec3(texel.x * inv3W, vCoord, layer)).r;
+  float y = texture(uGeomFrames, vec3((texel.x + uGridSize.x) * inv3W, vCoord, layer)).r;
+  float z = texture(uGeomFrames, vec3((texel.x + uGridSize.x * 2.0) * inv3W, vCoord, layer)).r;
+  return mix(uBoundsMin, uBoundsMax, vec3(x, y, z));
+}
+
+void main() {
+  vec3 pA = sampleGeomPos(uv, uFrameA);
+  vec3 pB = sampleGeomPos(uv, uFrameB);
+  vec3 p = mix(pA, pB, uFrameBlend) * uScale + uOffset;
+  p.y += sin(uv.x * 7.5 + uTime * 1.05) * cos(uv.y * 6.5 - uTime * 0.85) * 0.004;
+  if (uDragStrength > 0.001) {
+    vec3 toC = p - uDragWorld;
+    float d = length(toC);
+    float pull = exp(-d * d * 28.0) * uDragStrength;
+    p += uDragDelta * pull * 0.85;
+    p.y += pull * 0.025 * sin(d * 18.0 - uTime * 5.0);
+  }
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}
+`;
+
+const CLOTH_DEPTH_FS = /* glsl */ `
+precision highp float;
+out vec4 fragColor;
+
+vec4 packDepthToRGBA(const in float v) {
+  const float PackUpscale = 256.0 / 255.0;
+  const vec3 PackFactors = vec3(256.0 * 256.0 * 256.0, 256.0 * 256.0, 256.0);
+  const float ShiftRight8 = 1.0 / 256.0;
+  vec4 r = vec4(fract(v * PackFactors), v);
+  r.yzw -= r.xyz * ShiftRight8;
+  return r * PackUpscale;
+}
+
+void main() {
+  fragColor = packDepthToRGBA(gl_FragCoord.z);
+}
+`;
+
 const CLOTH_FS = /* glsl */ `
 precision highp float;
 
@@ -108,12 +170,12 @@ void main() {
   vec3 N = normalize(vNormal);
   if (!gl_FrontFacing) N = -N;
 
-  // Sample 1K hardware-anisotropy-filtered baked woven hemp PBR textures + organic slub variegation!
-  vec2 tileUv = vUv * 1.45;
+  // Sample real CC0 1K photogrammetry rough_linen PBR maps + natural hemp slub variegation!
+  vec2 tileUv = vUv * 2.15;
   vec3 texAlb = texture(uHempAlbedo, tileUv).rgb;
-  // Boost natural botanical slub contrast & dark-umber vs warm-flax variegation
   float macroVar = 0.5 + 0.5 * sin(vUv.x * 13.0 + sin(vUv.y * 9.0) * 1.4) * cos(vUv.y * 11.0 - vUv.x * 5.0);
-  texAlb = pow(max(texAlb, vec3(0.001)), vec3(1.18)) * mix(0.68, 1.48, macroVar);
+  vec3 warmHempTint = mix(vec3(0.46, 0.34, 0.23), vec3(0.76, 0.62, 0.46), macroVar);
+  vec3 rawHemp = texAlb * warmHempTint * 1.42;
   vec3 texN = texture(uHempNormal, tileUv).xyz * 2.0 - 1.0;
   float texR = texture(uHempRough, tileUv).r;
 
@@ -125,23 +187,23 @@ void main() {
   vec3 T = normalize(dpdx * duvdy.y - dpdy * duvdx.y + vec3(1e-5, 0.0, 0.0));
   T = normalize(T - N * dot(N, T));
   vec3 B = cross(N, T);
-  vec3 microN = normalize(N + (T * texN.x + B * texN.y) * 0.65);
+  vec3 microN = normalize(N + (T * texN.x + B * texN.y) * 0.58);
 
   // Selvedge stitched border
   float edge = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
   float border = smoothstep(0.022, 0.010, edge) * smoothstep(0.002, 0.007, edge);
 
-  vec3 albedo = texAlb;
+  vec3 albedo = rawHemp;
   float rough = texR;
   float specScale = 0.08;
   vec3 sheenCol = vec3(0.58, 0.46, 0.32);
 
   if (uFabricFinish == 0) {
     // 0: VARIEGATED RAW BROWN HEMP (Default!)
-    albedo = mix(texAlb, texAlb * 0.42, border * 0.7);
-    rough = clamp(texR * 0.96, 0.65, 0.96);
-    specScale = 0.07;
-    sheenCol = mix(vec3(0.55, 0.43, 0.30), vec3(0.75, 0.68, 0.58), uDayFactor);
+    albedo = mix(rawHemp, rawHemp * 0.46, border * 0.65);
+    rough = clamp(texR * 0.96, 0.68, 0.96);
+    specScale = 0.06;
+    sheenCol = mix(vec3(0.56, 0.44, 0.31), vec3(0.76, 0.68, 0.58), uDayFactor);
   } else if (uFabricFinish == 1) {
     // 1: OBSIDIAN SILK
     float luma = dot(texAlb, vec3(0.3, 0.59, 0.11));
@@ -380,35 +442,35 @@ void main() {
   vec3 vUp = cross(V, vRight);
   vec2 nScreen = vec2(dot(N, vRight), dot(N, vUp));
 
-  float faceSign = gl_FrontFacing ? 1.0 : -0.65;
-  float baseR = (0.068 + 0.048 * uDispersion) * faceSign;
-  float disp = (0.012 + 0.034 * uDispersion) * faceSign;
+  float faceSign = gl_FrontFacing ? 1.0 : -0.55;
+  float baseR = (0.042 + 0.036 * uDispersion) * faceSign;
+  float disp = (0.008 + 0.022 * uDispersion) * faceSign;
 
   vec3 refrScene = vec3(
     texture(uRefractTex, clamp(screenUv - nScreen * (baseR - disp), 0.002, 0.998)).r,
     texture(uRefractTex, clamp(screenUv - nScreen * baseR, 0.002, 0.998)).g,
     texture(uRefractTex, clamp(screenUv - nScreen * (baseR + disp), 0.002, 0.998)).b
-  ) * vec3(1.04, 1.07, 1.12);
+  ) * vec3(1.06, 1.09, 1.14);
 
   vec3 winDir = normalize(vec3(0.14, 0.58, -0.80));
   vec3 lampDir = normalize(vec3(-1.1, 1.45, 0.85) - vWorldPos);
-  vec3 hallDir = normalize(vec3(1.52, 1.35, 0.25) - vWorldPos);
+  vec3 hallDir = normalize(vec3(1.80, 1.35, 0.25) - vWorldPos);
 
-  float gWin = pow(max(dot(N, normalize(V + winDir)), 0.0), 300.0) * (0.45 + 2.0 * uDayFactor);
-  float gLamp = pow(max(dot(N, normalize(V + lampDir)), 0.0), 220.0) * mix(2.4, 0.65, uDayFactor);
-  float gHall = pow(max(dot(N, normalize(V + hallDir)), 0.0), 180.0) * 0.95;
+  float gWin = pow(max(dot(N, normalize(V + winDir)), 0.0), 360.0) * (0.65 + 2.4 * uDayFactor);
+  float gLamp = pow(max(dot(N, normalize(V + lampDir)), 0.0), 260.0) * mix(2.8, 0.80, uDayFactor);
+  float gHall = pow(max(dot(N, normalize(V + hallDir)), 0.0), 220.0) * 1.15;
 
-  float ridge = clamp(length(fwidth(N)) * 2.4, 0.0, 1.0);
-  float bevel = pow(1.0 - NdotV, 3.0);
+  float ridge = clamp(length(fwidth(N)) * 2.1, 0.0, 1.0);
+  float bevel = pow(1.0 - NdotV, 3.2);
   float ph = NdotV * 8.5 + vLocalPos.y * 14.0 + uDispersion * 4.5;
   vec3 rainbow = 0.5 + 0.5 * cos(ph + vec3(0.0, 2.094, 4.188));
-  vec3 edgeCol = mix(vec3(0.75, 0.90, 1.08), rainbow * 1.25, 0.45 + 0.42 * uDispersion);
+  vec3 edgeCol = mix(vec3(0.82, 0.94, 1.15), rainbow * 1.35, 0.42 + 0.46 * uDispersion);
 
-  vec3 col = mix(refrScene, edgeCol * 0.35 + vec3(0.18, 0.26, 0.38) * (0.4 + uDayFactor), clamp(F * 1.15, 0.05, 0.75));
+  vec3 col = mix(refrScene, edgeCol * 0.24 + vec3(0.10, 0.16, 0.26) * (0.4 + uDayFactor), clamp(F * 0.92, 0.04, 0.65));
   col += vec3(1.0, 0.99, 0.96) * gWin + vec3(1.0, 0.74, 0.44) * gLamp + vec3(0.82, 0.92, 1.05) * gHall;
-  col += edgeCol * (bevel * 0.52 + ridge * 0.36);
+  col += edgeCol * (bevel * 0.45 + ridge * 0.42);
 
-  float passAlpha = gl_FrontFacing ? uAlpha : uAlpha * 0.45;
+  float passAlpha = gl_FrontFacing ? uAlpha : uAlpha * 0.36;
   fragColor = vec4(col, passAlpha);
 }
 `;
@@ -507,8 +569,8 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
     uBoundsMax: { value: new THREE.Vector3(1, 2, 1) },
     uGridSize: { value: new THREE.Vector2(64, 64) },
     uTime: { value: 0 },
-    uScale: { value: 0.30 },
-    uOffset: { value: new THREE.Vector3(0, DESK_Y - 0.11, DESK_Z - 0.05) },
+    uScale: { value: 0.31 },
+    uOffset: { value: new THREE.Vector3(0, DESK_Y - 0.145, DESK_Z - 0.05) },
     uDragWorld: { value: new THREE.Vector3(0, DESK_Y + 0.25, DESK_Z - 0.05) },
     uDragDelta: { value: new THREE.Vector3(0, 0, 0) },
     uDragStrength: { value: 0 },
@@ -531,13 +593,38 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
     transparent: true,
     glslVersion: THREE.GLSL3,
   });
-  // Patch GLSL3 built-in compatibility (Three.js injects version + attributes/uniforms automatically when glslVersion: GLSL3!)
-  // Wait: in Three.js ShaderMaterial with glslVersion: GLSL3, `varying` -> `in`/`out`, `gl_FragColor` -> `out vec4 pc_fragColor`!
-  // Let's keep clean GLSL3 syntax explicitly below!
   const clothMesh = new THREE.Mesh(clothGeo, clothMat);
   clothMesh.frustumCulled = false;
+  clothMesh.castShadow = true;
+  clothMesh.customDepthMaterial = new THREE.ShaderMaterial({
+    vertexShader: CLOTH_DEPTH_VS,
+    fragmentShader: CLOTH_DEPTH_FS,
+    uniforms: clothUniforms,
+    side: THREE.DoubleSide,
+    glslVersion: THREE.GLSL3,
+  });
   clothMesh.userData = { kind: 'hero', demo: 0 };
   group.add(clothMesh);
+
+  // Soft ambient contact-shadow disc grounding the active hero sculpture onto the granite dais!
+  const aoCanvas = document.createElement('canvas');
+  aoCanvas.width = 128;
+  aoCanvas.height = 128;
+  const aoCtx = aoCanvas.getContext('2d');
+  const aoGrad = aoCtx.createRadialGradient(64, 64, 6, 64, 64, 62);
+  aoGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.62)');
+  aoGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.26)');
+  aoGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  aoCtx.fillStyle = aoGrad;
+  aoCtx.fillRect(0, 0, 128, 128);
+  const aoTex = new THREE.CanvasTexture(aoCanvas);
+  const contactAO = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.46, 0.42),
+    new THREE.MeshBasicMaterial({ map: aoTex, transparent: true, depthWrite: false, opacity: 0.78 })
+  );
+  contactAO.rotation.x = -Math.PI / 2;
+  contactAO.position.set(0, DESK_Y + 0.004, DESK_Z - 0.05);
+  group.add(contactAO);
 
   // --- 2. RAYMARCHED DEEP INKY-BLACK FERROFLUID ---
   const ferroUniforms = {

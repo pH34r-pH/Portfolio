@@ -8,9 +8,10 @@
  */
 
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { createBeveledBox } from './geoUtils.js';
 
 export const DESK_Y = 0.42;
-export const DESK_Z = -0.34;
+export const DESK_Z = -0.58;
 export const WEIR_MIN_X = -0.44;
 export const WEIR_MAX_X = 0.44;
 export const WEIR_Z = DESK_Z + 0.285;
@@ -238,36 +239,38 @@ export function buildResoluteSittingDesk(textures) {
   const group = new THREE.Group();
   group.name = 'resolute-sitting-desk';
 
-  // Materials
+  // Real CC0 scanned photographic PBR materials (honed dark basalt granite + deep espresso black walnut!)
   const graniteMat = new THREE.MeshPhysicalMaterial({
     map: textures.granite.map,
     normalMap: textures.granite.normalMap,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    normalScale: new THREE.Vector2(0.32, 0.32),
     roughnessMap: textures.granite.roughnessMap,
-    roughness: 0.52,
+    color: 0x454a54,
+    roughness: 0.44,
     metalness: 0.05,
-    clearcoat: 0.18,
-    clearcoatRoughness: 0.32,
+    clearcoat: 0.24,
+    clearcoatRoughness: 0.28,
   });
 
   const darkGraniteCarvedMat = new THREE.MeshPhysicalMaterial({
     map: textures.resolutePanel.map,
     normalMap: textures.resolutePanel.normalMap,
-    normalScale: new THREE.Vector2(1.35, 1.35),
+    normalScale: new THREE.Vector2(1.15, 1.15),
     roughnessMap: textures.resolutePanel.roughnessMap,
-    roughness: 0.58,
-    metalness: 0.08,
+    roughness: 0.56,
+    metalness: 0.06,
   });
 
   const woodTrimMat = new THREE.MeshPhysicalMaterial({
     map: textures.wood.map,
     normalMap: textures.wood.normalMap,
-    normalScale: new THREE.Vector2(0.7, 0.7),
+    normalScale: new THREE.Vector2(0.22, 0.22),
     roughnessMap: textures.wood.roughnessMap,
-    roughness: 0.42,
-    metalness: 0.04,
-    clearcoat: 0.25,
-    clearcoatRoughness: 0.28,
+    color: 0x483222,
+    roughness: 0.46,
+    metalness: 0.02,
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.36,
   });
 
   const brassMat = new THREE.MeshStandardMaterial({
@@ -315,15 +318,16 @@ export function buildResoluteSittingDesk(textures) {
     cornice.position.set(px, pedH + 0.028, 0);
     deskGroup.add(cornice);
 
-    // Carved 3D Front Cabinet Drawers & Molding Panels facing the camera (+Z)
+    // Carved 3D Beveled Front Cabinet Drawers & Molding Panels facing the camera (+Z)
     for (let row = 0; row < 2; row++) {
       const dy = 0.115 + row * 0.155;
-      const drawerFrame = new THREE.Mesh(new THREE.BoxGeometry(pedW - 0.06, 0.125, 0.022), woodTrimMat);
+      const drawerFrame = new THREE.Mesh(createBeveledBox(pedW - 0.06, 0.125, 0.024, 0.004, 2), woodTrimMat);
       drawerFrame.position.set(px, dy, pedD * 0.5 + 0.008);
       drawerFrame.castShadow = true;
+      drawerFrame.receiveShadow = true;
       deskGroup.add(drawerFrame);
 
-      const drawerInset = new THREE.Mesh(new THREE.BoxGeometry(pedW - 0.10, 0.092, 0.016), graniteMat);
+      const drawerInset = new THREE.Mesh(createBeveledBox(pedW - 0.10, 0.092, 0.018, 0.003, 2), graniteMat);
       drawerInset.position.set(px, dy, pedD * 0.5 + 0.016);
       deskGroup.add(drawerInset);
 
@@ -368,26 +372,23 @@ export function buildResoluteSittingDesk(textures) {
   // =========================================================================
   // 2. MITERED HONED GRANITE DESKTOP SLAB WITH RECESSED WATER TROUGH (Y = 0.42m)
   // =========================================================================
-  // Build slab in 4 clean interlocking granite blocks framing the real recessed front water channel!
+  // Build chamfered mitered granite slab in 4 interlocking beveled blocks framing the water trough!
   const slabY = DESK_Y - 0.024;
   const slabH = 0.048;
-  // Back main granite slab (Z from -0.41 to +0.205)
-  const backSlab = new THREE.Mesh(new THREE.BoxGeometry(1.56, slabH, 0.615), graniteMat);
+  const backSlab = new THREE.Mesh(createBeveledBox(1.56, slabH, 0.615, 0.005, 2), graniteMat);
   backSlab.position.set(0, slabY, -0.1025);
   backSlab.castShadow = true;
   backSlab.receiveShadow = true;
   deskGroup.add(backSlab);
 
-  // Front granite lip in front of the water channel (Z from +0.365 to +0.415)
-  const frontLip = new THREE.Mesh(new THREE.BoxGeometry(1.56, slabH, 0.050), graniteMat);
+  const frontLip = new THREE.Mesh(createBeveledBox(1.56, slabH, 0.052, 0.005, 2), graniteMat);
   frontLip.position.set(0, slabY, 0.390);
   frontLip.castShadow = true;
   frontLip.receiveShadow = true;
   deskGroup.add(frontLip);
 
-  // Left & Right side cheeks flanking the recessed water channel
   for (const side of [-1, 1]) {
-    const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.26, slabH, 0.160), graniteMat);
+    const cheek = new THREE.Mesh(createBeveledBox(0.26, slabH, 0.164, 0.005, 2), graniteMat);
     cheek.position.set(side * 0.65, slabY, 0.285);
     cheek.castShadow = true;
     cheek.receiveShadow = true;
@@ -591,8 +592,9 @@ export function buildResoluteSittingDesk(textures) {
   const cushionMat = new THREE.MeshPhysicalMaterial({
     map: textures.cushion.map,
     normalMap: textures.cushion.normalMap,
-    normalScale: new THREE.Vector2(0.75, 0.75),
+    normalScale: new THREE.Vector2(0.55, 0.55),
     roughnessMap: textures.cushion.roughnessMap,
+    color: 0x363b46,
     roughness: 0.88,
     sheen: 0.35,
     sheenRoughness: 0.75,
