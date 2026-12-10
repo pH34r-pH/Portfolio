@@ -173,45 +173,52 @@ def build_redwood_frond_textures():
 
 
 def build_redwood_bark_textures():
-    """V9 1024x1024 authentic Pacific Bonsai Museum aged Coast Redwood bark (Sequoia sempervirens).
-    Matches real Exhibit #139 (Domoto) & Brooklyn Botanic Garden specimens:
-    deep charred-umber vertical fissures, weathered silvery grey-brown outer bark plates,
-    and warm fibrous cinnamon-reddish inner bark peeking through the peeled vertical ridges!"""
-    S = 1024
-    # Strongly vertically elongated stringy bark ridges + deep dark fissures + peeling outer plates
-    macro_fib = tileable_fbm(S, octaves=6, base_freq=5, seed=101, aniso_x=0.20, aniso_y=1.0)
-    fine_fib = tileable_fbm(S, octaves=6, base_freq=22, seed=202, aniso_x=0.14, aniso_y=1.0)
-    cross_crack = tileable_fbm(S, octaves=4, base_freq=14, seed=303, aniso_x=1.4, aniso_y=0.55)
-    weathering = tileable_fbm(S, octaves=5, base_freq=6, seed=314, aniso_x=0.5, aniso_y=0.9)
+    """V10 2048x2048 ultra-deeply fissured Pacific Bonsai Museum aged Coast Redwood bark.
+    Carves deep shadowed longitudinal canyons, peeling stringy cinnamon-mahogany inner fibers,
+    weathered silver-taupe outer plates, and subtle creeping lichen/moss traces in crevices!"""
+    S = 2048
+    # Multi-scale anisotropic vertical Sequoia fibers + deep ravines + peeling bark flakes
+    canyon    = tileable_fbm(S, octaves=5, base_freq=4,  seed=101, aniso_x=0.18, aniso_y=1.0)
+    macro_fib = tileable_fbm(S, octaves=6, base_freq=9,  seed=157, aniso_x=0.16, aniso_y=1.0)
+    fine_fib  = tileable_fbm(S, octaves=6, base_freq=28, seed=202, aniso_x=0.12, aniso_y=1.0)
+    cross_crk = tileable_fbm(S, octaves=5, base_freq=18, seed=303, aniso_x=1.55, aniso_y=0.48)
+    weather   = tileable_fbm(S, octaves=5, base_freq=7,  seed=314, aniso_x=0.45, aniso_y=0.90)
+    lichen    = tileable_fbm(S, octaves=4, base_freq=16, seed=519, aniso_x=0.85, aniso_y=0.85)
 
-    # Carve deep vertical stringy furrows (Sequoia sempervirens signature!)
-    ridge = np.power(np.clip(macro_fib * 0.68 + fine_fib * 0.32, 0.0, 1.0), 1.32)
-    furrow = np.clip(ridge - 0.16 * np.power(cross_crack, 1.8), 0.0, 1.0)
+    # Sharp sculpted longitudinal bark ridges separated by deep narrow charred crevices!
+    raw_ridge = np.clip(canyon * 0.48 + macro_fib * 0.34 + fine_fib * 0.18, 0.0, 1.0)
+    # Emphasize dramatic V-shaped deep splits (power curve + sharp crevice carving)
+    furrow = np.power(raw_ridge, 1.55)
+    # Cross-fracture horizontal bark flake steps
+    furrow = np.clip(furrow - 0.19 * np.power(cross_crk, 2.0) + 0.08 * fine_fib, 0.0, 1.0)
 
-    # Authentic aged Sequoia bonsai spectrum (NOT uniform orange-red CG paint!):
-    # Deep charcoal-umber crevices -> warm fibrous cinnamon-brown inner ridge -> weathered silver-taupe outer bark plates
-    c_deep   = np.array([0.055, 0.044, 0.038], dtype=np.float32)
-    c_cinn   = np.array([0.285, 0.165, 0.112], dtype=np.float32)
-    c_weath  = np.array([0.255, 0.228, 0.202], dtype=np.float32)
-    c_silver = np.array([0.340, 0.318, 0.292], dtype=np.float32)
+    # Authentic aged Sequoia bonsai spectrum with genuine cavity occlusion baked into deep splits:
+    c_crev   = np.array([0.022, 0.018, 0.016], dtype=np.float32)  # Deep dark fissure cavity
+    c_cinn   = np.array([0.275, 0.145, 0.092], dtype=np.float32)  # Warm fibrous cinnamon-redwood inner ridge
+    c_weath  = np.array([0.245, 0.220, 0.196], dtype=np.float32)  # Weathered taupe-grey bark plates
+    c_silver = np.array([0.355, 0.335, 0.308], dtype=np.float32)  # Sun-bleached silver-grey outer stringy ridge
+    c_lichen = np.array([0.115, 0.155, 0.088], dtype=np.float32)  # Subtle damp moss/lichen fleck in shaded splits
 
-    t1 = np.clip(furrow * 1.75, 0.0, 1.0)[:, :, None]
-    t2 = np.clip((furrow - 0.48) / 0.52, 0.0, 1.0)[:, :, None]
-    w_mask = np.clip((weathering - 0.36) / 0.42, 0.0, 1.0)[:, :, None]
+    t1 = np.clip(furrow * 2.1, 0.0, 1.0)[:, :, None]
+    t2 = np.clip((furrow - 0.50) / 0.50, 0.0, 1.0)[:, :, None]
+    w_mask = np.clip((weather - 0.34) / 0.44, 0.0, 1.0)[:, :, None]
+    l_mask = (np.clip((lichen - 0.68) / 0.22, 0.0, 1.0) * np.clip(1.0 - furrow * 1.4, 0.0, 1.0))[:, :, None]
 
-    # Mid-ridges show fibrous cinnamon-brown in sheltered areas, weathered grey-brown on exposed plates
-    mid_col = c_cinn * (1.0 - w_mask * 0.62) + c_weath * (w_mask * 0.62)
-    albedo = c_deep * (1.0 - t1) + mid_col * t1
-    albedo = albedo * (1.0 - t2 * 0.65) + c_silver * (t2 * 0.65)
+    mid_col = c_cinn * (1.0 - w_mask * 0.58) + c_weath * (w_mask * 0.58)
+    albedo = c_crev * (1.0 - t1) + mid_col * t1
+    albedo = albedo * (1.0 - t2 * 0.68) + c_silver * (t2 * 0.68)
+    albedo = albedo * (1.0 - l_mask * 0.45) + c_lichen * (l_mask * 0.45)
 
-    # Subtle micro-crevice darkening along fine stringy fibers
-    albedo *= (0.86 + 0.24 * fine_fib[:, :, None])
+    # Micro-fiber striation contrast + cavity AO darkening inside splits
+    ao = np.clip(0.32 + 0.78 * np.power(furrow, 0.65), 0.24, 1.0)[:, :, None]
+    albedo *= ao * (0.82 + 0.32 * fine_fib[:, :, None])
 
-    rough = np.clip(0.97 - furrow * 0.12 + cross_crack * 0.05, 0.80, 0.99)
+    # Deep matte fissures (0.99) vs slightly worn fibrous outer ridges (0.78)
+    rough = np.clip(0.99 - np.power(furrow, 1.4) * 0.20 + cross_crk * 0.04, 0.78, 0.995)
     Image.fromarray((np.clip(albedo, 0, 1) * 255).astype(np.uint8)).save(V4_DIR / "redwood_bark_albedo.webp", "WEBP", quality=92)
-    height_to_normal(furrow, strength=9.0).save(V4_DIR / "redwood_bark_normal.webp", "WEBP", quality=92)
+    height_to_normal(furrow, strength=14.0).save(V4_DIR / "redwood_bark_normal.webp", "WEBP", quality=92)
     Image.fromarray((rough * 255).astype(np.uint8)).save(V4_DIR / "redwood_bark_roughness.webp", "WEBP", quality=90)
-    print("[Botanical] Saved V9 1K authentic weathered redwood_bark PBR set.")
+    print("[Botanical] Saved V10 2K ultra-deep fissured redwood_bark PBR set.")
 
 
 def _load_font(candidates, size):
@@ -372,25 +379,51 @@ def build_kyoto_moss_textures():
 
 
 def build_grey_slate_textures():
-    """1024x1024 natural cleft dark grey slate slab PBR set with laminar cleavage planes & mineral flecks."""
-    S = 1024
-    strata = tileable_fbm(S, octaves=6, base_freq=4, seed=707, aniso_x=0.55, aniso_y=1.0)
-    micro = tileable_fbm(S, octaves=5, base_freq=28, seed=808)
-    # Quantized soft shale cleavage terraces
-    terraced = strata * 0.55 + np.floor(strata * 5.0) / 5.0 * 0.25 + micro * 0.20
-    vein = np.exp(-np.power((tileable_fbm(S, octaves=4, base_freq=6, seed=909) - 0.50) * 28.0, 2.0)) * 0.22
+    """V10 2048x2048 ULTRA-ROUGH jagged cleaved natural grey slate PBR set:
+    deep fractured shale steps, rough chipped mineral craters, jagged micro-cleavage scars,
+    high matte mineral roughness (0.84-0.98) and razor-deep rock normal relief!"""
+    S = 2048
+    strata = tileable_fbm(S, octaves=6, base_freq=4,  seed=707, aniso_x=0.45, aniso_y=1.0)
+    chips  = tileable_fbm(S, octaves=6, base_freq=14, seed=741, aniso_x=0.80, aniso_y=1.15)
+    grit   = tileable_fbm(S, octaves=6, base_freq=48, seed=808, aniso_x=1.0,  aniso_y=1.0)
+    cracks = tileable_fbm(S, octaves=5, base_freq=10, seed=909, aniso_x=1.2,  aniso_y=0.65)
 
-    c_dark = np.array([0.14, 0.155, 0.175], dtype=np.float32)
-    c_mid  = np.array([0.27, 0.290, 0.320], dtype=np.float32)
-    c_vein = np.array([0.52, 0.545, 0.570], dtype=np.float32)
-    albedo = c_dark * (1.0 - terraced[:, :, None]) + c_mid * terraced[:, :, None]
+    # Sharp fractured terraced shale shelves (real split sedimentary rock steps, NOT smooth!)
+    step_shale = np.floor(strata * 7.0) / 7.0
+    sharp_edge = np.abs(strata * 7.0 - np.floor(strata * 7.0) - 0.5) * 2.0
+    crack_carve = np.exp(-np.power((cracks - 0.50) * 34.0, 2.0))
+    # Combine terraced fracture steps + chipped rock pockets + coarse mineral grit
+    height = np.clip(
+        step_shale * 0.42
+        + strata * 0.24
+        + np.power(chips, 1.35) * 0.22
+        + grit * 0.16
+        - crack_carve * 0.28,
+        0.0,
+        1.0,
+    )
+
+    # Rugged natural blue-charcoal cleft slate palette with dark fractured crevices & mineral rust/quartz flecks
+    c_crev  = np.array([0.075, 0.082, 0.094], dtype=np.float32)
+    c_mid   = np.array([0.215, 0.232, 0.258], dtype=np.float32)
+    c_edge  = np.array([0.360, 0.382, 0.410], dtype=np.float32)
+    c_vein  = np.array([0.500, 0.520, 0.545], dtype=np.float32)
+
+    albedo = c_crev * (1.0 - height[:, :, None]) + c_mid * height[:, :, None]
+    # Brighter chipped rock edges along sharp cleavage steps
+    albedo = albedo * (1.0 - (1.0 - sharp_edge[:, :, None]) * 0.22) + c_edge * ((1.0 - sharp_edge[:, :, None]) * 0.22)
+    # Darken fracture cracks & add coarse grit speckling
+    albedo *= (1.0 - crack_carve[:, :, None] * 0.55) * (0.84 + 0.30 * grit[:, :, None])
+    vein = np.exp(-np.power((tileable_fbm(S, octaves=4, base_freq=6, seed=919) - 0.52) * 38.0, 2.0)) * 0.16
     albedo = np.clip(albedo + c_vein * vein[:, :, None], 0.0, 1.0)
-    rough = np.clip(0.84 - terraced * 0.28 + micro * 0.12, 0.48, 0.92)
+
+    # MUCH higher natural matte rock roughness (0.83 - 0.99, zero silky sheen!)
+    rough = np.clip(0.95 - (1.0 - sharp_edge) * 0.09 + grit * 0.08 + crack_carve * 0.05, 0.82, 0.995)
 
     Image.fromarray((albedo * 255).astype(np.uint8)).save(V4_DIR / "grey_slate_albedo.webp", "WEBP", quality=92)
-    height_to_normal(terraced, strength=5.5).save(V4_DIR / "grey_slate_normal.webp", "WEBP", quality=92)
+    height_to_normal(height, strength=14.5).save(V4_DIR / "grey_slate_normal.webp", "WEBP", quality=92)
     Image.fromarray((rough * 255).astype(np.uint8)).save(V4_DIR / "grey_slate_roughness.webp", "WEBP", quality=90)
-    print("[Botanical] Saved 1K grey_slate PBR set.")
+    print("[Botanical] Saved V10 2K ultra-rough fractured grey_slate PBR set.")
 
 
 def main():

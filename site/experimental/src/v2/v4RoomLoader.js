@@ -239,31 +239,31 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
     if ('clearcoat' in mat) mat.clearcoat = 0.0;
     lmMul = 0.96;
   } else if (name.includes('RedwoodBark')) {
-    // V9 Pacific Bonsai Museum weathered dark-charcoal/grey-brown/cinnamon Coast Redwood bark!
-    mat.roughness = 0.94;
+    // V10 2K ultra-deep fissured Pacific Bonsai Museum weathered Coast Redwood bark!
+    mat.roughness = 0.96;
     mat.metalness = 0.0;
-    mat.envMapIntensity = 0.18;
-    mat.normalScale = new THREE.Vector2(1.45, 1.45);
-    lmFloor = 0.05;
+    mat.envMapIntensity = 0.15;
+    mat.normalScale = new THREE.Vector2(1.95, 1.95);
+    lmFloor = 0.04;
   } else if (name.includes('MuseumPlaque')) {
-    // V9 Pacific Bonsai Museum Exhibit #139 etched dark-bronze & brass nameplate
+    // V10 Pacific Bonsai Museum Exhibit #139 etched dark-bronze & brass nameplate (+ subtle visitor thumb smudges!)
     mat.roughness = 0.42;
     mat.metalness = 0.35;
     mat.envMapIntensity = 0.72;
     mat.normalScale = new THREE.Vector2(0.55, 0.55);
     if ('clearcoat' in mat) {
-      mat.clearcoat = 0.22;
-      mat.clearcoatRoughness = 0.26;
+      mat.clearcoat = 0.24;
+      mat.clearcoatRoughness = 0.24;
     }
     lmFloor = 0.14;
     lmMul = 1.05;
   } else if (name.includes('GreySlate')) {
-    // V9 Natural cleft dark grey slate slab with crystalline mineral cleavage facets!
-    mat.roughness = 0.68;
-    mat.metalness = 0.04;
-    mat.envMapIntensity = 0.48;
-    mat.normalScale = new THREE.Vector2(1.22, 1.22);
-    lmFloor = 0.06;
+    // V10 2K ULTRA-ROUGH jagged fractured natural grey slate (matte craggy mineral rock!)
+    mat.roughness = 0.94;
+    mat.metalness = 0.02;
+    mat.envMapIntensity = 0.24;
+    mat.normalScale = new THREE.Vector2(2.25, 2.25);
+    lmFloor = 0.05;
   } else if (name.includes('Moss')) {
     // V9 Velvety Kyoto cushion moss (Oren-Nayar absorption + dark olive velvet grazing sheen!)
     mat.roughness = 0.97;
@@ -296,11 +296,15 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
   const isWalnutPatina = name === 'Mat_Walnut' || name === 'Mat_WalnutDark';
   const isWallPlaster = name.includes('WallPlaster') || name.includes('Ceiling');
   const isCarpetNap = name.includes('Carpet');
-  const isBrushedMetal = name.includes('Stainless') || name.includes('Aluminum') || name.includes('FrameMetal') || name.includes('Brass') || name.includes('Titanium');
-  const isMatteFibrous = isWallPlaster || isCarpetNap || name.includes('Moss') || name.includes('Cushion') || name.includes('KotatsuQuilt') || name.includes('BooksSpine') || name.includes('RedwoodBark') || name.includes('ZenSand');
+  const isCushionWear = name.includes('Cushion') || name.includes('KotatsuQuilt');
+  const isPlaqueSmudge = name.includes('MuseumPlaque');
+  const isBrassWear = name.includes('Brass');
+  const isBrushedMetal = name.includes('Stainless') || name.includes('Aluminum') || name.includes('FrameMetal') || isBrassWear || name.includes('Titanium');
+  const isMatteFibrous = isWallPlaster || isCarpetNap || name.includes('Moss') || isCushionWear || name.includes('BooksSpine') || name.includes('RedwoodBark') || name.includes('ZenSand');
   const isMineralStone = name.includes('GreySlate') || name.includes('Granite') || name.includes('VolcanicRock') || name.includes('LanternStone');
   const isBookMat = name.includes('BooksSpine');
-  const isCavityOccluded = !name.includes('FrostedHall') && !name.includes('MuseumPlaque');
+  const isCavityOccluded = !name.includes('FrostedHall') && !isPlaqueSmudge;
+  const receivesWaterWetness = isPlanarReflectDesk || isWalnutPatina || isCarpetNap || isCushionWear || name.includes('Titanium');
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uLmNight = { value: lmNightTex };
@@ -311,6 +315,9 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
     shader.uniforms.uCyclesIntensity = sharedUniforms.uCyclesIntensity;
     shader.uniforms.uLmFloor = { value: lmFloor };
     shader.uniforms.uLmMul = { value: lmMul };
+    if (receivesWaterWetness) {
+      shader.uniforms.uDeskWetTex = sharedUniforms.uDeskWetTex;
+    }
     if (isPlanarReflectDesk) {
       shader.uniforms.uDeskReflectTex = sharedUniforms.uDeskReflectTex;
       shader.uniforms.uReflectVP = sharedUniforms.uReflectVP;
@@ -353,6 +360,7 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         varying vec2 vCyclesLmUv;
         varying vec3 vDeskWorldPos;
         varying vec3 vDeskWorldNorm;
+        ${receivesWaterWetness ? 'uniform sampler2D uDeskWetTex;' : ''}
 
         float deskNoise(vec2 p) {
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -382,32 +390,89 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
+        float v10WetAmt = 0.0;
+        ${receivesWaterWetness ? `
+        // V10 Live Water-Spill Wetness Map covering Resolute desk + surrounding carpet & front zabuton!
+        // World XZ bounds: X in [-1.15, 1.15], Z in [-1.15, 0.45]
+        vec2 wetUv = vec2((vDeskWorldPos.x + 1.15) / 2.30, (vDeskWorldPos.z + 1.15) / 1.60);
+        if (wetUv.x > 0.01 && wetUv.x < 0.99 && wetUv.y > 0.01 && wetUv.y < 0.99 && vDeskWorldPos.y < 0.48) {
+          float rawWet = texture2D(uDeskWetTex, wetUv).r;
+          // Break puddle edge slightly with fine surface capillary grain so drying looks organic!
+          float capNoise = deskSmoothNoise(vDeskWorldPos.xz * 48.0) * 0.14;
+          v10WetAmt = smoothstep(0.04, 0.42, rawWet - capNoise * (1.0 - rawWet));
+          // Physics of Wet Porous Surfaces: internal total reflection darkens albedo & turns roughness mirror-glossy!
+          diffuseColor.rgb *= mix(1.0, ${isCarpetNap || isCushionWear ? '0.46' : (isWalnutPatina ? '0.54' : '0.58')}, v10WetAmt);
+          roughnessFactor = mix(roughnessFactor, ${isCarpetNap || isCushionWear ? '0.32' : '0.065'}, v10WetAmt);
+        }` : ''}
+        ${isPlanarReflectDesk ? `
+        // V10 Lived-In Desk Signs of Life: forearm oil patina, subtle finger smudges near stones/weir, micro-scratches,
+        // and a faint dried ceramic tea-ring watermark near the Yunomi coaster (-0.64, -0.44)!
+        float palmL = exp(-dot((vDeskWorldPos.xz - vec2(-0.34, -0.22)) * vec2(7.5, 12.0), (vDeskWorldPos.xz - vec2(-0.34, -0.22)) * vec2(7.5, 12.0)));
+        float palmR = exp(-dot((vDeskWorldPos.xz - vec2( 0.36, -0.24)) * vec2(8.0, 12.5), (vDeskWorldPos.xz - vec2( 0.36, -0.24)) * vec2(8.0, 12.5)));
+        float smStone = exp(-dot((vDeskWorldPos.xz - vec2(-0.18, -0.42)) * vec2(15.0, 15.0), (vDeskWorldPos.xz - vec2(-0.18, -0.42)) * vec2(15.0, 15.0)));
+        float smClock = exp(-dot((vDeskWorldPos.xz - vec2( 0.44, -0.46)) * vec2(14.0, 14.0), (vDeskWorldPos.xz - vec2( 0.44, -0.46)) * vec2(14.0, 14.0)));
+        float smNoise = 0.6 + 0.4 * deskSmoothNoise(vDeskWorldPos.xz * 42.0);
+        float deskSmudge = clamp((palmL * 0.65 + palmR * 0.55 + smStone * 0.72 + smClock * 0.55) * smNoise, 0.0, 1.0);
+        // Hairline micro-scuffs from sliding tea cup / fountain pen / notebook
+        float microScuff = pow(deskSmoothNoise(vec2(vDeskWorldPos.x * 92.0 + vDeskWorldPos.z * 28.0, vDeskWorldPos.z * 115.0)), 6.0) * 0.22;
+        // Faint dried ceramic tea-ring next to left Yunomi coaster (-0.64, -0.44)
+        float dTea = length(vDeskWorldPos.xz - vec2(-0.565, -0.465));
+        float teaRing = smoothstep(0.005, 0.001, abs(dTea - 0.036)) * (0.4 + 0.6 * deskSmoothNoise(vDeskWorldPos.xz * 75.0));
+        roughnessFactor = clamp(roughnessFactor + deskSmudge * 0.14 * (1.0 - v10WetAmt) + microScuff * 0.16 + teaRing * 0.18, 0.055, 0.86);
+        diffuseColor.rgb *= (1.0 - teaRing * 0.12);` : ''}
         ${isWalnutPatina ? `
-        // V9 Dual-Lobe Hand-Rubbed Satin Lacquer & Open-Pore Grain Roughness Breakup on Espresso Walnut!
-        float woodWear = deskSmoothNoise(vDeskWorldPos.xy * 11.0 + vDeskWorldPos.zy * 9.0) * 0.56
+        // V10 Hand-Rubbed Satin Lacquer + Worn Front-Edge Patina & Open-Pore Grain Breakup on Espresso Walnut!
+        float woodWear = deskSmoothNoise(vDeskWorldPos.xy * 11.0 + vDeskWorldPos.zy * 9.0) * 0.54
                        + deskSmoothNoise(vDeskWorldPos.xy * 34.0 - vDeskWorldPos.zy * 28.0) * 0.28
-                       + deskSmoothNoise(vDeskWorldPos.xz * 82.0 + vDeskWorldPos.yy * 18.0) * 0.16;
-        roughnessFactor = clamp(roughnessFactor * mix(0.68, 1.36, woodWear), 0.16, 0.90);` : ''}
+                       + deskSmoothNoise(vDeskWorldPos.xz * 82.0 + vDeskWorldPos.yy * 18.0) * 0.18;
+        // Subtle hand-rubbed edge polish along front desk molding & drawer corners
+        float edgeRub = smoothstep(0.08, 0.0, abs(vDeskWorldPos.z + 0.20)) * smoothstep(0.05, 0.38, vDeskWorldPos.y) * 0.16;
+        roughnessFactor = clamp(roughnessFactor * mix(0.68, 1.38, woodWear) - edgeRub, 0.06, 0.90);
+        diffuseColor.rgb *= mix(1.0, 1.09, edgeRub * 3.0);` : ''}
         ${isWallPlaster ? `
-        // V9 Refined Architectural Matte Gypsum Plaster: soften harsh contrast & break specular into fine roller stipple!
+        // V9/V10 Refined Architectural Matte Gypsum Plaster: subtle roller stipple & soft Venetian tone!
         float wallMacro = deskSmoothNoise(vDeskWorldPos.xy * 2.2 + vDeskWorldPos.zy * 2.2) * 0.65
                         + deskSmoothNoise(vDeskWorldPos.xy * 14.0 - vDeskWorldPos.zy * 12.0) * 0.35;
         float wallMicro = deskSmoothNoise(vDeskWorldPos.xy * 110.0 + vDeskWorldPos.zy * 110.0);
         roughnessFactor = clamp(mix(0.86, 0.98, wallMacro * 0.70 + wallMicro * 0.30), 0.84, 0.99);
-        // Compress excessive concrete mottling into clean architectural Venetian charcoal plaster
         vec3 plasterMean = vec3(0.068, 0.075, 0.090);
         diffuseColor.rgb = mix(plasterMean, diffuseColor.rgb, 0.42);` : ''}
         ${isCarpetNap ? `
-        // V9 Directional Corporate Carpet Vacuum-Track Pile Nap & Micro-Loop Depth!
+        // V10 Lived-In Corporate Carpet: vacuum tracks + subtle worn walking-lane traffic patina
+        // leading from walnut door (+1.6,+1.3) -> front desk zabuton (0.0,+0.14) -> bonsai (-0.85,-0.35)!
         float vacBand = 0.5 + 0.5 * sin(vDeskWorldPos.x * 7.8 + deskSmoothNoise(vDeskWorldPos.xz * 2.2) * 1.1);
         float pileMic = deskSmoothNoise(vDeskWorldPos.xz * 145.0);
-        roughnessFactor = clamp(mix(0.86, 0.99, vacBand * 0.52 + pileMic * 0.48), 0.84, 0.99);
-        diffuseColor.rgb *= mix(0.92, 1.08, vacBand);` : ''}
+        float laneDoor = exp(-pow((vDeskWorldPos.z - (0.14 + vDeskWorldPos.x * 0.68)) * 2.4, 2.0)) * smoothstep(-0.35, 0.4, vDeskWorldPos.x);
+        float seatZone = exp(-dot((vDeskWorldPos.xz - vec2(0.0, 0.18)) * vec2(1.45, 1.65), (vDeskWorldPos.xz - vec2(0.0, 0.18)) * vec2(1.45, 1.65)));
+        float bonsaiStep = exp(-dot((vDeskWorldPos.xz - vec2(-0.78, -0.32)) * vec2(2.0, 2.0), (vDeskWorldPos.xz - vec2(-0.78, -0.32)) * vec2(2.0, 2.0)));
+        float trafficWear = clamp((laneDoor * 0.48 + seatZone * 0.72 + bonsaiStep * 0.45) * (0.7 + 0.3 * deskSmoothNoise(vDeskWorldPos.xz * 6.5)), 0.0, 1.0);
+        // Traffic gently flattens vacuum lines, adds subtle crushed-pile sheen & tiny warm dust lift!
+        float effVac = mix(vacBand, 0.5, trafficWear * 0.68);
+        roughnessFactor = clamp(mix(mix(0.86, 0.99, effVac * 0.52 + pileMic * 0.48), 0.78, trafficWear * 0.35), 0.30, 0.99);
+        diffuseColor.rgb *= mix(0.92, 1.08, effVac) * mix(vec3(1.0), vec3(1.06, 1.04, 1.01), trafficWear * 0.32);` : ''}
+        ${isCushionWear ? `
+        // V10 Lived-In Zabuton Pillow & Kotatsu Quilt Wear: subtle center seat fade, woven slub & seam patina!
+        float fabSlub = deskSmoothNoise(vDeskWorldPos.xz * 32.0 + vDeskWorldPos.yy * 18.0) * 0.6 + deskSmoothNoise(vDeskWorldPos.xz * 96.0) * 0.4;
+        float seatCenter = exp(-dot((vDeskWorldPos.xz - vec2(0.0, 0.14)) * vec2(3.8, 3.8), (vDeskWorldPos.xz - vec2(0.0, 0.14)) * vec2(3.8, 3.8)));
+        float creaseVar = 0.5 + 0.5 * sin(vDeskWorldPos.x * 38.0 + vDeskWorldPos.z * 26.0 + fabSlub * 3.0);
+        roughnessFactor = clamp(roughnessFactor * mix(0.92, 1.06, fabSlub) - seatCenter * 0.08, 0.30, 0.99);
+        diffuseColor.rgb *= mix(0.94, 1.06, fabSlub * 0.7 + creaseVar * 0.3) * mix(vec3(1.0), vec3(1.10, 1.06, 1.02), seatCenter * 0.42);` : ''}
+        ${isPlaqueSmudge ? `
+        // V10 Subtle Museum-Visitor Thumb/Finger-Oil Smudges near bottom corners & lower rim of Domoto #139 plaque!
+        float thL = exp(-dot((vDeskWorldPos.xz - vec2(-1.195, -0.575)) * vec2(32.0, 32.0), (vDeskWorldPos.xz - vec2(-1.195, -0.575)) * vec2(32.0, 32.0)));
+        float thR = exp(-dot((vDeskWorldPos.xz - vec2(-1.095, -0.615)) * vec2(36.0, 36.0), (vDeskWorldPos.xz - vec2(-1.095, -0.615)) * vec2(36.0, 36.0)));
+        float plOil = clamp((thL * 0.85 + thR * 0.72) * (0.65 + 0.35 * deskSmoothNoise(vDeskWorldPos.xy * 120.0)), 0.0, 1.0);
+        roughnessFactor = clamp(roughnessFactor + plOil * 0.24, 0.18, 0.82);` : ''}
         ${isBrushedMetal ? `
-        // V9 Anisotropic Linear Brushed Conductor Grain & Hand-Patina Micro-Roughness!
+        // V10 Anisotropic Linear Brushed Conductor Grain + Finger-Grab Polish Wear on Antique Brass Pulls!
         float brushGrain = deskSmoothNoise(vec2(vDeskWorldPos.x * 185.0 + vDeskWorldPos.z * 185.0, vDeskWorldPos.y * 16.0)) * 0.64
                          + deskSmoothNoise(vDeskWorldPos.xy * 10.0 + vDeskWorldPos.zy * 10.0) * 0.36;
-        roughnessFactor = clamp(roughnessFactor * mix(0.68, 1.42, brushGrain), 0.12, 0.76);` : ''}`
+        ${isBrassWear ? `
+        // Centers of Resolute drawer pulls are slightly smoother & brighter from daily hand contact!
+        float grabPolish = smoothstep(0.06, 0.0, abs(abs(vDeskWorldPos.x) - 0.53)) * 0.22;
+        roughnessFactor = clamp(roughnessFactor * mix(0.68, 1.42, brushGrain) - grabPolish, 0.12, 0.76);
+        diffuseColor.rgb *= (1.0 + grabPolish * 0.65);` : `
+        roughnessFactor = clamp(roughnessFactor * mix(0.68, 1.42, brushGrain), 0.12, 0.76);`}` : ''}`
       )
       .replace(
         '#include <lights_fragment_end>',
@@ -419,24 +484,19 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         vec3 twiTint = mix(vec3(1.0), vec3(1.16, 0.90, 0.72), uCyclesTwilight * 0.65);
         cyclesIrrad = cyclesIrrad * twiTint + vec3(0.32, 0.42, 0.62) * uCyclesLightning * 0.45;
 
-        // V9 CRITICAL PHYSICAL ENERGY CONSERVATION:
-        // Conductors (metals) have ZERO diffuse albedo! Multiplying by (1.0 - metalnessFactor)
-        // turns the architect lamp, mullions, brass pulls, stainless grate, and bronze plaque into
-        // genuine reflective metals instead of chalky diffuse-lit CG plastic!
+        // V9/V10 CRITICAL PHYSICAL ENERGY CONSERVATION:
+        // Conductors (metals) have ZERO diffuse albedo!
         vec3 viewW = normalize(cameraPosition - vDeskWorldPos);
         float ndotv = clamp(dot(normalize(vDeskWorldNorm), viewW), 0.0, 1.0);
         vec3 spectralTint = vec3(1.0);
         ${isWalnutPatina ? `
-        // Warm amber-mahogany subsurface wood fiber absorption spectrum!
         spectralTint = mix(vec3(1.08, 0.91, 0.76), vec3(1.0), ndotv * 0.55);` : ''}
         ${isMatteFibrous ? `
-        // Oren-Nayar rough diffuse retro-reflection response (velvety matte plaster/carpet/moss/linen!)
         float orenNayar = mix(0.84, 1.06, pow(1.0 - ndotv, 1.4) * 0.55 + 0.45);
         spectralTint *= orenNayar;` : ''}
         reflectedLight.indirectDiffuse = cyclesIrrad * diffuseColor.rgb * (1.0 - metalnessFactor) * spectralTint * uCyclesIntensity * uLmMul;
 
-        // V9 Lagarde/Frostbite Physically Based Specular & Cavity Occlusion (ALL surfaces!)
-        // Trapped crevices, under-desk shadows, bookcase recesses, and shaded lamp undersides lose fake IBL glare!
+        // Lagarde/Frostbite Physically Based Specular & Cavity Occlusion (ALL surfaces!)
         float cyclesLum = dot(cyclesIrrad, vec3(0.2126, 0.7152, 0.0722));
         float cyclesAO = smoothstep(0.008, 0.30, cyclesLum);
         float specOcc = clamp(pow(ndotv + cyclesAO, exp2(-16.0 * roughnessFactor - 1.0)) - 1.0 + cyclesAO, 0.0, 1.0);
@@ -444,10 +504,20 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
         reflectedLight.indirectSpecular *= mix(${isBookMat ? '0.03' : (isBrushedMetal ? '0.26' : '0.10')}, ${isBookMat ? '0.36' : '1.0'}, specOcc);
         reflectedLight.directSpecular *= mix(${isBookMat ? '0.02' : '0.12'}, ${isBookMat ? '0.28' : '1.0'}, cyclesAO);
         reflectedLight.directDiffuse *= mix(${isBookMat ? '0.10' : '0.28'}, 1.0, cyclesAO);` : ''}
+        ${receivesWaterWetness && !isPlanarReflectDesk ? `
+        // Glossy wet-puddle grazing sheen on splashed walnut, carpet, or zabuton!
+        if (v10WetAmt > 0.02) {
+          float wetF = 0.03 + 0.48 * pow(1.0 - ndotv, 4.0);
+          vec3 wetSky = mix(vec3(0.18, 0.24, 0.36), vec3(0.82, 0.90, 1.0), uCyclesDay);
+          reflectedLight.indirectSpecular += wetSky * wetF * v10WetAmt * (0.55 + 0.65 * cyclesAO);
+        }` : ''}
+        ${isPlaqueSmudge ? `
+        // Faint grazing oil-smudge specular haze on lower plaque edges (barely visible straight-on!)
+        float smHaze = pow(1.0 - ndotv, 2.2) * plOil * (0.04 + 0.08 * uCyclesDay);
+        reflectedLight.indirectSpecular += vec3(0.82, 0.80, 0.76) * smHaze;` : ''}
         ${isMineralStone && !isPlanarReflectDesk ? `
-        // Subtle natural crystalline quartz/mica micro-facet sparkle on cleaved grey slate & granite!
         float slateMica = pow(deskNoise(floor(vDeskWorldPos.xz * 360.0 + vDeskWorldPos.yy * 180.0 + viewW.xz * 5.0)), 20.0);
-        reflectedLight.indirectSpecular += vec3(slateMica * (0.14 + 0.28 * uCyclesDay) * cyclesAO);` : ''}
+        reflectedLight.indirectSpecular += vec3(slateMica * (0.12 + 0.24 * uCyclesDay) * cyclesAO);` : ''}
         ${isPlanarReflectDesk ? `
         // V6 Dynamic Soft Area-Shadow GI Coupling directly beneath the active floating hero!
         float heroGiOcc = 1.0;
@@ -459,15 +529,16 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
           heroGiOcc = 1.0 - clamp(softPenumbra * uHeroShadowStrength * 0.64, 0.0, 0.72);
           reflectedLight.indirectDiffuse *= heroGiOcc;
         }
-        // V5 Real-Time Honed Basalt Planar Mirror Reflection (with stone-vein & subtle patina roughness breakup!)
+        // V10 Real-Time Honed Basalt Planar Mirror Reflection (sharpened dramatically on WET splashed puddles & softly diffused over skin-oil smudges!)
         if (uReflectEnabled > 0.5 && vDeskWorldNorm.y > 0.78) {
           vec4 rClip = uReflectVP * vec4(vDeskWorldPos, 1.0);
           if (rClip.w > 0.01) {
             vec2 rUv = (rClip.xy / rClip.w) * 0.5 + 0.5;
             if (rUv.x > 0.005 && rUv.x < 0.995 && rUv.y > 0.005 && rUv.y < 0.995) {
               float patina = deskSmoothNoise(vDeskWorldPos.xz * 7.5) * 0.6 + deskSmoothNoise(vDeskWorldPos.xz * 23.0) * 0.4;
-              vec2 microDistort = (vec2(deskSmoothNoise(vDeskWorldPos.xz * 38.0), deskSmoothNoise(vDeskWorldPos.xz * 38.0 + 13.7)) - 0.5) * 0.0045;
-              float blurRad = mix(0.0042, 0.0115, patina);
+              vec2 microDistort = (vec2(deskSmoothNoise(vDeskWorldPos.xz * 38.0), deskSmoothNoise(vDeskWorldPos.xz * 38.0 + 13.7)) - 0.5) * mix(0.0045, 0.0008, v10WetAmt);
+              // Wet puddles reflect like crisp liquid glass; oil smudges slightly blur grazing reflections!
+              float blurRad = mix(mix(0.0042, 0.0115, patina) + deskSmudge * 0.006, 0.0014, v10WetAmt);
               vec2 baseUv = clamp(rUv + microDistort, vec2(0.006), vec2(0.994));
               vec3 reflCol = texture2D(uDeskReflectTex, baseUv).rgb * 0.24;
               reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2( blurRad, 0.0), 0.004, 0.996)).rgb * 0.11;
@@ -478,20 +549,22 @@ function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, 
               reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2(-blurRad * 0.75,  blurRad * 1.05), 0.004, 0.996)).rgb * 0.08;
               reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2( blurRad * 0.75, -blurRad * 1.05), 0.004, 0.996)).rgb * 0.08;
               reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2(-blurRad * 0.75, -blurRad * 1.05), 0.004, 0.996)).rgb * 0.08;
-              float fres = 0.048 + 0.36 * pow(1.0 - ndotv, 4.2);
-              float stoneGloss = mix(0.68, 1.18, 1.0 - patina);
-              float micaFleck = pow(deskNoise(floor(vDeskWorldPos.xz * 420.0 + viewW.xz * 6.0)), 18.0) * 0.45;
-              reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol * fres * stoneGloss * 1.35 * mix(0.62, 1.0, heroGiOcc), 0.88) + vec3(micaFleck * (0.18 + 0.35 * uCyclesDay));
+              float fres = mix(0.048, 0.095, v10WetAmt) + mix(0.36, 0.68, v10WetAmt) * pow(1.0 - ndotv, mix(4.2, 3.0, v10WetAmt));
+              float stoneGloss = mix(mix(0.68, 1.18, 1.0 - patina) * (1.0 - deskSmudge * 0.20), 1.65, v10WetAmt);
+              float micaFleck = pow(deskNoise(floor(vDeskWorldPos.xz * 420.0 + viewW.xz * 6.0)), 18.0) * 0.45 * (1.0 - v10WetAmt * 0.8);
+              // Subtle oily grazing haze over desk smudges
+              vec3 smudgeGlint = vec3(0.76, 0.80, 0.86) * deskSmudge * pow(1.0 - ndotv, 2.4) * (1.0 - v10WetAmt) * (0.04 + 0.08 * uCyclesDay);
+              reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol * fres * stoneGloss * 1.35 * mix(0.62, 1.0, heroGiOcc), mix(0.88, 0.96, v10WetAmt)) + vec3(micaFleck * (0.18 + 0.35 * uCyclesDay)) + smudgeGlint;
             }
           }
         }` : ''}`
       );
   };
-  mat.customProgramCacheKey = () => `v9-cycles-optics-${name || 'mat'}-${lmFloor.toFixed(2)}-${lmMul.toFixed(2)}-${isPlanarReflectDesk ? 'refl' : (isWalnutPatina ? 'walnut' : (isWallPlaster ? 'wall' : (isCarpetNap ? 'carpet' : (isBrushedMetal ? 'metal' : (isMineralStone ? 'stone' : (isBookMat ? 'book' : (isMatteFibrous ? 'matte' : 'std')))))))}`;
+  mat.customProgramCacheKey = () => `v10-cycles-wear-wet-${name || 'mat'}-${lmFloor.toFixed(2)}-${lmMul.toFixed(2)}-${isPlanarReflectDesk ? 'refl' : (isWalnutPatina ? 'walnut' : (isWallPlaster ? 'wall' : (isCarpetNap ? 'carpet' : (isCushionWear ? 'cush' : (isPlaqueSmudge ? 'plaque' : (isBrassWear ? 'brass' : (isBrushedMetal ? 'metal' : (isMineralStone ? 'stone' : (isBookMat ? 'book' : (isMatteFibrous ? 'matte' : 'std'))))))))))}`;
   mat.needsUpdate = true;
 }
 
-export function createV4CyclesRoom(textures = null, deskReflectTex = null) {
+export function createV4CyclesRoom(textures = null, deskReflectTex = null, deskWetTex = null) {
   const group = new THREE.Group();
   group.name = 'v4-cycles-room-12x12';
 
@@ -502,12 +575,16 @@ export function createV4CyclesRoom(textures = null, deskReflectTex = null) {
   const lmDayFurn = loadRgbmlightmap(texLoader, 'lm_day_furn.webp');
   const frostedHallTex = createFrostedHallwayTexture();
 
+  const fallbackWet = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+  fallbackWet.needsUpdate = true;
+
   const sharedUniforms = {
     uCyclesDay: { value: 0.0 },
     uCyclesTwilight: { value: 0.0 },
     uCyclesLightning: { value: 0.0 },
     uCyclesIntensity: { value: 1.05 },
     uDeskReflectTex: { value: deskReflectTex },
+    uDeskWetTex: { value: deskWetTex || fallbackWet },
     uReflectVP: { value: new THREE.Matrix4() },
     uReflectEnabled: { value: deskReflectTex ? 1.0 : 0.0 },
     uHeroPos: { value: new THREE.Vector3(0, 0.67, -0.63) },

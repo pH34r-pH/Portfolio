@@ -1,11 +1,11 @@
 /**
- * V9 True 3D Solid-Needle Coast Redwood (Sequoia sempervirens) GPU-Instanced Foliage Engine.
+ * V10 True 3D Solid-Needle Coast Redwood (Sequoia sempervirens) GPU-Instanced Foliage Engine.
  *
- * ZERO flat 2D alpha cards or billboards! Every single needle on the Domoto #139 Coast Redwood
- * bonsai forest is a genuine 3D solid keeled prism blade with physical thickness (~0.45mm),
- * raised dorsal midrib, sharp pointed apex, natural two-ranked feathery comb splay, waxy
- * cuticle clearcoat micro-specular, spectral chlorophyll backlit transmission (SSS), and
- * deep interior canopy ambient occlusion — rendered in ONE GPU InstancedMesh draw call!
+ * ZERO flat 2D alpha cards! Renders ~68,000+ genuine watertight 3D solid keeled Sequoia needles
+ * across 4 biologically distinct irregular sprig archetypes (Asymmetric Mature Comb, Wild Forked
+ * Growing Shoot, Gnarled Wind-Swept Spur with occasional copper winter needles, and Sparse Airy
+ * Interior Twig) PLUS per-instance vertex-shader micro-bending & twisting (`aSprigSeed`) so no
+ * two needles or clusters ever look uniformly repeated — even at 3 cm macro walk-up zoom!
  */
 
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
@@ -13,19 +13,30 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 const V4_BASE = new URL('../../assets/v4/', import.meta.url).href;
 
 /**
- * Constructs ONE watertight true-3D Coast Redwood shoot sprig in local space:
- *  - Length 1.0 along +Z, arched gently upward (+Y) then drooping subtly at tip
- *  - Tapered 3D woody rachis stem
- *  - 26 individual 3D SOLID keeled prism needles (12 opposite two-ranked pairs + 2 apical tips)
- *  - Vertex colors encode:
- *      R = freshness (0.08 mature dark conifer base -> 0.96 bright spring-green growing tip)
- *      G = dorsal/ventral light-catching shading (0.58 underside keel -> 1.0 glossy upper midrib)
- *      B = woody stem mask (1.0 on central twig stem, 0.0 on evergreen needles)
+ * Builds ONE of 4 genuinely distinct organic 3D solid-needle Coast Redwood sprig archetypes:
+ *  - Archetype 0: Asymmetric Mature Flat Comb (varied needle lengths 0.60x-1.40x, irregular gaps & twist)
+ *  - Archetype 1: Wild Forked Growing Shoot (Y-branching twin tip with tender bright chartreuse growth)
+ *  - Archetype 2: Gnarled Wind-Swept Compact Spur (curled tousled older needles + occasional dry copper needle)
+ *  - Archetype 3: Sparse Irregular Interior Twig (crooked woody rachis with scattered uneven needles)
+ *
+ * Vertex color channels encode:
+ *   R = freshness (0.06 deep mature forest -> 0.96 bright spring tip; > 1.05 flags aged copper winter needle!)
+ *   G = dorsal/ventral keel shading (0.56 underside -> 1.0 glossy upper midrib)
+ *   B = woody stem mask (1.0 on rachis twig, 0.0 on evergreen needles)
  */
-function createTrue3DRedwoodSprigGeometry() {
+function createSprigArchetypeGeometry(archId) {
   const positions = [];
   const colors = [];
   const indices = [];
+
+  let seed = (1391960 + archId * 7919) >>> 0;
+  function rand() {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  function rRange(lo, hi) {
+    return lo + rand() * (hi - lo);
+  }
 
   function pushVert(x, y, z, r, g, b) {
     const idx = positions.length / 3;
@@ -38,144 +49,152 @@ function createTrue3DRedwoodSprigGeometry() {
     indices.push(a, b, c);
   }
 
-  // Spine arch curve along local +Z (t in 0..1)
-  function spinePoint(t) {
+  const bendX = rRange(-0.085, 0.085);
+  const droopY = 0.14 + rRange(-0.05, 0.12);
+  const archY = 0.065 + rRange(-0.025, 0.04);
+  const wobbleFreq = rRange(1.0, 1.85);
+  const wobbleAmp = archId === 3 ? 0.042 : 0.022;
+
+  function spinePoint(t, forkSide = 0.0) {
     const z = t;
-    const y = Math.sin(t * Math.PI) * 0.065 - t * t * 0.14;
-    const x = Math.sin(t * Math.PI * 1.15) * 0.018;
+    const x = Math.sin(t * Math.PI * wobbleFreq) * wobbleAmp + t * t * bendX + forkSide * Math.max(0.0, t - 0.42) * 0.48;
+    const y = Math.sin(t * Math.PI) * archY - t * t * droopY;
     return [x, y, z];
   }
 
-  // 1. 3D Tapered Woody Rachis Shoot (4-sided diamond prism tube, 6 spine segments)
-  const stemSegs = 6;
-  const stemRings = [];
-  for (let i = 0; i <= stemSegs; i++) {
-    const t = i / stemSegs;
-    const [sx, sy, sz] = spinePoint(t * 0.94);
-    const rad = 0.022 * (1.0 - t * 0.68);
-    const r = 0.25 + t * 0.45; // Browner at base -> greenish young shoot toward tip
-    const ring = [
-      pushVert(sx, sy + rad, sz, r, 0.95, 1.0),
-      pushVert(sx + rad, sy, sz, r, 0.78, 1.0),
-      pushVert(sx, sy - rad, sz, r, 0.55, 1.0),
-      pushVert(sx - rad, sy, sz, r, 0.78, 1.0),
-    ];
-    stemRings.push(ring);
-  }
-  for (let i = 0; i < stemSegs; i++) {
-    const r0 = stemRings[i];
-    const r1 = stemRings[i + 1];
-    for (let s = 0; s < 4; s++) {
-      const sn = (s + 1) % 4;
-      pushTri(r0[s], r0[sn], r1[sn]);
-      pushTri(r0[s], r1[sn], r1[s]);
+  function addStemBranch(tStart, tEnd, forkSide, rBase) {
+    const segs = 5;
+    const rings = [];
+    for (let i = 0; i <= segs; i++) {
+      const f = i / segs;
+      const t = tStart + (tEnd - tStart) * f;
+      const [sx, sy, sz] = spinePoint(t, forkSide);
+      const rad = rBase * (1.0 - f * 0.68);
+      const r = 0.22 + t * 0.48;
+      rings.push([
+        pushVert(sx, sy + rad, sz, r, 0.95, 1.0),
+        pushVert(sx + rad, sy, sz, r, 0.78, 1.0),
+        pushVert(sx, sy - rad, sz, r, 0.55, 1.0),
+        pushVert(sx - rad, sy, sz, r, 0.78, 1.0),
+      ]);
     }
-  }
-  const stemTip = pushVert(...spinePoint(0.97), 0.80, 0.92, 1.0);
-  const lastR = stemRings[stemRings.length - 1];
-  for (let s = 0; s < 4; s++) {
-    pushTri(lastR[s], lastR[(s + 1) % 4], stemTip);
+    for (let i = 0; i < segs; i++) {
+      const r0 = rings[i], r1 = rings[i + 1];
+      for (let s = 0; s < 4; s++) {
+        const sn = (s + 1) % 4;
+        pushTri(r0[s], r0[sn], r1[sn]);
+        pushTri(r0[s], r1[sn], r1[s]);
+      }
+    }
+    const tip = pushVert(...spinePoint(Math.min(0.98, tEnd + 0.03), forkSide), 0.80, 0.92, 1.0);
+    const last = rings[rings.length - 1];
+    for (let s = 0; s < 4; s++) pushTri(last[s], last[(s + 1) % 4], tip);
   }
 
-  // 2. Helper to append ONE genuine 3D SOLID keeled Coast Redwood needle (watertight 12-tri prism spear!)
-  function addSolid3DNeedle(ox, oy, oz, dx, dy, dz, len, halfW, halfThick, freshness, rollRad) {
-    // Orthonormal local frame for the needle: forward = d, right = side, up = thickness keel
+  // 1. Woody Rachis Shoot (single crooked shoot or Y-forked twin shoot for Archetype 1!)
+  if (archId === 1) {
+    addStemBranch(0.0, 0.46, 0.0, 0.023);
+    addStemBranch(0.42, 0.94, -0.45, 0.015);
+    addStemBranch(0.42, 0.92,  0.45, 0.014);
+  } else {
+    addStemBranch(0.0, 0.94, 0.0, archId === 2 ? 0.024 : 0.021);
+  }
+
+  // 2. Watertight 12-tri 3D SOLID keeled needle with organic curvature, bend & thickness variation!
+  function addSolid3DNeedle(ox, oy, oz, dx, dy, dz, len, halfW, halfThick, freshness, rollRad, curveBow, curveLat) {
     const dLen = Math.hypot(dx, dy, dz) || 1.0;
     const fx = dx / dLen, fy = dy / dLen, fz = dz / dLen;
-    // Cross(up(0,1,0), fwd) -> right
     let rx = fz, ry = 0, rz = -fx;
     const rLen = Math.hypot(rx, ry, rz) || 1.0;
     rx /= rLen; rz /= rLen;
-    // up = cross(fwd, right)
     let ux = fy * rz - fz * ry;
     let uy = fz * rx - fx * rz;
     let uz = fx * ry - fy * rx;
-    // Apply natural slight roll twist around needle axis
     const cr = Math.cos(rollRad), sr = Math.sin(rollRad);
     const rx2 = rx * cr + ux * sr, ry2 = ry * cr + uy * sr, rz2 = rz * cr + uz * sr;
     const ux2 = -rx * sr + ux * cr, uy2 = -ry * sr + uy * cr, uz2 = -rz * sr + uz * cr;
 
-    // 3 cross-sections along needle blade: base (0.0), broad mid-blade (0.48), sharp pointed apex (1.0)
-    // Mid-blade bows slightly upward (+up) like a living turgid conifer needle!
+    const midFrac = 0.44 + rRange(-0.06, 0.08);
     const bX = ox, bY = oy, bZ = oz;
-    const mX = ox + fx * (len * 0.48) + ux2 * (len * 0.045);
-    const mY = oy + fy * (len * 0.48) + uy2 * (len * 0.045);
-    const mZ = oz + fz * (len * 0.48) + uz2 * (len * 0.045);
-    const tX = ox + fx * len + ux2 * (len * 0.012);
-    const tY = oy + fy * len + uy2 * (len * 0.012);
-    const tZ = oz + fz * len + uz2 * (len * 0.012);
+    const mX = ox + fx * (len * midFrac) + ux2 * (len * curveBow) + rx2 * (len * curveLat * 0.45);
+    const mY = oy + fy * (len * midFrac) + uy2 * (len * curveBow) + ry2 * (len * curveLat * 0.45);
+    const mZ = oz + fz * (len * midFrac) + uz2 * (len * curveBow) + rz2 * (len * curveLat * 0.45);
+    const tX = ox + fx * len + ux2 * (len * curveBow * 0.25) + rx2 * (len * curveLat);
+    const tY = oy + fy * len + uy2 * (len * curveBow * 0.25) + ry2 * (len * curveLat);
+    const tZ = oz + fz * len + uz2 * (len * curveBow * 0.25) + rz2 * (len * curveLat);
 
-    const fBase = Math.max(0.05, freshness * 0.62);
-    const fMid = Math.min(1.0, freshness * 0.90 + 0.06);
-    const fTip = Math.min(1.0, freshness * 1.05 + 0.14);
+    const isCopper = freshness > 1.05;
+    const fBase = isCopper ? 1.25 : Math.max(0.05, freshness * 0.62);
+    const fMid  = isCopper ? 1.25 : Math.min(1.0, freshness * 0.90 + 0.06);
+    const fTip  = isCopper ? 1.25 : Math.min(1.0, freshness * 1.05 + 0.14);
 
-    // Base narrow petiole ring (4 verts: top-keel, right-edge, bot-keel, left-edge)
     const bw = halfW * 0.42;
     const bt = halfThick * 0.85;
-    const bTop = pushVert(bX + ux2 * bt, bY + uy2 * bt, bZ + uz2 * bt, fBase, 0.94, 0.0);
-    const bRgt = pushVert(bX + rx2 * bw, bY + ry2 * bw, bZ + rz2 * bw, fBase, 0.78, 0.0);
-    const bBot = pushVert(bX - ux2 * bt * 0.7, bY - uy2 * bt * 0.7, bZ - uz2 * bt * 0.7, fBase, 0.56, 0.0);
-    const bLft = pushVert(bX - rx2 * bw, bY - ry2 * bw, bZ - rz2 * bw, fBase, 0.78, 0.0);
-
-    // Mid broad keeled blade ring (4 verts — crisp physical 3D thickness!)
-    const mTop = pushVert(mX + ux2 * halfThick, mY + uy2 * halfThick, mZ + uz2 * halfThick, fMid, 1.00, 0.0);
-    const mRgt = pushVert(mX + rx2 * halfW, mY + ry2 * halfW, mZ + rz2 * halfW, fMid, 0.84, 0.0);
-    const mBot = pushVert(mX - ux2 * halfThick * 0.75, mY - uy2 * halfThick * 0.75, mZ - uz2 * halfThick * 0.75, fMid, 0.58, 0.0);
-    const mLft = pushVert(mX - rx2 * halfW, mY - ry2 * halfW, mZ - rz2 * halfW, fMid, 0.84, 0.0);
-
-    // Sharp pointed apex tip
+    const bRing = [
+      pushVert(bX + ux2 * bt, bY + uy2 * bt, bZ + uz2 * bt, fBase, 0.94, 0.0),
+      pushVert(bX + rx2 * bw, bY + ry2 * bw, bZ + rz2 * bw, fBase, 0.78, 0.0),
+      pushVert(bX - ux2 * bt * 0.7, bY - uy2 * bt * 0.7, bZ - uz2 * bt * 0.7, fBase, 0.56, 0.0),
+      pushVert(bX - rx2 * bw, bY - ry2 * bw, bZ - rz2 * bw, fBase, 0.78, 0.0),
+    ];
+    const mRing = [
+      pushVert(mX + ux2 * halfThick, mY + uy2 * halfThick, mZ + uz2 * halfThick, fMid, 1.00, 0.0),
+      pushVert(mX + rx2 * halfW, mY + ry2 * halfW, mZ + rz2 * halfW, fMid, 0.84, 0.0),
+      pushVert(mX - ux2 * halfThick * 0.75, mY - uy2 * halfThick * 0.75, mZ - uz2 * halfThick * 0.75, fMid, 0.58, 0.0),
+      pushVert(mX - rx2 * halfW, mY - ry2 * halfW, mZ - rz2 * halfW, fMid, 0.84, 0.0),
+    ];
     const vTip = pushVert(tX, tY, tZ, fTip, 0.96, 0.0);
 
-    // 4 quads (8 tris) base -> mid
-    const bRing = [bTop, bRgt, bBot, bLft];
-    const mRing = [mTop, mRgt, mBot, mLft];
     for (let s = 0; s < 4; s++) {
       const sn = (s + 1) % 4;
       pushTri(bRing[s], mRing[s], mRing[sn]);
       pushTri(bRing[s], mRing[sn], bRing[sn]);
-    }
-    // 4 tris mid -> pointed apex tip
-    for (let s = 0; s < 4; s++) {
-      const sn = (s + 1) % 4;
       pushTri(mRing[s], vTip, mRing[sn]);
     }
   }
 
-  // Deterministic micro-variation for natural botanical irregularity
-  let seed = 1391960;
-  function rand() {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  }
-
-  // 12 opposite two-ranked pairs of flat pointed Coast Redwood needles (24 solid 3D blades!)
-  const pairs = 12;
+  // 3. Populate irregular biological two-ranked Sequoia needles with natural size/angle/gap inconsistencies!
+  const pairs = archId === 0 ? 12 : (archId === 1 ? 10 : (archId === 2 ? 11 : 8));
   for (let i = 0; i < pairs; i++) {
-    const t = 0.07 + (i / (pairs - 1)) * 0.84;
-    const [sx, sy, sz] = spinePoint(t);
-    // Authentic Sequoia leaf-length envelope: shorter near shoot base & tip, lush in middle
-    const env = Math.pow(Math.sin(Math.min(0.95, Math.max(0.08, t)) * Math.PI), 0.48);
-    for (const side of [-1, 1]) {
-      const jitter = (rand() - 0.5) * 0.14;
-      // Forward angle sweeps tighter toward tip (62 deg at base -> 32 deg near apex!)
-      const splayRad = side * (1.06 - t * 0.48 + jitter * 0.5);
-      // Slight upward V-cup dihedral + tiny natural flutter
-      const pitchY = 0.14 + (rand() - 0.5) * 0.24 - t * 0.10;
-      const dx = Math.sin(splayRad);
-      const dz = Math.cos(splayRad);
-      const nLen = (0.24 + 0.26 * env) * (0.88 + rand() * 0.24);
-      const nHalfW = (0.036 + 0.018 * env) * (0.90 + rand() * 0.20);
-      const nHalfT = 0.0165 + 0.006 * env; // Real visible 3D thickness & dorsal keel!
-      const fresh = Math.min(1.0, Math.max(0.0, t * 0.78 + 0.12 + (rand() - 0.5) * 0.14));
-      const roll = side * (0.16 + (rand() - 0.5) * 0.28);
-      addSolid3DNeedle(sx + side * 0.008, sy, sz, dx, pitchY, dz, nLen, nHalfW, nHalfT, fresh, roll);
+    const tRaw = 0.06 + (i / Math.max(1, pairs - 1)) * 0.85 + rRange(-0.032, 0.032);
+    const t = Math.max(0.05, Math.min(0.94, tRaw));
+    const forks = (archId === 1 && t > 0.45) ? [-0.45, 0.45] : [0.0];
+    for (const fb of forks) {
+      const [sx, sy, sz] = spinePoint(t, fb);
+      const env = Math.pow(Math.sin(Math.min(0.95, Math.max(0.08, t)) * Math.PI), 0.46);
+      for (const side of [-1, 1]) {
+        // Real biological gaps (missing/broken/unevenly spaced needles!)
+        if (archId === 3 && rand() < 0.26) continue;
+        if (archId === 0 && rand() < 0.09) continue;
+
+        // Wide organic variation in splay angle, upward/downward pitch, needle length, width, and curve!
+        const splayRad = side * (1.06 - t * 0.46 + rRange(-0.26, 0.26)) + fb * 0.30;
+        const pitchY = 0.12 - t * 0.10 + rRange(-0.28, 0.30);
+        const dx = Math.sin(splayRad);
+        const dz = Math.cos(splayRad);
+        const lenVar = rRange(0.58, 1.44) * (archId === 2 ? 0.84 : 1.0);
+        const widVar = rRange(0.72, 1.36);
+        const nLen = (0.22 + 0.26 * env) * lenVar;
+        const nHalfW = (0.034 + 0.018 * env) * widVar;
+        const nHalfT = (0.016 + 0.006 * env) * rRange(0.78, 1.28);
+
+        // Occasional weathered dry copper-brown winter needle near base of gnarled spurs!
+        const isCopper = archId === 2 && i < 3 && rand() < 0.24;
+        const fresh = isCopper ? 1.25 : Math.min(1.0, Math.max(0.04, t * 0.78 + 0.10 + rRange(-0.18, 0.20)));
+        const roll = side * rRange(-0.24, 0.54);
+        const bow = rRange(-0.035, 0.085);
+        const lat = rRange(-0.065, 0.065);
+        addSolid3DNeedle(sx + side * 0.008, sy, sz, dx, pitchY, dz, nLen, nHalfW, nHalfT, fresh, roll, bow, lat);
+      }
     }
   }
 
-  // 2 delicate terminal apical tip needles extending forward from the shoot tip
-  const [tx, ty, tz] = spinePoint(0.94);
-  addSolid3DNeedle(tx, ty, tz, -0.22, 0.08, 0.96, 0.22, 0.028, 0.013, 0.94, -0.12);
-  addSolid3DNeedle(tx, ty, tz,  0.22, 0.10, 0.96, 0.21, 0.028, 0.013, 0.96,  0.12);
+  // Irregular apical tip shoots
+  const tipForks = archId === 1 ? [-0.45, 0.45] : [0.0];
+  for (const fb of tipForks) {
+    const [tx, ty, tz] = spinePoint(0.93, fb);
+    addSolid3DNeedle(tx, ty, tz, -0.22 + fb * 0.35 + rRange(-0.1, 0.1), rRange(0.0, 0.22), 0.96, rRange(0.16, 0.28), rRange(0.024, 0.036), 0.013, 0.94, rRange(-0.2, 0.2), 0.03, rRange(-0.04, 0.04));
+    addSolid3DNeedle(tx, ty, tz,  0.22 + fb * 0.35 + rRange(-0.1, 0.1), rRange(0.0, 0.22), 0.96, rRange(0.15, 0.26), rRange(0.024, 0.036), 0.013, 0.96, rRange(-0.2, 0.2), 0.03, rRange(-0.04, 0.04));
+  }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -186,11 +205,9 @@ function createTrue3DRedwoodSprigGeometry() {
 }
 
 /**
- * Creates the physically-based Coast Redwood botanical material for the true-3D instanced needles:
- *  - Per-instance canopy occlusion (`aSprigAO`) & botanical hue variation (`aSprigHue`)
- *  - Waxy conifer cuticle specular clearcoat sheen (catches crisp glints at close range!)
- *  - Spectral chlorophyll absorption & backlit translucent SSS glow from the Tokyo window & architect lamp!
- *  - Synchronized Day/Night Cycles GI irradiance scaling!
+ * Physically based Coast Redwood botanical shader with per-instance organic vertex warping (`aSprigSeed`),
+ * authentic Domoto #139 emerald + chartreuse + weathered winter-copper spectrum, restrained waxy cuticle
+ * specular, Lagarde specular occlusion, and spectral chlorophyll backlit SSS!
  */
 function createTrue3DNeedleMaterial(sharedUniforms) {
   const mat = new THREE.MeshPhysicalMaterial({
@@ -218,6 +235,7 @@ function createTrue3DNeedleMaterial(sharedUniforms) {
         `#include <common>
         attribute float aSprigAO;
         attribute float aSprigHue;
+        attribute float aSprigSeed;
         varying float vSprigAO;
         varying float vSprigHue;
         varying vec3 vNeedleWorldPos;
@@ -230,6 +248,20 @@ function createTrue3DNeedleMaterial(sharedUniforms) {
         vSprigAO = aSprigAO;
         vSprigHue = aSprigHue;
         vNeedleMeta = color;
+        // V10 Per-Instance Biological Micro-Warping: bends, droops, and twists EVERY sprig uniquely
+        // so zero two needle sprays ever share identical silhouette or orientation!
+        float zProg = clamp(transformed.z, 0.0, 1.2);
+        float sA = sin(aSprigSeed * 62.8318);
+        float sB = cos(aSprigSeed * 43.173);
+        float sC = sin(aSprigSeed * 91.412 + transformed.z * 7.5 + transformed.x * 9.0);
+        transformed.x += (zProg * zProg) * sA * 0.14 + sC * 0.018 * zProg;
+        transformed.y += (zProg * zProg) * sB * 0.12 - abs(transformed.x) * (0.06 * sA);
+        // Subtle axial twist along the shoot
+        float tw = zProg * sB * 0.34;
+        float ct = cos(tw), st = sin(tw);
+        vec2 rxy = vec2(transformed.x * ct - transformed.y * st, transformed.x * st + transformed.y * ct);
+        transformed.xy = rxy;
+
         vec4 instWPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
         vNeedleWorldPos = instWPos.xyz;
         vNeedleWorldNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);`
@@ -251,7 +283,6 @@ function createTrue3DNeedleMaterial(sharedUniforms) {
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        // Decode botanical vertex attributes -> true Pacific Coast Redwood (Sequoia sempervirens) spectral albedo!
         float freshness = vNeedleMeta.r;
         float keelShade = vNeedleMeta.g;
         float isWoodStem = vNeedleMeta.b;
@@ -263,25 +294,27 @@ function createTrue3DNeedleMaterial(sharedUniforms) {
 
         vec3 needleCol = mix(matureDark, sunlitMid, smoothstep(0.05, 0.62, freshness));
         needleCol = mix(needleCol, freshTip, smoothstep(0.58, 0.98, freshness));
-        // Subtle cool stomatal underside
+        // Occasional authentic dried copper-bronze winter needle tucked inside gnarled spurs!
+        if (freshness > 1.05) {
+          needleCol = mix(vec3(0.19, 0.105, 0.038), vec3(0.25, 0.145, 0.052), vSprigHue);
+        }
         float underMask = clamp(1.0 - keelShade * 1.25, 0.0, 1.0);
         needleCol = mix(needleCol, needleCol * vec3(0.74, 0.88, 0.86), underMask * 0.38);
         needleCol *= mix(0.66, 1.12, keelShade);
 
-        // Slender reddish-brown woody rachis twig color
-        vec3 stemCol = mix(vec3(0.14, 0.075, 0.042), vec3(0.12, 0.14, 0.052), freshness);
+        vec3 stemCol = mix(vec3(0.14, 0.075, 0.042), vec3(0.12, 0.14, 0.052), min(freshness, 1.0));
         diffuseColor.rgb = mix(needleCol, stemCol, isWoodStem);`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        // Restrained waxy cuticle needles (~0.48-0.60, NO silvery sky glare!) vs matte woody shoot stem (~0.86)
-        roughnessFactor = mix(mix(0.60, 0.46, vNeedleMeta.r), 0.86, vNeedleMeta.b);`
+        float isDry = step(1.05, vNeedleMeta.r);
+        float nRough = mix(mix(0.60, 0.46, clamp(vNeedleMeta.r, 0.0, 1.0)), 0.86, isDry);
+        roughnessFactor = mix(nRough, 0.88, vNeedleMeta.b);`
       )
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
-        // 1. Physically grounded Cycles ambient light + deep interior canopy self-occlusion!
         float ao = clamp(vSprigAO, 0.12, 1.0);
         float aoSq = ao * ao;
         vec3 nightAmb = vec3(0.24, 0.20, 0.15) * (0.48 + 0.52 * ao);
@@ -290,25 +323,22 @@ function createTrue3DNeedleMaterial(sharedUniforms) {
         vec3 twiTint  = mix(vec3(1.0), vec3(1.18, 0.88, 0.70), uCyclesTwilight * 0.65);
         ambIrrad = ambIrrad * twiTint + vec3(0.28, 0.38, 0.58) * uCyclesLightning * 0.42;
 
-        // Upper canopy pads receive crisp sky/window bounce; deep interior cavities stay velvety dark!
         float upWrap = 0.55 + 0.45 * clamp(vNeedleWorldNorm.y, -1.0, 1.0);
         reflectedLight.indirectDiffuse = diffuseColor.rgb * ambIrrad * ao * upWrap * 0.95;
 
-        // Lagarde/Frostbite physically based specular occlusion inside dense redwood boughs
         vec3 vDir = normalize(cameraPosition - vNeedleWorldPos);
         float ndotv = clamp(dot(vNeedleWorldNorm, vDir), 0.0, 1.0);
         float specOcc = clamp(pow(ndotv + ao, exp2(-16.0 * roughnessFactor - 1.0)) - 1.0 + ao, 0.0, 1.0);
-        reflectedLight.indirectSpecular *= specOcc * mix(0.25, 1.0, ao);
+        reflectedLight.indirectSpecular *= specOcc * mix(0.22, 1.0, ao);
         reflectedLight.directDiffuse *= mix(0.22, 1.0, aoSq);
         reflectedLight.directSpecular *= mix(0.14, 1.0, ao);
 
-        // 2. Spectral Chlorophyll Translucent Subsurface Scattering (backlit emerald-gold glow!)
-        if (vNeedleMeta.b < 0.5) {
+        // Spectral Chlorophyll Translucent Subsurface Scattering (backlit emerald-gold glow!)
+        if (vNeedleMeta.b < 0.5 && vNeedleMeta.r < 1.05) {
           vec3 winL  = normalize(vec3(0.12, 0.46, -1.0));
-          vec3 lampL = normalize(vec3(-1.02, 1.18, -0.22) - vNeedleWorldPos);
+          vec3 lampL = normalize(vec3(-1.24, 1.18, -0.18) - vNeedleWorldPos);
           float backWin  = pow(clamp(dot(vDir, -winL + vNeedleWorldNorm * 0.32), 0.0, 1.0), 2.6);
           float backLamp = pow(clamp(dot(vDir, -lampL + vNeedleWorldNorm * 0.32), 0.0, 1.0), 2.8);
-          // Only outer thin needle tips transmit strong chlorophyll green-gold light!
           float thinMask = (0.35 + 0.65 * vNeedleMeta.r) * smoothstep(0.22, 0.88, ao);
           vec3 chloroSpectrum = vec3(0.42, 0.86, 0.14);
           vec3 sssWin  = chloroSpectrum * backWin  * (0.16 + 0.88 * uCyclesDay) * 0.44;
@@ -317,13 +347,13 @@ function createTrue3DNeedleMaterial(sharedUniforms) {
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'v9-true3d-redwood-needles-pbr';
+  mat.customProgramCacheKey = () => 'v10-true3d-redwood-4archetype-pbr';
   return mat;
 }
 
 /**
- * Loads `redwood_sprigs.bin` (exported from Blender with exact branch-tip transforms & canopy AO)
- * and builds the single-draw-call GPU-instanced true-3D solid Coast Redwood foliage canopy!
+ * Loads `redwood_sprigs.bin` (14 floats/sprig: pos, quat, scale, ao, hue, archetype, seed)
+ * and builds 4 GPU-instanced true-3D solid Coast Redwood foliage archetype batches!
  */
 export async function loadTrue3DRedwoodFoliage(sharedUniforms) {
   const res = await fetch(V4_BASE + 'redwood_sprigs.bin');
@@ -332,41 +362,62 @@ export async function loadTrue3DRedwoodFoliage(sharedUniforms) {
   }
   const buf = await res.arrayBuffer();
   const data = new Float32Array(buf);
-  const STRIDE = 12; // px, py, pz, qx, qy, qz, qw, sx, sy, sz, ao, hue
-  const count = Math.floor(data.length / STRIDE);
-  if (count <= 0) return null;
+  const STRIDE = data.length % 14 === 0 ? 14 : 12;
+  const totalCount = Math.floor(data.length / STRIDE);
+  if (totalCount <= 0) return null;
 
-  const geo = createTrue3DRedwoodSprigGeometry();
-  const aoArr = new Float32Array(count);
-  const hueArr = new Float32Array(count);
-  geo.setAttribute('aSprigAO', new THREE.InstancedBufferAttribute(aoArr, 1));
-  geo.setAttribute('aSprigHue', new THREE.InstancedBufferAttribute(hueArr, 1));
+  // Partition sprigs into 4 biological archetype buckets
+  const buckets = [[], [], [], []];
+  for (let i = 0; i < totalCount; i++) {
+    const o = i * STRIDE;
+    const archId = STRIDE === 14 ? Math.max(0, Math.min(3, Math.round(data[o + 12]))) : (i % 4);
+    buckets[archId].push(o);
+  }
 
+  const foliageGroup = new THREE.Group();
+  foliageGroup.name = 'Redwood_True3DNeedles_4Archetypes';
   const mat = createTrue3DNeedleMaterial(sharedUniforms);
-  const inst = new THREE.InstancedMesh(geo, mat, count);
-  inst.name = 'Redwood_True3DNeedles_Instanced';
-  inst.castShadow = true;
-  inst.receiveShadow = true;
-  inst.frustumCulled = false;
 
   const dummyPos = new THREE.Vector3();
   const dummyQuat = new THREE.Quaternion();
   const dummyScale = new THREE.Vector3();
   const mat4 = new THREE.Matrix4();
 
-  for (let i = 0; i < count; i++) {
-    const o = i * STRIDE;
-    dummyPos.set(data[o], data[o + 1], data[o + 2]);
-    dummyQuat.set(data[o + 3], data[o + 4], data[o + 5], data[o + 6]).normalize();
-    dummyScale.set(data[o + 7], data[o + 8], data[o + 9]);
-    mat4.compose(dummyPos, dummyQuat, dummyScale);
-    inst.setMatrixAt(i, mat4);
-    aoArr[i] = data[o + 10];
-    hueArr[i] = data[o + 11];
+  for (let archId = 0; archId < 4; archId++) {
+    const offsets = buckets[archId];
+    if (offsets.length === 0) continue;
+
+    const geo = createSprigArchetypeGeometry(archId);
+    const aoArr = new Float32Array(offsets.length);
+    const hueArr = new Float32Array(offsets.length);
+    const seedArr = new Float32Array(offsets.length);
+    geo.setAttribute('aSprigAO', new THREE.InstancedBufferAttribute(aoArr, 1));
+    geo.setAttribute('aSprigHue', new THREE.InstancedBufferAttribute(hueArr, 1));
+    geo.setAttribute('aSprigSeed', new THREE.InstancedBufferAttribute(seedArr, 1));
+
+    const inst = new THREE.InstancedMesh(geo, mat, offsets.length);
+    inst.name = `Redwood_3DArchetype_${archId}`;
+    inst.castShadow = true;
+    inst.receiveShadow = true;
+    inst.frustumCulled = false;
+
+    for (let k = 0; k < offsets.length; k++) {
+      const o = offsets[k];
+      dummyPos.set(data[o], data[o + 1], data[o + 2]);
+      dummyQuat.set(data[o + 3], data[o + 4], data[o + 5], data[o + 6]).normalize();
+      dummyScale.set(data[o + 7], data[o + 8], data[o + 9]);
+      mat4.compose(dummyPos, dummyQuat, dummyScale);
+      inst.setMatrixAt(k, mat4);
+      aoArr[k] = data[o + 10];
+      hueArr[k] = data[o + 11];
+      seedArr[k] = STRIDE === 14 ? data[o + 13] : ((k * 0.6180339887) % 1.0);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    geo.attributes.aSprigAO.needsUpdate = true;
+    geo.attributes.aSprigHue.needsUpdate = true;
+    geo.attributes.aSprigSeed.needsUpdate = true;
+    inst.computeBoundingSphere();
+    foliageGroup.add(inst);
   }
-  inst.instanceMatrix.needsUpdate = true;
-  geo.attributes.aSprigAO.needsUpdate = true;
-  geo.attributes.aSprigHue.needsUpdate = true;
-  inst.computeBoundingSphere();
-  return inst;
+  return foliageGroup;
 }
