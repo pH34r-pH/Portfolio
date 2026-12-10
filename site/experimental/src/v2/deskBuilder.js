@@ -420,12 +420,16 @@ export function buildResoluteSittingDesk(textures) {
   rimR.position.set(0.522, DESK_Y + 0.002, 0.285);
   deskGroup.add(rimBack, rimFront, rimL, rimR);
 
+  const interactiveGroup = new THREE.Group();
+  interactiveGroup.position.set(0, 0, DESK_Z);
+  group.add(interactiveGroup);
+
   // Subtle electric-blue ruler ticks along front edge of water trough
   for (let i = 0; i <= 10; i++) {
     const tx = -0.44 + (i / 10) * 0.88;
     const tick = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.002, i % 5 === 0 ? 0.016 : 0.010), electricBlueEmissive);
-    tick.position.set(tx, DESK_Y + 0.002, 0.382);
-    deskGroup.add(tick);
+    tick.position.set(tx, DESK_Y + 0.0025, 0.382);
+    interactiveGroup.add(tick);
   }
 
   // =========================================================================
@@ -433,16 +437,16 @@ export function buildResoluteSittingDesk(textures) {
   // =========================================================================
   const daisRingInner = new THREE.Mesh(new THREE.RingGeometry(0.228, 0.236, 72), electricBlueEmissive);
   daisRingInner.rotation.x = -Math.PI / 2;
-  daisRingInner.position.set(0, DESK_Y + 0.002, -0.05);
-  deskGroup.add(daisRingInner);
+  daisRingInner.position.set(0, DESK_Y + 0.0025, -0.05);
+  interactiveGroup.add(daisRingInner);
 
   const daisRingOuter = new THREE.Mesh(
     new THREE.RingGeometry(0.305, 0.310, 72),
     new THREE.MeshBasicMaterial({ color: new THREE.Color(0.05, 0.45, 0.95), transparent: true, opacity: 0.42 })
   );
   daisRingOuter.rotation.x = -Math.PI / 2;
-  daisRingOuter.position.set(0, DESK_Y + 0.002, -0.05);
-  deskGroup.add(daisRingOuter);
+  daisRingOuter.position.set(0, DESK_Y + 0.0025, -0.05);
+  interactiveGroup.add(daisRingOuter);
 
   // =========================================================================
   // 4. FOUR TACTILE RIVER BASALT SELECTOR STONES + DRAGGABLE WEIR STONE
@@ -605,6 +609,11 @@ export function buildResoluteSittingDesk(textures) {
   zabuton.rotation.y = 0.04;
   group.add(zabuton);
 
+  function setStaticVisible(visible) {
+    deskGroup.visible = visible;
+    zabuton.visible = visible;
+  }
+
   return {
     group,
     stoneMeshes,
@@ -615,6 +624,7 @@ export function buildResoluteSittingDesk(textures) {
     baroGroup,
     baroDial,
     cushionMat,
+    setStaticVisible,
   };
 }
 

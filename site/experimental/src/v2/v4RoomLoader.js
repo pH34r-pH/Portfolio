@@ -1,0 +1,355 @@
+/**
+ * V4 Blender Cycles Path-Traced 12x12 ft Executive Sanctuary Loader.
+ *
+ * Loads `room_v4.glb` (built & cloth-simulated in Blender 4.2.9 LTS with Poly Haven CC0 models
+ * and architectural hardware) and injects our 2048x2048 8-bounce Cycles RGBM HDR Dual Lightmaps
+ * (Night + Day) directly into Three.js's PBR `reflectedLight.indirectDiffuse` channel!
+ */
+
+import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { GLTFLoader } from '../../../assets/vendor/three@0.186.1/GLTFLoader.js';
+
+const V4_BASE = new URL('../../assets/v4/', import.meta.url).href;
+const RGBM_MAX_RANGE = 6.0;
+
+function loadRgbmlightmap(loader, filename) {
+  const tex = loader.load(V4_BASE + filename);
+  tex.colorSpace = THREE.NoColorSpace; // Linear RGBM data — NEVER sRGB decode!
+  tex.flipY = false; // Matches glTF TEXCOORD_1 orientation directly!
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+function createFrostedHallwayTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 1024;
+  const ctx = c.getContext('2d');
+
+  // Bright cool-neutral corporate hallway backlight gradient (4800K architectural troffers)
+  const bg = ctx.createLinearGradient(0, 0, 0, 1024);
+  bg.addColorStop(0.0, '#f4f8ff');
+  bg.addColorStop(0.16, '#e8f0fc');
+  bg.addColorStop(0.45, '#d6e2f2');
+  bg.addColorStop(0.78, '#bccad9');
+  bg.addColorStop(1.0, '#8d9aab');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 1024);
+
+  // Softly diffused overhead hallway linear LED troffer panels seen through acid-etched glass
+  ctx.save();
+  ctx.filter = 'blur(26px)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.fillRect(65, 24, 382, 82);
+  ctx.fillStyle = 'rgba(245, 250, 255, 0.55)';
+  ctx.fillRect(110, 165, 292, 56);
+
+  // Subtle blurred architectural corridor depth: distant dark wood/slate hallway wall & door silhouette
+  ctx.fillStyle = 'rgba(72, 86, 106, 0.26)';
+  ctx.fillRect(0, 290, 92, 734);
+  ctx.fillRect(428, 310, 84, 714);
+  ctx.fillStyle = 'rgba(54, 66, 82, 0.22)';
+  ctx.fillRect(175, 420, 162, 604);
+  // Subtle blurred corridor baseboard shadow
+  ctx.fillStyle = 'rgba(32, 38, 48, 0.42)';
+  ctx.fillRect(0, 935, 512, 89);
+  ctx.restore();
+
+  // Subtle crisp architectural horizontal frosted transom seam line (modern glass partition joint)
+  ctx.fillStyle = 'rgba(92, 106, 124, 0.28)';
+  ctx.fillRect(0, 248, 512, 3);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.fillRect(0, 251, 512, 2);
+
+  // Fine acid-etched sandblasted glass micro-grain
+  const img = ctx.getImageData(0, 0, 512, 1024);
+  const d = img.data;
+  let s = 13379;
+  for (let i = 0; i < d.length; i += 4) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const n = ((s >>> 24) / 255 - 0.5) * 14;
+    d[i] = Math.max(0, Math.min(255, d[i] + n));
+    d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n));
+    d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n));
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+/**
+ * Patches any MeshStandardMaterial / MeshPhysicalMaterial from room_v4.glb so its diffuse
+ * indirect illumination is driven by our 8-bounce Cycles Dual RGBM HDR Lightmaps on UV1,
+ * while refining key architectural textiles/stones/glass for maximum close-up realism!
+ */
+function patchCyclesLightmapMaterial(mat, lmNightTex, lmDayTex, sharedUniforms, textures, frostedHallTex) {
+  if (!mat || mat.userData._v4Patched) return;
+  mat.userData._v4Patched = true;
+
+  const name = mat.name || '';
+
+  // Frosted 1/3-width permanently illuminated corporate hallway glass: real blurred corridor depth!
+  if (name.includes('FrostedHall')) {
+    mat.color.set('#dce8f8');
+    mat.map = frostedHallTex;
+    mat.emissive.set('#eaf2ff');
+    mat.emissiveMap = frostedHallTex;
+    mat.emissiveIntensity = 1.48;
+    mat.roughness = 0.30;
+    mat.metalness = 0.02;
+    if (textures?.frosted?.normalMap) {
+      mat.normalMap = textures.frosted.normalMap;
+      mat.normalScale = new THREE.Vector2(0.32, 0.32);
+    }
+    mat.needsUpdate = true;
+    return;
+  }
+
+  // Keep other pure emissive elements crisp
+  const isPureEmissive =
+    name.includes('LanternWashi') ||
+    name.includes('ShelfLED') ||
+    name.includes('CanGlow');
+  if (isPureEmissive) return;
+
+  // Per-material tactile refinements over Cycles GI
+  let lmFloor = 0.0;
+  let lmMul = 1.0;
+
+  if (name.includes('Carpet')) {
+    // Rich charcoal-black subtle-texture medium-low-pile corporate carpet
+    // Override Blender's white KHR_materials_sheen tint which otherwise washes dark carpet out to pale grey!
+    mat.color.set('#383c44');
+    mat.roughness = 0.94;
+    mat.metalness = 0.0;
+    mat.envMapIntensity = 0.22;
+    if ('sheen' in mat) {
+      mat.sheen = 0.12;
+      mat.sheenRoughness = 0.88;
+      if (mat.sheenColor) mat.sheenColor.set('#1e222b');
+    }
+    if (textures?.carpet) {
+      mat.map = textures.carpet.map;
+      mat.normalMap = textures.carpet.normalMap;
+      mat.roughnessMap = textures.carpet.roughnessMap;
+      mat.normalScale = new THREE.Vector2(1.1, 1.1);
+    }
+    lmMul = 0.92;
+  } else if (name.includes('KotatsuQuilt')) {
+    // Plush dark slate-indigo quilted kotatsu blanket with tactile weave (dark tinted sheen!)
+    mat.color.set('#3c4558');
+    mat.roughness = 0.93;
+    mat.envMapIntensity = 0.26;
+    if ('sheen' in mat) {
+      mat.sheen = 0.26;
+      mat.sheenRoughness = 0.80;
+      if (mat.sheenColor) mat.sheenColor.set('#2b364d');
+    }
+    if (textures?.cushion) {
+      mat.map = textures.cushion.map;
+      mat.normalMap = textures.cushion.normalMap;
+      mat.roughnessMap = textures.cushion.roughnessMap;
+      mat.normalScale = new THREE.Vector2(0.95, 0.95);
+    }
+    lmFloor = 0.10;
+    lmMul = 0.88;
+  } else if (name.includes('Cushion')) {
+    // Tufted charcoal-indigo woven zabuton cushions (dark tinted sheen!)
+    mat.color.set('#444c5e');
+    mat.roughness = 0.90;
+    mat.envMapIntensity = 0.28;
+    if ('sheen' in mat) {
+      mat.sheen = 0.24;
+      mat.sheenRoughness = 0.80;
+      if (mat.sheenColor) mat.sheenColor.set('#313a4f');
+    }
+    if (textures?.cushion) {
+      mat.map = textures.cushion.map;
+      mat.normalMap = textures.cushion.normalMap;
+      mat.roughnessMap = textures.cushion.roughnessMap;
+      mat.normalScale = new THREE.Vector2(0.85, 0.85);
+    }
+    lmMul = 0.92;
+  } else if (name.includes('ZenSand')) {
+    // Crisp Shirakawa raked white-grey Kyoto sand — lift UV-margin floor so edges stay clean!
+    mat.color.set('#d5d0c6');
+    mat.roughness = 0.90;
+    mat.envMapIntensity = 0.22;
+    if (textures?.sand) {
+      mat.map = textures.sand.map;
+      mat.normalMap = textures.sand.normalMap;
+      mat.roughnessMap = textures.sand.roughnessMap;
+      mat.normalScale = new THREE.Vector2(1.4, 1.4);
+    }
+    lmFloor = 0.22;
+    lmMul = 0.82;
+  } else if (name.includes('VolcanicRock') || name.includes('LanternStone')) {
+    // Weathered Kyoto dark basalt rock & carved stone lantern catching golden firebox glow
+    mat.color.set(name.includes('LanternStone') ? '#4a4f59' : '#3e434c');
+    mat.roughness = 0.78;
+    mat.envMapIntensity = 0.42;
+    if (textures?.granite) {
+      mat.normalMap = textures.granite.normalMap;
+      mat.roughnessMap = textures.granite.roughnessMap;
+      mat.normalScale = new THREE.Vector2(1.0, 1.0);
+    }
+    lmFloor = 0.10;
+  } else if (name === 'Mat_Granite') {
+    // Deep honed dark basalt granite Resolute desktop (stays rich dark basalt even at midday)
+    mat.color.set('#363b43');
+    mat.roughness = 0.34;
+    mat.metalness = 0.04;
+    mat.envMapIntensity = 0.44;
+    if ('clearcoat' in mat) {
+      mat.clearcoat = 0.08;
+      mat.clearcoatRoughness = 0.30;
+    }
+    if (textures?.granite?.normalMap) {
+      mat.normalMap = textures.granite.normalMap;
+      mat.normalScale = new THREE.Vector2(0.32, 0.32);
+    }
+    lmMul = 0.88;
+  } else {
+    mat.envMapIntensity = mat.metalness > 0.5 ? 1.15 : 0.62;
+  }
+
+  if (name.includes('BonsaiNeedles')) {
+    mat.side = THREE.DoubleSide;
+    mat.alphaTest = 0.28;
+    mat.transparent = false;
+  }
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uLmNight = { value: lmNightTex };
+    shader.uniforms.uLmDay = { value: lmDayTex };
+    shader.uniforms.uCyclesDay = sharedUniforms.uCyclesDay;
+    shader.uniforms.uCyclesTwilight = sharedUniforms.uCyclesTwilight;
+    shader.uniforms.uCyclesLightning = sharedUniforms.uCyclesLightning;
+    shader.uniforms.uCyclesIntensity = sharedUniforms.uCyclesIntensity;
+    shader.uniforms.uLmFloor = { value: lmFloor };
+    shader.uniforms.uLmMul = { value: lmMul };
+
+    // Pass TEXCOORD_1 (Three.js r186 names UV1 attribute `uv1`) from vertex to fragment
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute vec2 uv1;
+        varying vec2 vCyclesLmUv;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vCyclesLmUv = uv1;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uLmNight;
+        uniform sampler2D uLmDay;
+        uniform float uCyclesDay;
+        uniform float uCyclesTwilight;
+        uniform float uCyclesLightning;
+        uniform float uCyclesIntensity;
+        uniform float uLmFloor;
+        uniform float uLmMul;
+        varying vec2 vCyclesLmUv;
+
+        vec3 decodeRGBM(vec4 c) {
+          return (c.rgb * c.a) * ${RGBM_MAX_RANGE.toFixed(1)};
+        }`
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        vec3 lmN = decodeRGBM(texture2D(uLmNight, vCyclesLmUv));
+        vec3 lmD = decodeRGBM(texture2D(uLmDay, vCyclesLmUv));
+        vec3 cyclesIrrad = mix(lmN, lmD, uCyclesDay);
+        // Optional soft floor clamp eliminates dark UV-seam margin shadows on bright raked sand/cloth
+        cyclesIrrad = max(cyclesIrrad, vec3(uLmFloor));
+        // Subtle warm golden-hour tint during dawn/dusk + storm lightning flash lift
+        vec3 twiTint = mix(vec3(1.0), vec3(1.16, 0.90, 0.72), uCyclesTwilight * 0.65);
+        cyclesIrrad = cyclesIrrad * twiTint + vec3(0.32, 0.42, 0.62) * uCyclesLightning * 0.45;
+        // True 8-bounce Cycles Path-Traced Global Illumination replaces flat ambient!
+        reflectedLight.indirectDiffuse = cyclesIrrad * diffuseColor.rgb * uCyclesIntensity * uLmMul;`
+      );
+  };
+  mat.customProgramCacheKey = () => `v4-cycles-lm-${name || 'mat'}-${lmFloor.toFixed(2)}-${lmMul.toFixed(2)}`;
+  mat.needsUpdate = true;
+}
+
+export function createV4CyclesRoom(textures = null) {
+  const group = new THREE.Group();
+  group.name = 'v4-cycles-room-12x12';
+
+  const texLoader = new THREE.TextureLoader();
+  const lmNightArch = loadRgbmlightmap(texLoader, 'lm_night_arch.webp');
+  const lmNightFurn = loadRgbmlightmap(texLoader, 'lm_night_furn.webp');
+  const lmDayArch = loadRgbmlightmap(texLoader, 'lm_day_arch.webp');
+  const lmDayFurn = loadRgbmlightmap(texLoader, 'lm_day_furn.webp');
+  const frostedHallTex = createFrostedHallwayTexture();
+
+  const sharedUniforms = {
+    uCyclesDay: { value: 0.0 },
+    uCyclesTwilight: { value: 0.0 },
+    uCyclesLightning: { value: 0.0 },
+    uCyclesIntensity: { value: 1.05 },
+  };
+
+  let ready = false;
+  const loader = new GLTFLoader();
+  const loadPromise = new Promise((resolve, reject) => {
+    loader.load(
+      V4_BASE + 'room_v4.glb',
+      (gltf) => {
+        const root = gltf.scene;
+        root.traverse((node) => {
+          if (!node.isMesh) return;
+          node.receiveShadow = true;
+          // Allow dynamic hero lights to cast crisp shadows onto the Resolute desk & carpet
+          node.castShadow = false;
+          const isArch = (node.name || '').includes('Arch') || (node.parent?.name || '').includes('Arch');
+          const lmN = isArch ? lmNightArch : lmNightFurn;
+          const lmD = isArch ? lmDayArch : lmDayFurn;
+
+          if (Array.isArray(node.material)) {
+            node.material.forEach((m) => patchCyclesLightmapMaterial(m, lmN, lmD, sharedUniforms, textures, frostedHallTex));
+          } else {
+            patchCyclesLightmapMaterial(node.material, lmN, lmD, sharedUniforms, textures, frostedHallTex);
+          }
+        });
+        group.add(root);
+        ready = true;
+        resolve(root);
+      },
+      undefined,
+      (err) => {
+        console.warn('[V4 Room] Failed to load room_v4.glb:', err);
+        reject(err);
+      }
+    );
+  });
+
+  function update(dayFactor, twilight, lightning) {
+    sharedUniforms.uCyclesDay.value = dayFactor;
+    sharedUniforms.uCyclesTwilight.value = twilight;
+    sharedUniforms.uCyclesLightning.value = lightning;
+  }
+
+  return {
+    group,
+    loadPromise,
+    isReady: () => ready,
+    update,
+  };
+}

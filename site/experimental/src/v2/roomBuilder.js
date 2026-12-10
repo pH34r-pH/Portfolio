@@ -1169,6 +1169,13 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   const kotatsu = buildKotatsuLounge(textures, cushionMat);
   room.add(kotatsu);
 
+  function setStaticVisible(visible) {
+    room.children.forEach((child) => {
+      if (child === windowGlass || child.isLight || child === hallwaySpot.target) return;
+      child.visible = visible;
+    });
+  }
+
   return {
     room,
     windowGlass,
@@ -1176,5 +1183,6 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     lanternLight,
     hallwaySpot,
     spillLight,
+    setStaticVisible,
   };
 }
