@@ -103,7 +103,8 @@ async function bootstrap() {
 
   const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.05, 420);
 
-  // Offscreen Linear HDR scene render target (with true WebGL2 DepthTexture for GTAO + Circular Bokeh DoF!)
+  // V11 Hardware WebGL2 4x MSAA Offscreen HDR RenderTarget + Non-MSAA DepthTexture on refractRT
+  // (Eliminates ALL sub-pixel jagged aliasing on 68k thin 3D redwood needles & 12k 3D moss tufts!)
   const rtParams = {
     type: THREE.HalfFloatType,
     minFilter: THREE.LinearFilter,
@@ -113,11 +114,14 @@ async function bootstrap() {
   const sceneDepthTex = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
   let sceneRT = new THREE.WebGLRenderTarget(1, 1, {
     ...rtParams,
+    samples: 4,
+  });
+  let refractRT = new THREE.WebGLRenderTarget(1, 1, {
+    ...rtParams,
     depthTexture: sceneDepthTex,
   });
-  let refractRT = new THREE.WebGLRenderTarget(1, 1, rtParams);
-  // V5 Real-Time Planar Mirror Reflection buffer for the honed dark basalt desktop!
-  const deskReflectRT = new THREE.WebGLRenderTarget(512, 512, rtParams);
+  // V11 Ultra-Crisp 1024x1024 Real-Time Planar Mirror Reflection buffer for the honed dark basalt desktop & wet puddles!
+  const deskReflectRT = new THREE.WebGLRenderTarget(1024, 1024, rtParams);
   const dummyReflectTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
   dummyReflectTex.needsUpdate = true;
   const reflectCamera = new THREE.PerspectiveCamera(44, 1, 0.05, 420);
@@ -141,9 +145,8 @@ async function bootstrap() {
   const weirSplash = createWeirSplashSystem();
   scene.add(weirSplash.group);
 
-  // V5/V10 Blender Cycles Path-Traced 12x12 Room + 8-Bounce Dual HDR Lightmaps + Planar Desk Reflections + Live Wetness!
-  // Smoothly swaps out procedural fallback geometry as soon as room_v4.glb finishes streaming.
-  const v4Room = createV4CyclesRoom(textures, deskReflectRT.texture, weirSplash.wetTex);
+  // V11 Full-Send Blender Cycles 4-Atlas 3-State Directional Room + Local Bonsai IBL + 12k 3D Moss + 68k 3D Needles!
+  const v4Room = createV4CyclesRoom(textures, deskReflectRT.texture, weirSplash.wetTex, renderer);
   scene.add(v4Room.group);
   v4Room.loadPromise.then(() => {
     desk.setStaticVisible(false);
@@ -167,7 +170,7 @@ async function bootstrap() {
   const tripod = buildPhysicalCameraTripod(tripodTargetPos);
   scene.add(tripod.group);
 
-  const post = createCameraPostPass(sceneRT.texture, sceneRT.depthTexture, window.innerWidth, window.innerHeight);
+  const post = createCameraPostPass(sceneRT.texture, refractRT.depthTexture, window.innerWidth, window.innerHeight);
 
   // =========================================================================
   // PHYSICAL OFFICE & EXTERIOR LIGHTING RIG
@@ -1087,7 +1090,7 @@ async function bootstrap() {
     // 3. Update Dynamic Office/City PMREM IBL, V4 Cycles Dual Lightmaps & Physical Room Lighting
     scene.environment = officeIBL.update(dayFactor, twilight, wx.cloudCover, wx.lightning);
     scene.environmentIntensity = v4Room.isReady() ? (0.58 + 0.25 * dayFactor) : (0.72 + 0.35 * dayFactor);
-    v4Room.update(dayFactor, twilight, wx.lightning);
+    v4Room.update(dayFactor, twilight, wx.lightning, null, null, wx.cloudCover);
 
     const baked = v4Room.isReady();
     // When Cycles 8-bounce dual lightmaps are active, dial down redundant direct lights so Cycles GI

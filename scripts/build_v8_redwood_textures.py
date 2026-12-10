@@ -233,17 +233,15 @@ def _load_font(candidates, size):
 
 
 def build_bonsai_museum_plaque_textures():
-    """V9 1024x512 Pacific Bonsai Museum Exhibit #139 ('Domoto' Coast Redwood) etched bronze-anodized gallery nameplate!"""
-    W, H = 1024, 512
+    """V11 2048x1024 razor-crisp Pacific Bonsai Museum Exhibit #139 ('Domoto' Coast Redwood) etched bronze nameplate!"""
+    W, H = 2048, 1024
     # Deep brushed charcoal-bronze anodized aluminum gallery plate
     rng = np.random.default_rng(1390)
-    # Horizontal fine brushed metal grain
     grain_x = rng.normal(0.0, 1.0, (H, 1)) * 0.55 + rng.normal(0.0, 1.0, (H, W)) * 0.45
     grain_blur = np.asarray(
         Image.fromarray(np.clip(grain_x * 22 + 128, 0, 255).astype(np.uint8)).filter(ImageFilter.BoxBlur(1)),
         dtype=np.float32,
     ) / 255.0
-    # Subtle warm gunmetal-bronze gradient across plate
     yy, xx = np.mgrid[0:H, 0:W]
     grad = 0.88 + 0.18 * (1.0 - yy / H) + 0.06 * np.sin(xx / W * math.pi)
     base = np.zeros((H, W, 3), dtype=np.float32)
@@ -254,106 +252,86 @@ def build_bonsai_museum_plaque_textures():
     img = Image.fromarray((np.clip(base, 0, 1) * 255).astype(np.uint8), mode="RGB")
     draw = ImageDraw.Draw(img)
 
-    # Roughness & etched height masks (etched brass/ivory lettering is brighter & slightly smoother/raised!)
     h_img = Image.new("L", (W, H), 120)
-    r_img = Image.new("L", (W, H), 108)  # ~0.42 brushed anodized roughness
+    r_img = Image.new("L", (W, H), 108)
     hd = ImageDraw.Draw(h_img)
     rd = ImageDraw.Draw(r_img)
 
-    serif_bold = [
-        r"C:\Windows\Fonts\georgiab.ttf",
-        r"C:\Windows\Fonts\timesbd.ttf",
-        r"C:\Windows\Fonts\cambriab.ttf",
-    ]
-    serif_italic = [
-        r"C:\Windows\Fonts\georgiai.ttf",
-        r"C:\Windows\Fonts\timesi.ttf",
-    ]
-    sans_bold = [
-        r"C:\Windows\Fonts\segoeuib.ttf",
-        r"C:\Windows\Fonts\arialbd.ttf",
-    ]
-    sans_reg = [
-        r"C:\Windows\Fonts\segoeui.ttf",
-        r"C:\Windows\Fonts\arial.ttf",
-    ]
+    serif_bold = [r"C:\Windows\Fonts\georgiab.ttf", r"C:\Windows\Fonts\timesbd.ttf", r"C:\Windows\Fonts\cambriab.ttf"]
+    serif_italic = [r"C:\Windows\Fonts\georgiai.ttf", r"C:\Windows\Fonts\timesi.ttf"]
+    sans_bold = [r"C:\Windows\Fonts\segoeuib.ttf", r"C:\Windows\Fonts\arialbd.ttf"]
+    sans_reg = [r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf"]
 
-    f_num   = _load_font(sans_bold, 50)
-    f_title = _load_font(serif_bold, 44)
-    f_latin = _load_font(serif_italic, 23)
-    f_meta  = _load_font(sans_bold, 22)
-    f_body  = _load_font(sans_reg, 21)
-    f_foot  = _load_font(sans_reg, 19)
+    f_num   = _load_font(sans_bold, 100)
+    f_title = _load_font(serif_bold, 88)
+    f_latin = _load_font(serif_italic, 46)
+    f_meta  = _load_font(sans_bold, 44)
+    f_body  = _load_font(sans_reg, 42)
+    f_foot  = _load_font(sans_reg, 38)
 
     c_brass = (224, 198, 148)
     c_ivory = (238, 232, 216)
     c_muted = (176, 168, 152)
     c_rule  = (166, 140, 98)
 
-    # Double hairline gallery border
-    draw.rectangle([22, 22, W - 23, H - 23], outline=c_rule, width=3)
-    draw.rectangle([32, 32, W - 33, H - 33], outline=(112, 96, 70), width=1)
-    hd.rectangle([22, 22, W - 23, H - 23], outline=185, width=3)
-    rd.rectangle([22, 22, W - 23, H - 23], outline=64, width=3)
+    draw.rectangle([44, 44, W - 46, H - 46], outline=c_rule, width=6)
+    draw.rectangle([64, 64, W - 66, H - 66], outline=(112, 96, 70), width=2)
+    hd.rectangle([44, 44, W - 46, H - 46], outline=185, width=6)
+    rd.rectangle([44, 44, W - 46, H - 46], outline=64, width=6)
 
-    # Top-left catalog number box ("139", directly honoring Pacific Bonsai Museum Exhibit #139!)
-    draw.rectangle([54, 56, 178, 134], outline=c_brass, width=2)
-    draw.text((116, 95), "139", font=f_num, fill=c_brass, anchor="mm")
-    hd.text((116, 95), "139", font=f_num, fill=215, anchor="mm")
-    rd.text((116, 95), "139", font=f_num, fill=58, anchor="mm")
+    draw.rectangle([108, 112, 356, 268], outline=c_brass, width=4)
+    draw.text((232, 190), "139", font=f_num, fill=c_brass, anchor="mm")
+    hd.text((232, 190), "139", font=f_num, fill=215, anchor="mm")
+    rd.text((232, 190), "139", font=f_num, fill=58, anchor="mm")
 
-    # Main specimen title & botanical binomial
-    draw.text((206, 62), "COAST REDWOOD  ·  DOMOTO", font=f_title, fill=c_ivory)
-    hd.text((206, 62), "COAST REDWOOD  ·  DOMOTO", font=f_title, fill=220)
-    rd.text((206, 62), "COAST REDWOOD  ·  DOMOTO", font=f_title, fill=62)
+    draw.text((412, 124), "COAST REDWOOD  ·  DOMOTO", font=f_title, fill=c_ivory)
+    hd.text((412, 124), "COAST REDWOOD  ·  DOMOTO", font=f_title, fill=220)
+    rd.text((412, 124), "COAST REDWOOD  ·  DOMOTO", font=f_title, fill=62)
 
-    draw.text((208, 118), "Sequoia sempervirens   —   Yose-ue Forest on Cleaved Grey Slate", font=f_latin, fill=c_brass)
-    hd.text((208, 118), "Sequoia sempervirens   —   Yose-ue Forest on Cleaved Grey Slate", font=f_latin, fill=190)
+    draw.text((416, 236), "Sequoia sempervirens   —   Yose-ue Forest on Cleaved Grey Slate", font=f_latin, fill=c_brass)
+    hd.text((416, 236), "Sequoia sempervirens   —   Yose-ue Forest on Cleaved Grey Slate", font=f_latin, fill=190)
 
-    # Divider rule
-    draw.line([(54, 166), (W - 54, 166)], fill=c_rule, width=2)
-    hd.line([(54, 166), (W - 54, 166)], fill=180, width=2)
+    draw.line([(108, 332), (W - 108, 332)], fill=c_rule, width=4)
+    hd.line([(108, 332), (W - 108, 332)], fill=180, width=4)
 
-    # Curatorial metadata grid (true historical facts from Pacific Bonsai Museum #139 plaque!)
     rows = [
         ("ORIGINAL ARTIST:", "Toichi Domoto (Hayward, California)"),
         ("IN TRAINING SINCE:", "1960 (3-Year-Old Seedling)   ·   INITIAL STYLING: 1967"),
         ("MUSEUM REFERENCE:", "Pacific Bonsai Museum, Federal Way, WA (Exhibit #139)"),
     ]
-    y_cur = 192
+    y_cur = 384
     for label, val in rows:
-        draw.text((58, y_cur), label, font=f_meta, fill=c_brass)
-        draw.text((314, y_cur), val, font=f_body, fill=c_ivory)
-        hd.text((58, y_cur), label, font=f_meta, fill=185)
-        hd.text((314, y_cur), val, font=f_body, fill=185)
-        y_cur += 44
+        draw.text((116, y_cur), label, font=f_meta, fill=c_brass)
+        draw.text((628, y_cur), val, font=f_body, fill=c_ivory)
+        hd.text((116, y_cur), label, font=f_meta, fill=185)
+        hd.text((628, y_cur), val, font=f_body, fill=185)
+        y_cur += 88
 
-    # Subtle bottom rule & curatorial narrative
-    draw.line([(54, 336), (W - 54, 336)], fill=(118, 102, 74), width=1)
+    draw.line([(108, 672), (W - 108, 672)], fill=(118, 102, 74), width=2)
     caption_lines = [
         "California nursery pioneer Toichi Domoto trained this Coast Redwood from a young",
         "1960 seedling into a living cathedral grove. Perched upon cleaved grey slate and",
         "Kyoto cushion moss, its furrowed bark and feathered needles echo ancient coastal fog.",
     ]
-    cy = 358
+    cy = 716
     for line in caption_lines:
-        draw.text((58, cy), line, font=f_foot, fill=c_muted)
-        hd.text((58, cy), line, font=f_foot, fill=165)
-        cy += 34
+        draw.text((116, cy), line, font=f_foot, fill=c_muted)
+        hd.text((116, cy), line, font=f_foot, fill=165)
+        cy += 68
 
     albedo_path = V4_DIR / "bonsai_plaque_albedo.webp"
     norm_path = V4_DIR / "bonsai_plaque_normal.webp"
     rough_path = V4_DIR / "bonsai_plaque_roughness.webp"
-    img.save(albedo_path, "WEBP", quality=94)
-    h_arr = np.asarray(h_img.filter(ImageFilter.GaussianBlur(radius=0.8)), dtype=np.float32) / 255.0
-    height_to_normal(h_arr, strength=3.6).save(norm_path, "WEBP", quality=92)
-    r_img.save(rough_path, "WEBP", quality=90)
-    print(f"[Botanical] Saved 1024x512 {albedo_path.name} ({albedo_path.stat().st_size/1024:.0f} KB) + normal/roughness!")
+    img.save(albedo_path, "WEBP", quality=95)
+    h_arr = np.asarray(h_img.filter(ImageFilter.GaussianBlur(radius=1.0)), dtype=np.float32) / 255.0
+    height_to_normal(h_arr, strength=4.2).save(norm_path, "WEBP", quality=93)
+    r_img.save(rough_path, "WEBP", quality=92)
+    print(f"[Botanical] Saved V11 2048x1024 {albedo_path.name} ({albedo_path.stat().st_size/1024:.0f} KB) + normal/roughness!")
 
 
 def build_kyoto_moss_textures():
-    """1024x1024 velvety Kyoto cushion moss (Leucobryum) PBR set with organic tuft clusters & dark soil humus."""
-    S = 1024
+    """V11 2048x2048 velvety Kyoto cushion moss (Leucobryum) PBR set with organic tuft clusters & dark soil humus."""
+    S = 2048
     tuft = tileable_fbm(S, octaves=5, base_freq=7, seed=404)
     micro = tileable_fbm(S, octaves=6, base_freq=32, seed=505)
     spores = tileable_fbm(S, octaves=4, base_freq=14, seed=606)

@@ -758,6 +758,73 @@ def build_bonsai_and_table(mats, coll_furn, coll_foliage):
     moss_obj.data.materials.append(mats["moss"])
     coll_furn.objects.link(moss_obj)
 
+    # 2b. V11 TRUE 3D VELVET KYOTO MOSS TUFTS (12,000 tufts exported to `moss_tufts.bin` + 3,000 Cycles 3D fuzz tufts!)
+    moss_rng = random.Random(77139)
+    moss_records = []
+    bm_moss3d = bmesh.new()
+    vcol_moss = bm_moss3d.loops.layers.color.new("NeedleCol")
+    for mi in range(12000):
+        # Sample across asymmetric moss hillock footprint (denser near lush humps & fuzzy outer rim!)
+        ox = moss_rng.uniform(-0.248, 0.215)
+        oz = moss_rng.uniform(-0.158, 0.158)
+        d_left = math.hypot((ox + 0.065) / 0.195, (oz + 0.005) / 0.145)
+        d_right = math.hypot((ox - 0.090) / 0.135, (oz - 0.012) / 0.115)
+        d_env = min(d_left, d_right * 1.10)
+        if d_env > 0.995:
+            continue
+        edge_w = max(0.0, 1.0 - d_env * d_env)
+        cush = (
+            0.007 * math.sin(ox * 42.0 + oz * 36.0)
+            + 0.004 * math.cos(ox * 78.0 - oz * 65.0)
+            + 0.0025 * math.sin(ox * 130.0 + oz * 115.0)
+        )
+        h_m = 0.046 * (edge_w ** 0.72) + cush * edge_w
+        wy = slab_top_y(ox, oz) + h_m - 0.003
+        # Approximate surface normal leaning outward near moss mound perimeter
+        nx = -(ox + 0.02) * (1.2 - edge_w) * 1.6 + moss_rng.uniform(-0.22, 0.22)
+        nz = -oz * (1.2 - edge_w) * 1.6 + moss_rng.uniform(-0.22, 0.22)
+        ny = 1.0
+        nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+        nx /= nlen; ny /= nlen; nz /= nlen
+        sc = moss_rng.uniform(0.0042, 0.0086) * (0.65 + 0.55 * (edge_w ** 0.35))
+        hue = moss_rng.random()
+        moss_records.append((bx + ox, wy, bz + oz, nx, ny, nz, sc, hue))
+
+        # Scatter matching 3D velvet moss tufts directly into Cycles `coll_foliage` (every 3rd tuft -> ~3,200 3D tufts!)
+        if len(moss_records) % 3 == 0:
+            base_b = t2b(bx + ox, wy, bz + oz)
+            up_b = t2b(nx, ny, nz).normalized()
+            ref_b = Vector((1, 0, 0)) if abs(up_b.x) < 0.85 else Vector((0, 1, 0))
+            s1 = up_b.cross(ref_b).normalized()
+            s2 = up_b.cross(s1).normalized()
+            col_m = (0.085 + 0.14 * hue, 0.195 + 0.12 * hue, 0.036 + 0.02 * hue, 1.0)
+            for fk in range(3):
+                fa = (fk / 3.0) * math.tau + hue * 6.28
+                d_b = s1 * math.cos(fa) + s2 * math.sin(fa)
+                p_b = -s1 * math.sin(fa) + s2 * math.cos(fa)
+                v0 = bm_moss3d.verts.new(base_b + p_b * (sc * 0.30))
+                v1 = bm_moss3d.verts.new(base_b - p_b * (sc * 0.30))
+                v2 = bm_moss3d.verts.new(base_b + d_b * (sc * 0.65) + up_b * (sc * 1.05))
+                try:
+                    fm = bm_moss3d.faces.new((v0, v1, v2))
+                    for lp in fm.loops:
+                        lp[vcol_moss] = col_m
+                except ValueError:
+                    pass
+
+    moss_bin_path = OUT_V4 / "moss_tufts.bin"
+    with open(moss_bin_path, "wb") as fp:
+        for rec in moss_records:
+            fp.write(struct.pack("<8f", *rec))
+    moss3d_mesh = bpy.data.meshes.new("Bonsai_KyotoMoss3D_Cycles_mesh")
+    bm_moss3d.normal_update()
+    bm_moss3d.to_mesh(moss3d_mesh)
+    bm_moss3d.free()
+    moss3d_obj = bpy.data.objects.new("Bonsai_KyotoMoss3D_Cycles", moss3d_mesh)
+    moss3d_obj.data.materials.append(make_true3d_needle_cycles_mat())
+    coll_foliage.objects.link(moss3d_obj)
+    print(f"[Kyoto Moss V11] Exported {len(moss_records)} 3D moss tufts -> {moss_bin_path.name} ({moss_bin_path.stat().st_size / 1024:.1f} KB)")
+
     # 4 Craggy dark suiseki viewing accent stones half-embedded in the moss & slate rim
     rng = random.Random(1391960)
     accent_specs = [
@@ -1594,13 +1661,11 @@ def build_room_architecture(mats, coll_arch):
 
 
 def setup_cycles_lighting(state="night"):
-    """Physically based Cycles Area/Spot/Sun lighting rig matching Night vs Day in the 12x12 ft Tokyo office."""
-    # Remove any previous lights
+    """V11 Physically based Cycles Area/Spot/Sun lighting rig for Night, Golden Hour (Dusk/Dawn), and Day!"""
     for obj in list(bpy.data.objects):
         if obj.type == "LIGHT":
             bpy.data.objects.remove(obj, do_unlink=True)
 
-    # Configure World Environment (real Shinjuku photography outside window!)
     world = bpy.context.scene.world or bpy.data.worlds.new("SanctuaryWorld")
     bpy.context.scene.world = world
     world.use_nodes = True
@@ -1611,6 +1676,9 @@ def setup_cycles_lighting(state="night"):
     if state == "night":
         wbg.inputs["Color"].default_value = (0.028, 0.036, 0.062, 1.0)
         wbg.inputs["Strength"].default_value = 0.85
+    elif state == "golden":
+        wbg.inputs["Color"].default_value = (0.58, 0.34, 0.22, 1.0)
+        wbg.inputs["Strength"].default_value = 1.65
     else:
         wbg.inputs["Color"].default_value = (0.64, 0.74, 0.88, 1.0)
         wbg.inputs["Strength"].default_value = 2.6
@@ -1641,26 +1709,23 @@ def setup_cycles_lighting(state="night"):
         return lobj
 
     # 1. PERMANENT BRIGHT 4800K FROSTED HALLWAY WINDOW REAL CYCLES AREA LIGHT (1.20m x 2.70m!)
-    # Faces -X into the room -> in Blender rotate around Y by +90 deg (default area faces -Z)
     hall_l = add_light(
         "Light_HallwayArea",
         "AREA",
-        energy=115.0 if state == "night" else 95.0,
+        energy=115.0 if state == "night" else (105.0 if state == "golden" else 95.0),
         color=(0.86, 0.93, 1.0),
         pos_three=(HALF_W - 0.04, ROOM_H * 0.5, 0.19),
         size=2.60,
         size_y=1.18,
     )
-    hall_l.rotation_euler = Euler((0, math.radians(-90), 0), "XYZ")  # Wait: check direction via Track-To!
-    # Point hall_l precisely toward room center (-0.2, 1.1, 0.19)
     direction = t2b(-0.4, 1.05, 0.19) - hall_l.location
     hall_l.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 
-    # 2. WARM 2950K ARCHITECT DESK LAMP (emanating right from the physical desk_lamp_arm_01 head!)
+    # 2. WARM 2950K ARCHITECT DESK LAMP
     lamp_l = add_light(
         "Light_ArchitectDeskLamp",
         "SPOT",
-        energy=125.0 if state == "night" else 30.0,
+        energy=125.0 if state == "night" else (78.0 if state == "golden" else 30.0),
         color=(1.0, 0.72, 0.40),
         pos_three=(-1.24, 1.18, -0.18),
         spot_deg=88,
@@ -1673,30 +1738,22 @@ def setup_cycles_lighting(state="night"):
     add_light(
         "Light_StoneLantern",
         "POINT",
-        energy=28.0 if state == "night" else 9.0,
+        energy=28.0 if state == "night" else (20.0 if state == "golden" else 9.0),
         color=(1.0, 0.64, 0.28),
         pos_three=(-1.18 - 0.20, 0.39, 1.04 + 0.26),
     )
 
     # 4. RESTRAINED ELECTRIC-BLUE DESK DAIS ACCENT BOUNCE
-    add_light(
-        "Light_DaisBlue",
-        "AREA",
-        energy=4.5 if state == "night" else 1.8,
-        color=(0.12, 0.62, 1.0),
-        pos_three=(0.0, DESK_Y + 0.03, DESK_Z - 0.05),
-        size=0.38,
-    )
-    # Point upward slightly from dais? No, small omni point works cleanly for blue glow bounce on granite
-    bpy.data.objects.remove(bpy.data.objects["Light_DaisBlue"], do_unlink=True)
-    add_light("Light_DaisBlue", "POINT", energy=2.4 if state == "night" else 0.9, color=(0.10, 0.62, 1.0), pos_three=(0.0, DESK_Y + 0.12, DESK_Z - 0.05))
+    add_light("Light_DaisBlue", "POINT", energy=2.4 if state == "night" else (1.5 if state == "golden" else 0.9), color=(0.10, 0.62, 1.0), pos_three=(0.0, DESK_Y + 0.12, DESK_Z - 0.05))
 
-    # 5. PANORAMIC TOKYO WINDOW AREA LIGHT + DAYTIME SOFT SUN!
+    # 5. PANORAMIC TOKYO WINDOW AREA LIGHT + SUN!
+    win_energy = 22.0 if state == "night" else (195.0 if state == "golden" else 340.0)
+    win_col = (0.45, 0.56, 0.85) if state == "night" else ((1.0, 0.66, 0.40) if state == "golden" else (0.90, 0.95, 1.0))
     win_l = add_light(
         "Light_WindowPortal",
         "AREA",
-        energy=22.0 if state == "night" else 340.0,
-        color=(0.45, 0.56, 0.85) if state == "night" else (0.90, 0.95, 1.0),
+        energy=win_energy,
+        color=win_col,
         pos_three=(0.0, ROOM_H * 0.52, -HALF_D + 0.14),
         size=3.20,
         size_y=2.55,
@@ -1708,8 +1765,15 @@ def setup_cycles_lighting(state="night"):
         sun = add_light("Light_DaySun", "SUN", energy=5.2, color=(1.0, 0.97, 0.91), pos_three=(1.5, 4.0, -5.0), angle_deg=3.0)
         sun_dir = t2b(0.0, 0.3, 0.1) - sun.location
         sun.rotation_euler = sun_dir.to_track_quat("-Z", "Y").to_euler()
+    elif state == "golden":
+        # V11 TRUE GOLDEN-HOUR LOW-ANGLE AMBER SUNBEAM (13 deg elevation slicing diagonally across bonsai & desk!)
+        sun = add_light("Light_GoldenSun", "SUN", energy=8.2, color=(1.0, 0.58, 0.24), pos_three=(-3.2, 1.55, -5.8), angle_deg=2.2)
+        sun_dir = t2b(0.25, 0.42, 0.35) - sun.location
+        sun.rotation_euler = sun_dir.to_track_quat("-Z", "Y").to_euler()
+        for idx, (cx, cz) in enumerate(((-0.95, -0.8), (0.95, -0.8), (-0.95, 0.85), (0.95, 0.85))):
+            c_l = add_light(f"Light_CeilCan_{idx}", "SPOT", energy=6.5, color=(1.0, 0.78, 0.52), pos_three=(cx, ROOM_H - 0.04, cz), spot_deg=110, blend=0.85)
+            c_l.rotation_euler = Euler((0, 0, 0), "XYZ")
     else:
-        # Subtle dim warm recessed ceiling ambient wash so plaster texture & bookcase top read smoothly
         for idx, (cx, cz) in enumerate(((-0.95, -0.8), (0.95, -0.8), (-0.95, 0.85), (0.95, 0.85))):
             c_l = add_light(f"Light_CeilCan_{idx}", "SPOT", energy=12.0, color=(1.0, 0.82, 0.60), pos_three=(cx, ROOM_H - 0.04, cz), spot_deg=110, blend=0.85)
             c_l.rotation_euler = Euler((0, 0, 0), "XYZ")
@@ -1769,10 +1833,18 @@ def save_rgbm_png(blender_img, out_path: Path, max_range: float = RGBM_MAX_RANGE
     print(f"  [Bake Saved] {out_path.name} ({out_path.stat().st_size / 1024:.0f} KB, RGBM range={max_range})")
 
 
-def render_cycles_office_hdr_ibl(out_png: Path, plate_path: Path, emission_gain: float = 1.6, samples: int = 96):
-    """V8: Renders a TRUE 360° Path-Traced Equirectangular HDR Environment Probe directly from the
-    center of our exact 12x12 ft office (with the real Shinjuku skyline plate curved outside the window!)
-    so every reflective walnut/granite/metal/glass surface reflects the ACTUAL office + Tokyo towers!"""
+def render_cycles_office_hdr_ibl(
+    out_png: Path,
+    plate_path: Path,
+    emission_gain: float = 1.6,
+    samples: int = 96,
+    width: int = 2048,
+    height: int = 1024,
+    probe_pos_three=(0.0, 0.92, -0.15),
+    tint_rgb=(1.0, 1.0, 1.0),
+):
+    """V11: Renders a TRUE 360° Path-Traced Equirectangular HDR Environment Probe (up to 2048x1024!)
+    from any position in our 12x12 ft office (center desk probe OR local bonsai table probe!)."""
     scene = bpy.context.scene
 
     # Temporarily place curved Shinjuku skyline backdrop outside the -Z panoramic window (R = 22m)
@@ -1789,7 +1861,6 @@ def render_cycles_office_hdr_ibl(out_png: Path, plate_path: Path, emission_gain:
         z_b = (v - 0.5) * h_span - 1.4
         for ix in range(segs + 1):
             u = ix / segs
-            # Angle across +Y in Blender (-Z in Three.js)
             ang = -arc * 0.5 + u * arc
             x_b = math.sin(ang) * r
             y_b = math.cos(ang) * r + 1.8
@@ -1812,36 +1883,42 @@ def render_cycles_office_hdr_ibl(out_png: Path, plate_path: Path, emission_gain:
     emit_n.inputs["Strength"].default_value = emission_gain
     tex_n = nt.nodes.new("ShaderNodeTexImage")
     tex_n.image = bpy.data.images.load(str(plate_path), check_existing=True)
-    nt.links.new(tex_n.outputs["Color"], emit_n.inputs["Color"])
+    if tint_rgb != (1.0, 1.0, 1.0):
+        mix_n = nt.nodes.new("ShaderNodeMix")
+        mix_n.data_type = "RGBA"
+        mix_n.blend_type = "MULTIPLY"
+        mix_n.inputs["Factor"].default_value = 1.0
+        mix_n.inputs["B"].default_value = (*tint_rgb, 1.0)
+        nt.links.new(tex_n.outputs["Color"], mix_n.inputs["A"])
+        nt.links.new(mix_n.outputs["Result"], emit_n.inputs["Color"])
+    else:
+        nt.links.new(tex_n.outputs["Color"], emit_n.inputs["Color"])
     nt.links.new(emit_n.outputs["Emission"], out_n.inputs["Surface"])
 
     backdrop = bpy.data.objects.new("Temp_SkylineBackdrop", mesh)
     backdrop.data.materials.append(bmat)
     scene.collection.objects.link(backdrop)
 
-    # Configure Cycles 360° Panoramic Equirectangular Camera at room center (0.0, 0.92, -0.15)
     cam_data = bpy.data.cameras.new("IBL_PanoCam")
     cam_data.type = "PANO"
     cam_data.panorama_type = "EQUIRECTANGULAR"
     cam_obj = bpy.data.objects.new("IBL_PanoCam", cam_data)
-    cam_obj.location = t2b(0.0, 0.92, -0.15)
-    # Match Three.js Equirectangular orientation: X_three=right, Y_three=up, -Z_three=center
+    cam_obj.location = t2b(*probe_pos_three)
     cam_obj.rotation_euler = Euler((math.pi * 0.5, 0.0, 0.0), "XYZ")
     scene.collection.objects.link(cam_obj)
     scene.camera = cam_obj
 
-    scene.render.resolution_x = 1024
-    scene.render.resolution_y = 512
+    scene.render.resolution_x = width
+    scene.render.resolution_y = height
     scene.render.resolution_percentage = 100
     scene.cycles.samples = samples
     tmp_exr = out_png.with_suffix(".exr")
     scene.render.image_settings.file_format = "OPEN_EXR"
     scene.render.image_settings.color_depth = "32"
     scene.render.filepath = str(tmp_exr)
-    print(f"[Cycles IBL] Path-tracing 360° HDR office probe {out_png.name} (1024x512, {samples} spp)...")
+    print(f"[Cycles IBL] Path-tracing 360° HDR probe {out_png.name} ({width}x{height}, {samples} spp) at {probe_pos_three}...")
     bpy.ops.render.render(write_still=True)
 
-    # Load float EXR and encode directly into bit-exact RGBM HDR PNG (range=10.0)
     exr_img = bpy.data.images.load(str(tmp_exr))
     save_rgbm_png(exr_img, out_png, max_range=10.0)
     bpy.data.images.remove(exr_img)
@@ -1850,11 +1927,132 @@ def render_cycles_office_hdr_ibl(out_png: Path, plate_path: Path, emission_gain:
     except OSError:
         pass
 
-    # Clean up temporary backdrop & camera
     bpy.data.objects.remove(cam_obj, do_unlink=True)
     bpy.data.objects.remove(backdrop, do_unlink=True)
     bpy.data.materials.remove(bmat, do_unlink=True)
     bpy.data.meshes.remove(mesh, do_unlink=True)
+
+
+def bake_directional_lightmap(obj, img_prefix, size, samples, out_path: Path):
+    """V11 TRUE DIRECTIONAL LIGHTMAP BAKER (L1 Spherical Harmonic Dominant Indirect Light Vector):
+    Bakes 6 fast world-axis normal-perturbed Cycles irradiance passes (+X/-X/+Y/-Y/+Z/-Z)
+    and solves the exact Three.js world-space dominant light vector (RGB = L*0.5+0.5, A = strength)!
+    Enables EVERY 4K normal map (bark, rough slate, plaster, walnut, carpet, books) to react
+    directionally to 8-bounce Cycles indirect lighting (Half-Life: Alyx / Unreal ArchViz RNM)!"""
+    scene = bpy.context.scene
+    scene.cycles.samples = samples
+    scene.render.bake.use_pass_direct = True
+    scene.render.bake.use_pass_indirect = True
+    scene.render.bake.use_pass_color = False
+    scene.render.bake.margin = 6
+    scene.render.bake.margin_type = "EXTEND"
+
+    # Perturb world normal along 6 cardinal Blender axes
+    axes_b = [
+        ("px", ( 0.72,  0.00,  0.00)),
+        ("nx", (-0.72,  0.00,  0.00)),
+        ("py", ( 0.00,  0.72,  0.00)),
+        ("ny", ( 0.00, -0.72,  0.00)),
+        ("pz", ( 0.00,  0.00,  0.72)),
+        ("nz", ( 0.00,  0.00, -0.72)),
+    ]
+    lum_maps = {}
+
+    obj.data.uv_layers.active = obj.data.uv_layers["UVMap_Light"]
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+    img = bpy.data.images.new(img_prefix + "_tmp", width=size, height=size, alpha=False, float_buffer=True)
+    img.colorspace_settings.name = "Linear Rec.709"
+
+    # Save existing material BSDF states & inject perturbable normal override nodes
+    saved_state = []
+    perturb_nodes = []
+    for mat in obj.data.materials:
+        if not mat or not mat.use_nodes:
+            continue
+        nt = mat.node_tree
+        tex_node = nt.nodes.new("ShaderNodeTexImage")
+        tex_node.image = img
+        tex_node.select = True
+        nt.nodes.active = tex_node
+
+        geom = nt.nodes.new("ShaderNodeNewGeometry")
+        add_n = nt.nodes.new("ShaderNodeVectorMath")
+        add_n.operation = "ADD"
+        norm_n = nt.nodes.new("ShaderNodeVectorMath")
+        norm_n.operation = "NORMALIZE"
+        nt.links.new(geom.outputs["Normal"], add_n.inputs[0])
+        nt.links.new(add_n.outputs["Vector"], norm_n.inputs[0])
+
+        mat_bsdfs = []
+        for n in nt.nodes:
+            if n.type == "BSDF_PRINCIPLED":
+                old_met = n.inputs["Metallic"].default_value
+                old_norm_links = [lk.from_socket for lk in n.inputs["Normal"].links]
+                n.inputs["Metallic"].default_value = 0.0
+                for lk in list(n.inputs["Normal"].links):
+                    nt.links.remove(lk)
+                nt.links.new(norm_n.outputs["Vector"], n.inputs["Normal"])
+                mat_bsdfs.append((n, old_met, old_norm_links))
+        saved_state.append((nt, tex_node, geom, add_n, norm_n, mat_bsdfs))
+        perturb_nodes.append(add_n)
+
+    print(f"[Cycles DirLM] Baking 6-axis L1 SH directional map {out_path.name} ({size}x{size}, {samples} spp)...")
+    for key, vec_b in axes_b:
+        for add_n in perturb_nodes:
+            add_n.inputs[1].default_value = vec_b
+        bpy.ops.object.bake(type="DIFFUSE")
+        arr = np.array(img.pixels[:], dtype=np.float32).reshape((size, size, 4))
+        lum_maps[key] = np.maximum(0.0, arr[:, :, 0] * 0.2126 + arr[:, :, 1] * 0.7152 + arr[:, :, 2] * 0.0722)
+
+    # Restore exact original material node trees cleanly!
+    for nt, tex_node, geom, add_n, norm_n, mat_bsdfs in saved_state:
+        for n, old_met, old_norm_links in mat_bsdfs:
+            n.inputs["Metallic"].default_value = old_met
+            for lk in list(n.inputs["Normal"].links):
+                nt.links.remove(lk)
+            for src in old_norm_links:
+                nt.links.new(src, n.inputs["Normal"])
+        nt.nodes.remove(tex_node)
+        nt.nodes.remove(geom)
+        nt.nodes.remove(add_n)
+        nt.nodes.remove(norm_n)
+    bpy.data.images.remove(img)
+    obj.data.uv_layers.active = obj.data.uv_layers["UVMap"]
+
+    # Solve Three.js world-space dominant light direction:
+    # Blender (+X, +Y, +Z) -> Three.js (+X, +Z, -Y), so:
+    #   L_three.x = E_px - E_nx
+    #   L_three.y = E_pz - E_nz
+    #   L_three.z = -(E_py - E_ny)
+    lx = lum_maps["px"] - lum_maps["nx"]
+    ly = lum_maps["pz"] - lum_maps["nz"]
+    lz = -(lum_maps["py"] - lum_maps["ny"])
+    e_avg = (lum_maps["px"] + lum_maps["nx"] + lum_maps["py"] + lum_maps["ny"] + lum_maps["pz"] + lum_maps["nz"]) / 6.0
+    mag = np.sqrt(lx * lx + ly * ly + lz * lz)
+    strength = np.clip(mag / np.maximum(e_avg * 1.15, 0.03), 0.0, 1.0)
+    safe_mag = np.maximum(mag, 1e-5)
+    # Default slightly upward (0, 1, 0) where completely uniform ambient
+    nx = np.where(mag > 1e-4, lx / safe_mag, 0.0)
+    ny = np.where(mag > 1e-4, ly / safe_mag, 1.0)
+    nz = np.where(mag > 1e-4, lz / safe_mag, 0.0)
+
+    out_arr = np.zeros((size, size, 4), dtype=np.float32)
+    out_arr[:, :, 0] = np.clip(nx * 0.5 + 0.5, 0.0, 1.0)
+    out_arr[:, :, 1] = np.clip(ny * 0.5 + 0.5, 0.0, 1.0)
+    out_arr[:, :, 2] = np.clip(nz * 0.5 + 0.5, 0.0, 1.0)
+    out_arr[:, :, 3] = strength
+
+    out_img = bpy.data.images.new(out_path.stem + "_dir", width=size, height=size, alpha=True, float_buffer=False)
+    out_img.colorspace_settings.name = "Non-Color"
+    out_img.pixels.foreach_set(out_arr.ravel())
+    out_img.filepath_raw = str(out_path)
+    out_img.file_format = "PNG"
+    out_img.save()
+    bpy.data.images.remove(out_img)
+    print(f"  [DirLM Saved] {out_path.name} ({out_path.stat().st_size / 1024:.0f} KB)")
 
 
 def bake_irradiance_atlas(obj, img_name, size, samples, out_path: Path):
@@ -2179,73 +2377,101 @@ def main():
     }
 
     coll_arch = bpy.data.collections.new("Atlas_Arch")
-    coll_furn = bpy.data.collections.new("Atlas_Furn")
+    coll_desk = bpy.data.collections.new("Atlas_Desk")
+    coll_bonsai = bpy.data.collections.new("Atlas_Bonsai")
+    coll_lounge = bpy.data.collections.new("Atlas_Lounge")
     coll_foliage = bpy.data.collections.new("Atlas_Foliage")
-    bpy.context.scene.collection.children.link(coll_arch)
-    bpy.context.scene.collection.children.link(coll_furn)
-    bpy.context.scene.collection.children.link(coll_foliage)
+    for c in (coll_arch, coll_desk, coll_bonsai, coll_lounge, coll_foliage):
+        bpy.context.scene.collection.children.link(c)
 
-    # 1. Build Architecture Shell + Lived-in Corporate Hardware
+    # 1. Build Architecture Shell + Lived-in Corporate Hardware -> Atlas_Arch
     build_room_architecture(mats, coll_arch)
 
-    # 2. Build Resolute Sitting Desk + Front Tufted Zabuton
-    build_resolute_desk(mats, coll_furn)
-    add_tufted_zabuton("Zabuton_DeskFront", 0.58, 0.078, 0.54, (0.0, 0.002, DESK_Z + 0.72), 0.04, mats["cushion"], coll=coll_furn)
+    # 2. Build Resolute Sitting Desk + 100% Un-Decimated Poly Haven Architect Lamp -> Atlas_Desk!
+    build_resolute_desk(mats, coll_desk)
+    add_beveled_box("Lamp_Plinth", (0.26, 0.42, 0.26), (-1.46, 0.21, -0.18), mats["walnut_dark"], 0.005, 2, 1.5, coll=coll_desk)
+    import_gltf_model("desk_lamp_arm_01", coll_desk, (-1.46, 0.42, -0.18), scale=0.82, rot_z_deg=-48, decimate_ratio=None, override_mat=mats["frame_metal"])
 
-    # 3. Build Real-Title Executive Walnut Bookcase
-    build_bookcase(mats, coll_furn)
+    # 3. Build Domoto #139 Coast Redwood Bonsai + 96-seg Rough Slate + Plaque + Zen Rocks & Lantern -> Atlas_Bonsai!
+    build_bonsai_and_table(mats, coll_bonsai, coll_foliage)
+    build_zen_sand_garden(mats, coll_arch, coll_bonsai)
 
-    # 4. Build Kotatsu Lounge with REAL Blender Cloth-Simulated Quilted Blanket + 3 Tufted Zabutons!
+    # 4. Build Real-Title Executive Walnut Bookcase + Kotatsu Lounge + 4 Tufted Zabutons -> Atlas_Lounge!
+    build_bookcase(mats, coll_lounge)
+    add_tufted_zabuton("Zabuton_DeskFront", 0.58, 0.078, 0.54, (0.0, 0.002, DESK_Z + 0.72), 0.04, mats["cushion"], coll=coll_lounge)
     kot_pos = (0.72, 0.0, 1.12)
-    add_beveled_box("Kotatsu_TableTop", (0.68, 0.036, 0.68), (kot_pos[0], 0.355, kot_pos[2]), mats["walnut"], 0.008, 3, 1.4, coll=coll_furn)
-    build_cloth_simulated_kotatsu_blanket(kot_pos, mats["kotatsu_quilt"], coll_furn)
+    add_beveled_box("Kotatsu_TableTop", (0.68, 0.036, 0.68), (kot_pos[0], 0.355, kot_pos[2]), mats["walnut"], 0.008, 3, 1.4, coll=coll_lounge)
+    build_cloth_simulated_kotatsu_blanket(kot_pos, mats["kotatsu_quilt"], coll_lounge)
     for idx, (ox, oz, ry) in enumerate(((-0.62, 0.0, 0.14), (0.02, -0.60, 0.05), (0.58, 0.04, -0.12))):
-        add_tufted_zabuton(f"Zabuton_Kot_{idx}", 0.44, 0.068, 0.42, (kot_pos[0] + ox, 0.002, kot_pos[2] + oz), ry, mats["cushion"], coll=coll_furn)
+        add_tufted_zabuton(f"Zabuton_Kot_{idx}", 0.44, 0.068, 0.42, (kot_pos[0] + ox, 0.002, kot_pos[2] + oz), ry, mats["cushion"], coll=coll_lounge)
 
-    # 5. Build Pacific Bonsai Museum Coast Redwood Forest + Corner Zen Sand Garden!
-    build_bonsai_and_table(mats, coll_furn, coll_foliage)
-    build_zen_sand_garden(mats, coll_arch, coll_furn)
+    # Join into 4 Dedicated 4K Lightmap Atlas meshes (3x sharper shadow texel density across desk, bonsai, books & cushions!)
+    arch_obj   = join_collection_for_atlas(coll_arch,   "Room_Arch_Baked")
+    desk_obj   = join_collection_for_atlas(coll_desk,   "Room_Desk_Baked")
+    bonsai_obj = join_collection_for_atlas(coll_bonsai, "Room_Bonsai_Baked")
+    lounge_obj = join_collection_for_atlas(coll_lounge, "Room_Lounge_Baked")
 
-    # 6. Import REAL Poly Haven CC0 Articulated Architect Desk Lamp cleanly positioned along left wall
-    # between bonsai display table and zen sand garden so it NEVER obscures the Domoto #139 forest or nameplate!
-    add_beveled_box("Lamp_Plinth", (0.26, 0.42, 0.26), (-1.46, 0.21, -0.18), mats["walnut_dark"], 0.005, 2, 1.5, coll=coll_furn)
-    import_gltf_model("desk_lamp_arm_01", coll_furn, (-1.46, 0.42, -0.18), scale=0.82, rot_z_deg=-48, decimate_ratio=0.18, override_mat=mats["frame_metal"])
-
-    # Join Architecture & Furniture into 2 crisp 4K Lightmap Atlas meshes.
-    # True-3D Solid Redwood Needles stay in `coll_foliage` during ALL Cycles bakes & GT renders (casting
-    # genuine micro-needle dappled shadows & green bounce!), then Three.js instances them from `redwood_sprigs.bin`!
-    arch_obj = join_collection_for_atlas(coll_arch, "Room_Arch_Baked")
-    furn_obj = join_collection_for_atlas(coll_furn, "Room_Furn_Baked")
+    atlas_list = [
+        ("arch",   arch_obj),
+        ("desk",   desk_obj),
+        ("bonsai", bonsai_obj),
+        ("lounge", lounge_obj),
+    ]
 
     # =========================================================================
-    # BAKE NIGHT 4K 8-BOUNCE CYCLES LIGHTMAPS + 360° NIGHT OFFICE HDR IBL!
+    # V11 FULL-SEND CYCLES BAKE: 3 STATES (NIGHT / GOLDEN HOUR / DAY)
+    # x 4 DEDICATED 4K ATLASES (288 spp) + 512px L1 SH DIRECTIONAL MAPS
+    # + 2K 360° OFFICE HDR IBL PROBES + 1K LOCAL BONSAI TABLE PROBES!
     # =========================================================================
-    setup_cycles_lighting("night")
-    bake_irradiance_atlas(arch_obj, "LM_Night_Arch", 4096, 160, OUT_V4 / "lm_night_arch.png")
-    bake_irradiance_atlas(furn_obj, "LM_Night_Furn", 4096, 160, OUT_V4 / "lm_night_furn.png")
-    render_cycles_office_hdr_ibl(OUT_V4 / "ibl_office_night.png", OUT_V4 / "shinjuku_night.webp", emission_gain=1.6, samples=96)
+    for state_name, plate_name, ibl_gain, ibl_tint in (
+        ("night",  "shinjuku_night.webp", 1.6, (1.0, 1.0, 1.0)),
+        ("golden", "shinjuku_day.webp",   2.1, (1.18, 0.72, 0.46)),
+        ("day",    "shinjuku_day.webp",   2.4, (1.0, 1.0, 1.0)),
+    ):
+        setup_cycles_lighting(state_name)
+        for a_key, a_obj in atlas_list:
+            bake_irradiance_atlas(a_obj, f"LM_{state_name}_{a_key}", 4096, 256, OUT_V4 / f"lm_{state_name}_{a_key}.png")
+            bake_directional_lightmap(a_obj, f"Dir_{state_name}_{a_key}", 512, 32, OUT_V4 / f"lm_dir_{state_name}_{a_key}.png")
 
-    # =========================================================================
-    # BAKE DAY 4K 8-BOUNCE CYCLES LIGHTMAPS + 360° DAY OFFICE HDR IBL + V9 GT SHOTS!
-    # =========================================================================
-    setup_cycles_lighting("day")
-    bake_irradiance_atlas(arch_obj, "LM_Day_Arch", 4096, 160, OUT_V4 / "lm_day_arch.png")
-    bake_irradiance_atlas(furn_obj, "LM_Day_Furn", 4096, 160, OUT_V4 / "lm_day_furn.png")
-    render_cycles_office_hdr_ibl(OUT_V4 / "ibl_office_day.png", OUT_V4 / "shinjuku_day.webp", emission_gain=2.4, samples=96)
-    render_cycles_ground_truth(Path(r"C:\Users\tyler\.t3\scratch\v10_bonsai_closeup.png"), (-0.56, 0.56, -0.02), (-1.28, 0.48, -0.76))
-    render_cycles_ground_truth(Path(r"C:\Users\tyler\.t3\scratch\v10_trunk_slate_macro.png"), (-0.86, 0.44, -0.34), (-1.24, 0.36, -0.76))
+        # 2048x1024 Main Room HDR IBL Probe
+        render_cycles_office_hdr_ibl(
+            OUT_V4 / f"ibl_office_{state_name}.png",
+            OUT_V4 / plate_name,
+            emission_gain=ibl_gain,
+            samples=112,
+            width=2048,
+            height=1024,
+            probe_pos_three=(0.0, 0.92, -0.15),
+            tint_rgb=ibl_tint,
+        )
+        # Local Bonsai Table HDR IBL Probe (Night & Day — Domoto #139 plaque reflects the real redwood trunks!)
+        if state_name in ("night", "day"):
+            render_cycles_office_hdr_ibl(
+                OUT_V4 / f"ibl_bonsai_{state_name}.png",
+                OUT_V4 / plate_name,
+                emission_gain=ibl_gain,
+                samples=96,
+                width=1024,
+                height=512,
+                probe_pos_three=(-1.16, 0.48, -0.66),
+                tint_rgb=ibl_tint,
+            )
 
-    # Remove lights before GLB export (Three.js drives dynamic reflections/specular/hero shadows!)
+        if state_name == "golden":
+            render_cycles_ground_truth(Path(r"C:\Users\tyler\.t3\scratch\v11_golden_hour_wide.png"), (0.08, 1.05, 1.48), (-0.18, 0.54, -0.72))
+        elif state_name == "day":
+            render_cycles_ground_truth(Path(r"C:\Users\tyler\.t3\scratch\v11_trunk_slate_macro.png"), (-0.86, 0.44, -0.34), (-1.24, 0.36, -0.76))
+
+    # Remove lights before GLB export
     for obj in list(bpy.data.objects):
         if obj.type == "LIGHT":
             bpy.data.objects.remove(obj, do_unlink=True)
 
-    # Export clean GLB preserving BOTH UV0 (PBR) and UV1 (Cycles Lightmap) + embedded WebP textures!
-    # True 3D needles are loaded dynamically via GPU InstancedMesh from `redwood_sprigs.bin`!
+    # Export clean GLB with all 4 dedicated UV0+UV1 meshes (True 3D needles & 12k 3D Kyoto moss tufts load via InstancedMesh!)
     glb_out = OUT_V4 / "room_v4.glb"
     bpy.ops.object.select_all(action="DESELECT")
-    arch_obj.select_set(True)
-    furn_obj.select_set(True)
+    for _, a_obj in atlas_list:
+        a_obj.select_set(True)
     bpy.ops.export_scene.gltf(
         filepath=str(glb_out),
         export_format="GLB",

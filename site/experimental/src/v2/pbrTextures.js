@@ -146,7 +146,9 @@ const IBL_BLEND_FS = /* glsl */ `
 precision highp float;
 in vec2 vUv;
 uniform sampler2D uIblNight;
+uniform sampler2D uIblGolden;
 uniform sampler2D uIblDay;
+uniform float uHasGolden;
 uniform float uDayFactor;
 uniform float uTwilight;
 uniform float uCloudCover;
@@ -163,9 +165,11 @@ void main() {
   // Modulate daylight exterior brightness during heavy overcast
   dCol *= mix(vec3(1.0), vec3(0.72, 0.78, 0.88), uCloudCover * 0.55);
   vec3 col = mix(nCol, dCol, uDayFactor);
-  // Warm golden-hour twilight color grade
-  vec3 twiCol = mix(nCol * 1.15, dCol * vec3(1.25, 0.74, 0.42), 0.52);
-  col = mix(col, twiCol, uTwilight * 0.65);
+  // V11 True Golden-Hour 360° Path-Traced HDR Probe!
+  vec3 gCol = uHasGolden > 0.5
+    ? decodeRGBM(texture(uIblGolden, vUv))
+    : mix(nCol * 1.15, dCol * vec3(1.25, 0.74, 0.42), 0.52);
+  col = mix(col, gCol, clamp(uTwilight * 0.88, 0.0, 1.0));
   // Storm lightning flash across upper hemisphere
   if (uLightning > 0.02) {
     col += vec3(0.9, 1.05, 1.45) * uLightning * smoothstep(0.35, 0.85, vUv.y) * 1.4;
@@ -175,17 +179,19 @@ void main() {
 `;
 
 export class DynamicOfficeIBL {
-  constructor(renderer) {
+  constructor(renderer, prefix = 'ibl_office', hasGolden = true, rtW = 1024, rtH = 512) {
     this.renderer = renderer;
+    this.hasGolden = hasGolden;
     this.pmrem = new THREE.PMREMGenerator(renderer);
     this.pmrem.compileEquirectangularShader();
 
-    // Load TRUE 360° Blender Cycles Path-Traced Office HDR IBL probes (Night + Day)
+    // Load TRUE 360° Blender Cycles Path-Traced HDR IBL probes (2K Night + Golden Hour + Day!)
     const loader = new THREE.TextureLoader();
     this.iblReadyCount = 0;
+    this.neededCount = hasGolden ? 3 : 2;
     const onIblLoad = () => {
       this.iblReadyCount++;
-      if (this.iblReadyCount >= 2) this.lastKey = ''; // Force immediate PMREM upgrade!
+      if (this.iblReadyCount >= this.neededCount) this.lastKey = ''; // Force immediate PMREM upgrade!
     };
     const loadIbl = (name) => {
       const t = loader.load(V4_IBL_BASE + name, onIblLoad);
@@ -196,11 +202,12 @@ export class DynamicOfficeIBL {
       t.wrapT = THREE.ClampToEdgeWrapping;
       return t;
     };
-    this.iblNightTex = loadIbl('ibl_office_night.webp');
-    this.iblDayTex = loadIbl('ibl_office_day.webp');
+    this.iblNightTex = loadIbl(`${prefix}_night.webp`);
+    this.iblDayTex = loadIbl(`${prefix}_day.webp`);
+    this.iblGoldenTex = hasGolden ? loadIbl(`${prefix}_golden.webp`) : this.iblDayTex;
 
-    // Offscreen linear HDR equirectangular blend target -> fed directly into PMREMGenerator!
-    this.iblRT = new THREE.WebGLRenderTarget(512, 256, {
+    // V11 High-Res Offscreen Linear HDR equirectangular blend target (1024x512!) -> PMREMGenerator!
+    this.iblRT = new THREE.WebGLRenderTarget(rtW, rtH, {
       type: THREE.HalfFloatType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
@@ -211,7 +218,9 @@ export class DynamicOfficeIBL {
     this.iblCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.iblUniforms = {
       uIblNight: { value: this.iblNightTex },
+      uIblGolden: { value: this.iblGoldenTex },
       uIblDay: { value: this.iblDayTex },
+      uHasGolden: { value: hasGolden ? 1.0 : 0.0 },
       uDayFactor: { value: 0.0 },
       uTwilight: { value: 0.0 },
       uCloudCover: { value: 0.2 },
@@ -254,7 +263,7 @@ export class DynamicOfficeIBL {
   }
 
   update(dayFactor, twilight, cloudCover, lightning = 0) {
-    const useCyclesIbl = this.iblReadyCount >= 2;
+    const useCyclesIbl = this.iblReadyCount >= this.neededCount;
     const key = `${useCyclesIbl ? 'C' : 'F'}_${Math.round(dayFactor * 16)}_${Math.round(twilight * 10)}_${Math.round(cloudCover * 8)}_${lightning > 0.1 ? 1 : 0}`;
     if (key === this.lastKey && this.currentRT) return this.currentRT.texture;
     this.lastKey = key;
