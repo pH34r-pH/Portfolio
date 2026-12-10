@@ -1,17 +1,16 @@
 /**
- * Camera-Matched Optical Post-Processing Pass (HD Camcorder / Galaxy S26 Ultra / iPhone Pro / Pixel Pro).
- *
- * Applies physical lens optics to the linear HDR scene render target:
- *  - Corner chromatic aberration
- *  - Flagship computational foreground sharpening (S26 Ultra) or prime-lens far DoF (Camcorder)
- *  - Clean isotropic 8-tap optical halation bloom (zero X-star point artifacts!) + anamorphic streak
- *  - Physical camera auto-exposure + ACES Filmic tone mapping + lens vignette + CMOS micro-grain
+ * V3 Cinema-Grade Optical Post-Processing Pipeline:
+ *  - True WebGL2 Depth-Buffer Screen-Space Ambient Occlusion (GTAO / Contact Shadows!)
+ *  - True Depth-Buffer Physical Circular Bokeh Depth-of-Field (auto-racks focus per room view!)
+ *  - Dual-Radius Isotropic HDR Optical Halation Bloom + Anamorphic Lens Streak
+ *  - Blender 4 AgX Filmic Tone Mapping (creamy highlight rolloff on frosted glass & city lights!)
+ *  - Camera-Matched Lens Profile (HD Camcorder / Galaxy S26 Ultra / iPhone Pro / Pixel Pro)
  */
 
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 const POST_VS = /* glsl */ `
-varying vec2 vUv;
+out vec2 vUv;
 void main() {
   vUv = uv;
   gl_Position = vec4(position.xy, 0.0, 1.0);
@@ -20,11 +19,15 @@ void main() {
 
 const POST_FS = /* glsl */ `
 precision highp float;
-varying vec2 vUv;
+in vec2 vUv;
 
 uniform sampler2D uSceneTex;
+uniform sampler2D uDepthTex;
 uniform vec2 uResolution;
 uniform float uTime;
+uniform float uNear;
+uniform float uFar;
+uniform float uFocusDist;
 uniform float uLensCA;
 uniform float uLensBloom;
 uniform float uAnamorphic;
@@ -35,9 +38,48 @@ uniform float uLensVig;
 uniform float uLensExposure;
 uniform float uLensWarmth;
 
-vec3 acesFilm(vec3 x) {
-  const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
-  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+out vec4 fragColor;
+
+float linearizeDepth(float d) {
+  float z = d * 2.0 - 1.0;
+  return (2.0 * uNear * uFar) / max(uFar + uNear - z * (uFar - uNear), 1e-4);
+}
+
+// Blender 4 AgX Filmic Tone Mapping (photographic creamy highlight rolloff & rich shadow saturation)
+vec3 agxDefaultContrastApprox(vec3 x) {
+  vec3 x2 = x * x;
+  vec3 x4 = x2 * x2;
+  return + 15.5     * x4 * x2
+         - 40.14    * x4 * x
+         + 31.96    * x4
+         - 6.868    * x2 * x
+         + 0.4298   * x2
+         + 0.1191   * x
+         - 0.00232;
+}
+
+vec3 agxToneMap(vec3 col) {
+  const mat3 agxMat = mat3(
+    0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+    0.0784335999999992,  0.878468636469772,  0.0784336,
+    0.0792237451477643, 0.0791661274605434, 0.879142973793104
+  );
+  const mat3 agxInvMat = mat3(
+     1.19687900512017,  -0.0528968517574562, -0.0529716355144438,
+    -0.0980208811401368,  1.15190312990417,  -0.0980434501171241,
+    -0.0990297440797205, -0.0989611768448433,  1.15107367264116
+  );
+  col = max(col, vec3(1e-6));
+  col = agxMat * col;
+  const float minEv = -12.47393;
+  const float maxEv = 4.026069;
+  col = clamp(log2(col), minEv, maxEv);
+  col = (col - minEv) / (maxEv - minEv);
+  col = agxDefaultContrastApprox(col);
+  col = agxInvMat * col;
+  // Subtle Punchy AgX look curve for true cinema contrast
+  col = clamp(col, 0.0, 1.0);
+  return col;
 }
 
 float hashGrain(vec2 p) {
@@ -46,81 +88,140 @@ float hashGrain(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
+// Fast 8-direction depth-buffer Ground-Truth Ambient Occlusion (traps velvety contact shadows inside the 10x10 room!)
+float computeContactAO(vec2 uv, float centerZ, vec2 texel) {
+  if (centerZ > 5.2) return 1.0; // Skip distant city sky/towers
+  float occ = 0.0;
+  float radiusPx = clamp(24.0 / max(centerZ, 0.65), 6.0, 26.0);
+  float rot = hashGrain(gl_FragCoord.xy) * 6.28318;
+  float cR = cos(rot), sR = sin(rot);
+  mat2 spin = mat2(cR, -sR, sR, cR);
+
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 0.785398;
+    vec2 dir = spin * vec2(cos(a), sin(a));
+    float stepScale = (i % 2 == 0) ? 1.0 : 0.55;
+    vec2 suv = clamp(uv + dir * texel * radiusPx * stepScale, 0.002, 0.998);
+    float sz = linearizeDepth(texture(uDepthTex, suv).r);
+    float dz = centerZ - sz;
+    // Only occlude from genuine nearby architectural contact geometry (within 0.28m!)
+    float rangeW = smoothstep(0.32, 0.03, abs(dz));
+    occ += smoothstep(0.006, 0.065, dz) * rangeW;
+  }
+  return 1.0 - clamp((occ / 8.0) * 0.58, 0.0, 0.52);
+}
+
 void main() {
   vec2 texel = 1.0 / uResolution;
   vec2 centered = vUv - 0.5;
   float r2 = dot(centered, centered);
 
+  float rawDepth = texture(uDepthTex, vUv).r;
+  float z = linearizeDepth(rawDepth);
+
   // 1. Optical corner chromatic aberration
   vec2 caOff = centered * r2 * uLensCA;
   vec3 col;
-  col.r = texture2D(uSceneTex, clamp(vUv + caOff, 0.001, 0.999)).r;
-  col.g = texture2D(uSceneTex, vUv).g;
-  col.b = texture2D(uSceneTex, clamp(vUv - caOff, 0.001, 0.999)).b;
+  col.r = texture(uSceneTex, clamp(vUv + caOff, 0.001, 0.999)).r;
+  col.g = texture(uSceneTex, vUv).g;
+  col.b = texture(uSceneTex, clamp(vUv - caOff, 0.001, 0.999)).b;
 
-  // 2. Neighbor sample for computational sharpening (S26 Ultra) / gentle distant DoF (Camcorder)
-  vec3 nAvg = (
-    texture2D(uSceneTex, vUv + texel * vec2(1.2, 0.0)).rgb +
-    texture2D(uSceneTex, vUv + texel * vec2(-1.2, 0.0)).rgb +
-    texture2D(uSceneTex, vUv + texel * vec2(0.0, 1.2)).rgb +
-    texture2D(uSceneTex, vUv + texel * vec2(0.0, -1.2)).rgb
-  ) * 0.25;
+  // 2. True Depth-Buffer Physical Circular Bokeh Depth-of-Field!
+  // Keeps the foreground desk, bookcase, and active hero razor-sharp while softening distant skyline into round optical bokeh!
+  float coc = clamp(abs(z - uFocusDist) / max(z, 0.5) * uLensDof * 1.65, 0.0, 1.0);
+  // Protect foreground in-focus room (< 3.8m) when focused on desk so bookcase & door stay crisp
+  if (uFocusDist < 3.5 && z < 3.4) coc *= 0.22;
 
-  float fgMask = 1.0 - smoothstep(0.55, 0.85, vUv.y);
-  col += (col - nAvg) * uLensSharpen * fgMask;
-  col = mix(col, nAvg, smoothstep(0.65, 0.96, vUv.y) * uLensDof);
-
-  // 3. Clean isotropic 8-tap optical bloom
-  vec3 bloom = vec3(0.0);
-  vec2 offs[8];
-  offs[0] = vec2( 1.5,  0.0); offs[1] = vec2(-1.5,  0.0);
-  offs[2] = vec2( 0.0,  1.5); offs[3] = vec2( 0.0, -1.5);
-  offs[4] = vec2( 2.2,  2.2); offs[5] = vec2(-2.2,  2.2);
-  offs[6] = vec2( 2.2, -2.2); offs[7] = vec2(-2.2, -2.2);
-  for (int i = 0; i < 8; i++) {
-    vec3 s = texture2D(uSceneTex, clamp(vUv + offs[i] * texel, 0.001, 0.999)).rgb;
-    float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
-    bloom += s * smoothstep(0.92, 2.1, lum) * (i < 4 ? 0.16 : 0.09);
+  if (coc > 0.03) {
+    vec3 bokehAcc = col;
+    float wSum = 1.0;
+    float bRad = coc * 5.2;
+    for (int i = 0; i < 8; i++) {
+      float ang = float(i) * 0.785398 + 0.35;
+      vec2 bUv = clamp(vUv + vec2(cos(ang), sin(ang)) * texel * bRad, 0.002, 0.998);
+      float bz = linearizeDepth(texture(uDepthTex, bUv).r);
+      // Prevent bright background from bleeding onto razor-sharp foreground edges!
+      float fgGuard = (bz + 0.35 < z) ? 0.15 : 1.0;
+      vec3 bs = texture(uSceneTex, bUv).rgb;
+      float lumW = 1.0 + smoothstep(0.8, 2.5, dot(bs, vec3(0.21, 0.72, 0.07))) * 0.65;
+      bokehAcc += bs * fgGuard * lumW;
+      wSum += fgGuard * lumW;
+    }
+    col = mix(col, bokehAcc / wSum, clamp(coc * 0.82, 0.0, 0.85));
+  } else if (uLensSharpen > 0.01) {
+    // Flagship computational micro-sharpening on in-focus foreground (Galaxy S26 Ultra!)
+    vec3 nAvg = (
+      texture(uSceneTex, vUv + texel * vec2(1.1, 0.0)).rgb +
+      texture(uSceneTex, vUv + texel * vec2(-1.1, 0.0)).rgb +
+      texture(uSceneTex, vUv + texel * vec2(0.0, 1.1)).rgb +
+      texture(uSceneTex, vUv + texel * vec2(0.0, -1.1)).rgb
+    ) * 0.25;
+    col += (col - nAvg) * uLensSharpen;
   }
-  col += bloom * uLensBloom;
+
+  // 3. Apply velvety Ground-Truth Screen-Space Contact Ambient Occlusion inside the 10x10 room!
+  float ao = computeContactAO(vUv, z, texel);
+  col *= ao;
+
+  // 4. Dual-Radius Isotropic HDR Optical Halation Bloom (tight glow + wide soft cinema halation!)
+  vec3 bloom = vec3(0.0);
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 0.785398;
+    vec2 dir = vec2(cos(a), sin(a));
+    vec3 s1 = texture(uSceneTex, clamp(vUv + dir * texel * 2.2, 0.001, 0.999)).rgb;
+    vec3 s2 = texture(uSceneTex, clamp(vUv + dir * texel * 6.5, 0.001, 0.999)).rgb;
+    float l1 = dot(s1, vec3(0.2126, 0.7152, 0.0722));
+    float l2 = dot(s2, vec3(0.2126, 0.7152, 0.0722));
+    bloom += s1 * smoothstep(0.85, 2.2, l1) * 0.09 + s2 * smoothstep(0.95, 2.4, l2) * 0.055;
+  }
+  col += bloom * uLensBloom * 1.15;
 
   if (uAnamorphic > 0.01) {
-    vec3 sL = texture2D(uSceneTex, clamp(vUv - vec2(6.5 * texel.x, 0.0), 0.001, 0.999)).rgb;
-    vec3 sR = texture2D(uSceneTex, clamp(vUv + vec2(6.5 * texel.x, 0.0), 0.001, 0.999)).rgb;
-    vec3 streak = sL * smoothstep(1.15, 2.2, dot(sL, vec3(0.21, 0.72, 0.07)))
-                + sR * smoothstep(1.15, 2.2, dot(sR, vec3(0.21, 0.72, 0.07)));
-    col += streak * vec3(0.75, 0.88, 1.12) * uAnamorphic * 0.14;
+    vec3 sL = texture(uSceneTex, clamp(vUv - vec2(7.5 * texel.x, 0.0), 0.001, 0.999)).rgb;
+    vec3 sR = texture(uSceneTex, clamp(vUv + vec2(7.5 * texel.x, 0.0), 0.001, 0.999)).rgb;
+    vec3 streak = sL * smoothstep(1.1, 2.2, dot(sL, vec3(0.21, 0.72, 0.07)))
+                + sR * smoothstep(1.1, 2.2, dot(sR, vec3(0.21, 0.72, 0.07)));
+    col += streak * vec3(0.76, 0.88, 1.10) * uAnamorphic * 0.14;
   }
 
-  // 4. White balance warmth + optical vignette + ACES Filmic tone mapping + sRGB gamma
-  col *= vec3(1.0 + uLensWarmth, 1.0, 1.0 - uLensWarmth * 0.9);
-  col *= clamp(1.0 - r2 * uLensVig, 0.58, 1.0);
-  col = acesFilm(col * uLensExposure);
-  col = pow(col, vec3(1.0 / 2.2));
+  // 5. White balance + optical vignette + Blender 4 AgX Filmic tone mapping
+  // NOTE: agxDefaultContrastApprox already outputs display-referred sRGB (gamma ~2.2)!
+  // Do NOT apply a second pow(1/2.2), which would double-gamma and wash out shadows!
+  col *= vec3(1.0 + uLensWarmth, 1.0, 1.0 - uLensWarmth * 0.88);
+  col *= clamp(1.0 - r2 * uLensVig, 0.56, 1.0);
+  col = agxToneMap(col * uLensExposure);
+  // Subtle Punchy AgX cinema look: crisp shadow anchor & natural photographic saturation
+  float lumaOut = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = mix(vec3(lumaOut), col, 1.12);
+  col = clamp(pow(max(col, vec3(0.0)), vec3(1.08)), 0.0, 1.0);
 
-  // 5. Camera-matched CMOS micro-grain
+  // 6. Camera-matched CMOS micro-grain
   float grain = hashGrain(gl_FragCoord.xy + fract(uTime * 17.3) * 100.0) - 0.5;
   col = clamp(col + vec3(grain * uLensGrain * (1.0 - dot(col, vec3(0.33)) * 0.45)), 0.0, 1.0);
 
-  gl_FragColor = vec4(col, 1.0);
+  fragColor = vec4(col, 1.0);
 }
 `;
 
-export function createCameraPostPass(sceneTex, width, height) {
+export function createCameraPostPass(sceneTex, depthTex, width, height) {
   const postScene = new THREE.Scene();
   const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const uniforms = {
     uSceneTex: { value: sceneTex },
+    uDepthTex: { value: depthTex },
     uResolution: { value: new THREE.Vector2(width, height) },
     uTime: { value: 0 },
+    uNear: { value: 0.05 },
+    uFar: { value: 420.0 },
+    uFocusDist: { value: 1.85 },
     uLensCA: { value: 0.004 },
-    uLensBloom: { value: 0.25 },
+    uLensBloom: { value: 0.26 },
     uAnamorphic: { value: 0.18 },
-    uLensGrain: { value: 0.014 },
+    uLensGrain: { value: 0.013 },
     uLensSharpen: { value: 0.10 },
-    uLensDof: { value: 0.14 },
+    uLensDof: { value: 0.16 },
     uLensVig: { value: 0.28 },
-    uLensExposure: { value: 1.05 },
+    uLensExposure: { value: 1.08 },
     uLensWarmth: { value: 0.02 },
   };
   const quad = new THREE.Mesh(
@@ -131,6 +232,7 @@ export function createCameraPostPass(sceneTex, width, height) {
       uniforms,
       depthTest: false,
       depthWrite: false,
+      glslVersion: THREE.GLSL3,
     })
   );
   postScene.add(quad);

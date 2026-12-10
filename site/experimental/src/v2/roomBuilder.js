@@ -13,10 +13,79 @@
 
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createZabutonMesh } from './deskBuilder.js';
+import { createBeveledBox } from './geoUtils.js';
 
-export const ROOM_W = 3.05; // 10 ft
-export const ROOM_D = 3.05; // 10 ft
-export const ROOM_H = 2.85; // 9.35 ft high-rise ceiling
+/**
+ * Generates a realistic blurred corporate hallway depth texture seen through
+ * the full-height acid-etched frosted glass window (no flat #FFFFFF clipping!).
+ */
+function createBlurredHallwayTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 1024;
+  const ctx = c.getContext('2d');
+
+  // Vertical soft 4800K architectural hallway ambient gradient
+  const bg = ctx.createLinearGradient(0, 0, 0, 1024);
+  bg.addColorStop(0.00, '#c8d6e6'); // bright ceiling plenum near troffers
+  bg.addColorStop(0.20, '#b5c6da');
+  bg.addColorStop(0.52, '#9eb2c8'); // mid corridor drywall bounce
+  bg.addColorStop(0.78, '#7d90a6'); // lower corridor wall shadow
+  bg.addColorStop(0.92, '#5a6878'); // baseboard / corridor carpet bounce
+  bg.addColorStop(1.00, '#45505e');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 1024);
+
+  // Softly blurred recessed LED ceiling troffers (creamy luminous pools, not solid white!)
+  const drawSoftGlow = (x, y, rx, ry, inner, outer) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, ry / rx);
+    const g = ctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
+    g.addColorStop(0.0, inner);
+    g.addColorStop(0.55, outer);
+    g.addColorStop(1.0, 'rgba(180,200,224,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+  drawSoftGlow(256, 72, 230, 74, 'rgba(246,251,255,0.88)', 'rgba(218,232,248,0.34)');
+  drawSoftGlow(110, 165, 130, 55, 'rgba(232,242,252,0.45)', 'rgba(195,212,232,0.12)');
+  drawSoftGlow(405, 165, 130, 55, 'rgba(232,242,252,0.45)', 'rgba(195,212,232,0.12)');
+
+  // Subtle blurred architectural depth: opposite corridor walnut doorframe & recessed alcove
+  ctx.filter = 'blur(26px)';
+  ctx.fillStyle = 'rgba(54, 62, 74, 0.34)';
+  ctx.fillRect(62, 225, 145, 760);
+  ctx.fillStyle = 'rgba(68, 76, 90, 0.24)';
+  ctx.fillRect(326, 250, 130, 735);
+  // Soft warm corridor wall sconce hint on far corridor wall
+  ctx.fillStyle = 'rgba(255, 226, 188, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(264, 385, 58, 92, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.filter = 'none';
+
+  // Delicate vertical frosted glass micro-streaks & edge mullion shadow vignette
+  const edgeVig = ctx.createLinearGradient(0, 0, 512, 0);
+  edgeVig.addColorStop(0.00, 'rgba(30, 38, 48, 0.28)');
+  edgeVig.addColorStop(0.09, 'rgba(30, 38, 48, 0.0)');
+  edgeVig.addColorStop(0.91, 'rgba(30, 38, 48, 0.0)');
+  edgeVig.addColorStop(1.00, 'rgba(30, 38, 48, 0.28)');
+  ctx.fillStyle = edgeVig;
+  ctx.fillRect(0, 0, 512, 1024);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export const ROOM_W = 3.66; // 12 ft
+export const ROOM_D = 3.66; // 12 ft
+export const ROOM_H = 2.95; // 9.7 ft executive high-rise ceiling
 const HALF_W = ROOM_W * 0.5;
 const HALF_D = ROOM_D * 0.5;
 
@@ -219,20 +288,21 @@ void main() {
  */
 function buildBonsaiDisplay(textures) {
   const bonsaiGroup = new THREE.Group();
-  bonsaiGroup.position.set(-1.12, 0, -0.62);
+  bonsaiGroup.position.set(-1.32, 0, -0.78);
 
-  // Low honed granite display table (H = 0.28m)
+  // Low honed granite display table (H = 0.28m) with beveled architectural edges
   const stoneMat = new THREE.MeshPhysicalMaterial({
     map: textures.granite.map,
     normalMap: textures.granite.normalMap,
-    normalScale: new THREE.Vector2(0.6, 0.6),
+    normalScale: new THREE.Vector2(0.38, 0.38),
     roughnessMap: textures.granite.roughnessMap,
+    color: 0x8a8f98,
     roughness: 0.56,
     metalness: 0.04,
   });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x262b33, metalness: 0.85, roughness: 0.34 });
 
-  const tableTop = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.045, 0.44), stoneMat);
+  const tableTop = new THREE.Mesh(createBeveledBox(0.52, 0.045, 0.44, 0.006, 2), stoneMat);
   tableTop.position.y = 0.26;
   tableTop.castShadow = true;
   tableTop.receiveShadow = true;
@@ -240,72 +310,91 @@ function buildBonsaiDisplay(textures) {
 
   for (const sx of [-0.21, 0.21]) {
     for (const sz of [-0.17, 0.17]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.24, 0.036), steelMat);
+      const leg = new THREE.Mesh(createBeveledBox(0.036, 0.24, 0.036, 0.003, 1), steelMat);
       leg.position.set(sx, 0.12, sz);
       leg.castShadow = true;
       bonsaiGroup.add(leg);
     }
   }
 
-  // Shallow dark glazed Tokoname stoneware bonsai pot
+  // Shallow dark glazed Tokoname stoneware bonsai pot with beveled rim & corner feet
   const potMat = new THREE.MeshPhysicalMaterial({
-    color: 0x1e2228,
-    roughness: 0.36,
+    color: 0x1d2128,
+    roughness: 0.34,
     metalness: 0.06,
-    clearcoat: 0.42,
-    clearcoatRoughness: 0.26,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.24,
   });
-  const pot = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.068, 0.24), potMat);
-  pot.position.y = 0.316;
+  const pot = new THREE.Mesh(createBeveledBox(0.32, 0.064, 0.24, 0.007, 2), potMat);
+  pot.position.y = 0.320;
   pot.castShadow = true;
   pot.receiveShadow = true;
   bonsaiGroup.add(pot);
 
+  const potRim = new THREE.Mesh(createBeveledBox(0.338, 0.014, 0.258, 0.004, 2), potMat);
+  potRim.position.y = 0.352;
+  potRim.castShadow = true;
+  bonsaiGroup.add(potRim);
+
   // Velvety dark green Kyoto moss soil mound
-  const mossMat = new THREE.MeshStandardMaterial({ color: 0x23381e, roughness: 0.94, metalness: 0.0 });
-  const soil = new THREE.Mesh(new THREE.SphereGeometry(0.14, 18, 10), mossMat);
+  const mossMat = new THREE.MeshStandardMaterial({ color: 0x22361c, roughness: 0.95, metalness: 0.0 });
+  const soil = new THREE.Mesh(new THREE.SphereGeometry(0.145, 22, 12), mossMat);
   soil.scale.set(1.02, 0.18, 0.76);
-  soil.position.y = 0.352;
+  soil.position.y = 0.355;
   soil.receiveShadow = true;
   bonsaiGroup.add(soil);
 
-  // Sinuous gnarled Japanese Black Pine trunk & primary branches
+  // Sinuous gnarled Japanese Black Pine trunk & primary + secondary branches (real CC0 pine_bark!)
   const barkMat = new THREE.MeshStandardMaterial({
     map: textures.bark.map,
     normalMap: textures.bark.normalMap,
-    normalScale: new THREE.Vector2(1.1, 1.1),
-    roughness: 0.88,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: textures.bark.roughnessMap,
+    color: 0xb5a694,
+    roughness: 0.90,
   });
 
   const branches = [
     {
-      pts: [[0, 0.35, 0], [0.03, 0.44, 0.02], [-0.04, 0.55, -0.02], [0.02, 0.66, 0.01], [0.05, 0.74, -0.02]],
-      r: 0.022,
+      pts: [[0, 0.35, 0], [0.03, 0.44, 0.02], [-0.04, 0.55, -0.02], [0.02, 0.66, 0.01], [0.05, 0.75, -0.02]],
+      r: 0.023,
     },
     {
-      pts: [[-0.02, 0.50, 0.0], [-0.11, 0.53, 0.04], [-0.19, 0.56, 0.05]],
+      pts: [[-0.02, 0.50, 0.0], [-0.11, 0.53, 0.04], [-0.20, 0.57, 0.05]],
       r: 0.013,
     },
     {
-      pts: [[0.01, 0.59, -0.01], [0.11, 0.62, -0.04], [0.18, 0.64, -0.02]],
+      pts: [[0.01, 0.59, -0.01], [0.11, 0.62, -0.04], [0.19, 0.65, -0.02]],
       r: 0.011,
     },
     {
-      pts: [[0.02, 0.67, 0.01], [-0.06, 0.72, -0.05], [-0.12, 0.75, -0.04]],
+      pts: [[0.02, 0.67, 0.01], [-0.06, 0.72, -0.05], [-0.13, 0.76, -0.04]],
       r: 0.009,
+    },
+    // Secondary fine twigs supporting the needle clouds
+    {
+      pts: [[-0.12, 0.54, 0.04], [-0.17, 0.58, -0.02], [-0.22, 0.59, -0.01]],
+      r: 0.006,
+    },
+    {
+      pts: [[0.11, 0.62, -0.03], [0.15, 0.67, 0.03], [0.20, 0.67, 0.04]],
+      r: 0.0055,
+    },
+    {
+      pts: [[0.04, 0.73, -0.01], [0.02, 0.80, 0.01], [0.01, 0.84, -0.01]],
+      r: 0.0065,
     },
   ];
 
   for (const b of branches) {
     const curve = new THREE.CatmullRomCurve3(b.pts.map((p) => new THREE.Vector3(...p)));
-    const geo = new THREE.TubeGeometry(curve, 18, b.r, 10, false);
-    // Taper branch gracefully toward tip
+    const geo = new THREE.TubeGeometry(curve, 20, b.r, 10, false);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const ringIdx = Math.floor(i / 11);
-      const t = ringIdx / 18;
+      const t = ringIdx / 20;
       const center = curve.getPoint(Math.min(1, t));
-      const taper = 1.0 - t * 0.58;
+      const taper = 1.0 - t * 0.62;
       pos.setXYZ(
         i,
         center.x + (pos.getX(i) - center.x) * taper,
@@ -319,25 +408,36 @@ function buildBonsaiDisplay(textures) {
     bonsaiGroup.add(mesh);
   }
 
-  // Sculpted Japanese Black Pine needle foliage fans (550 fine instanced needle tufts!)
+  // V3 Alpha-Cutout Crossed Pine Needle Spray Cards (genuine feathery Japanese Black Pine silhouettes!)
   const pads = [
-    { pos: [-0.20, 0.58, 0.05], rx: 0.125, ry: 0.036, rz: 0.095 },
-    { pos: [ 0.19, 0.66,-0.02], rx: 0.115, ry: 0.034, rz: 0.088 },
-    { pos: [-0.12, 0.77,-0.04], rx: 0.100, ry: 0.032, rz: 0.082 },
-    { pos: [ 0.06, 0.78,-0.02], rx: 0.130, ry: 0.040, rz: 0.102 },
-    { pos: [ 0.02, 0.84,-0.01], rx: 0.088, ry: 0.030, rz: 0.074 },
+    { pos: [-0.20, 0.585, 0.04], rx: 0.125, ry: 0.034, rz: 0.095 },
+    { pos: [ 0.19, 0.665,-0.01], rx: 0.118, ry: 0.032, rz: 0.088 },
+    { pos: [-0.12, 0.775,-0.04], rx: 0.100, ry: 0.030, rz: 0.082 },
+    { pos: [ 0.06, 0.785,-0.02], rx: 0.128, ry: 0.038, rz: 0.100 },
+    { pos: [ 0.02, 0.845,-0.01], rx: 0.086, ry: 0.028, rz: 0.072 },
   ];
-  const sprigGeo = new THREE.ConeGeometry(0.0055, 0.034, 4);
-  sprigGeo.translate(0, 0.015, 0);
-  const sprigMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.86,
+
+  // Build an organic slightly-cupped alpha card geometry for pine spray fans
+  const cardGeo = new THREE.PlaneGeometry(0.082, 0.082, 2, 2);
+  const cPos = cardGeo.attributes.position;
+  for (let i = 0; i < cPos.count; i++) {
+    const px = cPos.getX(i), py = cPos.getY(i);
+    cPos.setZ(i, -(px * px + py * py) * 2.8);
+  }
+  cardGeo.computeVertexNormals();
+
+  const needleMat = new THREE.MeshStandardMaterial({
+    map: textures.bonsaiNeedles,
+    alphaTest: 0.28,
+    side: THREE.DoubleSide,
+    roughness: 0.82,
     metalness: 0.0,
   });
-  const perPad = 110;
-  const sprigInst = new THREE.InstancedMesh(sprigGeo, sprigMat, pads.length * perPad);
-  sprigInst.castShadow = true;
-  sprigInst.receiveShadow = true;
+
+  const perPad = 48; // 240 richly layered multi-angle needle spray cards!
+  const needleInst = new THREE.InstancedMesh(cardGeo, needleMat, pads.length * perPad);
+  needleInst.castShadow = true;
+  needleInst.receiveShadow = true;
   const dummyB = new THREE.Object3D();
   const cBase = new THREE.Color();
   let bSeed = 8821;
@@ -352,26 +452,31 @@ function buildBonsaiDisplay(textures) {
       const rad = Math.sqrt(bRand());
       const ox = Math.cos(ang) * pad.rx * rad;
       const oz = Math.sin(ang) * pad.rz * rad;
-      const oy = (1.0 - rad * rad) * pad.ry * (0.35 + 0.85 * bRand());
+      const oy = (1.0 - rad * rad) * pad.ry * (0.25 + 0.90 * bRand());
       dummyB.position.set(pad.pos[0] + ox, pad.pos[1] + oy, pad.pos[2] + oz);
-      dummyB.rotation.set((bRand() - 0.5) * 1.55, bRand() * Math.PI * 2, (bRand() - 0.5) * 1.55);
-      const sc = 0.72 + bRand() * 0.65;
-      dummyB.scale.set(sc, sc * (0.85 + bRand() * 0.40), sc);
+      // Fan cards naturally upward & outward like clipped Kyoto pine clouds
+      dummyB.rotation.set(
+        -0.55 + (bRand() - 0.5) * 1.15,
+        bRand() * Math.PI * 2,
+        (bRand() - 0.5) * 0.95
+      );
+      const sc = 0.72 + bRand() * 0.62;
+      dummyB.scale.set(sc, sc, sc);
       dummyB.updateMatrix();
-      sprigInst.setMatrixAt(bIdx, dummyB.matrix);
+      needleInst.setMatrixAt(bIdx, dummyB.matrix);
       const sunTip = Math.max(0, Math.min(1, oy / Math.max(pad.ry, 0.01)));
       cBase.setRGB(
-        0.042 + sunTip * 0.045 + bRand() * 0.014,
-        0.105 + sunTip * 0.088 + bRand() * 0.022,
-        0.048 + sunTip * 0.030 + bRand() * 0.012
+        0.58 + sunTip * 0.36 + bRand() * 0.08,
+        0.72 + sunTip * 0.34 + bRand() * 0.08,
+        0.54 + sunTip * 0.24 + bRand() * 0.06
       );
-      sprigInst.setColorAt(bIdx, cBase);
+      needleInst.setColorAt(bIdx, cBase);
       bIdx++;
     }
   }
-  sprigInst.instanceMatrix.needsUpdate = true;
-  if (sprigInst.instanceColor) sprigInst.instanceColor.needsUpdate = true;
-  bonsaiGroup.add(sprigInst);
+  needleInst.instanceMatrix.needsUpdate = true;
+  if (needleInst.instanceColor) needleInst.instanceColor.needsUpdate = true;
+  bonsaiGroup.add(needleInst);
 
   return bonsaiGroup;
 }
@@ -385,10 +490,10 @@ function buildBonsaiDisplay(textures) {
  */
 function buildZenSandGarden(textures) {
   const garden = new THREE.Group();
-  const gx = -1.03;
-  const gz = 0.86;
-  const gw = 0.92;
-  const gd = 1.18;
+  const gx = -1.18;
+  const gz = 1.04;
+  const gw = 1.06;
+  const gd = 1.32;
   garden.position.set(gx, 0, gz);
 
   // Raked white-grey Shirakawa zen sand plane (soft natural crushed-granite relief)
@@ -498,54 +603,80 @@ function buildZenSandGarden(textures) {
   rock2.rotation.y = -0.9;
   garden.add(rock2);
 
-  // Carved Granite Japanese Stone Lantern (Tōrō) seated cleanly in view at front-left of sand garden!
+  // Carved Granite Japanese Stone Lantern (Tōrō) — V3 Smooth LatheGeometry Profile!
   const lanternMat = new THREE.MeshStandardMaterial({
     map: textures.granite.map,
     normalMap: textures.granite.normalMap,
-    color: 0x767a80,
-    roughness: 0.86,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughnessMap: textures.granite.roughnessMap,
+    color: 0x8a8d92,
+    roughness: 0.88,
   });
   const lantern = new THREE.Group();
   lantern.position.set(-0.18, 0.008, 0.22);
 
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.105, 0.055, 6), lanternMat);
-  base.position.y = 0.028;
-  base.castShadow = true;
-  lantern.add(base);
+  // Smooth carved stone pedestal + lotus column + chūdai firebox platform via LatheGeometry
+  const baseProfile = [
+    new THREE.Vector2(0.001, 0.000),
+    new THREE.Vector2(0.108, 0.000),
+    new THREE.Vector2(0.104, 0.022),
+    new THREE.Vector2(0.088, 0.044),
+    new THREE.Vector2(0.068, 0.060),
+    new THREE.Vector2(0.050, 0.078),
+    new THREE.Vector2(0.044, 0.140),
+    new THREE.Vector2(0.040, 0.215),
+    new THREE.Vector2(0.048, 0.258),
+    new THREE.Vector2(0.078, 0.285),
+    new THREE.Vector2(0.098, 0.305),
+    new THREE.Vector2(0.096, 0.326),
+    new THREE.Vector2(0.062, 0.328),
+    new THREE.Vector2(0.001, 0.328),
+  ];
+  const baseLathe = new THREE.Mesh(new THREE.LatheGeometry(baseProfile, 24), lanternMat);
+  baseLathe.castShadow = true;
+  baseLathe.receiveShadow = true;
+  lantern.add(baseLathe);
 
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.052, 0.24, 8), lanternMat);
-  post.position.y = 0.17;
-  post.castShadow = true;
-  lantern.add(post);
-
-  const platform = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.068, 0.038, 6), lanternMat);
-  platform.position.y = 0.305;
-  platform.castShadow = true;
-  lantern.add(platform);
-
-  // Glowing warm paper/flame core inside carved firebox pillars
+  // Warm handmade washi-paper glowing core inside carved firebox pillars (calibrated for AgX!)
   const glowCore = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.044, 0.044, 0.095, 6),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.35, 0.58) })
+    new THREE.CylinderGeometry(0.043, 0.043, 0.092, 16),
+    new THREE.MeshStandardMaterial({
+      color: 0xffd29a,
+      emissive: new THREE.Color(1.45, 0.86, 0.34),
+      emissiveIntensity: 1.0,
+      roughness: 0.85,
+    })
   );
-  glowCore.position.y = 0.372;
+  glowCore.position.y = 0.376;
   lantern.add(glowCore);
 
   for (let k = 0; k < 6; k++) {
     const a = (k / 6) * Math.PI * 2;
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.105, 0.016), lanternMat);
-    pillar.position.set(Math.cos(a) * 0.058, 0.372, Math.sin(a) * 0.058);
+    const pillar = new THREE.Mesh(createBeveledBox(0.015, 0.104, 0.015, 0.002, 1), lanternMat);
+    pillar.position.set(Math.cos(a) * 0.058, 0.378, Math.sin(a) * 0.058);
+    pillar.rotation.y = -a;
+    pillar.castShadow = true;
     lantern.add(pillar);
   }
 
-  const roof = new THREE.Mesh(new THREE.ConeGeometry(0.145, 0.082, 6), lanternMat);
-  roof.position.y = 0.462;
-  roof.castShadow = true;
-  lantern.add(roof);
-
-  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), lanternMat);
-  finial.position.y = 0.515;
-  lantern.add(finial);
+  // Sweeping upturned pagoda eaves (kasa) + lotus bud finial (hōju) via LatheGeometry
+  const roofProfile = [
+    new THREE.Vector2(0.001, 0.424),
+    new THREE.Vector2(0.072, 0.424),
+    new THREE.Vector2(0.148, 0.432),
+    new THREE.Vector2(0.156, 0.442),
+    new THREE.Vector2(0.122, 0.464),
+    new THREE.Vector2(0.074, 0.492),
+    new THREE.Vector2(0.036, 0.512),
+    new THREE.Vector2(0.022, 0.520),
+    new THREE.Vector2(0.026, 0.534),
+    new THREE.Vector2(0.018, 0.552),
+    new THREE.Vector2(0.001, 0.566),
+  ];
+  const roofLathe = new THREE.Mesh(new THREE.LatheGeometry(roofProfile, 24), lanternMat);
+  roofLathe.castShadow = true;
+  roofLathe.receiveShadow = true;
+  lantern.add(roofLathe);
 
   const lanternLight = new THREE.PointLight(0xffaa55, 0.95, 2.2, 2.0);
   lanternLight.position.set(0, 0.38, 0);
@@ -562,37 +693,42 @@ function buildZenSandGarden(textures) {
  */
 function buildRealBookcase(textures) {
   const bc = new THREE.Group();
-  bc.position.set(HALF_W - 0.17, 0, -0.82);
+  bc.position.set(HALF_W - 0.17, 0, -1.12);
   bc.rotation.y = -Math.PI / 2; // Faces into the room (-X)
 
   const woodMat = new THREE.MeshPhysicalMaterial({
     map: textures.wood.map,
     normalMap: textures.wood.normalMap,
-    normalScale: new THREE.Vector2(0.75, 0.75),
+    normalScale: new THREE.Vector2(0.22, 0.22),
     roughnessMap: textures.wood.roughnessMap,
-    roughness: 0.46,
-    metalness: 0.03,
+    color: 0x543c2c,
+    roughness: 0.48,
+    metalness: 0.02,
+    clearcoat: 0.12,
+    clearcoatRoughness: 0.40,
   });
 
-  const bcW = 0.96, bcH = 2.42, bcD = 0.30;
-  // Back panel + side uprights + top/bottom
+  const bcW = 1.10, bcH = 2.46, bcD = 0.30;
+  // Back panel + beveled side uprights + shelves
   const back = new THREE.Mesh(new THREE.BoxGeometry(bcW, bcH, 0.022), woodMat);
   back.position.set(0, bcH * 0.5, -bcD * 0.5 + 0.011);
   back.receiveShadow = true;
   bc.add(back);
 
+  const sideGeo = createBeveledBox(0.036, bcH, bcD, 0.004, 2);
   for (const sx of [-bcW * 0.5 + 0.018, bcW * 0.5 - 0.018]) {
-    const side = new THREE.Mesh(new THREE.BoxGeometry(0.036, bcH, bcD), woodMat);
+    const side = new THREE.Mesh(sideGeo, woodMat);
     side.position.set(sx, bcH * 0.5, 0);
     side.castShadow = true;
     side.receiveShadow = true;
     bc.add(side);
   }
 
-  // 7 horizontal shelves (forming 6 rich book bays!)
+  // 7 horizontal beveled shelves (forming 6 rich book bays!)
   const shelfYs = [0.05, 0.44, 0.83, 1.22, 1.61, 2.00, 2.40];
+  const shelfGeo = createBeveledBox(bcW - 0.04, 0.028, bcD, 0.004, 2);
   for (const sy of shelfYs) {
-    const sh = new THREE.Mesh(new THREE.BoxGeometry(bcW - 0.04, 0.028, bcD), woodMat);
+    const sh = new THREE.Mesh(shelfGeo, woodMat);
     sh.position.set(0, sy, 0);
     sh.castShadow = true;
     sh.receiveShadow = true;
@@ -684,22 +820,23 @@ function buildRealBookcase(textures) {
  */
 function buildKotatsuLounge(textures, cushionMat) {
   const kot = new THREE.Group();
-  // Positioned in rear-right lounge zone so front zabuton at desk stays 100% unobstructed in VIEW: DESK!
-  kot.position.set(0.56, 0, 1.04);
+  // Spacious rear-right lounge zone in the 12x12 ft office!
+  kot.position.set(0.72, 0, 1.12);
 
   const woodMat = new THREE.MeshPhysicalMaterial({
     map: textures.wood.map,
     normalMap: textures.wood.normalMap,
-    normalScale: new THREE.Vector2(0.24, 0.24),
+    normalScale: new THREE.Vector2(0.22, 0.22),
     roughnessMap: textures.wood.roughnessMap,
-    roughness: 0.58,
+    color: 0x4e3728,
+    roughness: 0.50,
     metalness: 0.02,
-    clearcoat: 0.08,
-    clearcoatRoughness: 0.45,
+    clearcoat: 0.12,
+    clearcoatRoughness: 0.40,
   });
 
-  // Low dark walnut tabletop (H = 0.34m)
-  const top = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.032, 0.64), woodMat);
+  // Low dark walnut beveled tabletop (H = 0.34m)
+  const top = new THREE.Mesh(createBeveledBox(0.66, 0.034, 0.66, 0.008, 3), woodMat);
   top.position.y = 0.33;
   top.castShadow = true;
   top.receiveShadow = true;
@@ -747,16 +884,17 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   room.name = 'executive-office-10x10';
 
   // =========================================================================
-  // 1. FLOOR: Black subtle-texture medium-low-pile corporate carpet (10x10 ft)
+  // 1. FLOOR: Black subtle-texture medium-low-pile corporate carpet (real CC0 wool_boucle!)
   // =========================================================================
   const carpetMat = new THREE.MeshPhysicalMaterial({
     map: textures.carpet.map,
     normalMap: textures.carpet.normalMap,
-    normalScale: new THREE.Vector2(0.95, 0.95),
+    normalScale: new THREE.Vector2(0.65, 0.65),
     roughnessMap: textures.carpet.roughnessMap,
-    roughness: 0.92,
+    color: 0x1e2128,
+    roughness: 0.94,
     metalness: 0.0,
-    sheen: 0.24,
+    sheen: 0.22,
     sheenRoughness: 0.85,
     sheenColor: new THREE.Color(0x282d38),
   });
@@ -765,15 +903,22 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   floor.receiveShadow = true;
   room.add(floor);
 
-  // Dark matte acoustic architectural walls & ceiling
+  // Dark matte tactile plaster architectural walls & acoustic ceiling (real CC0 grey_plaster_02!)
   const wallMat = new THREE.MeshStandardMaterial({
-    color: 0x161920,
-    roughness: 0.88,
+    map: textures.wall.map,
+    normalMap: textures.wall.normalMap,
+    normalScale: new THREE.Vector2(0.32, 0.32),
+    roughnessMap: textures.wall.roughnessMap,
+    color: 0x262a33,
+    roughness: 0.92,
     metalness: 0.02,
   });
   const ceilingMat = new THREE.MeshStandardMaterial({
-    color: 0x12151b,
-    roughness: 0.92,
+    map: textures.wall.map,
+    normalMap: textures.wall.normalMap,
+    normalScale: new THREE.Vector2(0.18, 0.18),
+    color: 0x1a1e26,
+    roughness: 0.94,
     metalness: 0.02,
   });
   const frameMetalMat = new THREE.MeshStandardMaterial({
@@ -782,7 +927,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     roughness: 0.30,
   });
   const brightAlumMat = new THREE.MeshStandardMaterial({
-    color: 0x8f99a6,
+    color: 0x9aa4b2,
     metalness: 0.88,
     roughness: 0.26,
   });
@@ -825,17 +970,18 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   // =========================================================================
   // 2. FRONT WALL (-Z): Floor-to-Ceiling High-Rise Panoramic Curtain-Wall Window
   // =========================================================================
-  // Deep brushed dark-steel window sill & header transom
-  const winSill = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W, 0.09, 0.14), frameMetalMat);
+  // Deep brushed dark-steel beveled window sill & header transom
+  const winSill = new THREE.Mesh(createBeveledBox(ROOM_W, 0.09, 0.14, 0.005, 2), frameMetalMat);
   winSill.position.set(0, 0.045, -HALF_D + 0.03);
   winSill.receiveShadow = true;
-  const winHeader = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W, 0.12, 0.14), frameMetalMat);
+  const winHeader = new THREE.Mesh(createBeveledBox(ROOM_W, 0.12, 0.14, 0.005, 2), frameMetalMat);
   winHeader.position.set(0, ROOM_H - 0.06, -HALF_D + 0.03);
   room.add(winSill, winHeader);
 
-  // Clean structural vertical mullions framing the wide center glass pane (never bisecting center!)
-  for (const mx of [-HALF_W + 0.04, -1.04, 1.04, HALF_W - 0.04]) {
-    const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.062, ROOM_H, 0.11), frameMetalMat);
+  // Clean structural beveled vertical mullions framing the wide center glass pane (never bisecting center!)
+  const mullionGeo = createBeveledBox(0.062, ROOM_H, 0.11, 0.004, 2);
+  for (const mx of [-HALF_W + 0.04, -1.16, 1.16, HALF_W - 0.04]) {
+    const mullion = new THREE.Mesh(mullionGeo, frameMetalMat);
     mullion.position.set(mx, ROOM_H * 0.5, -HALF_D + 0.02);
     mullion.castShadow = true;
     room.add(mullion);
@@ -866,122 +1012,147 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   room.add(windowGlass);
 
   // =========================================================================
-  // 3. RIGHT WALL (+X): Bookcase Wall Segment + 1/3-Width Frosted Hallway Window + Solid Wood Door
+  // 3. RIGHT WALL (+X = +1.83m): Bookcase + 1/3-Width Frosted Hallway Window + Solid Wood Door
   // =========================================================================
-  // Front right wall section behind the bookcase (Z from -1.525 to -0.26, width 1.265m)
-  const rWallFront = new THREE.Mesh(new THREE.PlaneGeometry(1.27, ROOM_H), wallMat);
-  rWallFront.position.set(HALF_W, ROOM_H * 0.5, -0.89);
+  // Front right wall section behind the bookcase (Z from -1.83 to -0.42, width 1.42m)
+  const rWallFront = new THREE.Mesh(new THREE.PlaneGeometry(1.42, ROOM_H), wallMat);
+  rWallFront.position.set(HALF_W, ROOM_H * 0.5, -1.12);
   rWallFront.rotation.y = -Math.PI / 2;
   rWallFront.receiveShadow = true;
   room.add(rWallFront);
 
-  // FULL-HEIGHT 1/3 WALL-WIDTH FROSTED HALLWAY WINDOW (Z from -0.26 to +0.76 -> 1.02m = 1/3 of 3.05m!)
-  const hallZCenter = 0.25;
-  const hallW = 1.02;
+  // Narrow drywall pier between frosted hallway window (+0.80) and door frame (+0.93)
+  const rWallPier = new THREE.Mesh(new THREE.PlaneGeometry(0.16, ROOM_H), wallMat);
+  rWallPier.position.set(HALF_W, ROOM_H * 0.5, 0.87);
+  rWallPier.rotation.y = -Math.PI / 2;
+  rWallPier.receiveShadow = true;
+  room.add(rWallPier);
 
-  // Permanently illuminated bright corporate hallway alcove behind the frosted glass (~4800K!)
+  // FULL-HEIGHT 1/3 WALL-WIDTH FROSTED HALLWAY WINDOW (Z from -0.42 to +0.80 -> 1.22m = 1/3 of 3.66m!)
+  const hallZCenter = 0.19;
+  const hallW = 1.22;
+
+  // V3 Creamy Luminous Blurred Corporate Hallway Alcove (fully sealed 3D recess so ZERO sky leaks!)
+  const blurredHallTex = createBlurredHallwayTexture();
   const hallAlcoveMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.85, 2.02, 2.25),
+    map: blurredHallTex,
+    color: new THREE.Color(1.45, 1.52, 1.62),
   });
-  const hallBackPlane = new THREE.Mesh(new THREE.PlaneGeometry(hallW + 0.16, ROOM_H), hallAlcoveMat);
-  hallBackPlane.position.set(HALF_W + 0.38, ROOM_H * 0.5, hallZCenter);
+  const hallBackPlane = new THREE.Mesh(new THREE.PlaneGeometry(hallW + 0.10, ROOM_H + 0.06), hallAlcoveMat);
+  hallBackPlane.position.set(HALF_W + 0.32, ROOM_H * 0.5, hallZCenter);
   hallBackPlane.rotation.y = -Math.PI / 2;
   room.add(hallBackPlane);
 
-  // Bright corporate ceiling light troffer visible softly through the frost
-  const hallTroffer = new THREE.Mesh(
-    new THREE.PlaneGeometry(hallW * 0.85, 0.24),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 3.4, 3.8) })
-  );
-  hallTroffer.position.set(HALF_W + 0.34, ROOM_H - 0.18, hallZCenter);
-  hallTroffer.rotation.y = -Math.PI / 2;
-  room.add(hallTroffer);
+  // Seal top, bottom, and side returns of the hallway alcove cleanly
+  const hallReturnMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.68, 0.76, 0.88) });
+  const hallReturnGeo = new THREE.PlaneGeometry(0.36, ROOM_H + 0.06);
+  const hallSideL = new THREE.Mesh(hallReturnGeo, hallReturnMat);
+  hallSideL.position.set(HALF_W + 0.16, ROOM_H * 0.5, hallZCenter - hallW * 0.5 - 0.02);
+  const hallSideR = new THREE.Mesh(hallReturnGeo, hallReturnMat);
+  hallSideR.position.set(HALF_W + 0.16, ROOM_H * 0.5, hallZCenter + hallW * 0.5 + 0.02);
+  hallSideR.rotation.y = Math.PI;
+  const hallFloor = new THREE.Mesh(new THREE.PlaneGeometry(0.38, hallW + 0.08), new THREE.MeshBasicMaterial({ color: 0x3b4452 }));
+  hallFloor.rotation.x = -Math.PI / 2;
+  hallFloor.position.set(HALF_W + 0.16, 0.005, hallZCenter);
+  const hallCeil = new THREE.Mesh(new THREE.PlaneGeometry(0.38, hallW + 0.08), new THREE.MeshBasicMaterial({ color: 0xb8cae0 }));
+  hallCeil.rotation.x = Math.PI / 2;
+  hallCeil.position.set(HALF_W + 0.16, ROOM_H - 0.01, hallZCenter);
+  room.add(hallSideL, hallSideR, hallFloor, hallCeil);
 
-  // Acid-etched Frosted Glass Pane (full ceiling height!)
+  // Acid-etched Frosted Glass Pane (full ceiling height, realistic diffused transmission & satin micro-normal!)
   const frostedMat = new THREE.MeshPhysicalMaterial({
-    color: 0xdde8f5,
+    color: 0xcfe0f0,
     normalMap: textures.frosted.normalMap,
-    normalScale: new THREE.Vector2(0.45, 0.45),
+    normalScale: new THREE.Vector2(0.30, 0.30),
     roughnessMap: textures.frosted.roughnessMap,
-    roughness: 0.62,
+    roughness: 0.54,
     metalness: 0.0,
     transparent: true,
-    opacity: 0.72,
-    emissive: new THREE.Color(0xcce0f5),
-    emissiveIntensity: 0.85,
+    opacity: 0.52,
+    emissive: new THREE.Color(0x9cb8d4),
+    emissiveIntensity: 0.18,
   });
   const frostedPane = new THREE.Mesh(new THREE.PlaneGeometry(hallW, ROOM_H - 0.08), frostedMat);
   frostedPane.position.set(HALF_W - 0.004, ROOM_H * 0.5, hallZCenter);
   frostedPane.rotation.y = -Math.PI / 2;
   room.add(frostedPane);
 
-  // Brushed aluminum full-height mullions framing the frosted hallway window
-  for (const hz of [-0.26, 0.76]) {
-    const hMull = new THREE.Mesh(new THREE.BoxGeometry(0.06, ROOM_H, 0.048), brightAlumMat);
+  // Brushed aluminum beveled full-height mullions framing the frosted hallway window
+  const hMullGeo = createBeveledBox(0.06, ROOM_H, 0.048, 0.004, 2);
+  for (const hz of [-0.42, 0.80]) {
+    const hMull = new THREE.Mesh(hMullGeo, brightAlumMat);
     hMull.position.set(HALF_W - 0.015, ROOM_H * 0.5, hz);
     room.add(hMull);
   }
-  const hMidTransom = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.036, hallW), brightAlumMat);
-  hMidTransom.position.set(HALF_W - 0.015, 2.18, hallZCenter);
+  const hMidTransom = new THREE.Mesh(createBeveledBox(0.04, 0.036, hallW, 0.003, 2), brightAlumMat);
+  hMidTransom.position.set(HALF_W - 0.015, 2.24, hallZCenter);
   room.add(hMidTransom);
 
   // PERMANENT BRIGHT CORPORATE HALLWAY LIGHT SPILL INTO THE OFFICE!
-  const hallwaySpot = new THREE.SpotLight(0xddeeff, 4.6, 5.2, Math.PI * 0.44, 0.65, 1.35);
-  hallwaySpot.position.set(HALF_W + 0.22, 1.95, hallZCenter);
-  hallwaySpot.target.position.set(-0.35, 0.0, 0.22);
+  const hallwaySpot = new THREE.SpotLight(0xddeeff, 4.8, 5.8, Math.PI * 0.45, 0.68, 1.35);
+  hallwaySpot.position.set(HALF_W + 0.22, 2.02, hallZCenter);
+  hallwaySpot.target.position.set(-0.35, 0.0, 0.18);
   hallwaySpot.castShadow = true;
   hallwaySpot.shadow.mapSize.set(1024, 1024);
   hallwaySpot.shadow.bias = -0.0005;
   room.add(hallwaySpot, hallwaySpot.target);
 
   // Subtle floor light-spill glow gradient on the black corporate carpet directly beneath the frosted window
-  const spillLight = new THREE.PointLight(0xd8ecff, 1.65, 3.0, 1.8);
-  spillLight.position.set(HALF_W - 0.22, 0.95, hallZCenter);
+  const spillLight = new THREE.PointLight(0xd8ecff, 1.75, 3.4, 1.8);
+  spillLight.position.set(HALF_W - 0.24, 0.98, hallZCenter);
   room.add(spillLight);
 
-  // SOLID WOOD OFFICE DOOR AT THE RIGHT EDGE OF THE ROOM (Z from +0.78 to +1.50 — NO window on door!)
+  // SOLID WOOD OFFICE DOOR AT THE RIGHT EDGE OF THE ROOM (Z from +0.93 to +1.77 — NO window on door!)
+  // Calibrated deep espresso-stained black walnut veneer: silky satin sheen, ZERO sparkly mud!
   const doorWoodMat = new THREE.MeshPhysicalMaterial({
     map: textures.wood.map,
     normalMap: textures.wood.normalMap,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(0.22, 0.22),
     roughnessMap: textures.wood.roughnessMap,
-    roughness: 0.44,
-    metalness: 0.03,
-    clearcoat: 0.22,
+    color: 0x523a29,
+    roughness: 0.46,
+    metalness: 0.02,
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.38,
   });
-  const doorW = 0.72, doorH = 2.18;
-  const doorZ = HALF_D - doorW * 0.5 - 0.02;
+  const doorW = 0.84, doorH = 2.24;
+  const doorZ = HALF_D - doorW * 0.5 - 0.06;
 
   // Wall transom above the solid wood door
-  const aboveDoor = new THREE.Mesh(new THREE.PlaneGeometry(0.78, ROOM_H - doorH), wallMat);
+  const aboveDoor = new THREE.Mesh(new THREE.PlaneGeometry(0.96, ROOM_H - doorH), wallMat);
   aboveDoor.position.set(HALF_W, doorH + (ROOM_H - doorH) * 0.5, doorZ);
   aboveDoor.rotation.y = -Math.PI / 2;
   room.add(aboveDoor);
 
-  // Solid wood door slab & frame (zero glass!)
-  const doorSlab = new THREE.Mesh(new THREE.BoxGeometry(0.052, doorH, doorW), doorWoodMat);
+  // Beveled solid wood door slab & recessed architectural panels (zero glass!)
+  const doorSlab = new THREE.Mesh(createBeveledBox(0.052, doorH, doorW, 0.005, 2), doorWoodMat);
   doorSlab.position.set(HALF_W - 0.02, doorH * 0.5, doorZ);
   doorSlab.castShadow = true;
   doorSlab.receiveShadow = true;
   room.add(doorSlab);
 
-  // Recessed solid-wood architectural door panels (upper + lower)
-  for (const [py, ph] of [[1.52, 0.88], [0.54, 0.72]]) {
-    const dp = new THREE.Mesh(new THREE.BoxGeometry(0.016, ph, doorW - 0.16), doorWoodMat);
-    dp.position.set(HALF_W - 0.048, py, doorZ);
+  for (const [py, ph] of [[1.52, 0.86], [0.54, 0.72]]) {
+    const dp = new THREE.Mesh(createBeveledBox(0.018, ph, doorW - 0.16, 0.005, 2), doorWoodMat);
+    dp.position.set(HALF_W - 0.054, py, doorZ);
+    dp.castShadow = true;
+    dp.receiveShadow = true;
     room.add(dp);
   }
 
-  // Door frame & brushed stainless commercial lever handle
-  const doorFrameTop = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, doorW + 0.06), doorWoodMat);
+  // Beveled door header jamb & brushed stainless commercial cylinder lever handle
+  const doorFrameTop = new THREE.Mesh(createBeveledBox(0.08, 0.05, doorW + 0.06, 0.004, 2), doorWoodMat);
   doorFrameTop.position.set(HALF_W - 0.02, doorH + 0.025, doorZ);
   room.add(doorFrameTop);
 
-  const leverPlate = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.14, 0.042), brightAlumMat);
+  const leverPlate = new THREE.Mesh(createBeveledBox(0.014, 0.145, 0.042, 0.003, 2), brightAlumMat);
   leverPlate.position.set(HALF_W - 0.052, 0.98, doorZ - doorW * 0.38);
-  const leverHandle = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.018, 0.115), brightAlumMat);
-  leverHandle.position.set(HALF_W - 0.082, 0.98, doorZ - doorW * 0.31);
-  room.add(leverPlate, leverHandle);
+  const leverPost = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.046, 14), brightAlumMat);
+  leverPost.rotation.z = Math.PI / 2;
+  leverPost.position.set(HALF_W - 0.072, 0.98, doorZ - doorW * 0.38);
+  const leverBar = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.118, 14), brightAlumMat);
+  leverBar.rotation.x = Math.PI / 2;
+  leverBar.position.set(HALF_W - 0.092, 0.98, doorZ - doorW * 0.32);
+  room.add(leverPlate, leverPost, leverBar);
 
   // =========================================================================
   // 4. FURNITURE & ORGANIC SANCTUARY FEATURES

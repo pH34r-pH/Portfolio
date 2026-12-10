@@ -117,16 +117,16 @@ body {
 .hud-telemetry {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   pointer-events: auto;
 }
 
 .hud-pill,
 .hud-btn {
   font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.10em;
-  padding: 7px 9px;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  padding: 6px 8px;
   border-radius: 4px;
   background: rgba(10, 13, 18, 0.64);
   border: 1px solid rgba(170, 205, 240, 0.18);
@@ -451,6 +451,20 @@ body {
   z-index: 10;
 }
 
+/* Hover-only clean photographic camera mode (default!) */
+.stone-labels.is-hover-only .stone-label,
+.stone-labels.is-hover-only .weir-tag {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease, border-color 180ms ease, box-shadow 180ms ease, background 180ms ease;
+}
+
+.stone-labels.is-hover-only .stone-label.is-peek,
+.stone-labels.is-hover-only .weir-tag.is-peek,
+.stone-labels.is-hover-only .weir-tag.is-dragging {
+  opacity: 1;
+}
+
 .stone-label {
   position: absolute;
   top: 0;
@@ -745,7 +759,7 @@ body {
 
 .motion-prompt {
   position: fixed;
-  top: max(62px, calc(env(safe-area-inset-top) + 52px));
+  top: max(76px, calc(env(safe-area-inset-top) + 68px));
   left: 50%;
   transform: translateX(-50%);
   width: min(340px, calc(100vw - 28px));

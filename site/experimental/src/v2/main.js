@@ -100,17 +100,21 @@ async function bootstrap() {
 
   const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.05, 420);
 
-  // Offscreen Linear HDR scene render target + refraction copy target
+  // Offscreen Linear HDR scene render target (with true WebGL2 DepthTexture for GTAO + Circular Bokeh DoF!)
   const rtParams = {
     type: THREE.HalfFloatType,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     depthBuffer: true,
   };
-  let sceneRT = new THREE.WebGLRenderTarget(1, 1, rtParams);
+  const sceneDepthTex = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
+  let sceneRT = new THREE.WebGLRenderTarget(1, 1, {
+    ...rtParams,
+    depthTexture: sceneDepthTex,
+  });
   let refractRT = new THREE.WebGLRenderTarget(1, 1, rtParams);
 
-  // Load 1K–2K baked PBR textures & build dynamic office/city IBL
+  // Load 1K–4K CC0 photogrammetry PBR textures & build dynamic office/city IBL
   const textures = createTextureLibrary(renderer);
   const officeIBL = new DynamicOfficeIBL(renderer);
 
@@ -132,7 +136,7 @@ async function bootstrap() {
   const hero = createHeroShowcase(textures, refractRT.texture, initRes);
   scene.add(hero.group);
 
-  const post = createCameraPostPass(sceneRT.texture, window.innerWidth, window.innerHeight);
+  const post = createCameraPostPass(sceneRT.texture, sceneRT.depthTexture, window.innerWidth, window.innerHeight);
 
   // =========================================================================
   // PHYSICAL OFFICE & EXTERIOR LIGHTING RIG
@@ -153,11 +157,13 @@ async function bootstrap() {
   scene.add(sunLight, sunLight.target);
 
   // 2. Warm Off-Camera Executive Architect Lamp (upper-left-front ~2950K tungsten cone!)
-  const deskLamp = new THREE.SpotLight(0xffb46e, 5.2, 6.2, Math.PI * 0.38, 0.68, 1.45);
-  deskLamp.position.set(-1.18, 1.62, 0.88);
-  deskLamp.target.position.set(0.0, 0.38, -0.34);
+  const deskLamp = new THREE.SpotLight(0xffb46e, 5.4, 6.8, Math.PI * 0.40, 0.68, 1.40);
+  deskLamp.position.set(-1.38, 1.72, 0.72);
+  deskLamp.target.position.set(0.0, 0.38, DESK_Z);
   deskLamp.castShadow = true;
   deskLamp.shadow.mapSize.set(1024, 1024);
+  deskLamp.shadow.camera.near = 0.4;
+  deskLamp.shadow.camera.far = 5.0;
   deskLamp.shadow.bias = -0.0004;
   scene.add(deskLamp, deskLamp.target);
 
@@ -320,12 +326,12 @@ async function bootstrap() {
   const prismRot = new THREE.Euler(0.08, 0.4, 0.04);
   const prismAngVel = { x: 0, y: 0.28 };
 
-  // Camera orbit framing + curated room viewpoints (DESK / OFFICE / GARDEN / STREET)
+  // Camera orbit framing + curated room viewpoints for spacious 12x12 ft office + optical focus distance
   const CAMERA_VIEWS = [
-    { id: 'desk',   label: 'DESK',   yaw: 0.0,   pitch: 0.24, distD: 1.84, distP: 2.06, tgtD: [0.22, DESK_Y + 0.05, DESK_Z], tgtP: [0.0, DESK_Y + 0.06, DESK_Z] },
-    { id: 'office', label: 'OFFICE', yaw: -0.92, pitch: 0.24, distD: 2.08, distP: 2.22, tgtD: [0.46, 0.68, 0.38],             tgtP: [0.36, 0.68, 0.38] },
-    { id: 'garden', label: 'GARDEN', yaw: 1.02,  pitch: 0.38, distD: 1.72, distP: 1.92, tgtD: [-0.95, 0.28, 0.68],            tgtP: [-0.95, 0.28, 0.68] },
-    { id: 'street', label: 'STREET', yaw: 0.0,   pitch: 0.42, distD: 0.88, distP: 0.98, tgtD: [0.0, 0.28, -1.62],             tgtP: [0.0, 0.28, -1.62] },
+    { id: 'desk',   label: 'DESK',   yaw: 0.0,   pitch: 0.24, distD: 1.98, distP: 2.18, focus: 1.98, tgtD: [0.22, DESK_Y + 0.05, DESK_Z], tgtP: [0.0, DESK_Y + 0.06, DESK_Z] },
+    { id: 'office', label: 'OFFICE', yaw: -0.94, pitch: 0.24, distD: 2.42, distP: 2.52, focus: 2.45, tgtD: [0.62, 0.72, 0.36],             tgtP: [0.48, 0.72, 0.36] },
+    { id: 'garden', label: 'GARDEN', yaw: 1.04,  pitch: 0.38, distD: 1.96, distP: 2.14, focus: 1.96, tgtD: [-1.08, 0.28, 0.88],            tgtP: [-1.08, 0.28, 0.88] },
+    { id: 'street', label: 'STREET', yaw: 0.0,   pitch: 0.36, distD: 0.72, distP: 0.80, focus: 38.0, tgtD: [0.0, 0.34, -2.28],             tgtP: [0.0, 0.34, -2.28] },
   ];
   let viewIdx = 0;
   const camYawSpring = new Spring1D(0.0, 58, 13);
@@ -334,6 +340,7 @@ async function bootstrap() {
   const camTgtX = new Spring1D(0.22, 58, 13);
   const camTgtY = new Spring1D(DESK_Y + 0.05, 58, 13);
   const camTgtZ = new Spring1D(DESK_Z, 58, 13);
+  const focusDistSpring = new Spring1D(1.85, 42, 12);
 
   const viewBtn = document.getElementById('btn-view');
   function applyCameraView(idx) {
@@ -342,6 +349,7 @@ async function bootstrap() {
     camYawSpring.target = v.yaw;
     camPitchSpring.target = v.pitch;
     camDistSpring.target = isPortrait ? v.distP : v.distD;
+    focusDistSpring.target = v.focus;
     const t = isPortrait ? v.tgtP : v.tgtD;
     camTgtX.target = t[0];
     camTgtY.target = t[1];
@@ -400,9 +408,28 @@ async function bootstrap() {
   applyLayout();
 
   // =========================================================================
-  // DIEGETIC 3D-PROJECTED LABELS (4 Stones + Desk Clock + Desk Barometer + Weir)
+  // DIEGETIC 3D-PROJECTED LABELS (Hover-only by default for clean photographic look!)
   // =========================================================================
   const labelsContainer = document.getElementById('stone-labels');
+  let showAllLabels = false;
+  let hoveredHit = null;
+  labelsContainer.classList.add('is-hover-only');
+  const labelsBtn = document.getElementById('btn-labels');
+  function toggleLabelsMode() {
+    showAllLabels = !showAllLabels;
+    labelsContainer.classList.toggle('is-hover-only', !showAllLabels);
+    if (labelsBtn) {
+      labelsBtn.textContent = showAllLabels ? 'LABELS: ALL' : 'LABELS: HOVER';
+      labelsBtn.classList.toggle('is-active', showAllLabels);
+    }
+  }
+  if (labelsBtn) {
+    labelsBtn.addEventListener('click', () => {
+      audio.init();
+      toggleLabelsMode();
+      audio.playHoverPing();
+    });
+  }
   const stoneLabelEls = desk.stoneMeshes.map((mesh, idx) => {
     const s = mesh.userData;
     const btn = document.createElement('button');
@@ -497,7 +524,7 @@ async function bootstrap() {
         hero.clothUniforms.uGridSize.value.set(geomVideo.meta.width, geomVideo.meta.height);
       }
       if (vatPill) {
-        vatPill.textContent = loaded >= total ? 'VAT: 79.8 KB MP4 (54.2×)' : `UNPACKING ${loaded}/${total}`;
+        vatPill.textContent = loaded >= total ? 'VAT: 80 KB (54×)' : `UNPACKING ${loaded}/${total}`;
       }
     })
     .then(() => {
@@ -507,7 +534,7 @@ async function bootstrap() {
         hero.clothUniforms.uBoundsMax.value.set(...geomVideo.meta.boundsMax);
         hero.clothUniforms.uGridSize.value.set(geomVideo.meta.width, geomVideo.meta.height);
       }
-      if (vatPill) vatPill.textContent = 'VAT: 79.8 KB MP4 (54.2×)';
+      if (vatPill) vatPill.textContent = 'VAT: 80 KB (54×)';
     })
     .catch((err) => {
       console.warn(err);
@@ -552,6 +579,7 @@ async function bootstrap() {
       audio.playClockTick();
       updateWeatherBtn();
     } else if (e.key === 'c' || e.key === 'C') camBtn.click();
+    else if (e.key === 'l' || e.key === 'L') toggleLabelsMode();
     else if (e.key === 'v' || e.key === 'V') applyCameraView(viewIdx + 1);
     else if (e.key === 'ArrowLeft') {
       autoPlayFlow = false;
@@ -715,8 +743,9 @@ async function bootstrap() {
       return;
     }
 
-    // Hover cursor feedback
+    // Hover cursor & diegetic label peek feedback
     const h = raycastScene(e.clientX, e.clientY);
+    hoveredHit = h ? { kind: h.kind, index: h.data?.index } : null;
     canvas.style.cursor = h
       ? h.kind === 'stone' ? 'pointer' : 'grab'
       : 'default';
@@ -738,7 +767,7 @@ async function bootstrap() {
     'wheel',
     (e) => {
       e.preventDefault();
-      camDistSpring.target = Math.max(0.85, Math.min(2.35, camDistSpring.target + e.deltaY * 0.0012));
+      camDistSpring.target = Math.max(0.85, Math.min(2.70, camDistSpring.target + e.deltaY * 0.0012));
     },
     { passive: false }
   );
@@ -848,9 +877,9 @@ async function bootstrap() {
     const dist = camDistSpring.step(dt);
     const target = new THREE.Vector3(camTgtX.step(dt), camTgtY.step(dt), camTgtZ.step(dt));
     camera.position.set(
-      Math.max(-1.42, Math.min(1.42, target.x + Math.sin(yaw) * Math.cos(pitch) * dist)),
-      Math.max(0.20, Math.min(2.65, target.y + Math.sin(pitch) * dist)),
-      Math.max(-1.38, Math.min(1.44, target.z + Math.cos(yaw) * Math.cos(pitch) * dist))
+      Math.max(-1.68, Math.min(1.68, target.x + Math.sin(yaw) * Math.cos(pitch) * dist)),
+      Math.max(0.22, Math.min(2.75, target.y + Math.sin(pitch) * dist)),
+      Math.max(-1.64, Math.min(1.68, target.z + Math.cos(yaw) * Math.cos(pitch) * dist))
     );
     camera.lookAt(target);
 
@@ -948,9 +977,12 @@ async function bootstrap() {
     renderer.setRenderTarget(sceneRT);
     renderer.render(scene, camera);
 
-    // Pass C: Camera-Matched Optical Post-Processing -> Screen
+    // Pass C: V3 Cinema Camera-Matched Optical Post-Processing (GTAO + Bokeh DoF + AgX Filmic) -> Screen
     const L = camProf.lens;
     post.uniforms.uTime.value = time;
+    post.uniforms.uNear.value = camera.near;
+    post.uniforms.uFar.value = camera.far;
+    post.uniforms.uFocusDist.value = focusDistSpring.step(dt);
     post.uniforms.uLensCA.value = L.ca;
     post.uniforms.uLensBloom.value = L.bloom;
     post.uniforms.uAnamorphic.value = L.anamorphic;
@@ -959,13 +991,13 @@ async function bootstrap() {
     post.uniforms.uLensDof.value = L.dof;
     post.uniforms.uLensVig.value = L.vig;
     post.uniforms.uLensWarmth.value = L.warmth;
-    // Physical auto-exposure: stops down lens iris in bright daylight so dark carpet & granite stay rich!
-    post.uniforms.uLensExposure.value = L.exposure * (1.04 - 0.30 * dayFactor);
+    // Physical AgX auto-exposure: rich deep blacks & natural cinema highlight rolloff across day/night!
+    post.uniforms.uLensExposure.value = L.exposure * (1.22 - 0.34 * dayFactor);
 
     renderer.setRenderTarget(null);
     renderer.render(post.postScene, post.postCam);
 
-    // 8. Update Etched Glass Pane & 3D-Projected Diegetic Labels
+    // 8. Update Etched Glass Pane & 3D-Projected Diegetic Labels (hover-peek in clean camera mode!)
     glassUI.updateContextual(weirParam);
     glassUI.update(dt, isPortrait ? gyroOff.yaw * 3.0 : pointerNdc.x, isPortrait ? gyroOff.pitch * 3.0 : pointerNdc.y);
 
@@ -977,6 +1009,7 @@ async function bootstrap() {
         const cx = Math.max(46, Math.min(vpWidth - 46, p.x));
         el.style.transform = `translate3d(${cx.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
         el.classList.toggle('is-active', i === 3 ? inspectMode : i === activeDemoIdx);
+        el.classList.toggle('is-peek', hoveredHit?.kind === 'stone' && hoveredHit.index === i);
       } else {
         el.style.display = 'none';
       }
@@ -988,6 +1021,7 @@ async function bootstrap() {
       clockLabelEl.style.transform = `translate3d(${Math.max(54, Math.min(vpWidth - 54, cp.x)).toFixed(1)}px, ${cp.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
       clockReadoutSpan.textContent = formatClock(activeHour);
       clockSubSpan.textContent = clockMode === 'local' ? 'LOCAL · DRAG DIAL' : 'MANUAL · TAP SYNC';
+      clockLabelEl.classList.toggle('is-peek', hoveredHit?.kind === 'clock' || dragMode === 'clock');
     } else {
       clockLabelEl.style.display = 'none';
     }
@@ -998,6 +1032,7 @@ async function bootstrap() {
       baroLabelEl.style.transform = `translate3d(${Math.max(58, Math.min(vpWidth - 58, bp.x)).toFixed(1)}px, ${bp.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
       baroReadoutSpan.textContent = `${wx.label} · ${Math.round(wx.pressure)}`;
       baroSubSpan.textContent = weather.mode === 'live' ? 'LIVE GEO · DRAG' : 'BAROMETER · TAP';
+      baroLabelEl.classList.toggle('is-peek', hoveredHit?.kind === 'barometer' || dragMode === 'barometer');
     } else {
       baroLabelEl.style.display = 'none';
     }
@@ -1008,6 +1043,7 @@ async function bootstrap() {
       const wy = Math.min(vpHeight - (isPortrait ? 92 : 24), wp.y);
       weirTag.style.transform = `translate3d(${Math.max(76, Math.min(vpWidth - 76, wp.x)).toFixed(1)}px, ${wy.toFixed(1)}px, 0) translate(-50%, 0)`;
       weirTag.classList.toggle('is-dragging', dragMode === 'weir');
+      weirTag.classList.toggle('is-peek', hoveredHit?.kind === 'weir' || hoveredHit?.kind === 'water' || dragMode === 'weir');
     } else {
       weirTag.style.display = 'none';
     }
