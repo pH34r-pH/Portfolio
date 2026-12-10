@@ -99,27 +99,27 @@ export const DEMOS = [
     code: '04',
     stoneLabel: 'INCENSE',
     title: 'SANDALWOOD INCENSE',
-    subtitle: 'Glowing Ember Core · Interactive Curl-Noise Vortex Smoke',
+    subtitle: '15-Minute Live Burn · Laminar Silk Filament & Vortex Loops',
     weirLabel: 'AIRFLOW DRAFT',
-    defaultParam: 0.30,
+    defaultParam: 0.08,
     shadowRadius: 0.22,
     summary:
-      'A slender Japanese kyara sandalwood incense stick smoldering inside a carved basalt kōro boat. A 260-cell volumetric curl-noise particle fluid rises from a glassy laminar thread into buoyant Kelvin-Helmholtz wisps lit by the window and desk lamp.',
+      'A slender Japanese kyara sandalwood incense stick smoldering over a real-time 15-minute burn inside a carved basalt kōro boat. Three interwoven continuous 3D silk smoke ribbons ascend in a razor-thin laminar filament before breaking into curling loops and hairpin whorls.',
     whyItMatters:
-      'Swipe or drag directly through the rising smoke plume to inject real-time 3D vortex rings and curling eddies—while the recessed water weir adjusts sanctuary air draft from serene vertical stillness to sweeping calligraphic curls.',
+      'Swipe across the rising ribbon to coil lingering loops and eddies, or blow/swipe near the glowing ember tip to feed oxygen—making the coal flare incandescent and burn faster as real ash flakes drop into the tray.',
     specs: [
-      { k: 'SMOKE FLUID', v: '260-CELL CURL PDE' },
-      { k: 'INTERACTION', v: 'LIVE VORTEX WHORLS' },
-      { k: 'EMBER', v: 'BLACKBODY GLOW' },
+      { k: 'SMOKE ENGINE', v: '3-STRAND RIBBON PDE' },
+      { k: 'BURN CYCLE', v: '15:00 LIVE + ASH' },
+      { k: 'EMBER', v: 'OXYGEN STOKE GLOW' },
     ],
     contextualNote(param) {
-      if (param < 0.28) {
-        return 'STILL AIR — LAMINAR FILAMENT: Calm sanctuary air lets the smoke rise in an unbroken translucent thread before blooming into soft curls. Swipe across the plume to whip whorls.';
+      if (param < 0.22) {
+        return 'STILL AIR — LAMINAR THREAD: At zero breeze, smoke rises as a razor-narrow glassy silk line before breaking into delicate whorls and loops. Swipe near the ember tip to stoke the coal.';
       }
-      if (param < 0.68) {
-        return 'GENTLE DRAFT — KELVIN-HELMHOLTZ ROLLS: Buoyant thermal plumes fold into curling ribbons; drag through the smoke to spin lingering vortex eddies.';
+      if (param < 0.65) {
+        return 'GENTLE DRAFT — CURLING LOOPS: Soft sanctuary airflow folds the ribbon into braided S-loops and spiral eddies; swipe across the tip to flare the ember and accelerate the 15-minute burn.';
       }
-      return 'BRISK CROSS-BREEZE — CALLIGRAPHIC TURBULENCE: Airflow shears the smoldering plume across the window backlight while your swipes carve counter-rotating spirals.';
+      return 'BRISK CROSS-BREEZE — CALLIGRAPHIC WHORLS: Strong airflow shears the thin silk filaments across the window light while oxygen accelerates the smoldering coal.';
     },
   },
 ];

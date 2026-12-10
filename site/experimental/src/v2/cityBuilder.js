@@ -428,31 +428,191 @@ export function buildDowntownCity(textures) {
   cityGroup.add(pedInst);
 
   // =========================================================================
-  // 4. HIGH-ALTITUDE AV TRAFFIC & ROOFTOP AVIATION BEACONS
+  // 4. CYBERPUNK 2077-STYLE CORPO & TACTICAL AERODYNE (AV) FLEET + BEACONS
+  //    (Rayfield Excalibur Executive Spinners + Militech/Trauma Heavy Dual-Pod AVs
+  //     with articulated VTOL nacelles, glowing plasma jets, LED lightbars & searchlights!)
   // =========================================================================
-  const AV_COUNT = 12;
-  const avs = [];
-  for (let i = 0; i < AV_COUNT; i++) {
-    const dir = i % 2 === 0 ? 1 : -1;
-    avs.push({
-      x: (rand() - 0.5) * 34,
-      y: 0.8 + rand() * 8.2,
-      z: -14.5 - rand() * 8.0,
-      speed: (2.0 + rand() * 3.0) * dir,
-      dir,
-    });
-  }
-  const avHeadMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.25, 1.95) });
-  const avTrailMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.22, 0.72, 1.85),
+  const avHullDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x1a1e26,
+    metalness: 0.78,
+    roughness: 0.30,
+  });
+  const avHullGunmetalMat = new THREE.MeshStandardMaterial({
+    color: 0x343c48,
+    metalness: 0.72,
+    roughness: 0.36,
+  });
+  const avLiveryMat = new THREE.MeshStandardMaterial({
+    color: 0xc8d2de,
+    metalness: 0.45,
+    roughness: 0.42,
+  });
+  const avCanopyMat = new THREE.MeshPhysicalMaterial({
+    color: 0x09111c,
+    metalness: 0.25,
+    roughness: 0.08,
+    clearcoat: 1.0,
+    emissive: new THREE.Color(0x0b2c4a),
+    emissiveIntensity: 0.55,
+  });
+  const avHeadLightMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 2.9, 2.2) });
+  const avTailBarMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 0.16, 0.10) });
+  const avThrusterMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.28, 0.92, 2.6) });
+  const avPlumeMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0.18, 0.72, 2.2),
     transparent: true,
-    opacity: 0.40,
+    opacity: 0.34,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    side: THREE.DoubleSide,
   });
-  const avHeadInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.062, 8, 6), avHeadMat, AV_COUNT);
-  const avTrailInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.25, 0.024, 0.028), avTrailMat, AV_COUNT);
-  cityGroup.add(avHeadInst, avTrailInst);
+  const avSearchMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0.85, 0.94, 1.15),
+    transparent: true,
+    opacity: 0.09,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  function buildExecutiveAV(strobeMat) {
+    // Sleek angular stealth-black Corpo Executive AV (inspired by Rayfield Excalibur / Arasaka AV)
+    // Built facing +X!
+    const ship = new THREE.Group();
+
+    // Sculpted angular fuselage core + swept nose wedge + tapered tail deck
+    const core = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.36, 0.86), avHullDarkMat);
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.24, 0.66), avHullDarkMat);
+    nose.position.set(1.12, -0.04, 0);
+    nose.rotation.z = -0.14;
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.26, 0.98), avHullGunmetalMat);
+    tail.position.set(-1.05, 0.02, 0);
+
+    // Recessed panoramic cockpit canopy
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.22, 0.72), avCanopyMat);
+    canopy.position.set(0.32, 0.16, 0);
+    canopy.rotation.z = -0.08;
+
+    // Swept dorsal fin & subtle silver corporate trim
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.04, 0.90), avLiveryMat);
+    trim.position.set(-0.08, -0.05, 0);
+    ship.add(core, nose, tail, canopy, trim);
+
+    // 4 Articulated VTOL tilt-jet thruster nacelles (2 forward, 2 wider rear haunches)
+    const pods = [
+      [0.62, -0.08,  0.54, 0.48, 0.22, 0.24],
+      [0.62, -0.08, -0.54, 0.48, 0.22, 0.24],
+      [-0.78, -0.04,  0.64, 0.66, 0.26, 0.28],
+      [-0.78, -0.04, -0.64, 0.66, 0.26, 0.28],
+    ];
+    for (const [px, py, pz, sx, sy, sz] of pods) {
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), avHullGunmetalMat);
+      pod.position.set(px, py, pz);
+      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.10, 0.06, 8), avThrusterMat);
+      nozzle.position.set(px - 0.04, py - sy * 0.52, pz);
+      nozzle.rotation.z = 0.22; // Vectored slightly aft for forward thrust!
+      const plume = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.42, 8, 1, true), avPlumeMat);
+      plume.position.set(px - 0.10, py - sy * 0.52 - 0.22, pz);
+      plume.rotation.z = 0.22;
+      ship.add(pod, nozzle, plume);
+    }
+
+    // Dual razor-sharp LED headlights (+X nose) & full-width Cyberpunk crimson tail lightbar (-X)
+    for (const lz of [-0.24, 0.24]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 0.14), avHeadLightMat);
+      hl.position.set(1.46, -0.06, lz);
+      ship.add(hl);
+    }
+    const tailBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.88), avTailBarMat);
+    tailBar.position.set(-1.39, 0.02, 0);
+    const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), strobeMat);
+    strobe.position.set(-1.05, 0.22, 0);
+    ship.add(tailBar, strobe);
+
+    return ship;
+  }
+
+  function buildTacticalAV(strobeMat) {
+    // Heavy Armored Tactical / Trauma-Style Dual-Pod AV (inspired by Militech Manticore / Zetatech Valgus)
+    // Built facing +X!
+    const ship = new THREE.Group();
+
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.56, 0.96), avHullGunmetalMat);
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.36, 0.80), avHullDarkMat);
+    nose.position.set(1.28, -0.08, 0);
+    nose.rotation.z = -0.22;
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(1.50, 0.16, 0.52), avLiveryMat);
+    spine.position.set(-0.15, 0.34, 0);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.22, 0.78), avCanopyMat);
+    visor.position.set(1.06, 0.10, 0);
+    visor.rotation.z = -0.28;
+    // Outrigger strut wings connecting 4 heavy VTOL engine pods
+    const strutF = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.10, 1.56), avHullDarkMat);
+    strutF.position.set(0.58, 0.02, 0);
+    const strutR = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.12, 1.66), avHullDarkMat);
+    strutR.position.set(-0.72, 0.04, 0);
+    ship.add(hull, nose, spine, visor, strutF, strutR);
+
+    for (const [px, pz] of [[0.58, 0.76], [0.58, -0.76], [-0.72, 0.80], [-0.72, -0.80]]) {
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.34, 0.34), avHullDarkMat);
+      pod.position.set(px, -0.02, pz);
+      const jet = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.08, 8), avThrusterMat);
+      jet.position.set(px - 0.04, -0.20, pz);
+      jet.rotation.z = 0.18;
+      const plume = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.54, 8, 1, true), avPlumeMat);
+      plume.position.set(px - 0.10, -0.46, pz);
+      plume.rotation.z = 0.18;
+      ship.add(pod, jet, plume);
+    }
+
+    // Dual nose floodlights, twin crimson tailbars, belly strobe & downward volumetric searchlight cone!
+    for (const lz of [-0.28, 0.28]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.16), avHeadLightMat);
+      hl.position.set(1.58, -0.14, lz);
+      ship.add(hl);
+    }
+    const tailBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.10, 0.86), avTailBarMat);
+    tailBar.position.set(-1.10, 0.06, 0);
+    const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.065, 6, 6), strobeMat);
+    strobe.position.set(-0.20, 0.46, 0);
+
+    const searchCone = new THREE.Mesh(new THREE.ConeGeometry(0.85, 4.6, 12, 1, true), avSearchMat);
+    searchCone.position.set(1.65, -2.25, 0);
+    searchCone.rotation.z = 0.34;
+    ship.add(tailBar, strobe, searchCone);
+
+    return ship;
+  }
+
+  // 10 Cyber-Corpo AV ships gliding across 3 dramatic depth corridors outside the high-rise window!
+  const AV_SPECS = [
+    // Near dramatic window corridor (clearly readable ship silhouette, VTOL pods & searchlight!)
+    { type: 'exec', x: -6.5,  y: 2.3, z: -10.8, speed:  2.35, dir:  1, scale: 0.62 },
+    { type: 'tact', x:  8.5,  y: 4.4, z: -12.4, speed: -1.85, dir: -1, scale: 0.68 },
+    // Mid-canyon corridor between the Shinjuku skyscrapers
+    { type: 'exec', x: -14.0, y: 1.2, z: -15.6, speed:  2.85, dir:  1, scale: 0.72 },
+    { type: 'tact', x:  13.0, y: 6.2, z: -16.8, speed: -2.10, dir: -1, scale: 0.78 },
+    { type: 'exec', x:  2.0,  y: 3.6, z: -17.5, speed:  3.10, dir:  1, scale: 0.74 },
+    { type: 'exec', x: -10.0, y: 7.4, z: -18.2, speed: -2.65, dir: -1, scale: 0.76 },
+    // Far skyline transit corridor
+    { type: 'tact', x:  16.0, y: 2.6, z: -20.6, speed: -2.30, dir: -1, scale: 0.85 },
+    { type: 'exec', x: -17.0, y: 5.5, z: -21.4, speed:  3.40, dir:  1, scale: 0.82 },
+    { type: 'exec', x:  5.0,  y: 8.6, z: -22.0, speed: -2.95, dir: -1, scale: 0.85 },
+    { type: 'tact', x: -3.5,  y: 0.4, z: -19.8, speed:  1.95, dir:  1, scale: 0.78 },
+  ];
+
+  const avFleet = AV_SPECS.map((spec, idx) => {
+    const strobeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.8, 0.16, 0.12) });
+    const mesh = spec.type === 'tact' ? buildTacticalAV(strobeMat) : buildExecutiveAV(strobeMat);
+    mesh.scale.setScalar(spec.scale);
+    cityGroup.add(mesh);
+    return {
+      ...spec,
+      mesh,
+      strobeMat,
+      phase: idx * 1.37,
+    };
+  });
 
   // Blinking red aviation beacons locked to the exact pixel-locked Shinjuku rooftop crowns!
   const beaconMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 0.14, 0.10) });
@@ -491,7 +651,8 @@ export function buildDowntownCity(textures) {
     plateUniforms.uLightning.value = weatherState.lightning;
 
     const nightVis = Math.max(0.08, 1.0 - dayFactor * 0.88 + twilight * 0.45);
-    avTrailMat.opacity = 0.40 * nightVis * (1.0 - weatherState.fogDensity * 0.55);
+    avPlumeMat.opacity = (0.18 + 0.28 * nightVis) * (1.0 - weatherState.fogDensity * 0.45);
+    avSearchMat.opacity = Math.max(0.0, nightVis * (0.075 + weatherState.fogDensity * 0.08 + weatherState.rain * 0.06));
     carHeadMat.opacity = Math.max(0.16, nightVis * 0.92);
     carTailMat.opacity = Math.max(0.22, nightVis * 0.94);
 
@@ -589,25 +750,23 @@ export function buildDowntownCity(textures) {
     }
     pedInst.instanceMatrix.needsUpdate = true;
 
-    // 3. High-altitude AV traffic gliding past the towers
-    for (let i = 0; i < AV_COUNT; i++) {
-      const av = avs[i];
+    // 3. Cyberpunk 2077 Executive & Tactical AV Aerodyne Fleet gliding past the Tokyo towers!
+    for (let i = 0; i < avFleet.length; i++) {
+      const av = avFleet[i];
       av.x += av.speed * dt;
-      if (av.x > 19) av.x = -19;
-      if (av.x < -19) av.x = 19;
-      const yy = av.y + Math.sin(time * 0.9 + i) * 0.08;
-      dummy.position.set(av.x, yy, av.z);
-      dummy.scale.setScalar(1);
-      dummy.rotation.set(0, 0, 0);
-      dummy.updateMatrix();
-      avHeadInst.setMatrixAt(i, dummy.matrix);
+      if (av.x > 21) av.x = -21;
+      if (av.x < -21) av.x = 21;
 
-      dummy.position.set(av.x - av.dir * 0.68, yy, av.z);
-      dummy.updateMatrix();
-      avTrailInst.setMatrixAt(i, dummy.matrix);
+      const bobY = Math.sin(time * 0.85 + av.phase) * 0.14;
+      const bankRoll = Math.sin(time * 0.45 + av.phase) * 0.09;
+      av.mesh.position.set(av.x, av.y + bobY, av.z);
+      // Face travel direction (+X or -X), pitched slightly nose-down (-0.06 rad) into forward VTOL thrust!
+      av.mesh.rotation.set(bankRoll, av.dir > 0 ? 0 : Math.PI, -0.065);
+
+      // Asynchronous realistic aviation strobe pulse per AV ship
+      const stPulse = Math.pow(Math.sin(time * 3.2 + av.phase) * 0.5 + 0.5, 8.0);
+      av.strobeMat.color.setRGB(3.2 * stPulse, 0.22 * stPulse, 0.16 * stPulse);
     }
-    avHeadInst.instanceMatrix.needsUpdate = true;
-    avTrailInst.instanceMatrix.needsUpdate = true;
   }
 
   return { group: cityGroup, update };

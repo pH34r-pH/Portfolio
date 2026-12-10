@@ -8,9 +8,10 @@ import { Spring1D } from '../sim/springPhysics.js';
 import { FABRIC_FINISHES } from './demos.js';
 
 export class GlassPaneController {
-  constructor({ onFabricChange, onInspectToggle } = {}) {
+  constructor({ onFabricChange, onInspectToggle, onRelightIncense } = {}) {
     this.onFabricChange = onFabricChange;
     this.onInspectToggle = onInspectToggle;
+    this.onRelightIncense = onRelightIncense;
 
     this.paneEl = document.getElementById('glass-pane');
     this.sheetToggleBtn = document.getElementById('sheet-toggle');
@@ -75,6 +76,27 @@ export class GlassPaneController {
     });
     this.fabricRowEl.appendChild(vatBtn);
     this.vatToggleBtn = vatBtn;
+
+    // V8: Live 15-minute incense burn readout + Relight chip (shown in Demo 04!)
+    this.incenseRowEl = document.createElement('div');
+    this.incenseRowEl.className = 'fabric-row';
+    this.incenseRowEl.hidden = true;
+    const burnBadge = document.createElement('span');
+    burnBadge.className = 'fabric-chip';
+    burnBadge.style.cursor = 'default';
+    burnBadge.innerHTML = `<span class="fabric-dot" style="background:#ff6c22;box-shadow:0 0 6px #ff6c22"></span><span id="incense-timer-txt">BURN 15:00</span>`;
+    const relightBtn = document.createElement('button');
+    relightBtn.type = 'button';
+    relightBtn.className = 'fabric-chip';
+    relightBtn.innerHTML = `<span>RELIGHT STICK</span>`;
+    relightBtn.title = 'Light a fresh 15-minute kyara sandalwood incense stick';
+    relightBtn.addEventListener('click', () => {
+      if (this.onRelightIncense) this.onRelightIncense();
+    });
+    this.incenseRowEl.appendChild(burnBadge);
+    this.incenseRowEl.appendChild(relightBtn);
+    this.fabricRowEl.insertAdjacentElement('afterend', this.incenseRowEl);
+    this.incenseTimerEl = burnBadge.querySelector('#incense-timer-txt');
   }
 
   setLayoutMode(isMobile) {
@@ -116,6 +138,9 @@ export class GlassPaneController {
     if (this.fabricRowEl) {
       this.fabricRowEl.hidden = demo.id !== 'cloth';
     }
+    if (this.incenseRowEl) {
+      this.incenseRowEl.hidden = demo.id !== 'incense';
+    }
 
     this.specsEl.innerHTML = demo.specs
       .map(
@@ -139,6 +164,18 @@ export class GlassPaneController {
     if (this.vatToggleBtn) {
       this.vatToggleBtn.classList.toggle('is-active', show);
     }
+  }
+
+  updateIncenseStatus(remainingSec, isLit, stokeAmt) {
+    if (!this.incenseTimerEl) return;
+    if (!isLit) {
+      this.incenseTimerEl.textContent = 'EXTINGUISHED · TAP RELIGHT';
+      return;
+    }
+    const mins = Math.floor(remainingSec / 60);
+    const secs = Math.floor(remainingSec % 60);
+    const stokeTag = stokeAmt > 0.25 ? ' · STOKED' : '';
+    this.incenseTimerEl.textContent = `BURN ${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}${stokeTag}`;
   }
 
   updateContextual(param) {
