@@ -279,7 +279,24 @@ void main() {
     alpha += frostBand * 0.32;
   }
 
-  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.72));
+  // 4. V10 Subtle Real-World Window Imperfections (faint skin-oil smudges, mineral water spots & squeegee streaks!)
+  // Whisper-subtle straight-on; catches warm lamp glare & grazing Tokyo skyline light naturally!
+  float palmSmudge1 = exp(-dot((vUv - vec2(0.31, 0.44)) * vec2(11.0, 15.0), (vUv - vec2(0.31, 0.44)) * vec2(11.0, 15.0)));
+  float fingerSmudge2 = exp(-dot((vUv - vec2(0.67, 0.36)) * vec2(16.0, 19.0), (vUv - vec2(0.67, 0.36)) * vec2(16.0, 19.0)));
+  float smGrain = 0.65 + 0.35 * sin(vUv.x * 165.0 + sin(vUv.y * 120.0) * 1.4) * cos(vUv.y * 140.0);
+  // Subtle diagonal window-washer squeegee micro-streaks across upper glass
+  float squeegee = pow(0.5 + 0.5 * sin((vUv.x * 2.4 + vUv.y * 0.9) * 38.0 + hash21(floor(vUv * 40.0)) * 0.35), 7.0) * 0.028;
+  // Faint dried mineral water-spot rings near lower glazing sill (vUv.y < 0.18)
+  vec2 spotCell = floor(vUv * vec2(42.0, 26.0));
+  vec2 spotLocal = fract(vUv * vec2(42.0, 26.0)) - 0.5;
+  float spotSeed = hash21(spotCell);
+  float spotRing = smoothstep(0.24, 0.18, abs(length(spotLocal) - 0.22)) * step(0.84, spotSeed) * smoothstep(0.22, 0.03, vUv.y);
+  float smudgeMask = (palmSmudge1 * 0.085 + fingerSmudge2 * 0.065) * smGrain + squeegee + spotRing * 0.055;
+  vec3 smudgeTint = mix(vec3(0.68, 0.76, 0.86), vec3(0.92, 0.78, 0.64), smoothstep(0.65, 0.15, vUv.x));
+  col += smudgeTint * smudgeMask * (0.28 + 0.55 * uNightVis);
+  alpha += smudgeMask * 0.48;
+
+  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.76));
 }
 `;
 

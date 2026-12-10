@@ -475,20 +475,26 @@ void main() {
 }
 `;
 
-// Calm, Slow Laminar Water Channel Shader (TIME-INTEGRATED uWaterPhase — ZERO speed jump on slider drag!)
+// V10 Calm Laminar + Responsive 2D Shallow-Water Slosh Shader (uWaveTex + time-integrated uWaterPhase!)
 const WATER_VS = /* glsl */ `
 uniform float uWaterPhase;
 uniform float uWeirX;
+uniform sampler2D uWaveTex;
 varying vec3 vWorldPos;
 varying vec2 vUv;
+varying float vWaveFoam;
 void main() {
   vUv = uv;
   vec4 wp = modelMatrix * vec4(position, 1.0);
-  // Subtle calm ripples around the weir stone (time-integrated phase!)
+  // Real 2D shallow-water heightfield slosh displacement!
+  vec4 waveData = texture2D(uWaveTex, uv);
+  float simH = (waveData.r - 0.5) * 0.048;
+  vWaveFoam = waveData.a;
+  // Subtle calm ripples around the weir stone when at rest
   float dWeir = abs(wp.x - uWeirX);
-  float ripple = sin(dWeir * 42.0 - uWaterPhase * 12.0) * exp(-dWeir * 6.5) * 0.0018;
-  float laminar = sin(wp.x * 16.0 - uWaterPhase * 5.0 + wp.z * 14.0) * 0.0009;
-  wp.y += ripple + laminar;
+  float ripple = sin(dWeir * 42.0 - uWaterPhase * 12.0) * exp(-dWeir * 6.5) * 0.0014;
+  float laminar = sin(wp.x * 16.0 - uWaterPhase * 5.0 + wp.z * 14.0) * 0.0007;
+  wp.y += simH + ripple + laminar;
   vWorldPos = wp.xyz;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
@@ -498,8 +504,10 @@ const WATER_FS = /* glsl */ `
 precision highp float;
 varying vec3 vWorldPos;
 varying vec2 vUv;
+varying float vWaveFoam;
 
 uniform sampler2D uRefractTex;
+uniform sampler2D uWaveTex;
 uniform vec2 uResolution;
 uniform float uWaterPhase;
 uniform float uWeirX;
@@ -515,20 +523,23 @@ float caustics(vec2 p, float ph) {
 
 void main() {
   vec3 V = normalize(cameraPosition - vWorldPos);
-  // Slow, calm surface micro-ripples using time-integrated uWaterPhase!
   vec2 p = vWorldPos.xz;
+  // Combine calm micro-ripples with real 2D shallow-water slosh gradients from uWaveTex!
+  vec4 wSample = texture2D(uWaveTex, vUv);
+  float sloshDx = (wSample.g - 0.5) * 2.2;
+  float sloshDz = (wSample.b - 0.5) * 2.2;
   float r1 = sin(p.x * 26.0 - uWaterPhase * 4.5 + p.y * 18.0);
   float r2 = cos(p.x * 40.0 - uWaterPhase * 6.2 - p.y * 32.0);
-  vec3 N = normalize(vec3((r1 * 0.028 + r2 * 0.016), 1.0, (r2 * 0.025 - r1 * 0.018)));
+  vec3 N = normalize(vec3((r1 * 0.026 + r2 * 0.014 - sloshDx * 0.42), 1.0, (r2 * 0.022 - r1 * 0.016 - sloshDz * 0.42)));
 
   vec2 screenUv = gl_FragCoord.xy / uResolution;
-  vec3 bed = texture2D(uRefractTex, clamp(screenUv + N.xz * 0.010, 0.002, 0.998)).rgb;
+  vec3 bed = texture2D(uRefractTex, clamp(screenUv + N.xz * 0.018, 0.002, 0.998)).rgb;
   bed *= vec3(0.64, 0.72, 0.80);
 
-  // Delicate underwater optical caustics (slow, gentle shimmer)
-  float c = caustics(p, uWaterPhase);
+  // Delicate underwater optical caustics (intensify subtly on slosh wave crests!)
+  float c = caustics(p + vec2(sloshDx, sloshDz) * 0.025, uWaterPhase);
   vec3 cCol = mix(vec3(0.45, 0.62, 0.82), vec3(0.92, 0.95, 1.0), uDayFactor);
-  bed += cCol * c * (0.09 + 0.12 * uDayFactor);
+  bed += cCol * c * (0.09 + 0.12 * uDayFactor + wSample.a * 0.14);
 
   // Crisp mirror Fresnel reflection of office window + warm lamp + bright hallway glass
   float NdotV = max(dot(N, V), 0.001);
@@ -536,15 +547,19 @@ void main() {
   vec3 R = reflect(-V, N);
   vec3 refl = mix(vec3(0.02, 0.025, 0.036), vec3(0.32, 0.38, 0.48), uDayFactor);
   refl += vec3(0.75, 0.88, 1.05) * smoothstep(0.35, 0.85, R.x) * 0.45;
-  refl += vec3(1.0, 0.70, 0.38) * pow(max(dot(N, normalize(V + normalize(vec3(-1.1, 1.45, 0.85) - vWorldPos))), 0.0), 220.0) * mix(1.1, 0.3, uDayFactor);
+  refl += vec3(1.0, 0.70, 0.38) * pow(max(dot(N, normalize(V + normalize(vec3(-1.24, 1.18, -0.18) - vWorldPos))), 0.0), 220.0) * mix(1.1, 0.3, uDayFactor);
 
   float dWeir = length((p - vec2(uWeirX, ${WEIR_Z.toFixed(3)})) * vec2(1.0, 1.15));
   float meniscus = smoothstep(0.072, 0.056, dWeir) * smoothstep(0.042, 0.056, dWeir) * 0.22;
+  // Crisp micro-bubble aerated crest foam when water sloshes energetically!
+  float crestFoam = smoothstep(0.28, 0.88, max(vWaveFoam, wSample.a)) * 0.38;
 
-  vec3 col = mix(bed, refl, clamp(F * 1.1 + 0.04, 0.0, 0.76)) + vec3(0.55, 0.74, 0.92) * meniscus;
+  vec3 col = mix(bed, refl, clamp(F * 1.15 + 0.04, 0.0, 0.80))
+           + vec3(0.55, 0.74, 0.92) * meniscus
+           + mix(vec3(0.62, 0.74, 0.86), vec3(0.95, 0.98, 1.0), uDayFactor) * crestFoam;
   float edgeFade = smoothstep(0.0, 0.025, vUv.x) * smoothstep(1.0, 0.975, vUv.x) *
                    smoothstep(0.0, 0.05, vUv.y) * smoothstep(1.0, 0.95, vUv.y);
-  gl_FragColor = vec4(col, 0.92 * edgeFade);
+  gl_FragColor = vec4(col, 0.93 * edgeFade);
 }
 `;
 
@@ -852,15 +867,18 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
   const incenseSystem = createIncenseDemo(textures);
   group.add(incenseSystem.group);
 
-  // --- 5. CALM TIME-INTEGRATED SLOW WATER CHANNEL ---
+  // --- 5. V10 RESPONSIVE SHALLOW-WATER SLOSH & CALM LAMINAR CHANNEL ---
+  const dummyWaveTex = new THREE.DataTexture(new Uint8Array([128, 128, 128, 0]), 1, 1);
+  dummyWaveTex.needsUpdate = true;
   const waterUniforms = {
     uRefractTex: { value: refractTex },
+    uWaveTex: { value: dummyWaveTex },
     uResolution: { value: initialResolution.clone() },
     uWaterPhase: { value: 0.0 },
     uWeirX: { value: 0.0 },
     uDayFactor: { value: 0.0 },
   };
-  const waterGeo = new THREE.PlaneGeometry(1.03, 0.152, 64, 12);
+  const waterGeo = new THREE.PlaneGeometry(1.03, 0.152, 64, 14);
   waterGeo.rotateX(-Math.PI / 2);
   const waterMesh = new THREE.Mesh(
     waterGeo,

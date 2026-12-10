@@ -18,6 +18,7 @@ import { createTextureLibrary, DynamicOfficeIBL } from './pbrTextures.js';
 import { buildResoluteSittingDesk, DESK_Y, DESK_Z, WEIR_MIN_X, WEIR_MAX_X, WEIR_Z } from './deskBuilder.js';
 import { buildExecutiveOfficeRoom } from './roomBuilder.js';
 import { createV4CyclesRoom } from './v4RoomLoader.js';
+import { createWeirSplashSystem } from './weirSplashPhysics.js';
 import { buildDowntownCity } from './cityBuilder.js';
 import { WeatherSystem } from './weatherSystem.js';
 import { createHeroShowcase, HERO_CENTER } from './heroShowcase.js';
@@ -136,9 +137,13 @@ async function bootstrap() {
   const office = buildExecutiveOfficeRoom(textures, desk.cushionMat, refractRT.texture, initRes);
   scene.add(office.room);
 
-  // V5 Blender Cycles Path-Traced 12x12 Room + 8-Bounce Dual HDR Lightmaps + Planar Desk Reflections!
+  // V10 Responsive Shallow-Water Slosh, Ballistic 3D Splash Droplets & Dynamic Drying Wetness Map!
+  const weirSplash = createWeirSplashSystem();
+  scene.add(weirSplash.group);
+
+  // V5/V10 Blender Cycles Path-Traced 12x12 Room + 8-Bounce Dual HDR Lightmaps + Planar Desk Reflections + Live Wetness!
   // Smoothly swaps out procedural fallback geometry as soon as room_v4.glb finishes streaming.
-  const v4Room = createV4CyclesRoom(textures, deskReflectRT.texture);
+  const v4Room = createV4CyclesRoom(textures, deskReflectRT.texture, weirSplash.wetTex);
   scene.add(v4Room.group);
   v4Room.loadPromise.then(() => {
     desk.setStaticVisible(false);
@@ -154,6 +159,7 @@ async function bootstrap() {
   scene.add(weather.group);
 
   const hero = createHeroShowcase(textures, refractRT.texture, initRes);
+  hero.waterUniforms.uWaveTex.value = weirSplash.waveTex;
   scene.add(hero.group);
 
   // V7 Physical 3D Camera-on-Tripod standing at the room's starting viewpoint!
@@ -843,6 +849,8 @@ async function bootstrap() {
       if (hit.kind === 'water') {
         const clampedX = Math.max(WEIR_MIN_X, Math.min(WEIR_MAX_X, hit.point.x));
         weirParamSpring.target = (clampedX - WEIR_MIN_X) / (WEIR_MAX_X - WEIR_MIN_X);
+        // V10: Tapping directly into the desk water trough splashes immediately!
+        weirSplash.injectImpulse(hit.point.x, hit.point.z, 0, 0, 1.0);
       }
       audio.playStoneClick(1);
       tryCapture(e.pointerId);
@@ -918,6 +926,16 @@ async function bootstrap() {
       if (raycaster.ray.intersectPlane(dragPlaneY, hitPoint)) {
         const cx = Math.max(WEIR_MIN_X, Math.min(WEIR_MAX_X, hitPoint.x));
         weirParamSpring.target = (cx - WEIR_MIN_X) / (WEIR_MAX_X - WEIR_MIN_X);
+        // V10: Fast pointer swiping across the trough kicks up responsive water slosh & droplets!
+        if (Math.abs(dx) + Math.abs(dy) > 7) {
+          weirSplash.injectImpulse(
+            cx,
+            Math.max(WEIR_Z - 0.068, Math.min(WEIR_Z + 0.068, hitPoint.z)),
+            dx * 0.04,
+            dy * 0.04,
+            Math.min(1.2, (Math.abs(dx) + Math.abs(dy)) * 0.025)
+          );
+        }
       }
       return;
     }
@@ -1081,7 +1099,7 @@ async function bootstrap() {
       0.98 - twilight * 0.36 - wx.cloudCover * 0.04,
       0.94 - twilight * 0.58 + (1.0 - dayFactor) * 0.06
     );
-    deskLamp.position.set(-1.02, 1.18, -0.22);
+    deskLamp.position.set(-1.24, 1.18, -0.18);
     deskLamp.intensity = (5.4 - 3.4 * dayFactor) * (baked ? 0.42 : 1.0);
     hemiLight.intensity = baked ? 0.04 : 0.42;
     office.hallwaySpot.intensity = baked ? 0.85 : 4.8;
@@ -1107,17 +1125,20 @@ async function bootstrap() {
     desk.weirStone.position.x = weirX;
     desk.weirStone.rotation.z = Math.max(-0.14, Math.min(0.14, -weirVel * 0.04));
 
-    // Properly time-integrated water phase — ALWAYS slow & calm, NEVER warps on slider drag!
+    // Properly time-integrated water phase + V10 responsive 2D shallow-water sloshing, splashing & drying wetness!
     waterPhase += dt * (0.14 + 0.07 * weirParam);
     hero.waterUniforms.uWaterPhase.value = waterPhase;
     hero.waterUniforms.uWeirX.value = weirX;
     hero.waterUniforms.uDayFactor.value = dayFactor;
-    audio.updateWater(weirParam * 0.55, Math.abs(weirVel) * 0.35);
+    const gyroOffNow = gyro.step(dt);
+    weirSplash.step(dt, weirX, weirVel, gyroOffNow.yaw * 0.6, gyroOffNow.pitch * 0.6);
+    desk.applySplashWetness(weirSplash.sampleWetness);
+    audio.updateWater(weirParam * 0.55 + weirSplash.getSplashEnergy() * 0.45, Math.abs(weirVel) * 0.40 + weirSplash.getSplashEnergy() * 0.55);
 
     // 5. Update City Canyon (Cars, Pedestrians, AVs, Sky, Wet Streets) & Window Glass Shader
     city.update(dt, time, dayFactor, twilight, wx);
 
-    const gyroOff = gyro.step(dt);
+    const gyroOff = gyroOffNow;
     const zoomScale = camZoomSpring.step(dt);
     const desiredFov = (isPortrait ? 58 : 50) * zoomScale;
     if (Math.abs(desiredFov - lastAppliedFov) > 0.04) {

@@ -756,6 +756,28 @@ export function buildResoluteSittingDesk(textures) {
     zabuton.visible = visible;
   }
 
+  // V10: Dynamically darken & gloss volcanic river selector stones when splashed by desk water!
+  const stoneDryColors = stoneMeshes.map((m) => m.material.color.clone());
+  const stoneDryRoughs = stoneMeshes.map((m) => m.material.roughness);
+  function applySplashWetness(sampleWetness) {
+    if (!sampleWetness) return;
+    for (let i = 0; i < stoneMeshes.length; i++) {
+      const m = stoneMeshes[i];
+      const w = sampleWetness(m.position.x, m.position.z);
+      const darkMul = 1.0 - w * 0.44;
+      m.material.color.setRGB(
+        stoneDryColors[i].r * darkMul,
+        stoneDryColors[i].g * darkMul,
+        stoneDryColors[i].b * darkMul
+      );
+      m.material.roughness = stoneDryRoughs[i] * (1.0 - w * 0.82) + 0.06 * w;
+      if ('clearcoat' in m.material) {
+        m.material.clearcoat = 0.08 + w * 0.85;
+        m.material.clearcoatRoughness = 0.25 * (1.0 - w) + 0.04 * w;
+      }
+    }
+  }
+
   return {
     group,
     stoneMeshes,
@@ -768,6 +790,7 @@ export function buildResoluteSittingDesk(textures) {
     cushionMat,
     setStaticVisible,
     updateInstruments,
+    applySplashWetness,
   };
 }
 

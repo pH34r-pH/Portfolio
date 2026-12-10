@@ -622,27 +622,41 @@ def build_bonsai_and_table(mats, coll_furn, coll_foliage):
     add_beveled_box("Slate_RiserL", (0.11, 0.040, 0.13), (bx - 0.18, 0.295, bz), mats["volcanic_rock"], 0.006, 2, 2.2, coll=coll_furn)
     add_beveled_box("Slate_RiserR", (0.09, 0.014, 0.11), (bx + 0.17, 0.285, bz + 0.02), mats["volcanic_rock"], 0.005, 2, 2.2, coll=coll_furn)
 
-    # 1. CHISELED SEDIMENTARY GREY SLATE SLAB (stepped shale cleavage ledges + flat cleaved upper plateau!)
+    # 1. V10 ULTRA-ROUGH FRACTURED SEDIMENTARY GREY SLATE SLAB (96-seg jagged cliff strata + multi-ring broken shale plateau!)
     s_mesh = bpy.data.meshes.new("Bonsai_GreySlate_mesh")
     bm = bmesh.new()
-    n_ring = 56
-    z_levels = [(-0.013, 0.90), (-0.007, 0.98), (0.000, 1.02), (0.007, 0.99), (0.013, 0.94)]
+    n_ring = 96
+    # 7 jagged stepped cleavage strata rings with overhanging broken shale cliff shelves!
+    z_levels = [
+        (-0.0155, 0.87),
+        (-0.0110, 0.96),
+        (-0.0055, 1.03),
+        ( 0.0000, 0.97),
+        ( 0.0055, 1.02),
+        ( 0.0105, 0.96),
+        ( 0.0150, 0.91),
+    ]
     rings = []
     for zi, (zv, r_step) in enumerate(z_levels):
         ring = []
         for s in range(n_ring):
             ang = (s / n_ring) * math.tau
+            # Rugged jagged natural cleft outline with sharp shale fracture notches!
             outline = (
                 1.0
                 + 0.13 * math.sin(ang * 2.0 + 0.6)
-                + 0.09 * math.cos(ang * 3.0 - 0.4)
-                + 0.055 * math.sin(ang * 5.0 + 1.2)
-                + 0.030 * math.cos(ang * 9.0 - 0.8 + zi * 0.45)
-                + 0.016 * math.sin(ang * 15.0 + zi * 1.1)
+                + 0.095 * math.cos(ang * 3.0 - 0.4)
+                + 0.060 * math.sin(ang * 5.0 + 1.2)
+                + 0.036 * math.cos(ang * 9.0 - 0.8 + zi * 0.55)
+                + 0.024 * math.sin(ang * 17.0 + zi * 1.3)
+                + 0.014 * math.cos(ang * 29.0 - zi * 2.1)
             )
-            px = math.cos(ang) * 0.295 * outline * r_step
-            py = math.sin(ang) * 0.205 * outline * r_step
-            strata_z = zv + 0.0018 * math.sin(px * 44.0 + py * 32.0) + 0.0012 * math.cos(ang * 7.0 + zi)
+            px = math.cos(ang) * 0.298 * outline * r_step
+            py = math.sin(ang) * 0.208 * outline * r_step
+            # Real stepped sedimentary shelf vertical relief!
+            shale_raw = 0.5 + 0.5 * math.sin(px * 38.0 + py * 24.0) * math.cos(px * 19.0 - py * 31.0)
+            shale_step = (math.floor(shale_raw * 4.0) / 4.0) * 0.0038
+            strata_z = zv + shale_step + 0.0018 * math.sin(px * 68.0 - py * 54.0 + zi * 1.7)
             ring.append(bm.verts.new((px, py, strata_z)))
         rings.append(ring)
 
@@ -652,26 +666,44 @@ def build_bonsai_and_table(mats, coll_furn, coll_foliage):
             sn = (s + 1) % n_ring
             bm.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
 
-    top_center = bm.verts.new((0.0, 0.0, 0.0145))
-    bot_center = bm.verts.new((0.0, 0.0, -0.0135))
-    mid_top_ring = []
-    for s in range(n_ring):
-        v_out = rings[-1][s].co
-        mx, my = v_out.x * 0.52, v_out.y * 0.52
-        mz = 0.0138 + 0.0022 * math.sin(mx * 35.0 - my * 28.0)
-        mid_top_ring.append(bm.verts.new((mx, my, mz)))
+    # Multi-ring jagged fractured shale top plateau (5 concentric rings -> genuine 3D rough rock relief on top!)
+    def rough_top_z(mx, my):
+        s1 = 0.5 + 0.5 * math.sin(mx * 26.0 + my * 18.0 + 0.7 * math.cos(my * 29.0))
+        step_shelf = (math.floor(s1 * 5.0) / 5.0) * 0.0068
+        pockets = (
+            0.0028 * math.sin(mx * 58.0 - my * 46.0)
+            + 0.0018 * math.cos(mx * 112.0 + my * 94.0)
+            + 0.0012 * math.sin(mx * 185.0 - my * 160.0)
+        )
+        return 0.0120 + step_shelf + pockets
+
+    top_rings = [rings[-1]]
+    for frac in (0.78, 0.56, 0.34, 0.14):
+        tr = []
+        for s in range(n_ring):
+            v_out = rings[-1][s].co
+            mx, my = v_out.x * frac, v_out.y * frac
+            tr.append(bm.verts.new((mx, my, rough_top_z(mx, my))))
+        top_rings.append(tr)
+    top_center = bm.verts.new((0.0, 0.0, rough_top_z(0.0, 0.0)))
+    bot_center = bm.verts.new((0.0, 0.0, -0.0155))
+
+    for ri in range(len(top_rings) - 1):
+        ra, rb = top_rings[ri], top_rings[ri + 1]
+        for s in range(n_ring):
+            sn = (s + 1) % n_ring
+            bm.faces.new((ra[s], ra[sn], rb[sn], rb[s]))
     for s in range(n_ring):
         sn = (s + 1) % n_ring
-        bm.faces.new((rings[-1][s], rings[-1][sn], mid_top_ring[sn], mid_top_ring[s]))
-        bm.faces.new((mid_top_ring[s], mid_top_ring[sn], top_center))
+        bm.faces.new((top_rings[-1][s], top_rings[-1][sn], top_center))
         bm.faces.new((rings[0][sn], rings[0][s], bot_center))
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.to_mesh(s_mesh)
     bm.free()
-    box_uv_project(s_mesh, 3.8)
+    box_uv_project(s_mesh, 4.4)
     for p in s_mesh.polygons:
-        p.use_smooth = False
+        p.use_smooth = False  # Sharp crisp fractured rock facets!
     slab = bpy.data.objects.new("Bonsai_GreySlate", s_mesh)
     slab.location = t2b(bx, slab_center_y, bz)
     slab.rotation_euler = Euler((tilt_x, tilt_z, math.radians(11.0)), "XYZ")
@@ -785,7 +817,10 @@ def build_bonsai_and_table(mats, coll_furn, coll_foliage):
     vcol_fol = bm_foliage.loops.layers.color.new("NeedleCol")
     sprig_records = []  # Exported to redwood_sprigs.bin for Three.js InstancedMesh!
 
-    def add_tapered_tube(bm_target, points_3d, radii, radial_segs=8, bark_flute=0.0, root_lobes=0, twist=0.0):
+    def add_tapered_tube(bm_target, points_3d, radii, radial_segs=8, bark_flute=0.0, root_lobes=0, twist=0.0, gnarl=0.0):
+        """V10 Deeply Sculpted 3D Furrowed Sequoia Trunk/Root/Branch Mesh:
+        physically carves deep vertical spiraling bark canyons, weathered ribs, gnarled burl knots,
+        and flaring root buttresses so light casts genuine micro-geometric shadows along the trunk!"""
         rings_t = []
         n_pts = len(points_3d)
         for i in range(n_pts):
@@ -805,14 +840,27 @@ def build_bonsai_and_table(mats, coll_furn, coll_foliage):
             for s in range(radial_segs):
                 a = (s / radial_segs) * math.tau
                 nebari = 1.0
-                if root_lobes > 0 and t < 0.28:
-                    flare_t = math.exp(-t * 13.0)
-                    nebari += 0.54 * flare_t * (0.5 + 0.5 * math.sin(a * root_lobes + twist)) ** 1.5
-                flute = 1.0 + bark_flute * (
-                    0.65 * math.sin(a * 8.0 + t * 2.5 + twist)
-                    + 0.35 * math.cos(a * 13.0 - t * 3.8)
+                if root_lobes > 0 and t < 0.30:
+                    flare_t = math.exp(-t * 11.5)
+                    lobe = (0.5 + 0.5 * math.sin(a * root_lobes + twist + t * 1.4)) ** 1.75
+                    # Deep concave root valleys between buttresses!
+                    nebari += flare_t * (0.72 * lobe - 0.14 * (1.0 - lobe))
+                # Deep spiraling longitudinal Sequoia bark fissures (sharp V-valleys + wide fibrous ridges!)
+                sp_a = a + t * 1.65
+                f_raw = (
+                    0.52 * math.sin(sp_a * 7.0 + twist)
+                    + 0.30 * math.cos(sp_a * 13.0 - t * 4.2 + twist * 0.7)
+                    + 0.18 * math.sin(sp_a * 21.0 + t * 8.5)
                 )
-                r = r_base * nebari * flute
+                # Sharpen canyons: push valleys deeper inward while crowning ridges outward!
+                flute = 1.0 + bark_flute * (f_raw if f_raw >= 0 else f_raw * 1.45)
+                # Organic ancient burl swells & healed branch collar scars along mature trunks
+                burl = 1.0
+                if gnarl > 0.0:
+                    b1 = math.exp(-((t - 0.24) ** 2) * 95.0) * math.exp(-((math.sin((a - twist) * 0.5)) ** 2) * 8.0)
+                    b2 = math.exp(-((t - 0.56) ** 2) * 110.0) * math.exp(-((math.cos((a - twist * 1.3) * 0.5)) ** 2) * 9.0)
+                    burl += gnarl * (0.28 * b1 + 0.22 * b2 + 0.06 * math.sin(t * 24.0 + a * 3.0))
+                r = r_base * nebari * flute * burl
                 v_pos = p + (side * math.cos(a) + up_n * math.sin(a)) * r
                 ring_v.append(bm_target.verts.new(v_pos))
             rings_t.append(ring_v)
@@ -827,15 +875,24 @@ def build_bonsai_and_table(mats, coll_furn, coll_foliage):
             sn = (s + 1) % radial_segs
             bm_target.faces.new((rings_t[-1][s], rings_t[-1][sn], tip_v))
 
-    # Pre-build ONE reusable local-space template of 18 real 3D SOLID keeled Sequoia needles per sprig
-    # for Blender Cycles path-tracing & shadow baking (matches Three.js redwoodFoliage3D.js 1-to-1!)
-    def build_local_solid_sprig_template():
-        verts = []   # (x, y, z) in Three.js local sprig space (+Z forward, +Y up, +X right)
-        tris = []    # (i0, i1, i2, col_rgba)
-        def sp_pt(t):
-            return (math.sin(t * math.pi * 1.15) * 0.018, math.sin(t * math.pi) * 0.065 - t * t * 0.14, t)
+    # V10: Build 4 genuinely distinct organic 3D solid-needle sprig archetypes (varied shapes, sizes, gaps,
+    # crookedness, forked shoots, & occasional weathered winter copper needles — ZERO uniform repetition!)
+    def build_local_solid_sprig_archetype(arch_id):
+        arng = random.Random(1391960 + arch_id * 7919)
+        verts = []
+        tris = []
 
-        def add_solid_needle(ox, oy, oz, dx, dy, dz, nlen, hw, ht, col):
+        bend_x = arng.uniform(-0.08, 0.08)
+        droop_y = 0.14 + arng.uniform(-0.05, 0.12)
+        arch_y = 0.065 + arng.uniform(-0.025, 0.04)
+
+        def sp_pt(t, fork_side=0.0):
+            x = math.sin(t * math.pi * 1.15) * 0.022 + (t * t) * bend_x + fork_side * max(0.0, t - 0.42) * 0.48
+            y = math.sin(t * math.pi) * arch_y - (t * t) * droop_y
+            z = t
+            return (x, y, z)
+
+        def add_solid_needle(ox, oy, oz, dx, dy, dz, nlen, hw, ht, col, roll_r=0.0):
             dl = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
             fx, fy, fz = dx / dl, dy / dl, dz / dl
             rx, ry, rz = fz, 0.0, -fx
@@ -843,47 +900,86 @@ def build_bonsai_and_table(mats, coll_furn, coll_foliage):
             rx /= rl
             rz /= rl
             ux, uy, uz = fy * rz, fz * rx - fx * rz, -fy * rx
-            mx, my, mz = ox + fx * nlen * 0.46 + ux * nlen * 0.04, oy + fy * nlen * 0.46 + uy * nlen * 0.04, oz + fz * nlen * 0.46 + uz * nlen * 0.04
+            cr, sr = math.cos(roll_r), math.sin(roll_r)
+            rx2, ry2, rz2 = rx * cr + ux * sr, ry * cr + uy * sr, rz * cr + uz * sr
+            ux2, uy2, uz2 = -rx * sr + ux * cr, -ry * sr + uy * cr, -rz * sr + uz * cr
+            bow = arng.uniform(-0.02, 0.065)
+            mx, my, mz = ox + fx * nlen * 0.46 + ux2 * nlen * bow, oy + fy * nlen * 0.46 + uy2 * nlen * bow, oz + fz * nlen * 0.46 + uz2 * nlen * bow
             tx, ty, tz = ox + fx * nlen, oy + fy * nlen, oz + fz * nlen
             i0 = len(verts)
             verts.extend([
-                (ox, oy, oz),                                    # 0: base petiole
-                (mx + ux * ht, my + uy * ht, mz + uz * ht),      # 1: dorsal midrib keel (3D thickness!)
-                (mx + rx * hw, my + ry * hw, mz + rz * hw),      # 2: right blade edge
-                (mx - ux * ht * 0.7, my - uy * ht * 0.7, mz - uz * ht * 0.7),  # 3: ventral keel
-                (mx - rx * hw, my - ry * hw, mz - rz * hw),      # 4: left blade edge
-                (tx, ty, tz),                                    # 5: sharp pointed apex
+                (ox, oy, oz),
+                (mx + ux2 * ht, my + uy2 * ht, mz + uz2 * ht),
+                (mx + rx2 * hw, my + ry2 * hw, mz + rz2 * hw),
+                (mx - ux2 * ht * 0.7, my - uy2 * ht * 0.7, mz - uz2 * ht * 0.7),
+                (mx - rx2 * hw, my - ry2 * hw, mz - rz2 * hw),
+                (tx, ty, tz),
             ])
-            # Watertight 8-tri 3D solid diamond-keeled needle!
             for s in range(4):
                 a = i0 + 1 + s
                 b = i0 + 1 + ((s + 1) % 4)
                 tris.append((i0, a, b, col))
                 tris.append((a, i0 + 5, b, col))
 
-        # 8 opposite two-ranked pairs + 2 apical tips = 18 solid 3D needles per Cycles sprig
-        for i in range(8):
-            t = 0.08 + (i / 7.0) * 0.82
-            sx, sy, sz = sp_pt(t)
-            env = math.sin(min(0.95, max(0.08, t)) * math.pi) ** 0.48
-            # Rich saturated Pacific Bonsai Museum #139 emerald -> bright chartreuse-emerald growing tip!
-            c_r = 0.018 + (t ** 1.35) * 0.125
-            c_g = 0.068 + (t ** 1.10) * 0.215
-            c_b = 0.014 + t * 0.022
-            col = (c_r, c_g, c_b, 1.0)
-            for side in (-1, 1):
-                splay = side * (1.02 - t * 0.44)
-                add_solid_needle(sx + side * 0.008, sy, sz, math.sin(splay), 0.12 - t * 0.08, math.cos(splay), 0.25 + 0.25 * env, 0.042 + 0.020 * env, 0.018, col)
-        sx, sy, sz = sp_pt(0.92)
-        tip_col = (0.145, 0.295, 0.036, 1.0)
-        add_solid_needle(sx, sy, sz, -0.22, 0.08, 0.96, 0.22, 0.032, 0.014, tip_col)
-        add_solid_needle(sx, sy, sz,  0.22, 0.10, 0.96, 0.21, 0.032, 0.014, tip_col)
+        n_pairs = 8 if arch_id in (0, 1) else (7 if arch_id == 2 else 6)
+        for i in range(n_pairs):
+            t = 0.07 + (i / max(1, n_pairs - 1)) * 0.84 + arng.uniform(-0.028, 0.028)
+            t = max(0.05, min(0.94, t))
+            fork_branches = (-1.0, 1.0) if (arch_id == 1 and t > 0.48) else (0.0,)
+            for fb in fork_branches:
+                sx, sy, sz = sp_pt(t, fb * 0.45)
+                env = math.sin(min(0.95, max(0.08, t)) * math.pi) ** 0.46
+                for side in (-1, 1):
+                    # Natural organic needle gaps / irregular sparse shoots!
+                    if arch_id == 3 and arng.random() < 0.24:
+                        continue
+                    if arch_id == 0 and arng.random() < 0.09:
+                        continue
+                    # Occasional authentic dry bronze-copper aged winter needle on gnarled spurs!
+                    if arch_id == 2 and i < 2 and arng.random() < 0.28:
+                        col = (0.21, 0.125, 0.048, 1.0)
+                    else:
+                        vj = arng.uniform(0.82, 1.20)
+                        c_r = (0.018 + (t ** 1.35) * 0.125) * vj
+                        c_g = (0.068 + (t ** 1.10) * 0.215) * vj
+                        c_b = (0.014 + t * 0.022) * vj
+                        col = (c_r, c_g, c_b, 1.0)
+                    splay = side * (1.04 - t * 0.44 + arng.uniform(-0.24, 0.24)) + fb * 0.28
+                    pitch = 0.10 - t * 0.08 + arng.uniform(-0.24, 0.26)
+                    # Real biological size inconsistency (short young needles next to long mature ones!)
+                    size_var = arng.uniform(0.62, 1.38) * (0.85 if arch_id == 2 else 1.0)
+                    w_var = arng.uniform(0.74, 1.32)
+                    add_solid_needle(
+                        sx + side * 0.008, sy, sz,
+                        math.sin(splay), pitch, math.cos(splay),
+                        (0.24 + 0.25 * env) * size_var,
+                        (0.040 + 0.018 * env) * w_var,
+                        0.018 * arng.uniform(0.8, 1.25),
+                        col,
+                        roll_r=side * arng.uniform(-0.22, 0.48),
+                    )
+        # Irregular apical tip needles
+        for fb in ((-0.45, 0.45) if arch_id == 1 else (0.0,)):
+            sx, sy, sz = sp_pt(0.93, fb)
+            tip_col = (0.145, 0.295, 0.036, 1.0)
+            for s_t in (-0.25, 0.22):
+                add_solid_needle(
+                    sx, sy, sz,
+                    s_t + fb * 0.35 + arng.uniform(-0.1, 0.1),
+                    arng.uniform(0.02, 0.20),
+                    0.95,
+                    arng.uniform(0.16, 0.27),
+                    arng.uniform(0.026, 0.038),
+                    0.014,
+                    tip_col,
+                    roll_r=arng.uniform(-0.25, 0.25),
+                )
         return verts, tris
 
-    sprig_tpl_verts, sprig_tpl_tris = build_local_solid_sprig_template()
+    sprig_archetypes = [build_local_solid_sprig_archetype(k) for k in range(4)]
 
     def add_true3d_sprig(origin_b, fwd_b, length_m, width_scale, ao_val, hue_val, roll_rad=0.0):
-        """Places ONE true 3D solid-needle sprig in BOTH Blender Cycles bmesh AND Three.js binary instancer!"""
+        """Places ONE irregular true-3D solid-needle sprig (randomly selecting from 4 biological archetypes!)"""
         orig_t = b2t(origin_b)
         fwd_t = b2t(fwd_b).normalized()
         up_ref = Vector((0.0, 1.0, 0.0)) if abs(fwd_t.y) < 0.94 else Vector((1.0, 0.0, 0.0))
@@ -893,11 +989,23 @@ def build_bonsai_and_table(mats, coll_furn, coll_foliage):
             cr, sr = math.cos(roll_rad), math.sin(roll_rad)
             right_t, up_t = (right_t * cr + up_t * sr), (-right_t * sr + up_t * cr)
 
-        sx = length_m * width_scale
-        sy = length_m * (0.95 + width_scale * 0.12)
-        sz = length_m
+        # Pick biological archetype weighted by canopy exposure (lush combs, forked tips, gnarled spurs, airy interior)
+        r_pick = rng.random()
+        if ao_val > 0.72 and r_pick < 0.34:
+            arch_id = 1  # Forked fresh growing shoot on sunlit tips!
+        elif ao_val < 0.42 and r_pick < 0.40:
+            arch_id = 3  # Sparse airy interior twig!
+        elif r_pick < 0.28:
+            arch_id = 2  # Gnarled wind-swept compact spur!
+        else:
+            arch_id = 0  # Asymmetric mature comb!
+        seed_val = rng.random()
 
-        # Compute exact Three.js quaternion (qx, qy, qz, qw) from right-handed basis [right_t, up_t, fwd_t]
+        # Organic asymmetric non-uniform scale inconsistency across sprigs!
+        sx = length_m * width_scale * rng.uniform(0.84, 1.22)
+        sy = length_m * rng.uniform(0.82, 1.24)
+        sz = length_m * rng.uniform(0.82, 1.26)
+
         rot_m = Matrix((
             (right_t.x, up_t.x, fwd_t.x),
             (right_t.y, up_t.y, fwd_t.y),
@@ -910,22 +1018,24 @@ def build_bonsai_and_table(mats, coll_furn, coll_foliage):
             sx, sy, sz,
             max(0.14, min(1.0, ao_val)),
             max(0.0, min(1.0, hue_val)),
+            float(arch_id),
+            seed_val,
         ))
 
-        # Stamp identical true 3D solid needles into Blender bmesh for Cycles 8-bounce shadows & GT closeup!
         right_b = t2b(*right_t)
         up_b = t2b(*up_t)
         fwd_b_n = t2b(*fwd_t)
-        shade_mul = (0.48 + 0.56 * ao_val) * (0.86 + 0.28 * hue_val)
+        shade_mul = (0.48 + 0.56 * ao_val) * (0.84 + 0.32 * hue_val)
+        tpl_verts, tpl_tris = sprig_archetypes[arch_id]
         b_verts = [
             bm_foliage.verts.new(origin_b + right_b * (vx * sx) + up_b * (vy * sy) + fwd_b_n * (vz * sz))
-            for (vx, vy, vz) in sprig_tpl_verts
+            for (vx, vy, vz) in tpl_verts
         ]
-        for (i0, i1, i2, col) in sprig_tpl_tris:
+        for (i0, i1, i2, col) in tpl_tris:
             try:
                 f = bm_foliage.faces.new((b_verts[i0], b_verts[i1], b_verts[i2]))
                 c_mod = (
-                    min(1.0, col[0] * shade_mul * (0.88 + 0.26 * hue_val)),
+                    min(1.0, col[0] * shade_mul * (0.86 + 0.28 * hue_val)),
                     min(1.0, col[1] * shade_mul),
                     min(1.0, col[2] * shade_mul * (1.06 - 0.16 * hue_val)),
                     1.0,
@@ -939,7 +1049,7 @@ def build_bonsai_and_table(mats, coll_furn, coll_foliage):
         base_y = moss_top_y(ox, oz) - 0.008
         twist = rng.uniform(0, math.tau)
 
-        n_seg = 22
+        n_seg = 34 if h > 0.36 else 24
         trunk_pts = []
         trunk_rads = []
         sway_ph = rng.uniform(0, math.tau)
@@ -950,11 +1060,20 @@ def build_bonsai_and_table(mats, coll_furn, coll_foliage):
             sy = base_y + h * t
             trunk_pts.append(t2b(bx + sx, sy, bz + sz))
             rad = r0 * ((1.0 - t) ** 0.76) + r1 * t
-            if t < 0.16:
-                rad *= 1.0 + 0.56 * ((1.0 - t / 0.16) ** 2)
+            if t < 0.18:
+                rad *= 1.0 + 0.62 * ((1.0 - t / 0.18) ** 2)
             trunk_rads.append(rad)
 
-        add_tapered_tube(bm_wood, trunk_pts, trunk_rads, radial_segs=14 if h > 0.36 else 10, bark_flute=0.11, root_lobes=n_roots, twist=twist)
+        add_tapered_tube(
+            bm_wood,
+            trunk_pts,
+            trunk_rads,
+            radial_segs=24 if h > 0.38 else 16,
+            bark_flute=0.195 if h > 0.36 else 0.15,
+            root_lobes=n_roots,
+            twist=twist,
+            gnarl=1.0 if h > 0.36 else 0.55,
+        )
 
         # Exposed sinuous surface roots (nebari) gripping the mossy slate mounds!
         if h > 0.33:
@@ -1050,12 +1169,12 @@ def build_bonsai_and_table(mats, coll_furn, coll_foliage):
                 rng.uniform(-0.20, 0.20),
             )
 
-    # Export compact binary sprig instancing table for Three.js WebGL2 (`redwood_sprigs.bin`)!
+    # Export compact binary sprig instancing table for Three.js WebGL2 (`redwood_sprigs.bin`, 14 floats/sprig!)
     sprigs_bin_path = OUT_V4 / "redwood_sprigs.bin"
     with open(sprigs_bin_path, "wb") as fp:
         for rec in sprig_records:
-            fp.write(struct.pack("<12f", *rec))
-    print(f"[Redwood Bonsai V9] Exported {len(sprig_records)} true-3D sprigs -> {sprigs_bin_path.name} ({sprigs_bin_path.stat().st_size / 1024:.1f} KB, ~{len(sprig_records)*26:,} real 3D solid needles in WebGL2!)")
+            fp.write(struct.pack("<14f", *rec))
+    print(f"[Redwood Bonsai V10] Exported {len(sprig_records)} irregular 4-archetype 3D sprigs -> {sprigs_bin_path.name} ({sprigs_bin_path.stat().st_size / 1024:.1f} KB)")
 
     # Finalize weathered redwood trunks + branches + nebari roots mesh into coll_furn
     wood_mesh = bpy.data.meshes.new("Redwood_WoodSkeleton_mesh")
@@ -1961,8 +2080,8 @@ def main():
             OUT_V4 / "redwood_bark_normal.webp",
             OUT_V4 / "redwood_bark_roughness.webp",
             tint=(1.0, 1.0, 1.0),
-            roughness=0.94,
-            normal_strength=1.45,
+            roughness=0.96,
+            normal_strength=2.15,
         ),
         "museum_plaque": make_pbr_mat(
             "Mat_MuseumPlaque",
@@ -1981,9 +2100,9 @@ def main():
             OUT_V4 / "grey_slate_albedo.webp",
             OUT_V4 / "grey_slate_normal.webp",
             OUT_V4 / "grey_slate_roughness.webp",
-            tint=(0.54, 0.57, 0.62),
-            roughness=0.72,
-            normal_strength=1.12,
+            tint=(0.56, 0.59, 0.64),
+            roughness=0.95,
+            normal_strength=2.35,
         ),
         "bonsai_needles": make_pbr_mat(
             "Mat_BonsaiNeedles",
@@ -2113,8 +2232,8 @@ def main():
     bake_irradiance_atlas(arch_obj, "LM_Day_Arch", 4096, 160, OUT_V4 / "lm_day_arch.png")
     bake_irradiance_atlas(furn_obj, "LM_Day_Furn", 4096, 160, OUT_V4 / "lm_day_furn.png")
     render_cycles_office_hdr_ibl(OUT_V4 / "ibl_office_day.png", OUT_V4 / "shinjuku_day.webp", emission_gain=2.4, samples=96)
-    render_cycles_ground_truth(Path(r"C:\Users\tyler\.t3\scratch\v9_bonsai_closeup.png"), (-0.56, 0.56, -0.02), (-1.28, 0.48, -0.76))
-    render_cycles_ground_truth(Path(r"C:\Users\tyler\.t3\scratch\v9_room_wide.png"), (0.08, 1.05, 1.48), (-0.18, 0.54, -0.72))
+    render_cycles_ground_truth(Path(r"C:\Users\tyler\.t3\scratch\v10_bonsai_closeup.png"), (-0.56, 0.56, -0.02), (-1.28, 0.48, -0.76))
+    render_cycles_ground_truth(Path(r"C:\Users\tyler\.t3\scratch\v10_trunk_slate_macro.png"), (-0.86, 0.44, -0.34), (-1.24, 0.36, -0.76))
 
     # Remove lights before GLB export (Three.js drives dynamic reflections/specular/hero shadows!)
     for obj in list(bpy.data.objects):
