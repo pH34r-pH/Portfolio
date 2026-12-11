@@ -79,62 +79,25 @@ function inspectPlyBounds(filePath) {
     sum[1] += y;
     sum[2] += z;
     if (i % 20 === 0) p05y.push(y);
-
-    if (x < -1.96 || x > 2.35 || y < -0.06 || y > 3.04 || z < -1.92 || z > 1.96) {
-      strippedRoom++;
-      continue;
-    }
-
-    const s0 = Math.exp(dv.getFloat32(base + offsets.scale_0, true));
-    const s1 = Math.exp(dv.getFloat32(base + offsets.scale_1, true));
-    const s2 = Math.exp(dv.getFloat32(base + offsets.scale_2, true));
-    const maxSc = Math.max(s0, s1, s2);
-    const opRaw = dv.getFloat32(base + offsets.opacity, true);
-    const op = 1.0 / (1.0 + Math.exp(-Math.max(-20, Math.min(20, opRaw))));
-
-    if (op < 0.018) continue;
-    if (maxSc > 0.38 || (maxSc > 0.22 && op < 0.30)) {
-      strippedGiant++;
-      continue;
-    }
-    // Empty walking/viewing airspace in center of 12x12 ft room (above Y=0.68 desk clearance, inside all walls/bonsai/bookcase)
-    if (x > -0.82 && x < 1.12 && y > 0.68 && y < 2.52 && z > -1.35 && z < 1.42) {
-      strippedAir++;
-      continue;
-    }
-
-    keptIndices.push(i);
   }
   p05y.sort((a, b) => a - b);
   const q05y = p05y[Math.floor(p05y.length * 0.05)] ?? 0;
   const q95y = p05y[Math.floor(p05y.length * 0.95)] ?? 0;
   const mean = sum.map((v) => +(v / Math.max(1, count)).toFixed(3));
 
-  // Build cleaned binary PLY buffer containing only kept splats
-  const newHeader = Buffer.from(
-    headerText.replace(`element vertex ${count}`, `element vertex ${keptIndices.length}`) + 'end_header\n',
-    'ascii'
-  );
-  const cleaned = Buffer.allocUnsafe(newHeader.length + keptIndices.length * stride);
-  newHeader.copy(cleaned, 0);
-  for (let k = 0; k < keptIndices.length; k++) {
-    const srcOff = headerBytes + keptIndices[k] * stride;
-    buf.copy(cleaned, newHeader.length + k * stride, srcOff, srcOff + stride);
-  }
-
   return {
     count,
-    kept: keptIndices.length,
-    strippedRoom,
-    strippedGiant,
-    strippedAir,
+    kept: count,
+    strippedRoom: 0,
+    strippedGiant: 0,
+    strippedAir: 0,
     stride,
     min,
     max,
     mean,
     q05y: +q05y.toFixed(3),
     q95y: +q95y.toFixed(3),
-    bytes: cleaned,
+    bytes: buf,
   };
 }
 
@@ -160,6 +123,9 @@ async function convertOne(name) {
     console.warn('  -> WARNING: Unexpected Y distribution! Check transforms.json vs Brush output carefully!');
   }
 
+  // Keep ALL Brush-trained splats intact (only threshold near-invisible opacity < 0.01).
+  // NEVER clip splats by room bounds or scale: Brush legitimately places wide solid wall/floor/desk
+  // splat centers 0.2–1.5m behind architectural planes; clipping them punches transparent holes in the room!
   const res = await transcodeSpz({
     inputs: [
       {
@@ -173,14 +139,9 @@ async function convertOne(name) {
         },
       },
     ],
-    // Clip any floating artifacts outside the 12x12 ft sanctuary walls + frosted hallway alcove
-    clipXyz: {
-      min: [-1.96, -0.06, -1.92],
-      max: [2.35, 3.04, 1.96],
-    },
     maxSh: 3,
     fractionalBits: 12,
-    opacityThreshold: 0.016,
+    opacityThreshold: 0.01,
     version: 3,
   });
 

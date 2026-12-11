@@ -1663,7 +1663,9 @@ async function bootstrap() {
     post.uniforms.uAnamorphic.value = L.anamorphic;
     post.uniforms.uLensGrain.value = L.grain;
     post.uniforms.uLensSharpen.value = L.sharpen;
-    post.uniforms.uLensDof.value = L.dof;
+    // In 3DGS Splat mode, splats intentionally skip depthWrite so depth-buffer DoF would read sky distance (100m)
+    // and blur the splatted desk/bonsai/bookcase — disable depth-buffer DoF in splat mode for razor-sharp 120FPS clarity!
+    post.uniforms.uLensDof.value = splatReady ? 0.0 : L.dof;
     post.uniforms.uLensVig.value = L.vig;
     post.uniforms.uLensWarmth.value = L.warmth;
     post.uniforms.uLiveFeed.value = liveVal;
