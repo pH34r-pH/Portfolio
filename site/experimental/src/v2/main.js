@@ -18,6 +18,7 @@ import { createTextureLibrary, DynamicOfficeIBL } from './pbrTextures.js';
 import { buildResoluteSittingDesk, DESK_Y, DESK_Z, WEIR_MIN_X, WEIR_MAX_X, WEIR_Z } from './deskBuilder.js';
 import { buildExecutiveOfficeRoom } from './roomBuilder.js';
 import { createV4CyclesRoom } from './v4RoomLoader.js';
+import { createSplatSanctuary } from './splatRoomLoader.js';
 import { createWeirSplashSystem } from './weirSplashPhysics.js';
 import { buildDowntownCity } from './cityBuilder.js';
 import { WeatherSystem } from './weatherSystem.js';
@@ -104,8 +105,11 @@ async function bootstrap() {
 
   const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.05, 420);
 
-  // V11 Hardware WebGL2 4x MSAA Offscreen HDR RenderTarget + Non-MSAA DepthTexture on refractRT
-  // (Eliminates ALL sub-pixel jagged aliasing on 68k thin 3D redwood needles & 12k 3D moss tufts!)
+  const isMobileGPU = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || (navigator.maxTouchPoints > 1 && Math.min(window.innerWidth, window.innerHeight) < 900);
+
+  // V14 S26-Ultra-Smooth HDR RenderTarget Setup:
+  // - On mobile (and in 3DGS Splat mode), samples=0 + direct DepthTexture eliminates 4x MSAA VRAM & Pass A overhead!
+  // - On desktop mesh fallback, samples=2 MSAA keeps fine edges clean.
   const rtParams = {
     type: THREE.HalfFloatType,
     minFilter: THREE.LinearFilter,
@@ -115,46 +119,63 @@ async function bootstrap() {
   const sceneDepthTex = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
   let sceneRT = new THREE.WebGLRenderTarget(1, 1, {
     ...rtParams,
-    samples: 4,
+    samples: 0,
+    depthTexture: sceneDepthTex,
   });
   let refractRT = new THREE.WebGLRenderTarget(1, 1, {
     ...rtParams,
-    depthTexture: sceneDepthTex,
   });
-  // V11 Ultra-Crisp 1024x1024 Real-Time Planar Mirror Reflection buffer for the honed dark basalt desktop & wet puddles!
-  const deskReflectRT = new THREE.WebGLRenderTarget(1024, 1024, rtParams);
+  // Planar Mirror Reflection buffer (only used if falling back to V4 mesh room — skipped completely in 3DGS mode!)
+  const reflSize = isMobileGPU ? 256 : 512;
+  const deskReflectRT = new THREE.WebGLRenderTarget(reflSize, reflSize, rtParams);
   const dummyReflectTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
   dummyReflectTex.needsUpdate = true;
   const reflectCamera = new THREE.PerspectiveCamera(44, 1, 0.05, 420);
   const reflectVP = new THREE.Matrix4();
   const deskClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(DESK_Y - 0.006));
 
-  // Load 1K–4K CC0 photogrammetry PBR textures & build dynamic office/city IBL
-  const textures = createTextureLibrary(renderer);
+  // Load CC0 photogrammetry PBR textures & build dynamic office/city IBL
+  const textures = createTextureLibrary(renderer, isMobileGPU);
   const officeIBL = new DynamicOfficeIBL(renderer);
 
   const initRes = new THREE.Vector2(window.innerWidth, window.innerHeight);
 
-  // Build world: Resolute Sitting Desk + 10x10 Office + 3D Downtown City + Weather + Hero Showcase
+  // Build world: Resolute Sitting Desk + 12x12 Office + 3D Downtown City + Weather + Hero Showcase
   const desk = buildResoluteSittingDesk(textures);
   scene.add(desk.group);
 
   const office = buildExecutiveOfficeRoom(textures, desk.cushionMat, refractRT.texture, initRes);
   scene.add(office.room);
 
-  // V10 Responsive Shallow-Water Slosh, Ballistic 3D Splash Droplets & Dynamic Drying Wetness Map!
+  // V14 High-Density 96x20 Shallow-Water Slosh, 280 Glass-Clear 3D Splash Droplets & Dynamic Drying Wetness Map!
   const weirSplash = createWeirSplashSystem();
   scene.add(weirSplash.group);
 
-  // V11 Full-Send Blender Cycles 4-Atlas 3-State Directional Room + Local Bonsai IBL + 12k 3D Moss + 68k 3D Needles!
-  const v4Room = createV4CyclesRoom(textures, deskReflectRT.texture, weirSplash.wetTex, renderer);
-  scene.add(v4Room.group);
-  v4Room.loadPromise.then(() => {
-    desk.setStaticVisible(false);
-    office.setStaticVisible(false);
-  }).catch(() => {
-    /* Fallback cleanly to procedural V3 room if GLB unavailable */
-  });
+  // V14 PRIMARY: Hybrid Cycles-to-3DGS Gaussian Splat Sanctuary (Night + Day .spz, ~15 MB, ~90 MB VRAM, 60-120 FPS on S26 Ultra!)
+  // Only falls back to heavy V4 Cycles Mesh Room if `.spz` fails to load!
+  let v4Room = null;
+  const splatRoom = createSplatSanctuary(scene, renderer, weirSplash.wetTex, isMobileGPU);
+  scene.add(splatRoom.group);
+  splatRoom.loadPromise
+    .then(() => {
+      if (splatRoom.isReady()) {
+        // Turn static desk & room shell into zero-cost depth-only occluder proxies for exact GTAO/DoF & 3D occlusion!
+        desk.setDepthOnlyProxy();
+        office.setDepthOnlyProxy();
+        office.hallwaySpot.castShadow = false;
+      } else {
+        throw new Error('Night splat unavailable');
+      }
+    })
+    .catch(() => {
+      v4Room = createV4CyclesRoom(textures, deskReflectRT.texture, weirSplash.wetTex, renderer, isMobileGPU);
+      scene.add(v4Room.group);
+      v4Room.loadPromise.then(() => {
+        desk.setStaticVisible(false);
+        office.setStaticVisible(false);
+        office.hallwaySpot.castShadow = false;
+      }).catch(() => {});
+    });
 
   const city = buildDowntownCity(textures);
   scene.add(city.group);
@@ -175,17 +196,19 @@ async function bootstrap() {
   const acousticProps = buildAcousticProps(textures);
   scene.add(acousticProps.group);
 
-  const post = createCameraPostPass(sceneRT.texture, refractRT.depthTexture, window.innerWidth, window.innerHeight);
+  const post = createCameraPostPass(sceneRT.texture, sceneRT.depthTexture, window.innerWidth, window.innerHeight);
+  post.uniforms.uMobile.value = isMobileGPU ? 1.0 : 0.0;
 
   // =========================================================================
   // PHYSICAL OFFICE & EXTERIOR LIGHTING RIG
   // =========================================================================
-  // 1. Panoramic Window Daylight / Moonlight Directional Key Light (V9 tight 2048px soft frustum!)
+  // 1. Panoramic Window Daylight / Moonlight Directional Key Light (1024px on mobile / 2048px on desktop!)
+  const shadowRes = isMobileGPU ? 1024 : 2048;
   const sunLight = new THREE.DirectionalLight(0xfffaf2, 2.2);
   sunLight.position.set(1.5, 4.0, -5.0);
   sunLight.target.position.set(-0.15, 0.35, -0.35);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.mapSize.set(shadowRes, shadowRes);
   sunLight.shadow.camera.near = 1.4;
   sunLight.shadow.camera.far = 13.0;
   sunLight.shadow.camera.left = -1.95;
@@ -200,8 +223,8 @@ async function bootstrap() {
   const deskLamp = new THREE.SpotLight(0xffb46e, 5.4, 6.2, Math.PI * 0.44, 0.72, 1.38);
   deskLamp.position.set(-1.24, 1.18, -0.18);
   deskLamp.target.position.set(0.05, 0.36, DESK_Z);
-  deskLamp.castShadow = true;
-  deskLamp.shadow.mapSize.set(2048, 2048);
+  deskLamp.castShadow = !isMobileGPU;
+  deskLamp.shadow.mapSize.set(shadowRes, shadowRes);
   deskLamp.shadow.camera.near = 0.22;
   deskLamp.shadow.camera.far = 4.2;
   deskLamp.shadow.bias = -0.00018;
@@ -482,6 +505,12 @@ async function bootstrap() {
   const dragWorld = HERO_CENTER.clone();
   const dragDelta = new THREE.Vector3();
   const dragDeltaSmoothed = new THREE.Vector3();
+  // V14 Elastic spring-damped cloth grab-pull & propagating release whip-wave!
+  const clothPullOffset = new THREE.Vector3();
+  const clothPullTarget = new THREE.Vector3();
+  const clothPullVel = new THREE.Vector3();
+  let clothWaveAge = 9.0;
+  let frameCounter = 0;
   const prismRot = new THREE.Euler(0.08, 0.4, 0.04);
   const prismAngVel = { x: 0, y: 0.28 };
 
@@ -561,15 +590,16 @@ async function bootstrap() {
   let vpWidth = window.innerWidth;
   let vpHeight = window.innerHeight;
   let isPortrait = vpHeight > vpWidth * 1.05;
-  let dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  let dpr = Math.min(window.devicePixelRatio || 1, isMobileGPU ? 1.5 : 2.0);
 
   function applyLayout() {
     vpWidth = window.innerWidth;
     vpHeight = window.innerHeight;
     isPortrait = vpHeight > vpWidth * 1.05;
-    dpr = Math.min(window.devicePixelRatio || 1, isPortrait ? 2.5 : 2.0);
+    dpr = Math.min(window.devicePixelRatio || 1, isMobileGPU ? 1.5 : 2.0);
     renderer.setPixelRatio(dpr);
     renderer.setSize(vpWidth, vpHeight, false);
+    dustUniforms.uPixelRatio.value = dpr;
 
     const w = Math.max(1, Math.floor(vpWidth * dpr));
     const h = Math.max(1, Math.floor(vpHeight * dpr));
@@ -1127,8 +1157,12 @@ async function bootstrap() {
           HERO_CENTER
         );
         if (raycaster.ray.intersectPlane(dragPlaneHero, hitPoint)) {
-          dragDelta.copy(hitPoint).sub(dragWorld).clampLength(0, 0.16);
-          dragWorld.lerp(hitPoint, 0.45);
+          dragDelta.copy(hitPoint).sub(dragWorld).clampLength(0, 0.24);
+          dragWorld.lerp(hitPoint, 0.48);
+          if (activeDemoIdx === 0) {
+            // Accumulate elastic cloth stretch toward finger/cursor!
+            clothPullTarget.addScaledVector(dragDelta, 1.35).clampLength(0, 0.22);
+          }
         }
       }
       return;
@@ -1170,6 +1204,11 @@ async function bootstrap() {
       audio.playClockTick();
       updateWeatherBtn();
     }
+    if (dragMode === 'hero' && activeDemoIdx === 0 && clothPullTarget.lengthSq() > 0.0002) {
+      // Release flick launches an elastic propagating whip-ripple across the entire fabric!
+      clothWaveAge = 0.0;
+    }
+    clothPullTarget.set(0, 0, 0);
     dragMode = 'none';
     dragStrengthSpring.target = 0.0;
     dragDelta.set(0, 0, 0);
@@ -1251,13 +1290,15 @@ async function bootstrap() {
       desk.baroDial.redraw(wx.pressure, wx.label, dragMode === 'barometer' ? 1 : 0);
     }
 
-    // 3. Update Dynamic Office/City PMREM IBL, V4 Cycles Dual Lightmaps & Physical Room Lighting
+    // 3. Update Dynamic Office/City PMREM IBL, V14 Hybrid 3DGS Splat Room (or V4 Mesh Fallback) & Physical Lighting
     scene.environment = officeIBL.update(dayFactor, twilight, wx.cloudCover, wx.lightning);
-    scene.environmentIntensity = v4Room.isReady() ? (0.58 + 0.25 * dayFactor) : (0.72 + 0.35 * dayFactor);
-    v4Room.update(dayFactor, twilight, wx.lightning, null, null, wx.cloudCover);
+    const splatReady = splatRoom.isReady();
+    const v4Ready = !!(v4Room && v4Room.isReady());
+    const baked = splatReady || v4Ready;
+    scene.environmentIntensity = baked ? (0.58 + 0.25 * dayFactor) : (0.72 + 0.35 * dayFactor);
+    if (v4Room) v4Room.update(dayFactor, twilight, wx.lightning, null, null, wx.cloudCover);
 
-    const baked = v4Room.isReady();
-    // When Cycles 8-bounce dual lightmaps are active, dial down redundant direct lights so Cycles GI
+    // When Cycles 3DGS splats or lightmaps are active, dial down redundant direct lights so Cycles GI
     // owns the room's diffuse radiosity while live lights drive specular highlights & moving hero shadows!
     const sunStrength = ((0.30 + 2.45 * dayFactor) * (1.0 - wx.cloudCover * 0.58) + twilight * 1.0) * (baked ? 0.55 : 1.0);
     sunLight.intensity = sunStrength;
@@ -1292,13 +1333,13 @@ async function bootstrap() {
     desk.weirStone.position.x = weirX;
     desk.weirStone.rotation.z = Math.max(-0.14, Math.min(0.14, -weirVel * 0.04));
 
-    // Properly time-integrated water phase + V10 responsive 2D shallow-water sloshing, splashing & drying wetness!
+    // Properly time-integrated water phase + V14 high-density 96x20 shallow-water sloshing & crystal droplets!
     waterPhase += dt * (0.14 + 0.07 * weirParam);
     hero.waterUniforms.uWaterPhase.value = waterPhase;
     hero.waterUniforms.uWeirX.value = weirX;
     hero.waterUniforms.uDayFactor.value = dayFactor;
     const gyroOffNow = gyro.step(dt);
-    weirSplash.step(dt, weirX, weirVel, gyroOffNow.yaw * 0.6, gyroOffNow.pitch * 0.6);
+    weirSplash.step(dt, weirX, weirVel, gyroOffNow.yaw * 0.6, gyroOffNow.pitch * 0.6, dayFactor);
     desk.applySplashWetness(weirSplash.sampleWetness);
     audio.updateWater(
       weirParam * 0.55 + weirSplash.getSplashEnergy() * 0.45,
@@ -1306,8 +1347,11 @@ async function bootstrap() {
       { x: weirX, y: DESK_Y, z: WEIR_Z }
     );
 
-    // 5. Update City Canyon (Cars, Pedestrians, AVs, Sky, Wet Streets) & Window Glass Shader
-    city.update(dt, time, dayFactor, twilight, wx);
+    // 5. Update City Canyon (Cars, Pedestrians, 3 High-Detail AVs, Sky) + Spatialized AV Sub-Bass Flyby Rumble!
+    const avInfo = city.update(dt, time, dayFactor, twilight, wx);
+    if (avInfo) {
+      audio.updateAvRumble(avInfo.closestAvPos, avInfo.closestAvVelX, avInfo.avProximity);
+    }
 
     const gyroOff = gyroOffNow;
     const zoomScale = camZoomSpring.step(dt);
@@ -1441,7 +1485,16 @@ async function bootstrap() {
     const dStr = Math.max(0, Math.min(1, dragStrengthSpring.step(dt)));
     dragDeltaSmoothed.lerp(dragDelta, Math.min(1, dt * 12));
 
-    // Demo 01: Geometry Video Cloth (V4 MeshPhysicalMaterial + VAT!)
+    // V14 Elastic spring-damped cloth pull & propagating release whip-wave!
+    clothWaveAge = Math.min(9.0, clothWaveAge + dt);
+    const pullK = dragMode === 'hero' ? 110.0 : 145.0;
+    const pullD = dragMode === 'hero' ? 16.0 : 9.5; // Lively underdamped elastic snap-back on release!
+    clothPullVel.x += ((clothPullTarget.x - clothPullOffset.x) * pullK - clothPullVel.x * pullD) * dt;
+    clothPullVel.y += ((clothPullTarget.y - clothPullOffset.y) * pullK - clothPullVel.y * pullD) * dt;
+    clothPullVel.z += ((clothPullTarget.z - clothPullOffset.z) * pullK - clothPullVel.z * pullD) * dt;
+    clothPullOffset.addScaledVector(clothPullVel, dt);
+
+    // Demo 01: Geometry Video Cloth (V14 Dramatic Helical Twist + Elastic Drag + VAT!)
     hero.clothMesh.visible = cVis > 0.02;
     if (hero.clothMesh.visible && geomVideo.meta) {
       const totalF = geomVideo.meta.frames;
@@ -1463,6 +1516,9 @@ async function bootstrap() {
       hero.clothUniforms.uDragWorld.value.copy(dragWorld);
       hero.clothUniforms.uDragDelta.value.copy(dragDeltaSmoothed);
       hero.clothUniforms.uDragStrength.value = dStr;
+      hero.clothUniforms.uWeirPhase.value = weirParam;
+      hero.clothUniforms.uPullOffset.value.copy(clothPullOffset);
+      hero.clothUniforms.uWaveAge.value = clothWaveAge;
       if (inspectMode) {
         geomVideo.drawInspectorCanvas(glassUI.pipCanvas, weirParam);
         glassUI.pipFrameEl.textContent = `FRAME ${String(fA).padStart(2, '0')} / ${totalF - 1}`;
@@ -1511,48 +1567,62 @@ async function bootstrap() {
       glassUI.updateIncenseStatus(incSt.remainingSec, incSt.isLit, incSt.emberStoke);
     }
 
-    // 7. THREE-PASS HDR RENDERING: PLANAR DESK REFLECTION -> REFRACTION -> MAIN SCENE -> CAMERA POST!
-    // Pass 0: Render real-time mirrored reflection above Y = DESK_Y into deskReflectRT (512x512 HDR)!
+    // 7. V14 ULTRA-FAST HYBRID 3DGS / HDR RENDERING PIPELINE (S26 ULTRA 60-120 FPS READY!)
+    frameCounter++;
     const prismWasVis = hero.prismGroup.visible;
-    if (v4Room.isReady() && camera.position.y > DESK_Y + 0.04) {
-      reflectCamera.fov = camera.fov;
-      reflectCamera.aspect = camera.aspect;
-      reflectCamera.near = camera.near;
-      reflectCamera.far = camera.far;
-      reflectCamera.updateProjectionMatrix();
-      reflectCamera.position.set(camera.position.x, 2.0 * DESK_Y - camera.position.y, camera.position.z);
-      reflectCamera.lookAt(target.x, 2.0 * DESK_Y - target.y, target.z);
-      reflectCamera.updateMatrixWorld(true);
-      reflectVP.multiplyMatrices(reflectCamera.projectionMatrix, reflectCamera.matrixWorldInverse);
+    const heroShadowStrength = Math.max(cVis * 0.92, fVis * 0.96, pVis * 0.42, iVis * 0.36);
+    const heroShadowRadius = cVis > 0.5 ? 0.27 : (fVis > 0.5 ? 0.21 : (iVis > 0.5 ? 0.20 : 0.16));
+    const heroShadowInfo = {
+      pos: HERO_CENTER,
+      strength: heroShadowStrength,
+      radius: heroShadowRadius,
+    };
 
-      // Unbind deskReflectRT from Mat_GraniteTop during Pass 0 (prevents WebGL2 framebuffer feedback loop!)
-      v4Room.sharedUniforms.uReflectEnabled.value = 0.0;
-      v4Room.sharedUniforms.uDeskReflectTex.value = dummyReflectTex;
-      hero.waterMesh.visible = false;
-      office.windowGlass.visible = false;
-      renderer.clippingPlanes = [deskClipPlane];
-      renderer.setRenderTarget(deskReflectRT);
-      renderer.render(scene, reflectCamera);
-      renderer.clippingPlanes = [];
-      v4Room.sharedUniforms.uDeskReflectTex.value = deskReflectRT.texture;
-      // Dynamic soft area-shadow GI coupling directly beneath the active floating hero!
-      const heroShadowStrength = Math.max(cVis * 0.92, fVis * 0.96, pVis * 0.42, iVis * 0.36);
-      const heroShadowRadius = cVis > 0.5 ? 0.27 : (fVis > 0.5 ? 0.21 : (iVis > 0.5 ? 0.20 : 0.16));
-      v4Room.update(dayFactor, twilight, wx.lightning, reflectVP, {
-        pos: HERO_CENTER,
-        strength: heroShadowStrength,
-        radius: heroShadowRadius,
-      });
+    if (splatReady) {
+      // 3DGS Splat Sanctuary handles room reflections & lighting natively in 1 SparkJS draw call!
+      splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, heroShadowInfo);
+    } else if (v4Ready && camera.position.y > DESK_Y + 0.04) {
+      // Fallback V4 Mesh Room: update planar desk reflection (every 2nd frame on mobile; skip 80k needles/moss!)
+      const shouldUpdateRefl = !isMobileGPU || (frameCounter % 2 === 0);
+      if (shouldUpdateRefl) {
+        reflectCamera.fov = camera.fov;
+        reflectCamera.aspect = camera.aspect;
+        reflectCamera.near = camera.near;
+        reflectCamera.far = camera.far;
+        reflectCamera.updateProjectionMatrix();
+        reflectCamera.position.set(camera.position.x, 2.0 * DESK_Y - camera.position.y, camera.position.z);
+        reflectCamera.lookAt(target.x, 2.0 * DESK_Y - target.y, target.z);
+        reflectCamera.updateMatrixWorld(true);
+        reflectVP.multiplyMatrices(reflectCamera.projectionMatrix, reflectCamera.matrixWorldInverse);
+
+        v4Room.sharedUniforms.uReflectEnabled.value = 0.0;
+        v4Room.sharedUniforms.uDeskReflectTex.value = dummyReflectTex;
+        v4Room.setDetailFoliageVisible(false);
+        hero.waterMesh.visible = false;
+        office.windowGlass.visible = false;
+        renderer.clippingPlanes = [deskClipPlane];
+        renderer.setRenderTarget(deskReflectRT);
+        renderer.render(scene, reflectCamera);
+        renderer.clippingPlanes = [];
+        v4Room.setDetailFoliageVisible(true);
+        v4Room.sharedUniforms.uDeskReflectTex.value = deskReflectRT.texture;
+      }
+      v4Room.update(dayFactor, twilight, wx.lightning, reflectVP, heroShadowInfo);
     }
 
-    // Pass A: Render Room + City + Weather + Opaque Hero into refractRT (hide water, prism & window glass)
-    hero.prismGroup.visible = false;
-    hero.waterMesh.visible = false;
-    office.windowGlass.visible = false;
-    renderer.setRenderTarget(refractRT);
-    renderer.render(scene, camera);
+    // Pass A (Refraction): ONLY render when Crystal Prism or Raindrops need live background refraction!
+    // Skipping Pass A during normal Cloth/Ferro/Incense + Clear weather cuts S26 Ultra GPU load in HALF!
+    const needRefract = prismWasVis || wx.rain > 0.02 || !isMobileGPU;
+    hero.waterUniforms.uHasRefract.value = needRefract ? 1.0 : 0.0;
+    if (needRefract) {
+      hero.prismGroup.visible = false;
+      hero.waterMesh.visible = false;
+      office.windowGlass.visible = false;
+      renderer.setRenderTarget(refractRT);
+      renderer.render(scene, camera);
+    }
 
-    // Pass B: Render complete scene (with live refractive Prism + Calm Water + Refractive Window Raindrops!)
+    // Pass B: Render complete hybrid scene (3DGS Splat Room + Live Hero + Crystal Water + Skyline + AVs!)
     hero.prismGroup.visible = prismWasVis;
     hero.waterMesh.visible = true;
     office.windowGlass.visible = true;

@@ -46,6 +46,7 @@ uniform float uLiveFeed;      // 1.0 = FEED: LIVE TOKYO (default), 0.0 = FEED: H
 uniform float uAutoExposure;  // Real-time AE iris multiplier (responds to Ring Light + scene brightness!)
 uniform float uIsoNoise;      // 0.15 (day / ring light ON) .. 1.0 (dark Tokyo night, ring light OFF)
 uniform float uRingGlare;     // 0.0 .. 1.0 subtle front-lens veiling glare from active camera Ring Light
+uniform float uMobile;        // 1.0 on mobile GPUs (6-tap GTAO + 8-tap bloom), 0.0 on desktop (12/16-tap)
 
 out vec4 fragColor;
 
@@ -110,7 +111,7 @@ vec3 yCbCrToRgb(vec3 ycc) {
   return vec3(r, g, b);
 }
 
-// V9 12-direction dual-ring Ground-Truth Contact Ambient Occlusion (anchors plaque, slate, roots, books & cup cleanly!)
+// V9/V14 Dual-ring Ground-Truth Contact Ambient Occlusion (12-tap desktop / 6-tap mobile for silky 120Hz!)
 float computeContactAO(vec2 uv, float centerZ, vec2 texel) {
   if (centerZ > 5.2) return 1.0; // Skip distant city sky/towers
   float occ = 0.0;
@@ -118,9 +119,12 @@ float computeContactAO(vec2 uv, float centerZ, vec2 texel) {
   float rot = hashGrain(gl_FragCoord.xy) * 6.28318;
   float cR = cos(rot), sR = sin(rot);
   mat2 spin = mat2(cR, -sR, sR, cR);
+  int tapCount = (uMobile > 0.5) ? 6 : 12;
+  float angStep = (uMobile > 0.5) ? 1.0471975 : 0.5235988;
 
   for (int i = 0; i < 12; i++) {
-    float a = float(i) * 0.5235988; // 30-degree steps
+    if (i >= tapCount) break;
+    float a = float(i) * angStep;
     vec2 dir = spin * vec2(cos(a), sin(a));
     float stepScale = (i % 3 == 0) ? 1.0 : ((i % 3 == 1) ? 0.60 : 0.32);
     vec2 suv = clamp(uv + dir * texel * radiusPx * stepScale, 0.002, 0.998);
@@ -129,7 +133,7 @@ float computeContactAO(vec2 uv, float centerZ, vec2 texel) {
     float rangeW = smoothstep(0.24, 0.02, abs(dz));
     occ += smoothstep(0.004, 0.052, dz) * rangeW;
   }
-  return 1.0 - clamp((occ / 12.0) * 0.64, 0.0, 0.54);
+  return 1.0 - clamp((occ / float(tapCount)) * 0.64, 0.0, 0.54);
 }
 
 void main() {
@@ -194,12 +198,15 @@ void main() {
   float ao = computeContactAO(vUv, z, texel);
   col *= ao;
 
-  // 4. Smooth Golden-Angle 16-Tap Vogel-Disk Optical Halation Bloom
+  // 4. Smooth Golden-Angle Vogel-Disk Optical Halation Bloom (16-tap desktop / 8-tap mobile!)
   vec3 bloom = vec3(0.0);
   float bWeightSum = 0.0;
+  int bloomTaps = (uMobile > 0.5) ? 8 : 16;
+  float invBloomN = 1.0 / float(bloomTaps);
   for (int i = 0; i < 16; i++) {
+    if (i >= bloomTaps) break;
     float fi = float(i) + 0.5;
-    float rN = sqrt(fi / 16.0);
+    float rN = sqrt(fi * invBloomN);
     float ang = fi * 2.39996323;
     vec2 off = vec2(cos(ang), sin(ang)) * texel * (rN * 8.2);
     vec3 s = texture(uSceneTex, clamp(vUv + off, 0.001, 0.999)).rgb;
@@ -214,12 +221,15 @@ void main() {
   float veilAmt = uLiveFeed * 0.022 + uRingGlare * 0.016;
   if (veilAmt > 0.001) {
     vec3 veil = vec3(0.0);
+    int veilTaps = (uMobile > 0.5) ? 4 : 8;
+    float veilStep = (uMobile > 0.5) ? 1.570796 : 0.785398;
     for (int i = 0; i < 8; i++) {
-      float a = float(i) * 0.785398 + 0.22;
+      if (i >= veilTaps) break;
+      float a = float(i) * veilStep + 0.22;
       vec2 vOff = vec2(cos(a), sin(a)) * texel * 26.0;
       veil += texture(uSceneTex, clamp(vUv + vOff, 0.002, 0.998)).rgb;
     }
-    veil *= 0.125;
+    veil /= float(veilTaps);
     col += veil * veilAmt;
     // Subtle warm-neutral circular front-element stray bounce when Ring Light is switched ON
     if (uRingGlare > 0.01) {
@@ -336,6 +346,7 @@ export function createCameraPostPass(sceneTex, depthTex, width, height) {
     uAutoExposure: { value: 1.0 },
     uIsoNoise: { value: 0.55 },
     uRingGlare: { value: 0.0 },
+    uMobile: { value: 0.0 },
   };
   const quad = new THREE.Mesh(
     new THREE.PlaneGeometry(2, 2),
