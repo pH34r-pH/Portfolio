@@ -282,39 +282,50 @@ export function createWeirSplashSystem() {
     const absVel = Math.abs(weirVel);
     if (absVel > 0.02) {
       const dir = Math.sign(weirVel);
-      const push = Math.min(2.4, absVel) * 0.17;
+      // Bounded smooth displacement so whipping fast builds energetic peaked waves without flat-top plateau saturation!
+      const push = Math.tanh(absVel * 0.65) * 0.145;
       for (let iz = 1; iz < NZ - 1; iz++) {
         const dz = (iz - gzStone) * 0.35;
         const wzW = Math.exp(-dz * dz * 0.55);
         const ixFront = Math.min(NX - 2, Math.max(1, Math.round(gxStone + dir * 5.6)));
         const ixBack  = Math.min(NX - 2, Math.max(1, Math.round(gxStone - dir * 5.4)));
         if (!solidMask[iz * NX + ixFront]) v[iz * NX + ixFront] += push * wzW;
-        if (!solidMask[iz * NX + ixBack])  v[iz * NX + ixBack]  -= push * 0.72 * wzW;
+        if (!solidMask[iz * NX + ixBack])  v[iz * NX + ixBack]  -= push * 0.68 * wzW;
         // Displaced water forced sideways around the stone flanks toward the titanium trough walls!
         const izSide1 = Math.min(NZ - 2, Math.max(1, iz + 3));
         const izSide2 = Math.min(NZ - 2, Math.max(1, iz - 3));
         const ixFlank = Math.min(NX - 2, Math.max(1, Math.round(gxStone + dir * 2.0)));
-        if (!solidMask[izSide1 * NX + ixFlank]) v[izSide1 * NX + ixFlank] += push * 0.52 * wzW;
-        if (!solidMask[izSide2 * NX + ixFlank]) v[izSide2 * NX + ixFlank] += push * 0.52 * wzW;
+        if (!solidMask[izSide1 * NX + ixFlank]) v[izSide1 * NX + ixFlank] += push * 0.48 * wzW;
+        if (!solidMask[izSide2 * NX + ixFlank]) v[izSide2 * NX + ixFlank] += push * 0.48 * wzW;
       }
 
-      // Fast weir drag splashes a cohesive burst of clear water droplets from the stone's leading/flank bow-wave!
-      if (absVel > 0.26 && splashCooldown <= 0) {
-        const burst = Math.min(16, Math.floor((absVel - 0.20) * 6.5));
+      // Fast weir whip throws proportionally sized clear-water droplets (heavy arcs + medium beads + fine mist)!
+      if (absVel > 0.22 && splashCooldown <= 0) {
+        const intensity = Math.min(2.2, (absVel - 0.18) * 0.85);
+        const burst = Math.min(24, Math.floor(4 + intensity * 10));
         for (let k = 0; k < burst; k++) {
           const sideSign = Math.random() < 0.55 ? 1 : -1;
-          const spreadX = dir * (0.26 + Math.random() * 0.46) * Math.min(1.8, absVel * 0.75) + (Math.random() - 0.5) * 0.24;
-          const spreadZ = sideSign * (0.28 + Math.random() * 0.58) * Math.min(1.6, 0.65 + absVel * 0.45);
-          const launchY = 0.46 + Math.random() * 0.68 * Math.min(1.5, 0.6 + absVel * 0.45);
+          // Natural droplet size distribution: a few heavier droplets + many medium & fine satellite beads
+          const uSize = Math.random();
+          const dropScale = uSize < 0.20
+            ? (1.05 + Math.random() * 0.55) * Math.min(1.35, 0.75 + intensity * 0.35)
+            : uSize < 0.65
+              ? (0.58 + Math.random() * 0.45)
+              : (0.28 + Math.random() * 0.32);
+          // Smaller droplets launch faster & farther than heavier blobs (real ballistic splash physics!)
+          const massFactor = 1.15 / Math.max(0.55, dropScale);
+          const spreadX = dir * (0.24 + Math.random() * 0.48) * (0.6 + intensity * 0.45) * massFactor + (Math.random() - 0.5) * 0.26;
+          const spreadZ = sideSign * (0.22 + Math.random() * 0.56) * (0.55 + intensity * 0.42) * massFactor;
+          const launchY = (0.42 + Math.random() * 0.64) * (0.55 + intensity * 0.48) * Math.min(1.35, massFactor);
           spawnDroplet(
-            weirX + dir * 0.058 + (Math.random() - 0.5) * 0.024,
+            weirX + dir * 0.058 + (Math.random() - 0.5) * 0.026,
             DESK_Y - 0.008,
-            WEIR_Z + sideSign * (0.044 + Math.random() * 0.022),
+            WEIR_Z + sideSign * (0.044 + Math.random() * 0.024),
             spreadX, launchY, spreadZ,
-            0.46 + Math.random() * 0.98
+            dropScale
           );
         }
-        splashCooldown = 0.032;
+        splashCooldown = Math.max(0.018, 0.042 - intensity * 0.012);
         totalSplashEnergy = Math.min(1.0, totalSplashEnergy + Math.min(0.65, absVel * 0.28));
       }
     }
@@ -333,9 +344,10 @@ export function createWeirSplashSystem() {
     }
 
     // 3. Step High-Density 96x20 2D Shallow-Water Wave Equation with Neumann Solid-Stone Boundary!
+    // Uses smooth tanh soft-ceiling (ZERO flat-top plateau clamping!) + physical breaking-wave crest shedding!
     const subDt = safeDt / 3.0;
-    const c2 = 42.0; // Crisp capillary+gravity wave propagation for dense real water!
-    const damp = Math.exp(-subDt * 1.05);
+    const c2 = 40.0; // Crisp capillary+gravity wave propagation for dense real water!
+    const damp = Math.exp(-subDt * 1.42);
     for (let stepIdx = 0; stepIdx < 3; stepIdx++) {
       for (let iz = 0; iz < NZ; iz++) {
         const zU = Math.max(0, iz - 1);
@@ -357,10 +369,46 @@ export function createWeirSplashSystem() {
           const hD = solidMask[zD * NX + ix] ? hi : h[zD * NX + ix];
           const lap = hL + hR + hU + hD - 4.0 * hi;
           v[idx] = (v[idx] + lap * c2 * subDt) * damp;
-          hNext[idx] = Math.max(-0.024, Math.min(0.024, hi + v[idx] * subDt));
+          // Smooth tanh wave-crest saturation prevents artificial flat-top plateau clamping!
+          const rawH = hi + v[idx] * subDt;
+          hNext[idx] = 0.0175 * Math.tanh(rawH / 0.0175);
         }
       }
       h.set(hNext);
+    }
+
+    // 3b. Physical Breaking-Wave Crest Shedding: energetic wave peaks break into proportional 3D droplets
+    // instead of piling up into a stiff plateau!
+    let crestDropsBudget = 14;
+    for (let iz = 1; iz < NZ - 1 && crestDropsBudget > 0; iz += 2) {
+      for (let ix = 2; ix < NX - 2 && crestDropsBudget > 0; ix += 2) {
+        const idx = iz * NX + ix;
+        const hi = h[idx];
+        const vi = v[idx];
+        if (hi > 0.0085 && vi > 0.04) {
+          const excess = hi - 0.0082;
+          // Drain excess crest energy directly into ejected water droplets!
+          h[idx] -= excess * 0.58;
+          v[idx] *= 0.55;
+          if (Math.random() < 0.65) {
+            const wx = -TROUGH_HALF_W + (ix / (NX - 1)) * TROUGH_W;
+            const wz = (WEIR_Z - TROUGH_HALF_D) + (iz / (NZ - 1)) * TROUGH_D;
+            const slopeX = (h[iz * NX + (ix + 1)] - h[iz * NX + (ix - 1)]) * 18.0;
+            const slopeZ = (h[(iz + 1) * NX + ix] - h[(iz - 1) * NX + ix]) * 18.0;
+            const propScale = Math.min(1.45, 0.38 + excess * 120.0 + Math.random() * 0.45);
+            spawnDroplet(
+              wx + (Math.random() - 0.5) * 0.014,
+              DESK_Y - 0.014 + hi,
+              wz + (Math.random() - 0.5) * 0.014,
+              -slopeX + (Math.random() - 0.5) * 0.35 + weirVel * 0.25,
+              0.38 + excess * 68.0 + Math.random() * 0.42,
+              -slopeZ + (Math.random() - 0.5) * 0.42,
+              propScale
+            );
+            crestDropsBudget--;
+          }
+        }
+      }
     }
 
     // 4. Rim Slosh Overflow: when waves pile up high against the front/back/end walls, water physically spills over!

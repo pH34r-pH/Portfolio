@@ -786,18 +786,12 @@ export function buildResoluteSittingDesk(textures) {
   let recessedDeskCore = null;
 
   function setDepthOnlyProxy() {
-    // CRITICAL FOR 3DGS: Hide exact-surface desk & zabuton meshes so ZERO desktop/walnut/cup/notebook
-    // Gaussian splats get depth-culled! Use one recessed inner core box seated 6cm below DESK_Y & 6cm
-    // inside all desk walls to keep DoF focus sharp and occlude behind-desk objects cleanly.
+    // 100% UNCLIPPED 3DGS MODE: Hide static desk & zabuton with ZERO depth proxy!
+    // Even a recessed desk core depth-culls the 25,000+ Resolute desk/panel splats whose centers
+    // sit inside the desk volume (Y in [0.30, 0.48]), causing ghostly transparency!
     deskGroup.visible = false;
     zabuton.visible = false;
-    if (!recessedDeskCore) {
-      recessedDeskCore = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.44, 0.68), deskDepthProxyMat);
-      recessedDeskCore.position.set(0, DESK_Y - 0.060 - 0.22, DESK_Z);
-      recessedDeskCore.name = '3dgs-recessed-desk-depth-core';
-      group.add(recessedDeskCore);
-    }
-    recessedDeskCore.visible = true;
+    if (recessedDeskCore) recessedDeskCore.visible = false;
   }
 
   return {
