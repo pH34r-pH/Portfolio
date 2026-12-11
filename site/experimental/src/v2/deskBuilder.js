@@ -319,12 +319,14 @@ export function buildResoluteSittingDesk(textures) {
     map: deskContactAoTex,
     transparent: true,
     depthWrite: false,
-    opacity: 0.88,
+    opacity: 0.94,
   });
   function addDeskContactAO(x, z, sx, sz) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(sx, sz), deskContactAoMat);
     m.rotation.x = -Math.PI / 2;
-    m.position.set(x, DESK_Y + 0.0012, z);
+    // renderOrder = 2 draws grounded contact shadows cleanly ON TOP of the 3DGS splatted desk (renderOrder = 1)!
+    m.position.set(x, DESK_Y + 0.0022, z);
+    m.renderOrder = 2;
     group.add(m);
   }
 
@@ -476,7 +478,8 @@ export function buildResoluteSittingDesk(textures) {
   // =========================================================================
   const daisRingInner = new THREE.Mesh(new THREE.RingGeometry(0.229, 0.234, 72), electricBlueEmissive);
   daisRingInner.rotation.x = -Math.PI / 2;
-  daisRingInner.position.set(0, DESK_Y + 0.0018, -0.05);
+  daisRingInner.position.set(0, DESK_Y + 0.0024, -0.05);
+  daisRingInner.renderOrder = 2;
   interactiveGroup.add(daisRingInner);
 
   const daisRingOuter = new THREE.Mesh(
@@ -492,7 +495,8 @@ export function buildResoluteSittingDesk(textures) {
     })
   );
   daisRingOuter.rotation.x = -Math.PI / 2;
-  daisRingOuter.position.set(0, DESK_Y + 0.0018, -0.05);
+  daisRingOuter.position.set(0, DESK_Y + 0.0024, -0.05);
+  daisRingOuter.renderOrder = 2;
   interactiveGroup.add(daisRingOuter);
 
   // =========================================================================
@@ -512,13 +516,13 @@ export function buildResoluteSittingDesk(textures) {
     const sMat = new THREE.MeshPhysicalMaterial({
       map: textures.granite.map,
       normalMap: textures.granite.normalMap,
-      normalScale: new THREE.Vector2(0.85, 0.85),
+      normalScale: new THREE.Vector2(1.05, 1.05),
       roughnessMap: textures.granite.roughnessMap,
-      color: 0x3b4048,
-      roughness: 0.56,
-      metalness: 0.04,
-      clearcoat: 0.14,
-      clearcoatRoughness: 0.42,
+      color: 0x30353d,
+      roughness: 0.64,
+      metalness: 0.03,
+      clearcoat: 0.08,
+      clearcoatRoughness: 0.46,
     });
     const mesh = new THREE.Mesh(createOrganicStoneGeometry(s.seed, 0.072, 0.036, 0.058), sMat);
     mesh.position.set(s.local[0], DESK_Y + s.local[1], DESK_Z + s.local[2]);
@@ -528,7 +532,7 @@ export function buildResoluteSittingDesk(textures) {
     group.add(mesh);
     stoneMeshes.push(mesh);
     // Soft grounded contact shadow beneath each tactile basalt river stone
-    addDeskContactAO(s.local[0], DESK_Z + s.local[2], 0.19, 0.16);
+    addDeskContactAO(s.local[0], DESK_Z + s.local[2], 0.21, 0.175);
 
     // Subtle recessed titanium + blue hairline ring inlaid around each stone pad
     const ringMat = new THREE.MeshBasicMaterial({
@@ -538,7 +542,8 @@ export function buildResoluteSittingDesk(textures) {
     });
     const padRing = new THREE.Mesh(new THREE.RingGeometry(0.077, 0.080, 48), ringMat);
     padRing.rotation.x = -Math.PI / 2;
-    padRing.position.set(s.local[0], DESK_Y + 0.0018, DESK_Z + s.local[2]);
+    padRing.position.set(s.local[0], DESK_Y + 0.0024, DESK_Z + s.local[2]);
+    padRing.renderOrder = 2;
     group.add(padRing);
     stonePadRings.push(padRing);
   }

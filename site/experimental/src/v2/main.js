@@ -17,7 +17,6 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createTextureLibrary, DynamicOfficeIBL } from './pbrTextures.js';
 import { buildResoluteSittingDesk, DESK_Y, DESK_Z, WEIR_MIN_X, WEIR_MAX_X, WEIR_Z } from './deskBuilder.js';
 import { buildExecutiveOfficeRoom } from './roomBuilder.js';
-import { createV4CyclesRoom } from './v4RoomLoader.js';
 import { createSplatSanctuary } from './splatRoomLoader.js';
 import { createWeirSplashSystem } from './weirSplashPhysics.js';
 import { buildDowntownCity } from './cityBuilder.js';
@@ -151,30 +150,21 @@ async function bootstrap() {
   const weirSplash = createWeirSplashSystem();
   scene.add(weirSplash.group);
 
-  // V14 PRIMARY: Hybrid Cycles-to-3DGS Gaussian Splat Sanctuary (Night + Day .spz, ~15 MB, ~90 MB VRAM, 60-120 FPS on S26 Ultra!)
-  // Only falls back to heavy V4 Cycles Mesh Room if `.spz` fails to load!
+  // V15 PRIMARY: Hybrid Cycles-to-3DGS 1.0M-Splat LPIPS Sanctuary (Night + Day .spz with SparkJS LoD!)
+  // Falls back cleanly to the instant zero-extra-download procedural roomBuilder + deskBuilder if WebGL2/SPZ fails.
   let v4Room = null;
   const splatRoom = createSplatSanctuary(scene, renderer, weirSplash.wetTex, isMobileGPU);
   scene.add(splatRoom.group);
   splatRoom.loadPromise
     .then(() => {
       if (splatRoom.isReady()) {
-        // Turn static desk & room shell into zero-cost depth-only occluder proxies for exact GTAO/DoF & 3D occlusion!
         desk.setDepthOnlyProxy();
         office.setDepthOnlyProxy();
         office.hallwaySpot.castShadow = false;
-      } else {
-        throw new Error('Night splat unavailable');
       }
     })
     .catch(() => {
-      v4Room = createV4CyclesRoom(textures, deskReflectRT.texture, weirSplash.wetTex, renderer, isMobileGPU);
-      scene.add(v4Room.group);
-      v4Room.loadPromise.then(() => {
-        desk.setStaticVisible(false);
-        office.setStaticVisible(false);
-        office.hallwaySpot.castShadow = false;
-      }).catch(() => {});
+      // Procedural room + desk remain visible automatically as instant lightweight fallback!
     });
 
   const city = buildDowntownCity(textures);

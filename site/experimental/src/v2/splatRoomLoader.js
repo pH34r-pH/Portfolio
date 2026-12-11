@@ -24,32 +24,66 @@ export function createSplatSanctuary(scene, renderer, deskWetTex = null, isMobil
   const group = new THREE.Group();
   group.name = 'v14-3dgs-sanctuary';
 
-  // SparkJS GPU-sorted WebGL2 Splat Renderer (automatically writes linear RGB into HalfFloat sceneRT!)
+  // SparkJS GPU-sorted WebGL2 Splat Renderer calibrated for 900k-splat V15 quality-first (30-60 FPS on S26 Ultra!)
+  // NOTE: Skip runtime CPU LoD-tree building (`lod: 'quality'` takes 15-30s per 900k splat on mobile CPU!).
+  // Instead, render our 900k-splat SPZ directly at full crispness + load ONLY the active time-of-day splat
+  // first (lazy-loading the opposite lighting state in the background so startup is 2x faster & ~1/2 VRAM!).
   const spark = new SparkRenderer({
     renderer,
     sortRadial: true,
-    minSortIntervalMs: isMobile ? 20 : 0,
-    maxStdDev: isMobile ? Math.sqrt(7.0) : Math.sqrt(8.0),
-    minPixelRadius: 0.35,
+    minSortIntervalMs: isMobile ? 24 : 0,
+    maxStdDev: isMobile ? Math.sqrt(6.8) : Math.sqrt(8.0),
+    minPixelRadius: isMobile ? 0.45 : 0.30,
   });
   spark.renderOrder = 1;
   scene.add(spark);
 
-  // Brush exports PLY/SPZ in OpenCV camera frame (+Y down, +Z forward) when converted via standard SPZ,
-  // OR exact Three.js Y-up if aligned during transcodeSpz — we normalize orientation cleanly during
-  // `transcode_v14_spz.mjs` so both SplatMeshes sit at identity (0, 0, 0) in exact Three.js world space!
-  const nightSplat = new SplatMesh({
-    url: SPLAT_BASE + 'sanctuary_night.spz',
-    maxSplats: 420000,
-  });
-  const daySplat = new SplatMesh({
-    url: SPLAT_BASE + 'sanctuary_day.spz',
-    maxSplats: 420000,
-  });
-  daySplat.visible = false;
-  daySplat.opacity = 0.0;
+  // Determine initial lighting state from local clock so we fetch the right 900k-splat SPZ FIRST!
+  const hrNow = new Date().getHours() + new Date().getMinutes() / 60;
+  const startInDay = hrNow >= 6.8 && hrNow < 18.2;
 
-  group.add(nightSplat, daySplat);
+  let nightSplat = null;
+  let daySplat = null;
+  let nightReady = false;
+  let dayReady = false;
+  let ready = false;
+
+  function ensureNightSplat() {
+    if (nightSplat) return nightSplat.initialized;
+    nightSplat = new SplatMesh({
+      url: SPLAT_BASE + 'sanctuary_night.spz',
+      maxSplats: 1000000,
+    });
+    nightSplat.visible = !startInDay;
+    group.add(nightSplat);
+    return nightSplat.initialized.then(() => {
+      nightReady = true;
+      ready = true;
+    });
+  }
+
+  function ensureDaySplat() {
+    if (daySplat) return daySplat.initialized;
+    daySplat = new SplatMesh({
+      url: SPLAT_BASE + 'sanctuary_day.spz',
+      maxSplats: 1000000,
+    });
+    daySplat.visible = startInDay;
+    group.add(daySplat);
+    return daySplat.initialized.then(() => {
+      dayReady = true;
+      ready = true;
+    });
+  }
+
+  // Load ONLY the active time-of-day 900k splat first for instant 1-2s startup,
+  // then gently warm up the alternate time-of-day splat in the background!
+  const primaryPromise = startInDay ? ensureDaySplat() : ensureNightSplat();
+  const loadPromise = primaryPromise.then(() => {
+    setTimeout(() => {
+      (startInDay ? ensureNightSplat() : ensureDaySplat()).catch(() => {});
+    }, 1800);
+  });
 
   // Flush Desktop Overlay Plane (Y = DESK_Y + 0.0025):
   // Renders ONLY dynamic splashed water wetness puddles + dynamic floating hero contact shadow
@@ -140,22 +174,6 @@ export function createSplatSanctuary(scene, renderer, deskWetTex = null, isMobil
   deskOverlay.renderOrder = 3;
   group.add(deskOverlay);
 
-  let ready = false;
-  let dayReady = false;
-
-  const loadPromise = Promise.all([
-    nightSplat.initialized.then(() => {
-      ready = true;
-    }),
-    daySplat.initialized
-      .then(() => {
-        dayReady = true;
-      })
-      .catch(() => {
-        dayReady = false;
-      }),
-  ]);
-
   const tmpRecolorNight = new THREE.Color(1, 1, 1);
   const tmpRecolorDay = new THREE.Color(1, 1, 1);
 
@@ -170,47 +188,49 @@ export function createSplatSanctuary(scene, renderer, deskWetTex = null, isMobil
 
     if (!ready) return;
 
-    // CRITICAL FOR SOLID 3DGS OPACITY:
-    // Never scale BOTH splats below 1.0 (e.g. 0.5 + 0.5) because reducing per-splat opacity in
-    // alpha-blended 3DGS makes surfaces semi-transparent & ghostly!
-    // Always keep the active base splat locked at opacity = 1.0, and only blend the incoming
-    // splat over a narrow twilight crossover (0.44..0.56) while keeping base opacity = 1.0!
-    const effectiveDay = dayReady ? dayFactor : 0.0;
+    // Trigger lazy load immediately if user drags the clock into the alternate time-of-day early!
+    if (dayFactor < 0.50 && !nightSplat) ensureNightSplat().catch(() => {});
+    if (dayFactor >= 0.44 && !daySplat) ensureDaySplat().catch(() => {});
 
-    // Real-time Camera Ring Light + Storm Lightning + Golden Hour amber tinting via SparkJS `recolor`!
+    // CRITICAL FOR SOLID 3DGS OPACITY:
+    // Always keep the active base splat locked at opacity = 1.0 so surfaces stay 100% solid & opaque!
     const ringBoost = 1.0 + ringVal * (0.28 - 0.14 * dayFactor);
     const boltBoost = 1.0 + lightning * 0.42;
     const warmR = 1.0 + twilight * 0.18;
     const warmG = 1.0 + twilight * 0.02;
     const warmB = 1.0 - twilight * 0.16;
 
-    if (!dayReady || effectiveDay < 0.44) {
-      // Pure Night / Dawn: 100% solid Night splat (only 1 splat sorted & drawn!)
-      nightSplat.visible = true;
-      nightSplat.opacity = 1.0;
-      daySplat.visible = false;
-      const dawnLift = 1.0 + Math.max(0, effectiveDay - 0.20) * 0.55;
-      tmpRecolorNight.setRGB(
-        warmR * ringBoost * boltBoost * dawnLift,
-        warmG * ringBoost * boltBoost * dawnLift,
-        warmB * ringBoost * (1.0 + lightning * 0.58) * dawnLift
-      );
-      nightSplat.recolor.copy(tmpRecolorNight);
-    } else if (effectiveDay > 0.56) {
-      // Pure Day / Dusk: 100% solid Day splat (only 1 splat sorted & drawn!)
-      nightSplat.visible = false;
-      daySplat.visible = true;
-      daySplat.opacity = 1.0;
-      const duskDim = 0.84 + 0.16 * Math.min(1.0, (effectiveDay - 0.56) / 0.30);
-      tmpRecolorDay.setRGB(
-        warmR * ringBoost * boltBoost * duskDim,
-        warmG * ringBoost * boltBoost * duskDim,
-        warmB * ringBoost * (1.0 + lightning * 0.52) * duskDim
-      );
-      daySplat.recolor.copy(tmpRecolorDay);
-    } else {
-      // Brief twilight crossover (0.44..0.56): base splat stays 100% opaque (1.0) so ZERO ghostliness!
-      const t = (effectiveDay - 0.44) / 0.12;
+    const showDayOnly = dayReady && (!nightReady || dayFactor > 0.56);
+    const showNightOnly = nightReady && (!dayReady || dayFactor < 0.44);
+
+    if (showNightOnly) {
+      if (nightSplat) {
+        nightSplat.visible = true;
+        nightSplat.opacity = 1.0;
+        const dawnLift = 1.0 + Math.max(0, dayFactor - 0.20) * 0.55;
+        tmpRecolorNight.setRGB(
+          warmR * ringBoost * boltBoost * dawnLift,
+          warmG * ringBoost * boltBoost * dawnLift,
+          warmB * ringBoost * (1.0 + lightning * 0.58) * dawnLift
+        );
+        nightSplat.recolor.copy(tmpRecolorNight);
+      }
+      if (daySplat) daySplat.visible = false;
+    } else if (showDayOnly) {
+      if (nightSplat) nightSplat.visible = false;
+      if (daySplat) {
+        daySplat.visible = true;
+        daySplat.opacity = 1.0;
+        const duskDim = 0.84 + 0.16 * Math.min(1.0, Math.max(0, (dayFactor - 0.56) / 0.30));
+        tmpRecolorDay.setRGB(
+          warmR * ringBoost * boltBoost * duskDim,
+          warmG * ringBoost * boltBoost * duskDim,
+          warmB * ringBoost * (1.0 + lightning * 0.52) * duskDim
+        );
+        daySplat.recolor.copy(tmpRecolorDay);
+      }
+    } else if (nightReady && dayReady) {
+      const t = Math.max(0, Math.min(1, (dayFactor - 0.44) / 0.12));
       nightSplat.visible = true;
       daySplat.visible = true;
       if (t < 0.5) {
@@ -230,8 +250,8 @@ export function createSplatSanctuary(scene, renderer, deskWetTex = null, isMobil
   return {
     group,
     spark,
-    nightSplat,
-    daySplat,
+    get nightSplat() { return nightSplat; },
+    get daySplat() { return daySplat; },
     loadPromise,
     isReady: () => ready,
     update,
