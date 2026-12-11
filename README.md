@@ -137,6 +137,10 @@ Articles are the primary reading experience. Their explanatory cells are illustr
 
 Notebook readers label an example illustrative only when its source publication metadata says so. They expose the exact source revision, preserved download and notebook digest, without inferring execution or scientific acceptance from recorded outputs. Opening or running a notebook alone does not establish independent reproduction. The linked Compiler catalog owns authoritative experiment records and their scientific checks; a catalog link does not assert that an exact package exists for this notebook. The read-only reader remains available when browser execution cannot run.
 
+## Living specification
+
+The publication digest (`scripts/digest_bundle.py`) is described in [`spec/features/publication-digest/index.md`](spec/features/publication-digest/index.md), written in present tense, with `build/publication-digest/plan.md` and `tests.md` beside it and `onboarding.json` recording the mapping. It is the only area mapped so far; the site, the bundle builder, the browser audits and everything else keep their existing documentation and tests as authority. Change mapped behavior spec-first: edit the specification, then the plan and test contract, then a failing test, then the code. The `scope` job of `Portfolio UX quality` checks the specification layout and onboarding record and runs the specification cases.
+
 ## Build and qualification environments
 
 The UX audit toolchain is defined by `package.json` and `package-lock.json` (Node 22); its workflow installs Chromium and the required system packages through Playwright. The public bundle toolchain is defined by `pyproject.toml` and `uv.lock` (Python 3.12), including JupyterLite and the publication checks. CI uses `npm ci` and `uv sync --locked`; `scripts/preflight_env.py` checks that installed tools and browser prerequisites are present before each workload. These project files are the dependency authority. Fleet selects exact passing source revisions and artifacts for deployment and does not maintain a second build-tool catalog.
