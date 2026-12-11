@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "template": "flight",
+  "canvas": {
+    "width": 2100,
+    "height": 1200,
+    "cornerRadius": 48
+  },
+  "identity": {
+    "name": "TYLER J.H.G.",
+    "role": "Software Engineer · Researcher",
+    "organization": "Systems · ML · Agent Infrastructure",
+    "tagline": "Systems for a more open future",
+    "details": [
+      "tyharbin.com",
+      "github.com/pH34r-pH",
+      "Build · Evaluate · Deploy · Improve"
+    ],
+    "monogram": "",
+    "emblem": "swallow",
+    "label": "ARCC · AGENT-READABLE CALLING CARD"
+  },
+  "recipeUrl": "https://tyharbin.com/card.md",
+  "theme": {
+    "background": "#0b1a33",
+    "foreground": "#f2f6ff",
+    "muted": "#b8c7e6",
+    "accent": "#4f8cff",
+    "display": "serif",
+    "text": "sans"
+  },
+  "microprint": {
+    "size": 12,
+    "tracking": 0.14,
+    "ink": "#0b1a33",
+    "bar": "#cfe0ff",
+    "copies": 1
+  },
+  "arc": {
+    "start": [
+      170,
+      905
+    ],
+    "c1": [
+      560,
+      640
+    ],
+    "c2": [
+      1450,
+      640
+    ],
+    "end": [
+      1930,
+      290
+    ]
+  },
+  "art": {
+    "motif": "none",
+    "seed": 8,
+    "intensity": 0.5
+  }
+}
