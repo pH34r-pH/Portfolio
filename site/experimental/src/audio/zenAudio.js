@@ -55,6 +55,11 @@ export class ZenAudioEngine {
     this.hallwayPanner = null;
     this.hvacVentPanner = null;
     this.hvacVentGain = null;
+    this.avPanner = null;
+    this.avGain = null;
+    this.avOscA = null;
+    this.avOscB = null;
+    this.avFilter = null;
     this.noiseBuf = null;
     this.muted = false;
     this.liveFeedMode = true;
@@ -285,7 +290,82 @@ export class ZenAudioEngine {
     this._setupHallwayBus();
     this._scheduleNextHallwayExchange(2.4);
 
+    // =========================================================================
+    // 7. INFREQUENT AV FLYBY SUB-BASS RUMBLE (3D HRTF Outside Panoramic Window, Glass-Muffled!)
+    // =========================================================================
+    this._setupAvRumbleBus();
+
     this.initialized = true;
+  }
+
+  _setupAvRumbleBus() {
+    this.avGain = this.ctx.createGain();
+    this.avGain.gain.value = 0.0;
+
+    // Thick double-pane 45th-floor curtain-wall glass only transmits low sub-bass turbine rumble (< 130 Hz)!
+    this.avFilter = this.ctx.createBiquadFilter();
+    this.avFilter.type = 'lowpass';
+    this.avFilter.frequency.value = 128;
+    this.avFilter.Q.value = 1.15;
+
+    this.avOscA = this.ctx.createOscillator();
+    this.avOscA.type = 'triangle';
+    this.avOscA.frequency.value = 44.0;
+    const gA = this.ctx.createGain();
+    gA.gain.value = 0.36;
+
+    this.avOscB = this.ctx.createOscillator();
+    this.avOscB.type = 'sine';
+    this.avOscB.frequency.value = 67.2; // Slight turbine beat interval
+    const gB = this.ctx.createGain();
+    gB.gain.value = 0.24;
+
+    const jetNoise = this.ctx.createBufferSource();
+    jetNoise.buffer = this.noiseBuf;
+    jetNoise.loop = true;
+    const gN = this.ctx.createGain();
+    gN.gain.value = 0.55;
+
+    this.avPanner = this._createSpatialPanner(
+      { x: 0.0, y: 1.8, z: -3.2 },
+      { refDistance: 2.2, maxDistance: 24, rolloffFactor: 1.1 }
+    );
+
+    this.avOscA.connect(gA);
+    this.avOscB.connect(gB);
+    jetNoise.connect(gN);
+    gA.connect(this.avFilter);
+    gB.connect(this.avFilter);
+    gN.connect(this.avFilter);
+    this.avFilter.connect(this.avGain);
+    this.avGain.connect(this.avPanner);
+    this.avPanner.connect(this.master);
+
+    this.avOscA.start();
+    this.avOscB.start();
+    jetNoise.start();
+  }
+
+  /**
+   * Updates the subtle 45F window-muffled sub-bass turbine rumble tracking the closest passing AV!
+   */
+  updateAvRumble(avPos, avVelX, proximity) {
+    if (!this.initialized || !this.ctx || !this.avGain) return;
+    const now = this.ctx.currentTime;
+    const p = Math.max(0, Math.min(1, proximity || 0));
+    // Quiet, tactile sub-bass presence (completely silent between infrequent passes!)
+    this.avGain.gain.setTargetAtTime(p * 0.19, now, 0.22);
+    if (avPos && p > 0.005) {
+      // Clamp virtual acoustic plane just outside the panoramic window glass so stereo left-to-right panning tracks cleanly!
+      const panX = Math.max(-4.5, Math.min(4.5, avPos.x * 0.32));
+      setPannerPosition(this.avPanner, { x: panX, y: 1.55 + (avPos.y - 3.0) * 0.15, z: -2.6 }, now);
+      // Gentle physical Doppler pitch shift as the AV approaches vs recedes past the tower!
+      const approach = -Math.sign(avVelX || 1) * Math.max(-1, Math.min(1, avPos.x / 10.0));
+      const doppler = 1.0 + approach * 0.075;
+      this.avOscA.frequency.setTargetAtTime(44.0 * doppler, now, 0.15);
+      this.avOscB.frequency.setTargetAtTime(67.2 * doppler, now, 0.15);
+      this.avFilter.frequency.setTargetAtTime(95 + p * 65, now, 0.18);
+    }
   }
 
   _setupJazzBus() {

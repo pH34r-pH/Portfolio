@@ -14,8 +14,8 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { DESK_Y, DESK_Z, WEIR_Z } from './deskBuilder.js';
 
-const NX = 64;
-const NZ = 12;
+const NX = 96;
+const NZ = 20;
 const TROUGH_W = 1.03;
 const TROUGH_D = 0.152;
 const TROUGH_HALF_W = TROUGH_W * 0.5;
@@ -28,7 +28,7 @@ const WET_SPAN_X = 2.30;
 const WET_MIN_Z = -1.15;
 const WET_SPAN_Z = 1.60;
 
-const MAX_DROPS = 180;
+const MAX_DROPS = 280;
 
 export function createWeirSplashSystem() {
   const group = new THREE.Group();
@@ -68,19 +68,54 @@ export function createWeirSplashSystem() {
   let wetActive = false;
   let wetUploadTimer = 0;
 
-  // 3. 3D Ballistic Water Splash Droplets (single GPU InstancedMesh, 180 crystal water beads!)
-  const dropGeo = new THREE.IcosahedronGeometry(0.0042, 1);
-  const dropMat = new THREE.MeshPhysicalMaterial({
-    color: 0xd8eeff,
-    roughness: 0.04,
-    metalness: 0.02,
-    transmission: 0.72,
-    ior: 1.333,
+  // 3. V14 Crystal-Clear High-IOR 3D Ballistic Water Droplets (280 glass-clear Fresnel beads — ZERO clay/milky opacity!)
+  const dropGeo = new THREE.IcosahedronGeometry(0.0046, 1);
+  const dropUniforms = {
+    uDayFactor: { value: 0.0 },
+  };
+  const dropMat = new THREE.ShaderMaterial({
+    uniforms: dropUniforms,
     transparent: true,
-    opacity: 0.88,
-    envMapIntensity: 1.6,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.02,
+    depthWrite: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      void main() {
+        vec4 instPos = instanceMatrix * vec4(position, 1.0);
+        vec4 wp = modelMatrix * instPos;
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      uniform float uDayFactor;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float ndv = clamp(dot(N, V), 0.0, 1.0);
+        // Physical water IOR 1.333: crystal-transparent interior, crisp gleaming refractive rim + bright pinpoint glints!
+        float fres = pow(1.0 - ndv, 2.8);
+        vec3 lampDir = normalize(vec3(-1.24, 1.18, -0.18) - vWorldPos);
+        vec3 winDir  = normalize(vec3(0.15, 0.55, -0.82));
+        vec3 hallDir = normalize(vec3(1.80, 1.45, 0.20) - vWorldPos);
+        float sLamp = pow(max(dot(N, normalize(V + lampDir)), 0.0), 140.0) * mix(2.8, 0.9, uDayFactor);
+        float sWin  = pow(max(dot(N, normalize(V + winDir)), 0.0), 180.0) * (0.65 + 2.4 * uDayFactor);
+        float sHall = pow(max(dot(N, normalize(V + hallDir)), 0.0), 120.0) * 1.1;
+        // Internal caustic refraction glow near lower hemisphere of droplet
+        float caust = pow(clamp(1.0 - abs(ndv - 0.35), 0.0, 1.0), 3.0) * 0.38;
+        vec3 rimCol = mix(vec3(0.76, 0.86, 0.98), vec3(0.96, 0.99, 1.0), uDayFactor);
+        vec3 col = rimCol * (fres * 0.95 + caust * 0.45)
+                 + vec3(1.0, 0.82, 0.56) * sLamp
+                 + vec3(1.0, 0.99, 0.97) * sWin
+                 + vec3(0.86, 0.94, 1.0) * sHall;
+        float alpha = clamp(0.14 + fres * 0.68 + clamp(sLamp + sWin + sHall, 0.0, 1.0) * 0.85, 0.0, 0.96);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
   });
   const dropInst = new THREE.InstancedMesh(dropGeo, dropMat, MAX_DROPS);
   dropInst.name = 'Weir_SplashDroplets';
@@ -184,20 +219,20 @@ export function createWeirSplashSystem() {
         }
       }
     }
-    // Launch a responsive crown of crystal droplets right where the user tapped/swiped!
+    // Launch a dense, cohesive crown of sparkling plain-water droplets right where the user tapped/swiped!
     const speed = Math.hypot(vx, vz);
-    const nSpawn = Math.min(18, Math.floor(4 + strength * 6 + speed * 5));
+    const nSpawn = Math.min(28, Math.floor(8 + strength * 10 + speed * 7));
     for (let k = 0; k < nSpawn; k++) {
       const ang = Math.random() * Math.PI * 2;
-      const outSpd = 0.22 + Math.random() * 0.58 + speed * 0.35;
+      const outSpd = 0.18 + Math.random() * 0.54 + speed * 0.34;
       spawnDroplet(
-        wx + (Math.random() - 0.5) * 0.025,
-        DESK_Y - 0.008,
-        wz + (Math.random() - 0.5) * 0.025,
+        wx + (Math.random() - 0.5) * 0.028,
+        DESK_Y - 0.006,
+        wz + (Math.random() - 0.5) * 0.028,
         Math.cos(ang) * outSpd + vx * 0.42,
-        0.52 + Math.random() * 0.72 + Math.min(0.6, speed * 0.35),
+        0.48 + Math.random() * 0.74 + Math.min(0.6, speed * 0.35),
         Math.sin(ang) * outSpd + vz * 0.48,
-        0.55 + Math.random() * 0.95
+        0.48 + Math.random() * 1.05
       );
     }
     totalSplashEnergy = Math.min(1.0, totalSplashEnergy + 0.38 * strength);
@@ -205,8 +240,9 @@ export function createWeirSplashSystem() {
 
   let prevWeirX = 0;
 
-  function step(dt, weirX, weirVel, gyroTiltX = 0, gyroTiltZ = 0) {
+  function step(dt, weirX, weirVel, gyroTiltX = 0, gyroTiltZ = 0, dayFactor = 0.0) {
     const safeDt = Math.min(dt, 0.033);
+    dropUniforms.uDayFactor.value = dayFactor;
     splashCooldown = Math.max(0, splashCooldown - safeDt);
     totalSplashEnergy *= Math.exp(-safeDt * 4.5);
 
@@ -230,23 +266,23 @@ export function createWeirSplashSystem() {
         v[izSide2 * NX + ixFront] += push * 0.42 * wzW;
       }
 
-      // Fast weir drag splashes water droplets right over the trough walls onto the desk & stones!
-      if (absVel > 0.32 && splashCooldown <= 0) {
-        const burst = Math.min(10, Math.floor((absVel - 0.25) * 4.5));
+      // Fast weir drag splashes a cohesive burst of clear water droplets right over the trough walls!
+      if (absVel > 0.26 && splashCooldown <= 0) {
+        const burst = Math.min(16, Math.floor((absVel - 0.20) * 6.5));
         for (let k = 0; k < burst; k++) {
-          const sideSign = Math.random() < 0.55 ? 1 : -1; // Slightly favor spilling forward toward viewer/front lip!
-          const spreadX = dir * (0.28 + Math.random() * 0.45) * Math.min(1.8, absVel * 0.75) + (Math.random() - 0.5) * 0.26;
-          const spreadZ = sideSign * (0.26 + Math.random() * 0.62) * Math.min(1.6, 0.65 + absVel * 0.45);
-          const launchY = 0.48 + Math.random() * 0.68 * Math.min(1.5, 0.6 + absVel * 0.45);
+          const sideSign = Math.random() < 0.55 ? 1 : -1;
+          const spreadX = dir * (0.26 + Math.random() * 0.46) * Math.min(1.8, absVel * 0.75) + (Math.random() - 0.5) * 0.24;
+          const spreadZ = sideSign * (0.24 + Math.random() * 0.58) * Math.min(1.6, 0.65 + absVel * 0.45);
+          const launchY = 0.46 + Math.random() * 0.68 * Math.min(1.5, 0.6 + absVel * 0.45);
           spawnDroplet(
             weirX + dir * 0.032 + (Math.random() - 0.5) * 0.03,
-            DESK_Y - 0.008,
+            DESK_Y - 0.006,
             WEIR_Z + sideSign * (0.02 + Math.random() * 0.045),
             spreadX, launchY, spreadZ,
-            0.55 + Math.random() * 0.90
+            0.46 + Math.random() * 0.98
           );
         }
-        splashCooldown = 0.038;
+        splashCooldown = 0.032;
         totalSplashEnergy = Math.min(1.0, totalSplashEnergy + Math.min(0.65, absVel * 0.28));
       }
     }
@@ -264,11 +300,11 @@ export function createWeirSplashSystem() {
       }
     }
 
-    // 3. Step 2D Shallow-Water Wave Equation (2 substeps for rock-solid CFL stability at any refresh rate!)
-    const subDt = safeDt * 0.5;
-    const c2 = 22.0; // Wave propagation speed squared in grid units
-    const damp = Math.exp(-subDt * 1.45); // Natural slosh decay over ~2-3s back to zen calm!
-    for (let stepIdx = 0; stepIdx < 2; stepIdx++) {
+    // 3. Step High-Density 96x20 2D Shallow-Water Wave Equation (3 substeps for dense, crisp, snappy plain water!)
+    const subDt = safeDt / 3.0;
+    const c2 = 42.0; // Faster capillary+gravity wave propagation for dense real water!
+    const damp = Math.exp(-subDt * 1.05); // Lively physical slosh restitution bouncing cleanly off titanium rims!
+    for (let stepIdx = 0; stepIdx < 3; stepIdx++) {
       for (let iz = 0; iz < NZ; iz++) {
         const zU = Math.max(0, iz - 1);
         const zD = Math.min(NZ - 1, iz + 1);
@@ -278,7 +314,7 @@ export function createWeirSplashSystem() {
           const idx = iz * NX + ix;
           const lap = h[iz * NX + xL] + h[iz * NX + xR] + h[zU * NX + ix] + h[zD * NX + ix] - 4.0 * h[idx];
           v[idx] = (v[idx] + lap * c2 * subDt) * damp;
-          hNext[idx] = Math.max(-0.022, Math.min(0.022, h[idx] + v[idx] * subDt));
+          hNext[idx] = Math.max(-0.026, Math.min(0.026, h[idx] + v[idx] * subDt));
         }
       }
       h.set(hNext);

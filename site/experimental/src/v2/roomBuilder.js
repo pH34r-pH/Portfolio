@@ -1208,10 +1208,36 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   const kotatsu = buildKotatsuLounge(textures, cushionMat);
   room.add(kotatsu);
 
+  const depthProxyMat = new THREE.MeshBasicMaterial({
+    colorWrite: false,
+    depthWrite: true,
+    polygonOffset: true,
+    polygonOffsetFactor: 3,
+    polygonOffsetUnits: 3,
+  });
+
   function setStaticVisible(visible) {
     room.children.forEach((child) => {
       if (child === windowGlass || child.isLight || child === hallwaySpot.target) return;
       child.visible = visible;
+    });
+  }
+
+  function setDepthOnlyProxy() {
+    room.children.forEach((child) => {
+      if (child === windowGlass || child.isLight || child === hallwaySpot.target) return;
+      // Keep simple architectural enclosure & furniture as zero-cost depth occluders for 3DGS depth interop!
+      if (child === bonsai) {
+        child.visible = false; // Bonsai needles/slate stay 100% pure 3DGS without proxy clipping!
+        return;
+      }
+      child.visible = true;
+      child.traverse((m) => {
+        if (!m.isMesh) return;
+        m.material = depthProxyMat;
+        m.castShadow = false;
+        m.receiveShadow = false;
+      });
     });
   }
 
@@ -1223,5 +1249,6 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     hallwaySpot,
     spillLight,
     setStaticVisible,
+    setDepthOnlyProxy,
   };
 }

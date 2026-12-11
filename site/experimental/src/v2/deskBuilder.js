@@ -778,6 +778,27 @@ export function buildResoluteSittingDesk(textures) {
     }
   }
 
+  const deskDepthProxyMat = new THREE.MeshBasicMaterial({
+    colorWrite: false,
+    depthWrite: true,
+    polygonOffset: true,
+    polygonOffsetFactor: 3,
+    polygonOffsetUnits: 3,
+  });
+
+  function setDepthOnlyProxy() {
+    deskGroup.visible = true;
+    zabuton.visible = true;
+    [deskGroup, zabuton].forEach((rootObj) => {
+      rootObj.traverse((m) => {
+        if (!m.isMesh) return;
+        m.material = deskDepthProxyMat;
+        m.castShadow = false;
+        m.receiveShadow = false;
+      });
+    });
+  }
+
   return {
     group,
     stoneMeshes,
@@ -789,6 +810,7 @@ export function buildResoluteSittingDesk(textures) {
     baroDial,
     cushionMat,
     setStaticVisible,
+    setDepthOnlyProxy,
     updateInstruments,
     applySplashWetness,
   };

@@ -19,9 +19,9 @@ function loadRgbmlightmap(loader, filename) {
   const tex = loader.load(V4_BASE + filename);
   tex.colorSpace = THREE.NoColorSpace; // Linear RGBM data — NEVER sRGB decode!
   tex.flipY = false; // Matches glTF TEXCOORD_1 orientation directly!
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.minFilter = THREE.LinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = true;
+  tex.generateMipmaps = false; // Smooth diffuse irradiance needs no mipmaps — saves 33% GPU VRAM!
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   return tex;
@@ -206,32 +206,32 @@ function patchCyclesLightmapMaterial(mat, atlasSet, sharedUniforms, textures, fr
     }
     lmFloor = 0.10;
   } else if (name === 'Mat_GraniteTop' || name === 'Mat_Granite') {
-    // Deep honed dark basalt granite Resolute desktop with REAL-TIME PLANAR MIRROR REFLECTIONS!
-    mat.color.set('#30353d');
-    mat.roughness = name === 'Mat_GraniteTop' ? 0.30 : 0.42;
-    mat.metalness = 0.04;
-    mat.envMapIntensity = name === 'Mat_GraniteTop' ? 0.24 : 0.42;
+    // V14 Understated Satin-Matte Honed Dark Basalt Granite (only glossy where wet water splashes land!)
+    mat.color.set('#2c3139');
+    mat.roughness = name === 'Mat_GraniteTop' ? 0.56 : 0.62;
+    mat.metalness = 0.02;
+    mat.envMapIntensity = name === 'Mat_GraniteTop' ? 0.14 : 0.22;
     if ('clearcoat' in mat) {
-      mat.clearcoat = name === 'Mat_GraniteTop' ? 0.06 : 0.04;
-      mat.clearcoatRoughness = 0.26;
+      mat.clearcoat = 0.0;
+      mat.clearcoatRoughness = 0.45;
     }
     if (textures?.granite?.normalMap) {
       mat.normalMap = textures.granite.normalMap;
-      mat.normalScale = new THREE.Vector2(0.30, 0.30);
+      mat.normalScale = new THREE.Vector2(0.42, 0.42);
     }
-    lmMul = 0.86;
+    lmMul = 0.88;
   } else if (name === 'Mat_Walnut' || name === 'Mat_WalnutDark') {
-    // V9 Dual-Lobe Hand-Rubbed Espresso Walnut: sharp satin lacquer coat over open-pore warm wood absorption!
-    mat.roughness = name === 'Mat_WalnutDark' ? 0.44 : 0.48;
-    mat.envMapIntensity = 0.54;
+    // V14 Hand-Rubbed Matte-Satin Oil Espresso Walnut (natural wood pore diffusion, zero plastic gloss!)
+    mat.roughness = name === 'Mat_WalnutDark' ? 0.56 : 0.60;
+    mat.envMapIntensity = 0.30;
     if ('clearcoat' in mat) {
-      mat.clearcoat = 0.24;
-      mat.clearcoatRoughness = 0.28;
+      mat.clearcoat = 0.06;
+      mat.clearcoatRoughness = 0.48;
     }
     if (textures?.wood) {
       mat.normalMap = textures.wood.normalMap;
       mat.roughnessMap = textures.wood.roughnessMap;
-      mat.normalScale = new THREE.Vector2(0.30, 0.30);
+      mat.normalScale = new THREE.Vector2(0.36, 0.36);
     }
   } else if (name.includes('BooksSpine')) {
     // V9 Matte linen-cloth & paper bookbindings: Oren-Nayar matte diffusion, zero artificial plastic glare!
@@ -561,8 +561,8 @@ function patchCyclesLightmapMaterial(mat, atlasSet, sharedUniforms, textures, fr
             if (rUv.x > 0.005 && rUv.x < 0.995 && rUv.y > 0.005 && rUv.y < 0.995) {
               float patina = deskSmoothNoise(vDeskWorldPos.xz * 7.5) * 0.6 + deskSmoothNoise(vDeskWorldPos.xz * 23.0) * 0.4;
               vec2 microDistort = (vec2(deskSmoothNoise(vDeskWorldPos.xz * 38.0), deskSmoothNoise(vDeskWorldPos.xz * 38.0 + 13.7)) - 0.5) * mix(0.0045, 0.0008, v10WetAmt);
-              // Wet puddles reflect like crisp liquid glass; oil smudges slightly blur grazing reflections!
-              float blurRad = mix(mix(0.0042, 0.0115, patina) + deskSmudge * 0.006, 0.0014, v10WetAmt);
+              // V14 Satin-matte honed basalt when dry; crisp glassy liquid reflection ONLY where splashed water wets the stone!
+              float blurRad = mix(mix(0.014, 0.026, patina) + deskSmudge * 0.008, 0.0014, v10WetAmt);
               vec2 baseUv = clamp(rUv + microDistort, vec2(0.006), vec2(0.994));
               vec3 reflCol = texture2D(uDeskReflectTex, baseUv).rgb * 0.24;
               reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2( blurRad, 0.0), 0.004, 0.996)).rgb * 0.11;
@@ -573,12 +573,12 @@ function patchCyclesLightmapMaterial(mat, atlasSet, sharedUniforms, textures, fr
               reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2(-blurRad * 0.75,  blurRad * 1.05), 0.004, 0.996)).rgb * 0.08;
               reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2( blurRad * 0.75, -blurRad * 1.05), 0.004, 0.996)).rgb * 0.08;
               reflCol += texture2D(uDeskReflectTex, clamp(baseUv + vec2(-blurRad * 0.75, -blurRad * 1.05), 0.004, 0.996)).rgb * 0.08;
-              float fres = mix(0.048, 0.095, v10WetAmt) + mix(0.36, 0.68, v10WetAmt) * pow(1.0 - ndotv, mix(4.2, 3.0, v10WetAmt));
-              float stoneGloss = mix(mix(0.68, 1.18, 1.0 - patina) * (1.0 - deskSmudge * 0.20), 1.65, v10WetAmt);
-              float micaFleck = pow(deskNoise(floor(vDeskWorldPos.xz * 420.0 + viewW.xz * 6.0)), 18.0) * 0.45 * (1.0 - v10WetAmt * 0.8);
+              float fres = mix(0.010, 0.060, v10WetAmt) + mix(0.11, 0.64, v10WetAmt) * pow(1.0 - ndotv, mix(4.8, 2.8, v10WetAmt));
+              float stoneGloss = mix(mix(0.32, 0.54, 1.0 - patina) * (1.0 - deskSmudge * 0.20), 1.55, v10WetAmt);
+              float micaFleck = pow(deskNoise(floor(vDeskWorldPos.xz * 420.0 + viewW.xz * 6.0)), 20.0) * 0.16 * (1.0 - v10WetAmt * 0.85);
               // Subtle oily grazing haze over desk smudges
-              vec3 smudgeGlint = vec3(0.76, 0.80, 0.86) * deskSmudge * pow(1.0 - ndotv, 2.4) * (1.0 - v10WetAmt) * (0.04 + 0.08 * uCyclesDay);
-              reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol * fres * stoneGloss * 1.35 * mix(0.62, 1.0, heroGiOcc), mix(0.88, 0.96, v10WetAmt)) + vec3(micaFleck * (0.18 + 0.35 * uCyclesDay)) + smudgeGlint;
+              vec3 smudgeGlint = vec3(0.76, 0.80, 0.86) * deskSmudge * pow(1.0 - ndotv, 2.6) * (1.0 - v10WetAmt) * (0.025 + 0.05 * uCyclesDay);
+              reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol * fres * stoneGloss * mix(0.68, 1.35, v10WetAmt) * mix(0.62, 1.0, heroGiOcc), mix(0.72, 0.96, v10WetAmt)) + vec3(micaFleck * (0.14 + 0.25 * uCyclesDay)) + smudgeGlint;
             }
           }
         }` : ''}`
@@ -588,9 +588,11 @@ function patchCyclesLightmapMaterial(mat, atlasSet, sharedUniforms, textures, fr
   mat.needsUpdate = true;
 }
 
-export function createV4CyclesRoom(textures = null, deskReflectTex = null, deskWetTex = null, renderer = null) {
+export function createV4CyclesRoom(textures = null, deskReflectTex = null, deskWetTex = null, renderer = null, isMobile = false) {
   const group = new THREE.Group();
   group.name = 'v4-cycles-room-12x12';
+  let redwoodFoliageObj = null;
+  let kyotoMossObj = null;
 
   const texLoader = new THREE.TextureLoader();
   function loadAtlasSet(key) {
@@ -642,7 +644,8 @@ export function createV4CyclesRoom(textures = null, deskReflectTex = null, deskW
         root.traverse((node) => {
           if (!node.isMesh) return;
           node.receiveShadow = true;
-          node.castShadow = true;
+          // On mobile GPUs, Cycles 8-bounce lightmaps already baked static room shadows — skip shadow casting on static meshes!
+          node.castShadow = !isMobile;
           const nStr = (node.name || '') + ' ' + (node.parent?.name || '');
           const atlasSet = nStr.includes('Arch')
             ? atlases.arch
@@ -665,7 +668,13 @@ export function createV4CyclesRoom(textures = null, deskReflectTex = null, deskW
         // V10/V11 True 3D Solid-Needle Coast Redwood Canopy (4 irregular archetypes, ~68,458 3D needles!)
         loadTrue3DRedwoodFoliage(sharedUniforms)
           .then((inst) => {
-            if (inst) group.add(inst);
+            if (inst) {
+              redwoodFoliageObj = inst;
+              if (isMobile) {
+                inst.traverse((c) => { if (c.isMesh) c.castShadow = false; });
+              }
+              group.add(inst);
+            }
           })
           .catch((err) => {
             console.warn('[V11 Redwood3D] Could not load redwood_sprigs.bin:', err);
@@ -674,7 +683,13 @@ export function createV4CyclesRoom(textures = null, deskReflectTex = null, deskW
         // V11 True 3D Velvet Kyoto Cushion-Moss Tufts (~12,000 3D moss tufts in 1 draw call!)
         loadTrue3DKyotoMoss(sharedUniforms)
           .then((inst) => {
-            if (inst) group.add(inst);
+            if (inst) {
+              kyotoMossObj = inst;
+              if (isMobile) {
+                inst.traverse((c) => { if (c.isMesh) c.castShadow = false; });
+              }
+              group.add(inst);
+            }
           })
           .catch((err) => {
             console.warn('[V11 KyotoMoss3D] Could not load moss_tufts.bin:', err);
@@ -715,11 +730,17 @@ export function createV4CyclesRoom(textures = null, deskReflectTex = null, deskW
     }
   }
 
+  function setDetailFoliageVisible(vis) {
+    if (redwoodFoliageObj) redwoodFoliageObj.visible = vis;
+    if (kyotoMossObj) kyotoMossObj.visible = vis;
+  }
+
   return {
     group,
     loadPromise,
     isReady: () => ready,
     update,
+    setDetailFoliageVisible,
     sharedUniforms,
   };
 }

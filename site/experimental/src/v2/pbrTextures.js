@@ -10,9 +10,9 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 const TEX_V2 = new URL('../../assets/textures/', import.meta.url).href;
 const TEX_V3 = new URL('../../assets/textures_v3/', import.meta.url).href;
 
-export function createTextureLibrary(renderer) {
+export function createTextureLibrary(renderer, isMobile = false) {
   const loader = new THREE.TextureLoader();
-  const maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+  const maxAniso = Math.min(isMobile ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
   const cache = new Map();
 
   function loadTex(base, filename, { srgb = false, repeat = [1, 1], clamp = false } = {}) {

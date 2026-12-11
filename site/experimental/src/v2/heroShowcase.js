@@ -101,6 +101,9 @@ uniform vec3 uOffset;
 uniform vec3 uDragWorld;
 uniform vec3 uDragDelta;
 uniform float uDragStrength;
+uniform float uWeirPhase;
+uniform vec3 uPullOffset;
+uniform float uWaveAge;
 
 vec3 sampleGeomPos(vec2 uvc, float layer) {
   vec2 texel = vec2(0.5) + clamp(uvc, vec2(0.0), vec2(1.0)) * (uGridSize - vec2(1.0));
@@ -116,13 +119,44 @@ void main() {
   vec3 pA = sampleGeomPos(uv, uFrameA);
   vec3 pB = sampleGeomPos(uv, uFrameB);
   vec3 p = mix(pA, pB, uFrameBlend) * uScale + uOffset;
-  p.y += sin(uv.x * 7.5 + uTime * 1.05) * cos(uv.y * 6.5 - uTime * 0.85) * 0.004;
+
+  // V14 Dramatic Sculptural Cloth Deformation: helical twist, diagonal billowing pleats & elastic drag!
+  vec3 cCenter = vec3(0.0, uOffset.y + 0.36, uOffset.z);
+  vec3 rel = p - cCenter;
+  float hNorm = clamp((p.y - (uOffset.y + 0.14)) / 0.44, 0.0, 1.0);
+  float pinMask = smoothstep(0.75, 1.0, uv.y) * smoothstep(0.18, 0.0, abs(abs(uv.x - 0.5) - 0.46));
+  float freeW = 1.0 - pinMask * 0.72;
+
+  // 1. Weir-driven sculptural helical torsion twist + diagonal tension pleats!
+  float twistAngle = (uWeirPhase - 0.32) * 2.35 * (0.25 + 0.75 * (1.0 - hNorm)) * freeW;
+  float ct = cos(twistAngle), st = sin(twistAngle);
+  rel.xz = mat2(ct, -st, st, ct) * rel.xz;
+  float radial = length(rel.xz) + 1e-4;
+  float ang = atan(rel.z, rel.x);
+  float twistMag = abs(uWeirPhase - 0.32);
+  float pleat = sin(ang * 5.0 + hNorm * 10.5 - uTime * 2.1) * (0.011 + 0.022 * twistMag) * freeW;
+  rel.xz += (rel.xz / radial) * pleat;
+
+  // 2. Alive multi-octave flowing breeze & hem billow
+  float billow1 = sin(uv.x * 7.5 - uTime * 1.95 + uv.y * 4.8) * 0.020;
+  float billow2 = cos(uv.x * 13.5 + uTime * 2.65 - uv.y * 8.2) * 0.0085;
+  rel.z += (billow1 + billow2) * freeW;
+  rel.y += sin(uv.x * 9.0 + uTime * 1.6) * cos(uv.y * 6.5 - uTime * 1.2) * 0.010 * freeW;
+  p = cCenter + rel;
+
+  // 3. Elastic persistent touch-and-drag pull + radial pinch creases + release whip shockwave!
+  vec3 toC = p - uDragWorld;
+  float d = length(toC);
+  float pullW = exp(-d * d * 10.5);
+  p += uPullOffset * pullW * 1.45 * freeW;
   if (uDragStrength > 0.001) {
-    vec3 toC = p - uDragWorld;
-    float d = length(toC);
-    float pull = exp(-d * d * 28.0) * uDragStrength;
-    p += uDragDelta * pull * 0.85;
-    p.y += pull * 0.025 * sin(d * 18.0 - uTime * 5.0);
+    float pAng = atan(toC.y, toC.x + 1e-4);
+    float crease = sin(pAng * 7.0 + d * 14.0) * 0.014 * pullW * uDragStrength;
+    p.z += crease;
+  }
+  if (uWaveAge < 2.2) {
+    float whip = sin(d * 28.0 - uWaveAge * 15.0) * exp(-d * 4.2 - uWaveAge * 2.3) * 0.026 * freeW;
+    p.z += whip;
   }
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }
@@ -475,7 +509,7 @@ void main() {
 }
 `;
 
-// V10 Calm Laminar + Responsive 2D Shallow-Water Slosh Shader (uWaveTex + time-integrated uWaterPhase!)
+// V14 Crystal-Clear, High-Density Plain Water Shader (96x20 shallow-water + bright caustics + ZERO clay/inky mud!)
 const WATER_VS = /* glsl */ `
 uniform float uWaterPhase;
 uniform float uWeirX;
@@ -483,18 +517,19 @@ uniform sampler2D uWaveTex;
 varying vec3 vWorldPos;
 varying vec2 vUv;
 varying float vWaveFoam;
+varying float vWaveH;
 void main() {
   vUv = uv;
   vec4 wp = modelMatrix * vec4(position, 1.0);
-  // Real 2D shallow-water heightfield slosh displacement!
   vec4 waveData = texture2D(uWaveTex, uv);
-  float simH = (waveData.r - 0.5) * 0.048;
+  float simH = (waveData.r - 0.5) * 0.056;
+  vWaveH = simH;
   vWaveFoam = waveData.a;
-  // Subtle calm ripples around the weir stone when at rest
+  // Dense high-frequency capillary ripples radiating from weir stone & gentle laminar flow
   float dWeir = abs(wp.x - uWeirX);
-  float ripple = sin(dWeir * 42.0 - uWaterPhase * 12.0) * exp(-dWeir * 6.5) * 0.0014;
-  float laminar = sin(wp.x * 16.0 - uWaterPhase * 5.0 + wp.z * 14.0) * 0.0007;
-  wp.y += simH + ripple + laminar;
+  float cap1 = sin(dWeir * 68.0 - uWaterPhase * 15.0) * exp(-dWeir * 5.5) * 0.0018;
+  float cap2 = cos(wp.x * 32.0 - uWaterPhase * 7.5 + wp.z * 28.0) * 0.0008;
+  wp.y += simH + cap1 + cap2;
   vWorldPos = wp.xyz;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
@@ -505,6 +540,7 @@ precision highp float;
 varying vec3 vWorldPos;
 varying vec2 vUv;
 varying float vWaveFoam;
+varying float vWaveH;
 
 uniform sampler2D uRefractTex;
 uniform sampler2D uWaveTex;
@@ -512,54 +548,99 @@ uniform vec2 uResolution;
 uniform float uWaterPhase;
 uniform float uWeirX;
 uniform float uDayFactor;
+uniform float uHasRefract;
 
-float caustics(vec2 p, float ph) {
-  vec2 q1 = p * 18.0 + vec2(-ph * 2.2, ph * 0.4);
-  vec2 q2 = mat2(0.82, -0.57, 0.57, 0.82) * p * 24.0 + vec2(ph * 1.6, -ph * 0.5);
-  float w1 = abs(sin(q1.x + sin(q1.y * 1.15 + ph)) + cos(q1.y + sin(q1.x * 0.9 - ph)));
-  float w2 = abs(sin(q2.x - cos(q2.y * 1.1 - ph)) + cos(q2.y + sin(q2.x * 1.05 + ph)));
-  return clamp((pow(clamp(1.0 - w1 * 0.62, 0.0, 1.0), 4.2) + pow(clamp(1.0 - w2 * 0.62, 0.0, 1.0), 4.2) * 0.8) * 0.65, 0.0, 1.0);
+float hash21w(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
+
+// Sharp refracted optical caustic filament web (signature of pure crystal-clear plain water!)
+float sharpCaustics(vec2 p, float ph) {
+  vec2 q1 = p * 28.0 + vec2(-ph * 2.6, ph * 0.7);
+  vec2 q2 = mat2(0.80, -0.60, 0.60, 0.80) * p * 36.0 + vec2(ph * 2.1, -ph * 0.9);
+  float w1 = abs(sin(q1.x + sin(q1.y * 1.2 + ph * 1.4)) + cos(q1.y + sin(q1.x * 0.95 - ph)));
+  float w2 = abs(sin(q2.x - cos(q2.y * 1.15 - ph * 1.2)) + cos(q2.y + sin(q2.x * 1.1 + ph)));
+  float f1 = pow(clamp(1.0 - w1 * 0.72, 0.0, 1.0), 5.5);
+  float f2 = pow(clamp(1.0 - w2 * 0.72, 0.0, 1.0), 5.5);
+  return clamp((f1 + f2 * 0.95) * 1.15, 0.0, 1.6);
 }
 
 void main() {
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec2 p = vWorldPos.xz;
-  // Combine calm micro-ripples with real 2D shallow-water slosh gradients from uWaveTex!
+
+  // High-density 96x20 shallow-water slope + multi-octave crisp capillary surface tension ripples!
   vec4 wSample = texture2D(uWaveTex, vUv);
-  float sloshDx = (wSample.g - 0.5) * 2.2;
-  float sloshDz = (wSample.b - 0.5) * 2.2;
-  float r1 = sin(p.x * 26.0 - uWaterPhase * 4.5 + p.y * 18.0);
-  float r2 = cos(p.x * 40.0 - uWaterPhase * 6.2 - p.y * 32.0);
-  vec3 N = normalize(vec3((r1 * 0.026 + r2 * 0.014 - sloshDx * 0.42), 1.0, (r2 * 0.022 - r1 * 0.016 - sloshDz * 0.42)));
+  float sloshDx = (wSample.g - 0.5) * 2.85;
+  float sloshDz = (wSample.b - 0.5) * 2.85;
+  float r1 = sin(p.x * 42.0 - uWaterPhase * 5.8 + p.y * 34.0);
+  float r2 = cos(p.x * 68.0 - uWaterPhase * 8.4 - p.y * 52.0);
+  float r3 = sin((p.x + p.y * 0.8) * 115.0 - uWaterPhase * 11.0);
+  vec3 N = normalize(vec3(
+    (r1 * 0.032 + r2 * 0.018 + r3 * 0.008 - sloshDx * 0.52),
+    1.0,
+    (r2 * 0.028 - r1 * 0.020 + r3 * 0.008 - sloshDz * 0.52)
+  ));
 
-  vec2 screenUv = gl_FragCoord.xy / uResolution;
-  vec3 bed = texture2D(uRefractTex, clamp(screenUv + N.xz * 0.018, 0.002, 0.998)).rgb;
-  bed *= vec3(0.64, 0.72, 0.80);
+  // 1. PURE CRYSTAL-CLEAR OPTICAL TRANSMISSION (ZERO muddy/inky darkening!)
+  vec3 bed;
+  if (uHasRefract > 0.5) {
+    vec2 screenUv = gl_FragCoord.xy / max(uResolution, vec2(1.0));
+    // Subtle chromatic dispersion across refracted submerged trough bed
+    vec2 refr = N.xz * 0.024;
+    bed.r = texture2D(uRefractTex, clamp(screenUv + refr * 0.96, 0.002, 0.998)).r;
+    bed.g = texture2D(uRefractTex, clamp(screenUv + refr,        0.002, 0.998)).g;
+    bed.b = texture2D(uRefractTex, clamp(screenUv + refr * 1.04, 0.002, 0.998)).b;
+    // Plain water at 3cm depth is ~97% clear — brighten submerged stone slightly to counter dark trough shadow!
+    bed = bed * vec3(0.96, 0.99, 1.00) + mix(vec3(0.022, 0.024, 0.028), vec3(0.055, 0.062, 0.070), uDayFactor);
+  } else {
+    // Ultra-fast mobile path (no Pass A refractRT needed): clean honed wet slate trough bed with fine stone grain!
+    vec2 bp = (p + N.xz * 0.022) * 42.0;
+    float grain = hash21w(floor(bp)) * 0.25 + hash21w(floor(bp * 2.3)) * 0.15;
+    float wallAO = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.86, vUv.y) * smoothstep(0.0, 0.04, vUv.x) * smoothstep(1.0, 0.96, vUv.x);
+    bed = mix(vec3(0.048, 0.054, 0.062), vec3(0.14, 0.16, 0.18), uDayFactor) * (0.78 + grain * 0.45) * (0.52 + 0.48 * wallAO);
+  }
 
-  // Delicate underwater optical caustics (intensify subtly on slosh wave crests!)
-  float c = caustics(p + vec2(sloshDx, sloshDz) * 0.025, uWaterPhase);
-  vec3 cCol = mix(vec3(0.45, 0.62, 0.82), vec3(0.92, 0.95, 1.0), uDayFactor);
-  bed += cCol * c * (0.09 + 0.12 * uDayFactor + wSample.a * 0.14);
+  // 2. RAZOR-SHARP REFRACTED OPTICAL CAUSTICS DANCING ON SUBMERGED TROUGH FLOOR!
+  float c = sharpCaustics(p + N.xz * 0.032, uWaterPhase);
+  vec3 cCol = mix(vec3(1.00, 0.84, 0.60), vec3(0.96, 0.98, 1.00), uDayFactor);
+  bed += cCol * c * (0.24 + 0.34 * uDayFactor + wSample.a * 0.28);
 
-  // Crisp mirror Fresnel reflection of office window + warm lamp + bright hallway glass
+  // 3. PHYSICAL WATER FRESNEL (IOR 1.333, F0 = 0.02) + PINPOINT SPECULAR SPARKLE!
   float NdotV = max(dot(N, V), 0.001);
   float F = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
   vec3 R = reflect(-V, N);
-  vec3 refl = mix(vec3(0.02, 0.025, 0.036), vec3(0.32, 0.38, 0.48), uDayFactor);
-  refl += vec3(0.75, 0.88, 1.05) * smoothstep(0.35, 0.85, R.x) * 0.45;
-  refl += vec3(1.0, 0.70, 0.38) * pow(max(dot(N, normalize(V + normalize(vec3(-1.24, 1.18, -0.18) - vWorldPos))), 0.0), 220.0) * mix(1.1, 0.3, uDayFactor);
+  vec3 refl = mix(vec3(0.05, 0.06, 0.08), vec3(0.52, 0.60, 0.72), uDayFactor);
+  // Crisp bright reflection of panoramic Tokyo window (-Z) & 4800K frosted hallway (+X)
+  refl += mix(vec3(0.22, 0.30, 0.44), vec3(1.15, 1.20, 1.28), uDayFactor) * smoothstep(0.05, 0.72, -R.z) * 0.72;
+  refl += vec3(0.88, 0.94, 1.05) * smoothstep(0.32, 0.85, R.x) * 0.68;
 
+  // Razor-sharp wet specular catchlights on every capillary wave facet!
+  vec3 lampDir = normalize(vec3(-1.24, 1.18, -0.18) - vWorldPos);
+  vec3 winDir  = normalize(vec3(0.10, 0.55, -0.82));
+  vec3 hallDir = normalize(vec3(1.80, 1.45, 0.20) - vWorldPos);
+  float sLamp = pow(max(dot(N, normalize(V + lampDir)), 0.0), 340.0) * mix(3.4, 0.85, uDayFactor);
+  float sWin  = pow(max(dot(N, normalize(V + winDir)), 0.0), 380.0) * (0.55 + 2.8 * uDayFactor);
+  float sHall = pow(max(dot(N, normalize(V + hallDir)), 0.0), 260.0) * 1.15;
+  vec3 specGlints = vec3(1.0, 0.82, 0.56) * sLamp + vec3(1.0, 0.99, 0.97) * sWin + vec3(0.88, 0.95, 1.0) * sHall;
+
+  // Delicate bright clear-water surface tension meniscus hugging the weir stone & trough walls
   float dWeir = length((p - vec2(uWeirX, ${WEIR_Z.toFixed(3)})) * vec2(1.0, 1.15));
-  float meniscus = smoothstep(0.072, 0.056, dWeir) * smoothstep(0.042, 0.056, dWeir) * 0.22;
-  // Crisp micro-bubble aerated crest foam when water sloshes energetically!
-  float crestFoam = smoothstep(0.28, 0.88, max(vWaveFoam, wSample.a)) * 0.38;
+  float meniscus = smoothstep(0.072, 0.055, dWeir) * smoothstep(0.042, 0.055, dWeir) * 0.34;
+  float wallRim = (smoothstep(0.045, 0.008, vUv.y) + smoothstep(0.955, 0.992, vUv.y)) * 0.16;
+  // Sparkling micro-bubble air-glint ONLY on energetic wave crests (clean white, NEVER opaque grey clay!)
+  float crestSparkle = smoothstep(0.42, 0.94, max(vWaveFoam, wSample.a)) * 0.32;
 
-  vec3 col = mix(bed, refl, clamp(F * 1.15 + 0.04, 0.0, 0.80))
-           + vec3(0.55, 0.74, 0.92) * meniscus
-           + mix(vec3(0.62, 0.74, 0.86), vec3(0.95, 0.98, 1.0), uDayFactor) * crestFoam;
-  float edgeFade = smoothstep(0.0, 0.025, vUv.x) * smoothstep(1.0, 0.975, vUv.x) *
-                   smoothstep(0.0, 0.05, vUv.y) * smoothstep(1.0, 0.95, vUv.y);
-  gl_FragColor = vec4(col, 0.93 * edgeFade);
+  vec3 col = mix(bed, refl, clamp(F * 1.05, 0.02, 0.78))
+           + specGlints
+           + mix(vec3(0.88, 0.90, 0.94), vec3(1.0, 1.0, 1.0), uDayFactor) * (meniscus + wallRim + crestSparkle);
+  float edgeFade = smoothstep(0.0, 0.02, vUv.x) * smoothstep(1.0, 0.98, vUv.x) *
+                   smoothstep(0.0, 0.04, vUv.y) * smoothstep(1.0, 0.96, vUv.y);
+  // True crystal transparency when refract pass is off so the real stone trough floor shows straight through!
+  float baseAlpha = (uHasRefract > 0.5) ? 0.94 : clamp(0.46 + F * 0.50 + clamp(sLamp + sWin + sHall, 0.0, 0.45) + crestSparkle * 0.35, 0.42, 0.92);
+  gl_FragColor = vec4(col, baseAlpha * edgeFade);
 }
 `;
 
@@ -584,11 +665,14 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
     uBoundsMax: { value: new THREE.Vector3(1, 2, 1) },
     uGridSize: { value: new THREE.Vector2(64, 64) },
     uTime: { value: 0 },
-    uScale: { value: 0.31 },
-    uOffset: { value: new THREE.Vector3(0, DESK_Y - 0.145, DESK_Z - 0.05) },
+    uScale: { value: 0.35 },
+    uOffset: { value: new THREE.Vector3(0, DESK_Y - 0.165, DESK_Z - 0.05) },
     uDragWorld: { value: new THREE.Vector3(0, DESK_Y + 0.25, DESK_Z - 0.05) },
     uDragDelta: { value: new THREE.Vector3(0, 0, 0) },
     uDragStrength: { value: 0 },
+    uWeirPhase: { value: 0.42 },
+    uPullOffset: { value: new THREE.Vector3(0, 0, 0) },
+    uWaveAge: { value: 9.0 },
     uHempAlbedo: { value: textures.hemp.map },
     uHempNormal: { value: textures.hemp.normalMap },
     uHempRough: { value: textures.hemp.roughnessMap },
@@ -638,8 +722,12 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
         uniform vec3 uDragWorld;
         uniform vec3 uDragDelta;
         uniform float uDragStrength;
+        uniform float uWeirPhase;
+        uniform vec3 uPullOffset;
+        uniform float uWaveAge;
         varying vec2 vClothRawUv;
         varying vec3 vClothWorldPos;
+        varying float vClothFoldAO;
 
         vec3 sampleClothGeom(vec2 uvc, float layer) {
           vec2 texel = vec2(0.5) + clamp(uvc, vec2(0.0), vec2(1.0)) * (uGridSize - vec2(1.0));
@@ -655,13 +743,44 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
           vec3 pA = sampleClothGeom(uvc, uFrameA);
           vec3 pB = sampleClothGeom(uvc, uFrameB);
           vec3 p = mix(pA, pB, uFrameBlend) * uScale + uOffset;
-          p.y += sin(uvc.x * 7.5 + uTime * 1.05) * cos(uvc.y * 6.5 - uTime * 0.85) * 0.004;
+
+          // V14 Dramatic Sculptural Cloth Deformation: helical twist, diagonal billowing pleats & elastic drag!
+          vec3 cCenter = vec3(0.0, uOffset.y + 0.36, uOffset.z);
+          vec3 rel = p - cCenter;
+          float hNorm = clamp((p.y - (uOffset.y + 0.14)) / 0.44, 0.0, 1.0);
+          float pinMask = smoothstep(0.75, 1.0, uvc.y) * smoothstep(0.18, 0.0, abs(abs(uvc.x - 0.5) - 0.46));
+          float freeW = 1.0 - pinMask * 0.72;
+
+          // 1. Weir-driven sculptural helical torsion twist + spiral tension pleats!
+          float twistAngle = (uWeirPhase - 0.32) * 2.35 * (0.25 + 0.75 * (1.0 - hNorm)) * freeW;
+          float ct = cos(twistAngle), st = sin(twistAngle);
+          rel.xz = mat2(ct, -st, st, ct) * rel.xz;
+          float radial = length(rel.xz) + 1e-4;
+          float ang = atan(rel.z, rel.x);
+          float twistMag = abs(uWeirPhase - 0.32);
+          float pleat = sin(ang * 5.0 + hNorm * 10.5 - uTime * 2.1) * (0.011 + 0.022 * twistMag) * freeW;
+          rel.xz += (rel.xz / radial) * pleat;
+
+          // 2. Alive multi-octave flowing breeze & billowing folds
+          float billow1 = sin(uvc.x * 7.5 - uTime * 1.95 + uvc.y * 4.8) * 0.020;
+          float billow2 = cos(uvc.x * 13.5 + uTime * 2.65 - uvc.y * 8.2) * 0.0085;
+          rel.z += (billow1 + billow2) * freeW;
+          rel.y += sin(uvc.x * 9.0 + uTime * 1.6) * cos(uvc.y * 6.5 - uTime * 1.2) * 0.010 * freeW;
+          p = cCenter + rel;
+
+          // 3. Elastic persistent finger grab-pull + radial tension creases + release whip-ripples!
+          vec3 toC = p - uDragWorld;
+          float d = length(toC);
+          float pullW = exp(-d * d * 10.5);
+          p += uPullOffset * pullW * 1.45 * freeW;
           if (uDragStrength > 0.001) {
-            vec3 toC = p - uDragWorld;
-            float d = length(toC);
-            float pull = exp(-d * d * 28.0) * uDragStrength;
-            p += uDragDelta * pull * 0.85;
-            p.y += pull * 0.025 * sin(d * 18.0 - uTime * 5.0);
+            float pAng = atan(toC.y, toC.x + 1e-4);
+            float crease = sin(pAng * 7.0 + d * 14.0) * 0.014 * pullW * uDragStrength;
+            p.z += crease;
+          }
+          if (uWaveAge < 2.2) {
+            float whip = sin(d * 28.0 - uWaveAge * 15.0) * exp(-d * 4.2 - uWaveAge * 2.3) * 0.026 * freeW;
+            p.z += whip;
           }
           return p;
         }`
@@ -676,7 +795,11 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
         vec3 cPR = evalClothPos(uv + cDu);
         vec3 cPD = evalClothPos(uv - cDv);
         vec3 cPU = evalClothPos(uv + cDv);
-        vec3 objectNormal = normalize(cross(cPU - cPD, cPR - cPL) + vec3(0.0, 1e-5, 0.0));`
+        vec3 objectNormal = normalize(cross(cPU - cPD, cPR - cPL) + vec3(0.0, 1e-5, 0.0));
+        // Compute local fold concavity/crevice AO so deep sculptural pleats look lush and three-dimensional!
+        vec3 lapAvg = (cPL + cPR + cPD + cPU) * 0.25 - cP;
+        float foldDepth = clamp(dot(lapAvg, objectNormal) * 42.0, -0.5, 1.0);
+        vClothFoldAO = clamp(0.92 - max(0.0, foldDepth) * 0.44 + max(0.0, -foldDepth) * 0.14, 0.48, 1.08);`
       )
       .replace(
         '#include <begin_vertex>',
@@ -692,14 +815,15 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
         uniform float uDayFactor;
         uniform float uTwilight;
         varying vec2 vClothRawUv;
-        varying vec3 vClothWorldPos;`
+        varying vec3 vClothWorldPos;
+        varying float vClothFoldAO;`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        // Natural botanical slub variegation + subtle selvedge hem darkening
+        // Natural botanical slub variegation + sculptural fold-valley self-shadowing + selvedge hem darkening
         float macroSlub = 0.5 + 0.5 * sin(vClothRawUv.x * 13.0 + sin(vClothRawUv.y * 9.0) * 1.4) * cos(vClothRawUv.y * 11.0 - vClothRawUv.x * 5.0);
-        diffuseColor.rgb *= mix(0.76, 1.24, macroSlub);
+        diffuseColor.rgb *= mix(0.76, 1.24, macroSlub) * vClothFoldAO;
         float cEdge = min(min(vClothRawUv.x, 1.0 - vClothRawUv.x), min(vClothRawUv.y, 1.0 - vClothRawUv.y));
         float hem = smoothstep(0.022, 0.010, cEdge) * smoothstep(0.002, 0.007, cEdge);
         diffuseColor.rgb *= (1.0 - hem * 0.42);`
@@ -877,8 +1001,9 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
     uWaterPhase: { value: 0.0 },
     uWeirX: { value: 0.0 },
     uDayFactor: { value: 0.0 },
+    uHasRefract: { value: 1.0 },
   };
-  const waterGeo = new THREE.PlaneGeometry(1.03, 0.152, 64, 14);
+  const waterGeo = new THREE.PlaneGeometry(1.03, 0.152, 96, 20);
   waterGeo.rotateX(-Math.PI / 2);
   const waterMesh = new THREE.Mesh(
     waterGeo,
