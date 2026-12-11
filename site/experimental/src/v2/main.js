@@ -23,6 +23,7 @@ import { buildDowntownCity } from './cityBuilder.js';
 import { WeatherSystem } from './weatherSystem.js';
 import { createHeroShowcase, HERO_CENTER } from './heroShowcase.js';
 import { buildPhysicalCameraTripod, TRIPOD_LENS_POS } from './cameraTripod.js';
+import { buildAcousticProps } from './acousticProps.js';
 import { ThreeGeometryVideo } from './geomVideoThree.js';
 import { createCameraPostPass } from './cameraPost.js';
 import { Spring1D } from '../sim/springPhysics.js';
@@ -169,6 +170,10 @@ async function bootstrap() {
   const tripodTargetPos = new THREE.Vector3(TRIPOD_LENS_POS.x, DESK_Y + 0.05, DESK_Z);
   const tripod = buildPhysicalCameraTripod(tripodTargetPos);
   scene.add(tripod.group);
+
+  // V13 Grounded 3D Acoustic Props (Visible Walnut Hi-Fi Monitor Speaker + Recessed Ceiling HVAC Diffuser!)
+  const acousticProps = buildAcousticProps(textures);
+  scene.add(acousticProps.group);
 
   const post = createCameraPostPass(sceneRT.texture, refractRT.depthTexture, window.innerWidth, window.innerHeight);
 
@@ -319,6 +324,13 @@ async function bootstrap() {
   // AUDIO, GYRO, GLASS PANE, GEOMETRY VIDEO & CAMERA PROFILE CONTROLLERS
   // =========================================================================
   const audio = new ZenAudioEngine();
+  audio.setSourcePositions({
+    speaker: acousticProps.speakerAudioPos,
+    hallway: acousticProps.hallwayDoorAudioPos,
+    hvacVent: acousticProps.hvacVentPos,
+    water: { x: 0, y: DESK_Y, z: WEIR_Z },
+    desk: HERO_CENTER,
+  });
   const gyro = new OrientationParallax();
   const geomVideo = new ThreeGeometryVideo();
 
@@ -1288,7 +1300,11 @@ async function bootstrap() {
     const gyroOffNow = gyro.step(dt);
     weirSplash.step(dt, weirX, weirVel, gyroOffNow.yaw * 0.6, gyroOffNow.pitch * 0.6);
     desk.applySplashWetness(weirSplash.sampleWetness);
-    audio.updateWater(weirParam * 0.55 + weirSplash.getSplashEnergy() * 0.45, Math.abs(weirVel) * 0.40 + weirSplash.getSplashEnergy() * 0.55);
+    audio.updateWater(
+      weirParam * 0.55 + weirSplash.getSplashEnergy() * 0.45,
+      Math.abs(weirVel) * 0.40 + weirSplash.getSplashEnergy() * 0.55,
+      { x: weirX, y: DESK_Y, z: WEIR_Z }
+    );
 
     // 5. Update City Canyon (Cars, Pedestrians, AVs, Sky, Wet Streets) & Window Glass Shader
     city.update(dt, time, dayFactor, twilight, wx);
@@ -1378,6 +1394,10 @@ async function bootstrap() {
     }
 
     camera.getWorldDirection(camFwdVec);
+
+    // V13 True 3D HRTF Spatial Audio Listener synced to camera + Bass-Reactive Speaker Woofer!
+    audio.updateSpatialListener(camera.position, camFwdVec, camera.up);
+    acousticProps.update(time, audio.muted, audio.getBassPulse());
 
     // V12 Camera-Mounted LED Ring Light (tracks active camera viewpoint & illuminates desk/bonsai/plaque!)
     ringSpotLight.position.copy(camera.position);
