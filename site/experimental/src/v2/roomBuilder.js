@@ -1211,9 +1211,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   const depthProxyMat = new THREE.MeshBasicMaterial({
     colorWrite: false,
     depthWrite: true,
-    polygonOffset: true,
-    polygonOffsetFactor: 3,
-    polygonOffsetUnits: 3,
+    side: THREE.DoubleSide,
   });
 
   function setStaticVisible(visible) {
@@ -1223,22 +1221,49 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     });
   }
 
+  let recessedDepthShell = null;
+
   function setDepthOnlyProxy() {
-    room.children.forEach((child) => {
-      if (child === windowGlass || child.isLight || child === hallwaySpot.target) return;
-      // Keep simple architectural enclosure & furniture as zero-cost depth occluders for 3DGS depth interop!
-      if (child === bonsai) {
-        child.visible = false; // Bonsai needles/slate stay 100% pure 3DGS without proxy clipping!
-        return;
-      }
-      child.visible = true;
-      child.traverse((m) => {
-        if (!m.isMesh) return;
-        m.material = depthProxyMat;
-        m.castShadow = false;
-        m.receiveShadow = false;
-      });
-    });
+    // CRITICAL FOR 3DGS: Hide ALL exact-surface procedural room & furniture meshes!
+    // Writing depth flush with walls/floor/furniture clips ~50% of 1–4cm thick 3D Gaussian splats,
+    // turning the room ghostly/transparent. Instead, place a single lightweight outer depth shell
+    // recessed 10cm BEHIND the walls/floor/ceiling (leaving -Z panoramic window 100% open) so:
+    //   1. 100% of ALL room/bonsai/bookcase/kotatsu/zen-garden splats render completely solid & unclipped!
+    //   2. Depth-of-Field (cameraPost) still receives accurate room-scale depth (~1.8–3.5m, not 100m sky)!
+    //   3. Outdoor city/skyline/rain stay occluded behind solid walls while shining cleanly through -Z glass!
+    setStaticVisible(false);
+    if (!recessedDepthShell) {
+      recessedDepthShell = new THREE.Group();
+      recessedDepthShell.name = '3dgs-recessed-depth-shell';
+      const pad = 0.10;
+      const w = ROOM_W + pad * 2;
+      const d = ROOM_D + pad * 2;
+      const h = ROOM_H + pad * 2;
+
+      const floorP = new THREE.Mesh(new THREE.PlaneGeometry(w, d), depthProxyMat);
+      floorP.rotation.x = -Math.PI / 2;
+      floorP.position.set(0, -pad, 0);
+
+      const ceilP = new THREE.Mesh(new THREE.PlaneGeometry(w, d), depthProxyMat);
+      ceilP.rotation.x = Math.PI / 2;
+      ceilP.position.set(0, ROOM_H + pad, 0);
+
+      const leftP = new THREE.Mesh(new THREE.PlaneGeometry(d, h), depthProxyMat);
+      leftP.rotation.y = Math.PI / 2;
+      leftP.position.set(-HALF_W - pad, ROOM_H * 0.5, 0);
+
+      const rightP = new THREE.Mesh(new THREE.PlaneGeometry(d, h), depthProxyMat);
+      rightP.rotation.y = -Math.PI / 2;
+      rightP.position.set(HALF_W + pad, ROOM_H * 0.5, 0);
+
+      const rearP = new THREE.Mesh(new THREE.PlaneGeometry(w, h), depthProxyMat);
+      rearP.rotation.y = Math.PI;
+      rearP.position.set(0, ROOM_H * 0.5, HALF_D + pad);
+
+      recessedDepthShell.add(floorP, ceilP, leftP, rightP, rearP);
+      room.add(recessedDepthShell);
+    }
+    recessedDepthShell.visible = true;
   }
 
   return {

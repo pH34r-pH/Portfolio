@@ -509,7 +509,7 @@ void main() {
 }
 `;
 
-// V14 Crystal-Clear, High-Density Plain Water Shader (96x20 shallow-water + bright caustics + ZERO clay/inky mud!)
+// V14.1 Crystal-Clear Plain Water Shader with True 2D Potential-Flow Streamlines Around Weir Stone (ZERO Stone Clipping!)
 const WATER_VS = /* glsl */ `
 uniform float uWaterPhase;
 uniform float uWeirX;
@@ -518,18 +518,45 @@ varying vec3 vWorldPos;
 varying vec2 vUv;
 varying float vWaveFoam;
 varying float vWaveH;
+
+// Exact organic waterline contour matching deskBuilder.js createOrganicStoneGeometry(9.4, 0.056, 0.042, 0.046)
+float weirStoneRadius(vec2 dir) {
+  float n1 = sin(dir.x * 3.1 + 9.4) * cos(dir.y * 2.7 - 9.4 * 0.6) * 0.09;
+  float n2 = sin((dir.x + dir.y) * 5.2 + 9.4 * 1.4) * 0.04;
+  return 0.965 * (1.0 + n1 + n2);
+}
+
 void main() {
   vUv = uv;
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vec4 waveData = texture2D(uWaveTex, uv);
-  float simH = (waveData.r - 0.5) * 0.056;
-  vWaveH = simH;
-  vWaveFoam = waveData.a;
-  // Dense high-frequency capillary ripples radiating from weir stone & gentle laminar flow
-  float dWeir = abs(wp.x - uWeirX);
-  float cap1 = sin(dWeir * 68.0 - uWaterPhase * 15.0) * exp(-dWeir * 5.5) * 0.0018;
-  float cap2 = cos(wp.x * 32.0 - uWaterPhase * 7.5 + wp.z * 28.0) * 0.0008;
-  wp.y += simH + cap1 + cap2;
+  float simH = (waveData.r - 0.5) * 0.052;
+
+  // Normalized elliptical coordinates relative to the solid weir stone
+  vec2 d = (wp.xz - vec2(uWeirX, ${WEIR_Z.toFixed(3)})) / vec2(0.056, 0.046);
+  float r = length(d);
+  vec2 dir = d / max(r, 1e-4);
+  float rRim = weirStoneRadius(dir);
+  float distOut = r - rRim;
+
+  // Suppress wave height smoothly inside/at stone footprint so NO wave crest ever pokes through the stone!
+  float outsideMask = smoothstep(-0.05, 0.28, distOut);
+
+  // Physical upstream (-X) bow-wave swell piling against the stone nose + flanking side-stream ripples + trailing V-wake!
+  float bowSwell = exp(-max(distOut, 0.0) * 3.6) * smoothstep(0.25, -0.85, dir.x) * 0.0026;
+  float wakeDist = max(0.0, d.x - 0.35);
+  float vWakeArm = abs(abs(d.y) - (0.72 + wakeDist * 0.42));
+  float vWake = sin(r * 16.0 - uWaterPhase * 12.0) * exp(-vWakeArm * 2.8) * exp(-wakeDist * 0.55) * step(0.1, d.x) * 0.0014;
+  float cap2 = cos(wp.x * 32.0 - uWaterPhase * 7.2 + wp.z * 28.0) * 0.0007;
+
+  float hTotal = (simH + cap2) * outsideMask + (bowSwell + vWake) * step(-0.02, distOut);
+  // Pin vertices strictly inside the stone slightly below waterline so geometry never clips above the stone dome
+  if (distOut < 0.0) {
+    hTotal = -0.006;
+  }
+  vWaveH = hTotal;
+  vWaveFoam = waveData.a * outsideMask + bowSwell * 120.0;
+  wp.y += hTotal;
   vWorldPos = wp.xyz;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
@@ -556,6 +583,13 @@ float hash21w(vec2 p) {
   return fract(p.x * p.y);
 }
 
+// Exact organic waterline contour matching deskBuilder.js weirStone
+float weirStoneRadiusFS(vec2 dir) {
+  float n1 = sin(dir.x * 3.1 + 9.4) * cos(dir.y * 2.7 - 9.4 * 0.6) * 0.09;
+  float n2 = sin((dir.x + dir.y) * 5.2 + 9.4 * 1.4) * 0.04;
+  return 0.965 * (1.0 + n1 + n2);
+}
+
 // Sharp refracted optical caustic filament web (signature of pure crystal-clear plain water!)
 float sharpCaustics(vec2 p, float ph) {
   vec2 q1 = p * 28.0 + vec2(-ph * 2.6, ph * 0.7);
@@ -571,53 +605,75 @@ void main() {
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec2 p = vWorldPos.xz;
 
-  // High-density 96x20 shallow-water slope + multi-octave crisp capillary surface tension ripples!
+  // 0. SOLID WEIR-STONE SILHOUETTE CUTOUT + 2D ANALYTICAL POTENTIAL FLOW AROUND THE STONE!
+  // Water NEVER clips through the stone — it splits smoothly around both flanks & forms a Kelvin V-wake!
+  vec2 dRel = (p - vec2(uWeirX, ${WEIR_Z.toFixed(3)})) / vec2(0.056, 0.046);
+  float rStone = length(dRel);
+  vec2 dirStone = dRel / max(rStone, 1e-4);
+  float rRim = weirStoneRadiusFS(dirStone);
+  float rimDist = rStone - rRim;
+  if (rimDist < -0.015) discard;
+
+  // Analytical 2D potential-flow streamline deflection around an ellipse (phi + psi):
+  // Streamlines bend outward around +/-Z flanks, accelerate past the sides, and close gently downstream!
+  float invR2 = 1.0 / max(rStone * rStone, 0.85);
+  float flankAccel = exp(-max(rimDist, 0.0) * 1.85);
+  vec2 flowDeflect = vec2(
+    -(dirStone.x * dirStone.x - dirStone.y * dirStone.y) * invR2 * 0.018,
+    -(2.0 * dirStone.x * dirStone.y) * invR2 * 0.022
+  );
+  // Warped streamline coordinate makes ripples & caustics visibly curve around the pebble!
+  vec2 pStream = p + flowDeflect * (0.85 + 0.55 * flankAccel);
+
+  // High-density 96x20 shallow-water slope + streamline-curved capillary ripples + Kelvin V-wake!
   vec4 wSample = texture2D(uWaveTex, vUv);
   float sloshDx = (wSample.g - 0.5) * 2.85;
   float sloshDz = (wSample.b - 0.5) * 2.85;
-  float r1 = sin(p.x * 42.0 - uWaterPhase * 5.8 + p.y * 34.0);
-  float r2 = cos(p.x * 68.0 - uWaterPhase * 8.4 - p.y * 52.0);
-  float r3 = sin((p.x + p.y * 0.8) * 115.0 - uWaterPhase * 11.0);
+  float wakeDist = max(0.0, dRel.x - 0.25);
+  float vArm = abs(abs(dRel.y) - (0.76 + wakeDist * 0.44));
+  float vWakeWave = cos(rStone * 24.0 - uWaterPhase * 13.5) * exp(-vArm * 3.0) * exp(-wakeDist * 0.6) * smoothstep(0.0, 0.55, dRel.x);
+  float bowWave = sin(rimDist * 34.0 - uWaterPhase * 10.5) * exp(-max(rimDist, 0.0) * 4.0) * smoothstep(0.35, -0.75, dirStone.x);
+
+  float r1 = sin(pStream.x * 44.0 - uWaterPhase * 5.8 + pStream.y * 34.0);
+  float r2 = cos(pStream.x * 70.0 - uWaterPhase * 8.4 - pStream.y * 52.0);
+  float r3 = sin((pStream.x + pStream.y * 0.8) * 118.0 - uWaterPhase * 11.0);
   vec3 N = normalize(vec3(
-    (r1 * 0.032 + r2 * 0.018 + r3 * 0.008 - sloshDx * 0.52),
+    (r1 * 0.030 + r2 * 0.017 + r3 * 0.008 - sloshDx * 0.50 + dirStone.x * bowWave * 0.075 + dirStone.x * vWakeWave * 0.055),
     1.0,
-    (r2 * 0.028 - r1 * 0.020 + r3 * 0.008 - sloshDz * 0.52)
+    (r2 * 0.026 - r1 * 0.019 + r3 * 0.008 - sloshDz * 0.50 + dirStone.y * bowWave * 0.065 + sign(dRel.y) * vWakeWave * 0.065)
   ));
 
   // 1. PURE CRYSTAL-CLEAR OPTICAL TRANSMISSION (ZERO muddy/inky darkening!)
   vec3 bed;
   if (uHasRefract > 0.5) {
     vec2 screenUv = gl_FragCoord.xy / max(uResolution, vec2(1.0));
-    // Subtle chromatic dispersion across refracted submerged trough bed
     vec2 refr = N.xz * 0.024;
     bed.r = texture2D(uRefractTex, clamp(screenUv + refr * 0.96, 0.002, 0.998)).r;
     bed.g = texture2D(uRefractTex, clamp(screenUv + refr,        0.002, 0.998)).g;
     bed.b = texture2D(uRefractTex, clamp(screenUv + refr * 1.04, 0.002, 0.998)).b;
-    // Plain water at 3cm depth is ~97% clear — brighten submerged stone slightly to counter dark trough shadow!
     bed = bed * vec3(0.96, 0.99, 1.00) + mix(vec3(0.022, 0.024, 0.028), vec3(0.055, 0.062, 0.070), uDayFactor);
   } else {
-    // Ultra-fast mobile path (no Pass A refractRT needed): clean honed wet slate trough bed with fine stone grain!
-    vec2 bp = (p + N.xz * 0.022) * 42.0;
+    vec2 bp = (pStream + N.xz * 0.022) * 42.0;
     float grain = hash21w(floor(bp)) * 0.25 + hash21w(floor(bp * 2.3)) * 0.15;
     float wallAO = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.86, vUv.y) * smoothstep(0.0, 0.04, vUv.x) * smoothstep(1.0, 0.96, vUv.x);
-    bed = mix(vec3(0.048, 0.054, 0.062), vec3(0.14, 0.16, 0.18), uDayFactor) * (0.78 + grain * 0.45) * (0.52 + 0.48 * wallAO);
+    // Subtle dark wet contact shadow directly around the submerged flanks of the stone
+    float stoneAO = 0.55 + 0.45 * smoothstep(0.0, 0.55, rimDist);
+    bed = mix(vec3(0.048, 0.054, 0.062), vec3(0.14, 0.16, 0.18), uDayFactor) * (0.78 + grain * 0.45) * (0.52 + 0.48 * wallAO) * stoneAO;
   }
 
-  // 2. RAZOR-SHARP REFRACTED OPTICAL CAUSTICS DANCING ON SUBMERGED TROUGH FLOOR!
-  float c = sharpCaustics(p + N.xz * 0.032, uWaterPhase);
+  // 2. RAZOR-SHARP STREAMLINE-DEFLECTED OPTICAL CAUSTICS DANCING AROUND THE STONE!
+  float c = sharpCaustics(pStream + N.xz * 0.032, uWaterPhase);
   vec3 cCol = mix(vec3(1.00, 0.84, 0.60), vec3(0.96, 0.98, 1.00), uDayFactor);
-  bed += cCol * c * (0.24 + 0.34 * uDayFactor + wSample.a * 0.28);
+  bed += cCol * c * (0.24 + 0.34 * uDayFactor + wSample.a * 0.28 + abs(vWakeWave) * 0.22);
 
   // 3. PHYSICAL WATER FRESNEL (IOR 1.333, F0 = 0.02) + PINPOINT SPECULAR SPARKLE!
   float NdotV = max(dot(N, V), 0.001);
   float F = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
   vec3 R = reflect(-V, N);
   vec3 refl = mix(vec3(0.05, 0.06, 0.08), vec3(0.52, 0.60, 0.72), uDayFactor);
-  // Crisp bright reflection of panoramic Tokyo window (-Z) & 4800K frosted hallway (+X)
   refl += mix(vec3(0.22, 0.30, 0.44), vec3(1.15, 1.20, 1.28), uDayFactor) * smoothstep(0.05, 0.72, -R.z) * 0.72;
   refl += vec3(0.88, 0.94, 1.05) * smoothstep(0.32, 0.85, R.x) * 0.68;
 
-  // Razor-sharp wet specular catchlights on every capillary wave facet!
   vec3 lampDir = normalize(vec3(-1.24, 1.18, -0.18) - vWorldPos);
   vec3 winDir  = normalize(vec3(0.10, 0.55, -0.82));
   vec3 hallDir = normalize(vec3(1.80, 1.45, 0.20) - vWorldPos);
@@ -626,21 +682,21 @@ void main() {
   float sHall = pow(max(dot(N, normalize(V + hallDir)), 0.0), 260.0) * 1.15;
   vec3 specGlints = vec3(1.0, 0.82, 0.56) * sLamp + vec3(1.0, 0.99, 0.97) * sWin + vec3(0.88, 0.95, 1.0) * sHall;
 
-  // Delicate bright clear-water surface tension meniscus hugging the weir stone & trough walls
-  float dWeir = length((p - vec2(uWeirX, ${WEIR_Z.toFixed(3)})) * vec2(1.0, 1.15));
-  float meniscus = smoothstep(0.072, 0.055, dWeir) * smoothstep(0.042, 0.055, dWeir) * 0.34;
+  // Tight sparkling clear-water meniscus collar hugging the exact organic stone rim (brighter on upstream bow!)
+  float meniscus = smoothstep(0.20, 0.02, rimDist) * smoothstep(-0.015, 0.025, rimDist) * (0.30 + 0.28 * smoothstep(0.2, -0.8, dirStone.x));
+  float wakeSparkle = clamp(abs(vWakeWave), 0.0, 1.0) * 0.20;
   float wallRim = (smoothstep(0.045, 0.008, vUv.y) + smoothstep(0.955, 0.992, vUv.y)) * 0.16;
-  // Sparkling micro-bubble air-glint ONLY on energetic wave crests (clean white, NEVER opaque grey clay!)
   float crestSparkle = smoothstep(0.42, 0.94, max(vWaveFoam, wSample.a)) * 0.32;
 
   vec3 col = mix(bed, refl, clamp(F * 1.05, 0.02, 0.78))
            + specGlints
-           + mix(vec3(0.88, 0.90, 0.94), vec3(1.0, 1.0, 1.0), uDayFactor) * (meniscus + wallRim + crestSparkle);
+           + mix(vec3(0.88, 0.90, 0.94), vec3(1.0, 1.0, 1.0), uDayFactor) * (meniscus + wakeSparkle + wallRim + crestSparkle);
   float edgeFade = smoothstep(0.0, 0.02, vUv.x) * smoothstep(1.0, 0.98, vUv.x) *
                    smoothstep(0.0, 0.04, vUv.y) * smoothstep(1.0, 0.96, vUv.y);
-  // True crystal transparency when refract pass is off so the real stone trough floor shows straight through!
-  float baseAlpha = (uHasRefract > 0.5) ? 0.94 : clamp(0.46 + F * 0.50 + clamp(sLamp + sWin + sHall, 0.0, 0.45) + crestSparkle * 0.35, 0.42, 0.92);
-  gl_FragColor = vec4(col, baseAlpha * edgeFade);
+  // Crisp feathered contact right at the exact organic stone waterline (zero hard stair-step, zero clipping!)
+  float stoneFeather = smoothstep(-0.015, 0.045, rimDist);
+  float baseAlpha = (uHasRefract > 0.5) ? 0.94 : clamp(0.46 + F * 0.50 + clamp(sLamp + sWin + sHall, 0.0, 0.45) + crestSparkle * 0.35 + meniscus * 0.5, 0.42, 0.94);
+  gl_FragColor = vec4(col, baseAlpha * edgeFade * stoneFeather);
 }
 `;
 
