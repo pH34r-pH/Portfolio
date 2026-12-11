@@ -8,7 +8,7 @@ import json
 import nbformat
 import yaml
 from compiled_experiment_reference import resolve_reference, render_handoff
-from compiler_projection_input import verified_projection
+from compiler_projection_input import PROJECTION_PATH, load_sources, projection_input
 import re
 import shutil
 import subprocess
@@ -819,12 +819,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--theorem-library-sha", required=True)
     parser.add_argument("--compiler-projection", type=Path, help="Offline versioned public Compiler experiments.json; required only for referenced articles")
     parser.add_argument("--compiler-projection-pin", type=Path, help="Exact public Compiler source commit and projection byte digest")
+    parser.add_argument("--public-sources-pin", type=Path, help="Exact Research Notes and Theorem Library input lock")
     parser.add_argument("--fleet-sha", help="Legacy v1 manifest only; public candidate builds omit this private source")
     return parser.parse_args()
 
 
 def validate_sources(args: argparse.Namespace) -> None:
     parser = argparse.ArgumentParser(add_help=False)
+    if args.public_sources_pin is not None:
+        pins = load_sources(args.public_sources_pin)
+        if (pins['researchNotes'], pins['theoremLibrary']) != (args.research_notes_sha, args.theorem_library_sha):
+            raise ValueError('Source revisions differ from the public source lock')
+        if args.compiler_projection is None:
+            raise ValueError('Locked publication requires a Compiler projection')
     for revision in (
         args.portfolio_sha, args.research_notes_sha, args.theorem_library_sha, args.fleet_sha
     ):
@@ -1052,6 +1059,7 @@ def write_publication_metadata(args: argparse.Namespace, notebooks: list[dict], 
     }
     if args.compiler_projection_receipt is not None:
         manifest["compilerProjection"] = args.compiler_projection_receipt
+        (args.output / PROJECTION_PATH).write_bytes(args.compiler_projection_bytes)
     write_research_catalog(args.output, notebooks, articles)
     write_sitemap(args.output, articles, notebooks)
     (args.output / "publication.json").write_text(
@@ -1069,8 +1077,8 @@ def main() -> None:
     if (args.compiler_projection is None) != (args.compiler_projection_pin is None):
         raise ValueError('Compiler projection and pin must be provided together')
     if args.compiler_projection is not None:
-        args.compiler_projection_data, args.compiler_projection_receipt = verified_projection(
-            args.compiler_projection, args.compiler_projection_pin)
+        (args.compiler_projection_data, args.compiler_projection_receipt,
+         args.compiler_projection_bytes) = projection_input(args.compiler_projection, args.compiler_projection_pin)
     publication, reader_root = prepare_output(args)
     notebook_paths = {
         path.resolve()

@@ -119,6 +119,8 @@ const markup=`<img src="/assets/logo.svg"><svg><circle cx="1"/></svg> ${fetch("/
             )
             notebook_bytes = b'{"cells":[{"source":["print(1)\\n"]}]}'
             (source / "publication" / "notebooks" / "example.ipynb").write_bytes(notebook_bytes)
+            projection = b'{"detailUrl": "/experiments/sample/"}\n'
+            (source / "publication" / "compiler-projection.json").write_bytes(projection)
             (source / "assets.bin").write_bytes(b"\x00\x01")
 
             changed = prepare(source, output, "/Portfolio")
@@ -128,6 +130,7 @@ const markup=`<img src="/assets/logo.svg"><svg><circle cx="1"/></svg> ${fetch("/
             self.assertIn('/Portfolio/article-exports/article.pdf',
                           (output / "articles" / "article" / "index.html").read_text(encoding="utf-8"))
             self.assertEqual((output / "publication" / "notebooks" / "example.ipynb").read_bytes(), notebook_bytes)
+            self.assertEqual((output / "publication" / "compiler-projection.json").read_bytes(), projection)
             self.assertEqual((output / "assets.bin").read_bytes(), b"\x00\x01")
             self.assertTrue((output / ".nojekyll").is_file())
             self.assertEqual((source / "index.html").read_text(encoding="utf-8"), '<a href="/articles/article/">Read</a>')

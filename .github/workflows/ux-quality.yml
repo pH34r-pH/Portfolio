@@ -391,28 +391,10 @@ jobs:
           PORTFOLIO_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          portfolio="$PORTFOLIO_SOURCE_SHA"
-          python3 - <<'PY' > "$RUNNER_TEMP/portfolio-public-source-pins"
-          import json, re
-          from pathlib import Path
-          pins = json.loads(Path('Portfolio/publication/public-sources.lock.json').read_text())
-          assert set(pins) == {'schemaVersion', 'researchNotes', 'theoremLibrary'}
-          assert type(pins['schemaVersion']) is int and pins['schemaVersion'] == 1
-          for field in ('researchNotes', 'theoremLibrary'):
-              assert isinstance(pins[field], str) and re.fullmatch(r'[0-9a-f]{40}', pins[field])
-              print(pins[field])
-          PY
-          mapfile -t source_pins < "$RUNNER_TEMP/portfolio-public-source-pins"
-          research_notes="${source_pins[0]}"
-          theorem_library="${source_pins[1]}"
-          for revision in "$portfolio" "$research_notes" "$theorem_library"; do
-            [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected full source commit SHAs'; exit 1; }
-          done
-          {
-            echo "portfolio=$portfolio"
-            echo "research_notes=$research_notes"
-            echo "theorem_library=$theorem_library"
-          } >> "$GITHUB_OUTPUT"
+          [[ "$PORTFOLIO_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          echo "portfolio=$PORTFOLIO_SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          python3 Portfolio/scripts/compiler_projection_input.py \
+            --sources Portfolio/publication/public-sources.lock.json >> "$GITHUB_OUTPUT"
       - name: Read immutable public Compiler input pin
         id: compiler
         run: python3 Portfolio/scripts/compiler_projection_input.py --pin Portfolio/publication/compiler-projection.lock.json >> "$GITHUB_OUTPUT"
@@ -525,6 +507,7 @@ jobs:
             --portfolio-sha "$PORTFOLIO_SHA" \
             --research-notes-sha "$RESEARCH_NOTES_SHA" \
             --theorem-library-sha "$THEOREM_LIBRARY_SHA" \
+            --public-sources-pin Portfolio/publication/public-sources.lock.json \
             --compiler-projection compiler-public/data/experiments.json \
             --compiler-projection-pin Portfolio/publication/compiler-projection.lock.json
       - name: Attach static article export artifacts
@@ -606,6 +589,9 @@ jobs:
           from pathlib import Path
           root = Path('bundle')
           manifest = json.loads((root / 'publication.json').read_text())
+          projection = (root / 'publication/compiler-projection.json').read_bytes()
+          if hashlib.sha256(projection).hexdigest() != manifest['compilerProjection']['sha256']:
+              raise SystemExit('Retained Compiler projection differs from the checked input')
           articles = manifest.get('articles')
           assert isinstance(articles, list) and articles, 'No canonical articles in the exact bundle'
           for article in articles:
