@@ -553,8 +553,8 @@ export function buildResoluteSittingDesk(textures) {
     clearcoat: 0.65,
     clearcoatRoughness: 0.14,
   });
-  const weirStone = new THREE.Mesh(createOrganicStoneGeometry(9.4, 0.058, 0.038, 0.050), weirStoneMat);
-  weirStone.position.set(0, DESK_Y - 0.010, WEIR_Z);
+  const weirStone = new THREE.Mesh(createOrganicStoneGeometry(9.4, 0.056, 0.042, 0.046), weirStoneMat);
+  weirStone.position.set(0, DESK_Y - 0.004, WEIR_Z);
   weirStone.castShadow = true;
   weirStone.receiveShadow = true;
   weirStone.userData = { kind: 'weir' };
@@ -781,22 +781,23 @@ export function buildResoluteSittingDesk(textures) {
   const deskDepthProxyMat = new THREE.MeshBasicMaterial({
     colorWrite: false,
     depthWrite: true,
-    polygonOffset: true,
-    polygonOffsetFactor: 3,
-    polygonOffsetUnits: 3,
   });
 
+  let recessedDeskCore = null;
+
   function setDepthOnlyProxy() {
-    deskGroup.visible = true;
-    zabuton.visible = true;
-    [deskGroup, zabuton].forEach((rootObj) => {
-      rootObj.traverse((m) => {
-        if (!m.isMesh) return;
-        m.material = deskDepthProxyMat;
-        m.castShadow = false;
-        m.receiveShadow = false;
-      });
-    });
+    // CRITICAL FOR 3DGS: Hide exact-surface desk & zabuton meshes so ZERO desktop/walnut/cup/notebook
+    // Gaussian splats get depth-culled! Use one recessed inner core box seated 6cm below DESK_Y & 6cm
+    // inside all desk walls to keep DoF focus sharp and occlude behind-desk objects cleanly.
+    deskGroup.visible = false;
+    zabuton.visible = false;
+    if (!recessedDeskCore) {
+      recessedDeskCore = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.44, 0.68), deskDepthProxyMat);
+      recessedDeskCore.position.set(0, DESK_Y - 0.060 - 0.22, DESK_Z);
+      recessedDeskCore.name = '3dgs-recessed-desk-depth-core';
+      group.add(recessedDeskCore);
+    }
+    recessedDeskCore.visible = true;
   }
 
   return {

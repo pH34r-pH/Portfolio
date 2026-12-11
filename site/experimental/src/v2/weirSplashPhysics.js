@@ -51,6 +51,7 @@ export function createWeirSplashSystem() {
   waveTex.wrapS = THREE.ClampToEdgeWrapping;
   waveTex.wrapT = THREE.ClampToEdgeWrapping;
   waveTex.needsUpdate = true;
+  const solidMask = new Uint8Array(NX * NZ);
 
   // 2. Live 128x128 Surface Wetness Map (shared by Mat_GraniteTop, Walnut, Carpet, Zabuton, Stones!)
   const wetGrid = new Float32Array(WET_RES * WET_RES);
@@ -246,38 +247,69 @@ export function createWeirSplashSystem() {
     splashCooldown = Math.max(0, splashCooldown - safeDt);
     totalSplashEnergy *= Math.exp(-safeDt * 4.5);
 
-    // 1. Inject physical bow-wave & wake from moving weir stone!
+    // 1. Solid Elliptical Weir-Stone Obstacle Mask + Physical Bow-Wave & Flanking Wake!
+    // Precompute solid stone occupancy on the 96x20 wave grid so waves NEVER pass through the stone:
+    // they reflect off its solid rim, build a bow wave on the upstream/leading face, and split cleanly around both flanks!
+    const stoneRx = 0.056;
+    const stoneRz = 0.046;
+    solidMask.fill(0);
+    for (let iz = 0; iz < NZ; iz++) {
+      const wz = (WEIR_Z - TROUGH_HALF_D) + (iz / (NZ - 1)) * TROUGH_D;
+      const dzS = (wz - WEIR_Z) / stoneRz;
+      for (let ix = 0; ix < NX; ix++) {
+        const wx = -TROUGH_HALF_W + (ix / (NX - 1)) * TROUGH_W;
+        const dxS = (wx - weirX) / stoneRx;
+        if (dxS * dxS + dzS * dzS < 0.94) {
+          solidMask[iz * NX + ix] = 1;
+        }
+      }
+    }
+
+    // Gentle steady ambient stream bow-wave piling up on the upstream (-X) nose & flanking side currents
+    const [gxStone, gzStone] = worldToWaveGrid(weirX, WEIR_Z);
+    const ixUp = Math.min(NX - 2, Math.max(1, Math.round(gxStone - 5.2)));
+    const ixDn = Math.min(NX - 2, Math.max(1, Math.round(gxStone + 5.8)));
+    for (let iz = 2; iz < NZ - 2; iz++) {
+      const dzN = (iz - gzStone) / 5.5;
+      const wNose = Math.exp(-dzN * dzN * 1.4);
+      const wFlank = Math.exp(-Math.pow(Math.abs(dzN) - 1.05, 2) * 3.0);
+      if (!solidMask[iz * NX + ixUp]) v[iz * NX + ixUp] += 0.0045 * wNose;
+      if (!solidMask[iz * NX + ixDn]) v[iz * NX + ixDn] -= 0.0022 * wNose;
+      const ixMid = Math.min(NX - 2, Math.max(1, Math.round(gxStone + 1.0)));
+      if (!solidMask[iz * NX + ixMid]) v[iz * NX + ixMid] += 0.0030 * wFlank;
+    }
+
     const absVel = Math.abs(weirVel);
     if (absVel > 0.02) {
-      const [gx, gz] = worldToWaveGrid(weirX, WEIR_Z);
       const dir = Math.sign(weirVel);
-      const push = Math.min(2.4, absVel) * 0.16;
-      for (let iz = 2; iz < NZ - 2; iz++) {
-        const dz = (iz - gz) * 0.5;
-        const wzW = Math.exp(-dz * dz * 0.35);
-        const ixFront = Math.min(NX - 2, Math.max(1, Math.round(gx + dir * 2.2)));
-        const ixBack  = Math.min(NX - 2, Math.max(1, Math.round(gx - dir * 2.0)));
-        v[iz * NX + ixFront] += push * wzW;
-        v[iz * NX + ixBack]  -= push * 0.75 * wzW;
-        // Lateral wake ripples spreading toward front & back titanium rims!
-        const izSide1 = Math.min(NZ - 2, Math.max(1, iz + 2));
-        const izSide2 = Math.min(NZ - 2, Math.max(1, iz - 2));
-        v[izSide1 * NX + ixFront] += push * 0.42 * wzW;
-        v[izSide2 * NX + ixFront] += push * 0.42 * wzW;
+      const push = Math.min(2.4, absVel) * 0.17;
+      for (let iz = 1; iz < NZ - 1; iz++) {
+        const dz = (iz - gzStone) * 0.35;
+        const wzW = Math.exp(-dz * dz * 0.55);
+        const ixFront = Math.min(NX - 2, Math.max(1, Math.round(gxStone + dir * 5.6)));
+        const ixBack  = Math.min(NX - 2, Math.max(1, Math.round(gxStone - dir * 5.4)));
+        if (!solidMask[iz * NX + ixFront]) v[iz * NX + ixFront] += push * wzW;
+        if (!solidMask[iz * NX + ixBack])  v[iz * NX + ixBack]  -= push * 0.72 * wzW;
+        // Displaced water forced sideways around the stone flanks toward the titanium trough walls!
+        const izSide1 = Math.min(NZ - 2, Math.max(1, iz + 3));
+        const izSide2 = Math.min(NZ - 2, Math.max(1, iz - 3));
+        const ixFlank = Math.min(NX - 2, Math.max(1, Math.round(gxStone + dir * 2.0)));
+        if (!solidMask[izSide1 * NX + ixFlank]) v[izSide1 * NX + ixFlank] += push * 0.52 * wzW;
+        if (!solidMask[izSide2 * NX + ixFlank]) v[izSide2 * NX + ixFlank] += push * 0.52 * wzW;
       }
 
-      // Fast weir drag splashes a cohesive burst of clear water droplets right over the trough walls!
+      // Fast weir drag splashes a cohesive burst of clear water droplets from the stone's leading/flank bow-wave!
       if (absVel > 0.26 && splashCooldown <= 0) {
         const burst = Math.min(16, Math.floor((absVel - 0.20) * 6.5));
         for (let k = 0; k < burst; k++) {
           const sideSign = Math.random() < 0.55 ? 1 : -1;
           const spreadX = dir * (0.26 + Math.random() * 0.46) * Math.min(1.8, absVel * 0.75) + (Math.random() - 0.5) * 0.24;
-          const spreadZ = sideSign * (0.24 + Math.random() * 0.58) * Math.min(1.6, 0.65 + absVel * 0.45);
+          const spreadZ = sideSign * (0.28 + Math.random() * 0.58) * Math.min(1.6, 0.65 + absVel * 0.45);
           const launchY = 0.46 + Math.random() * 0.68 * Math.min(1.5, 0.6 + absVel * 0.45);
           spawnDroplet(
-            weirX + dir * 0.032 + (Math.random() - 0.5) * 0.03,
-            DESK_Y - 0.006,
-            WEIR_Z + sideSign * (0.02 + Math.random() * 0.045),
+            weirX + dir * 0.058 + (Math.random() - 0.5) * 0.024,
+            DESK_Y - 0.008,
+            WEIR_Z + sideSign * (0.044 + Math.random() * 0.022),
             spreadX, launchY, spreadZ,
             0.46 + Math.random() * 0.98
           );
@@ -300,21 +332,32 @@ export function createWeirSplashSystem() {
       }
     }
 
-    // 3. Step High-Density 96x20 2D Shallow-Water Wave Equation (3 substeps for dense, crisp, snappy plain water!)
+    // 3. Step High-Density 96x20 2D Shallow-Water Wave Equation with Neumann Solid-Stone Boundary!
     const subDt = safeDt / 3.0;
-    const c2 = 42.0; // Faster capillary+gravity wave propagation for dense real water!
-    const damp = Math.exp(-subDt * 1.05); // Lively physical slosh restitution bouncing cleanly off titanium rims!
+    const c2 = 42.0; // Crisp capillary+gravity wave propagation for dense real water!
+    const damp = Math.exp(-subDt * 1.05);
     for (let stepIdx = 0; stepIdx < 3; stepIdx++) {
       for (let iz = 0; iz < NZ; iz++) {
         const zU = Math.max(0, iz - 1);
         const zD = Math.min(NZ - 1, iz + 1);
         for (let ix = 0; ix < NX; ix++) {
+          const idx = iz * NX + ix;
+          if (solidMask[idx]) {
+            v[idx] = 0.0;
+            hNext[idx] = 0.0;
+            continue;
+          }
           const xL = Math.max(0, ix - 1);
           const xR = Math.min(NX - 1, ix + 1);
-          const idx = iz * NX + ix;
-          const lap = h[iz * NX + xL] + h[iz * NX + xR] + h[zU * NX + ix] + h[zD * NX + ix] - 4.0 * h[idx];
+          const hi = h[idx];
+          // Reflect wave cleanly off any neighbor occupied by the solid weir stone (Neumann no-penetration BC!)
+          const hL = solidMask[iz * NX + xL] ? hi : h[iz * NX + xL];
+          const hR = solidMask[iz * NX + xR] ? hi : h[iz * NX + xR];
+          const hU = solidMask[zU * NX + ix] ? hi : h[zU * NX + ix];
+          const hD = solidMask[zD * NX + ix] ? hi : h[zD * NX + ix];
+          const lap = hL + hR + hU + hD - 4.0 * hi;
           v[idx] = (v[idx] + lap * c2 * subDt) * damp;
-          hNext[idx] = Math.max(-0.026, Math.min(0.026, h[idx] + v[idx] * subDt));
+          hNext[idx] = Math.max(-0.024, Math.min(0.024, hi + v[idx] * subDt));
         }
       }
       h.set(hNext);

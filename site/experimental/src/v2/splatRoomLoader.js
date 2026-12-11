@@ -28,9 +28,9 @@ export function createSplatSanctuary(scene, renderer, deskWetTex = null, isMobil
   const spark = new SparkRenderer({
     renderer,
     sortRadial: true,
-    minSortIntervalMs: isMobile ? 22 : 0,
-    maxStdDev: isMobile ? Math.sqrt(5.2) : Math.sqrt(7.8),
-    minPixelRadius: isMobile ? 0.65 : 0.35,
+    minSortIntervalMs: isMobile ? 20 : 0,
+    maxStdDev: isMobile ? Math.sqrt(7.0) : Math.sqrt(8.0),
+    minPixelRadius: 0.35,
   });
   spark.renderOrder = 1;
   scene.add(spark);
@@ -170,10 +170,12 @@ export function createSplatSanctuary(scene, renderer, deskWetTex = null, isMobil
 
     if (!ready) return;
 
-    // Cross-fade seamlessly between Night & Day Cycles 3DGS splats (only 1 splat rendered at full Night or Day!)
+    // CRITICAL FOR SOLID 3DGS OPACITY:
+    // Never scale BOTH splats below 1.0 (e.g. 0.5 + 0.5) because reducing per-splat opacity in
+    // alpha-blended 3DGS makes surfaces semi-transparent & ghostly!
+    // Always keep the active base splat locked at opacity = 1.0, and only blend the incoming
+    // splat over a narrow twilight crossover (0.44..0.56) while keeping base opacity = 1.0!
     const effectiveDay = dayReady ? dayFactor : 0.0;
-    const nightOp = Math.max(0, Math.min(1, 1.0 - effectiveDay));
-    const dayOp = Math.max(0, Math.min(1, effectiveDay));
 
     // Real-time Camera Ring Light + Storm Lightning + Golden Hour amber tinting via SparkJS `recolor`!
     const ringBoost = 1.0 + ringVal * (0.28 - 0.14 * dayFactor);
@@ -182,17 +184,45 @@ export function createSplatSanctuary(scene, renderer, deskWetTex = null, isMobil
     const warmG = 1.0 + twilight * 0.02;
     const warmB = 1.0 - twilight * 0.16;
 
-    nightSplat.visible = nightOp > 0.02;
-    if (nightSplat.visible) {
-      nightSplat.opacity = nightOp;
-      tmpRecolorNight.setRGB(warmR * ringBoost * boltBoost, warmG * ringBoost * boltBoost, warmB * ringBoost * (1.0 + lightning * 0.58));
+    if (!dayReady || effectiveDay < 0.44) {
+      // Pure Night / Dawn: 100% solid Night splat (only 1 splat sorted & drawn!)
+      nightSplat.visible = true;
+      nightSplat.opacity = 1.0;
+      daySplat.visible = false;
+      const dawnLift = 1.0 + Math.max(0, effectiveDay - 0.20) * 0.55;
+      tmpRecolorNight.setRGB(
+        warmR * ringBoost * boltBoost * dawnLift,
+        warmG * ringBoost * boltBoost * dawnLift,
+        warmB * ringBoost * (1.0 + lightning * 0.58) * dawnLift
+      );
       nightSplat.recolor.copy(tmpRecolorNight);
-    }
-
-    daySplat.visible = dayReady && dayOp > 0.02;
-    if (daySplat.visible) {
-      daySplat.opacity = dayOp;
-      tmpRecolorDay.setRGB(warmR * ringBoost * boltBoost, warmG * ringBoost * boltBoost, warmB * ringBoost * (1.0 + lightning * 0.52));
+    } else if (effectiveDay > 0.56) {
+      // Pure Day / Dusk: 100% solid Day splat (only 1 splat sorted & drawn!)
+      nightSplat.visible = false;
+      daySplat.visible = true;
+      daySplat.opacity = 1.0;
+      const duskDim = 0.84 + 0.16 * Math.min(1.0, (effectiveDay - 0.56) / 0.30);
+      tmpRecolorDay.setRGB(
+        warmR * ringBoost * boltBoost * duskDim,
+        warmG * ringBoost * boltBoost * duskDim,
+        warmB * ringBoost * (1.0 + lightning * 0.52) * duskDim
+      );
+      daySplat.recolor.copy(tmpRecolorDay);
+    } else {
+      // Brief twilight crossover (0.44..0.56): base splat stays 100% opaque (1.0) so ZERO ghostliness!
+      const t = (effectiveDay - 0.44) / 0.12;
+      nightSplat.visible = true;
+      daySplat.visible = true;
+      if (t < 0.5) {
+        nightSplat.opacity = 1.0;
+        daySplat.opacity = t * 2.0;
+      } else {
+        daySplat.opacity = 1.0;
+        nightSplat.opacity = (1.0 - t) * 2.0;
+      }
+      tmpRecolorNight.setRGB(warmR * ringBoost * boltBoost * 1.12, warmG * ringBoost * boltBoost * 1.12, warmB * ringBoost * 1.12);
+      tmpRecolorDay.setRGB(warmR * ringBoost * boltBoost * 0.84, warmG * ringBoost * boltBoost * 0.84, warmB * ringBoost * 0.84);
+      nightSplat.recolor.copy(tmpRecolorNight);
       daySplat.recolor.copy(tmpRecolorDay);
     }
   }
