@@ -8,15 +8,16 @@
  *  - FEED: LIVE TOKYO mode (default): Radial Optical MTF Softening, H.264/WebRTC 4:2:0 YCbCr Chroma
  *    Subsampling, 2.0s I-Frame Pulse, Luminance-Dependent CMOS ISO Shadow Noise + High-ISO Night
  *    Vertical Banding (FPN), Micro Front-Element Dust Speck & Night Sensor Hot Pixels, 50Hz AC Mains Beat!
- *  - FEED: HD HYPERREAL mode: Pure razor-sharp 4x MSAA AgX cinema clarity with physical AE!
+ *  - FEED: HD HYPERREAL mode: AgX tone mapping with physical exposure.
  */
 
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 const POST_VS = /* glsl */ `
 out vec2 vUv;
+uniform vec2 uDrift;
 void main() {
-  vUv = uv;
+  vUv = uv + uDrift;
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }
 `;
@@ -217,20 +218,11 @@ void main() {
   }
   col += (bloom / max(bWeightSum, 0.001)) * uLensBloom * (1.15 + uLiveFeed * 0.25);
 
-  // 4b. Wide-Radius Internal Lens Veiling Glare (LIVE TOKYO optical scatter + Ring Light lens-hood haze)
-  float veilAmt = uLiveFeed * 0.022 + uRingGlare * 0.016;
+  // Film veiling glare shares the filtered bloom samples. Sparse
+  // long-range taps produced several displaced copies of the ring.
+  float veilAmt = uLiveFeed * 0.020 + uRingGlare * 0.012;
   if (veilAmt > 0.001) {
-    vec3 veil = vec3(0.0);
-    int veilTaps = (uMobile > 0.5) ? 4 : 8;
-    float veilStep = (uMobile > 0.5) ? 1.570796 : 0.785398;
-    for (int i = 0; i < 8; i++) {
-      if (i >= veilTaps) break;
-      float a = float(i) * veilStep + 0.22;
-      vec2 vOff = vec2(cos(a), sin(a)) * texel * 26.0;
-      veil += texture(uSceneTex, clamp(vUv + vOff, 0.002, 0.998)).rgb;
-    }
-    veil /= float(veilTaps);
-    col += veil * veilAmt;
+    col += min(vec3(1.0),bloom / max(bWeightSum,.001)) * veilAmt;
     // Subtle warm-neutral circular front-element stray bounce when Ring Light is switched ON
     if (uRingGlare > 0.01) {
       float ringHalo = exp(-abs(length(centered) - 0.38) * 7.0) * 0.014 + 0.006 * (1.0 - r2 * 1.4);
@@ -329,6 +321,7 @@ export function createCameraPostPass(sceneTex, depthTex, width, height) {
     uDepthTex: { value: depthTex },
     uResolution: { value: new THREE.Vector2(width, height) },
     uTime: { value: 0 },
+    uDrift: { value: new THREE.Vector2() },
     uNear: { value: 0.05 },
     uFar: { value: 420.0 },
     uFocusDist: { value: 1.85 },

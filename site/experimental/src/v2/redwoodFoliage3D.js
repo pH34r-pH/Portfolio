@@ -303,7 +303,7 @@ function createTrue3DNeedleMaterial(sharedUniforms) {
         needleCol *= mix(0.66, 1.12, keelShade);
 
         vec3 stemCol = mix(vec3(0.14, 0.075, 0.042), vec3(0.12, 0.14, 0.052), min(freshness, 1.0));
-        diffuseColor.rgb = mix(needleCol, stemCol, isWoodStem);`
+        diffuseColor.rgb = mix(needleCol * vec3(.53, .61, .76), stemCol, isWoodStem);`
       )
       .replace(
         '#include <roughnessmap_fragment>',

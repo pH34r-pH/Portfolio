@@ -10,6 +10,22 @@
 
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
+export const AV_SPECS = [
+  { type: 'exec', x: -12.0, y: 2.35, z: -10.6, speed:  1.95, dir:  1, scale: 0.70 },
+  { type: 'tact', x:  24.0, y: 4.55, z: -13.4, speed: -1.65, dir: -1, scale: 0.76 },
+  { type: 'exec', x: -28.0, y: 6.20, z: -18.2, speed:  2.25, dir:  1, scale: 0.80 },
+];
+
+// Bound the union of window rays for all reachable eyes. Include the
+// distant wing and exhaust in the bound even during a near-window pan.
+export const routeLimit = z => 1.83 + 3.66 * (Math.abs(z) + 2) / .23 + 6;
+// Wall time keeps the craft moving at the same world-space speed even
+// when a heavy interaction drops frames. Wrap only beyond the full window.
+export function flightX(x, speed, elapsed, limit) {
+  const next = x + speed*elapsed;
+  return next - Math.floor((next+limit)/(2*limit))*2*limit;
+}
+
 const V4_BASE = new URL('../../assets/v4/', import.meta.url).href;
 
 const CYL_RADIUS = 26.0;
@@ -292,7 +308,9 @@ export function buildDowntownCity(textures) {
     fragmentShader: TOKYO_PLATE_FS,
     uniforms: plateUniforms,
     side: THREE.BackSide,
-    depthWrite: true,
+    // The skyline is a backdrop. Its 26 m cylinder must never slice an
+    // aircraft in half as it recedes past the side of the window.
+    depthWrite: false,
     glslVersion: THREE.GLSL3,
   });
   const cyclorama = new THREE.Mesh(cylGeo, plateMat);
@@ -429,7 +447,7 @@ export function buildDowntownCity(textures) {
 
   // =========================================================================
   // 4. V14 CYBERPUNK 2077-STYLE HIGH-DETAIL CORPO & TACTICAL AERODYNES (AVs)
-  //    1/3 traffic volume (3 infrequent stately ships on wide 58m skyways)
+  //    1/3 traffic volume (3 infrequent stately ships)
   //    with sculpted beveled hulls, weathered aerospace panel/livery textures,
   //    animated Mach-diamond volumetric "flame jet" thrusters, and live closest-AV
   //    3D telemetry for spatialized 45F window-muffled sub-bass flyby rumble!
@@ -778,13 +796,7 @@ export function buildDowntownCity(textures) {
     return ship;
   }
 
-  // 1/3 the previous AV volume: ONLY 3 infrequent, high-detail stately AVs on wide 58m transit corridors!
-  const AV_SPECS = [
-    { type: 'exec', x: -12.0, y: 2.35, z: -10.6, speed:  1.95, dir:  1, scale: 0.70, span: 29.0 },
-    { type: 'tact', x:  24.0, y: 4.55, z: -13.4, speed: -1.65, dir: -1, scale: 0.76, span: 34.0 },
-    { type: 'exec', x: -28.0, y: 6.20, z: -18.2, speed:  2.25, dir:  1, scale: 0.80, span: 38.0 },
-  ];
-
+  // 1/3 the previous AV volume: ONLY 3 infrequent, high-detail stately AVs!
   const avFleet = AV_SPECS.map((spec, idx) => {
     const strobeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.8, 0.16, 0.12) });
     const mesh = spec.type === 'tact' ? buildTacticalAV(strobeMat) : buildExecutiveAV(strobeMat);
@@ -792,6 +804,7 @@ export function buildDowntownCity(textures) {
     cityGroup.add(mesh);
     return {
       ...spec,
+      span: routeLimit(spec.z),
       mesh,
       strobeMat,
       phase: idx * 2.13,
@@ -824,7 +837,7 @@ export function buildDowntownCity(textures) {
   const tmpCol = new THREE.Color();
   const fogColTmp = new THREE.Color();
 
-  function update(dt, time, dayFactor, twilight, weatherState) {
+  function update(dt, time, dayFactor, twilight, weatherState, elapsed = dt) {
     plateUniforms.uTime.value = time;
     plateUniforms.uDayFactor.value = dayFactor;
     plateUniforms.uTwilight.value = twilight;
@@ -940,17 +953,9 @@ export function buildDowntownCity(textures) {
     let closestDist = 1e9;
     for (let i = 0; i < avFleet.length; i++) {
       const av = avFleet[i];
-      av.x += av.speed * dt;
-      if (av.x > av.span) av.x = -av.span;
-      if (av.x < -av.span) av.x = av.span;
-
-      const bobY = Math.sin(time * 0.85 + av.phase) * 0.14;
-      const bankRoll = Math.sin(time * 0.45 + av.phase) * 0.09;
-      av.mesh.position.set(av.x, av.y + bobY, av.z);
-      av.mesh.rotation.set(bankRoll, av.dir > 0 ? 0 : Math.PI, -0.065);
-
-      // Hide AV smoothly when out in the wings of its wide 58-76m transit loop so sky stays serene between passes
-      av.mesh.visible = Math.abs(av.x) < 22.0;
+      av.x = flightX(av.x, av.speed, elapsed, av.span);
+      av.mesh.position.set(av.x, av.y, av.z);
+      av.mesh.rotation.set(0, av.dir > 0 ? 0 : Math.PI, -0.065);
 
       const stPulse = Math.pow(Math.sin(time * 3.2 + av.phase) * 0.5 + 0.5, 8.0);
       av.strobeMat.color.setRGB(3.2 * stPulse, 0.22 * stPulse, 0.16 * stPulse);
@@ -963,7 +968,7 @@ export function buildDowntownCity(textures) {
     }
 
     // Compute smooth 0..1 proximity envelope for muffled window-pane sub-bass AV flyby rumble
-    const avProximity = closestAv ? Math.max(0, Math.min(1, Math.exp(-Math.pow((closestDist - 8.5) / 6.2, 2)))) * (Math.abs(closestAv.x) < 15.0 ? 1.0 : 0.0) : 0.0;
+    const avProximity = closestAv ? Math.max(0, Math.min(1, Math.exp(-Math.pow((closestDist - 8.5) / 6.2, 2)))) : 0.0;
     return {
       closestAvPos: closestAv ? closestAv.mesh.position : null,
       closestAvVelX: closestAv ? closestAv.speed : 0,

@@ -746,7 +746,7 @@ function buildRealBookcase(textures) {
     clearcoatRoughness: 0.40,
   });
 
-  const bcW = 1.10, bcH = 2.46, bcD = 0.30;
+  const bcW = 1.12, bcH = 2.48, bcD = 0.30;
   // Back panel + beveled side uprights + shelves
   const back = new THREE.Mesh(new THREE.BoxGeometry(bcW, bcH, 0.022), woodMat);
   back.position.set(0, bcH * 0.5, -bcD * 0.5 + 0.011);
@@ -763,7 +763,7 @@ function buildRealBookcase(textures) {
   }
 
   // 7 horizontal beveled shelves (forming 6 rich book bays!)
-  const shelfYs = [0.05, 0.44, 0.83, 1.22, 1.61, 2.00, 2.40];
+  const shelfYs = [0.05, 0.45, 0.85, 1.25, 1.65, 2.05, 2.46];
   const shelfGeo = createBeveledBox(bcW - 0.04, 0.028, bcD, 0.004, 2);
   for (const sy of shelfYs) {
     const sh = new THREE.Mesh(shelfGeo, woodMat);
@@ -815,7 +815,12 @@ function buildRealBookcase(textures) {
       const bw = 0.032 + rand() * 0.022;
       const bh = 0.235 + rand() * 0.088;
       const bd = 0.175 + rand() * 0.055;
-      if (curX + bw > maxX) break;
+      const slightTilt = (rand() - .5) * .046;
+      const c = Math.cos(slightTilt), a = Math.abs(Math.sin(slightTilt));
+      const width = bw*c + bh*a;
+      if (row===1 && curX < .143 && curX+width > -.143) curX=.143;
+      if (row===2 && curX < .425 && curX+width > .095) curX=.425;
+      if (curX + width > maxX) break;
 
       const col = titleIdx % 12;
       const atlasRow = Math.floor((titleIdx % 24) / 12);
@@ -839,17 +844,72 @@ function buildRealBookcase(textures) {
       // BoxGeometry faces: 0=+X(cover), 1=-X(cover), 2=+Y(pages), 3=-Y(pages), 4=+Z(spine!), 5=-Z(pages)
       const mats = [coverMat, coverMat, pagesMat, pagesMat, spineBaseMat, pagesMat];
       const book = new THREE.Mesh(geo, mats);
-      const slightTilt = (rand() - 0.5) * 0.035;
-      book.position.set(curX + bw * 0.5, baseY + bh * 0.5, bcD * 0.5 - bd * 0.5 - 0.015 - rand() * 0.018);
+
+      book.position.set(curX + width * 0.5, baseY + (bh*c + bw*a) * 0.5, bcD * 0.5 - bd * 0.5 - 0.015 - rand() * 0.018);
       book.rotation.z = slightTilt;
       book.castShadow = true;
       book.receiveShadow = true;
       bc.add(book);
 
-      curX += bw + 0.003;
+      curX += width + .001;
     }
   }
 
+  // Reserve the same footprints as the baked bookends. At reading
+  // distance the silhouetted brass and the lip of the vase need real depth.
+  function accent(geo, mat, x, y, z) {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = m.receiveShadow = true;
+    bc.add(m);
+    return m;
+  }
+  const bronze = new THREE.MeshStandardMaterial({ color: 0xb28248, roughness: .32, metalness: .82 });
+  const base = shelfYs[1] + .014;
+  accent(createBeveledBox(.175,.026,.108,.004,2), woodMat, 0,base+.013,.042);
+  accent(new THREE.CylinderGeometry(.009,.012,.042,24), bronze, 0,base+.047,.042);
+  accent(new THREE.TorusGeometry(.078,.011,14,72), bronze, 0,base+.145,.042);
+  const stack = shelfYs[2] + .014;
+  for (let i = 0; i < 3; i++) {
+    const w=.259-i*.012, height=stack+.032*i, x=.252+i*.006;
+    const cover=coverPalette[(i+1)*2-1];
+    accent(createBeveledBox(w,.032,.186,.002,2), cover, x,height+.016,.031);
+    // A small recessed page block between the covers.
+    accent(new THREE.BoxGeometry(w-.014,.023,.001), pagesMat, x,height+.016,.1245);
+  }
+  const profile = [[0,0],[.035,0],[.037,.005],[.037,.012],[.05,.03],[.055,.062],
+    [.048,.088],[.027,.113],[.023,.128],[.026,.134],[.025,.138],[.021,.138],[.019,.129],[.022,.114],[0,.065]];
+  const glaze = new THREE.MeshPhysicalMaterial({ color: 0x436760, roughness: .38, clearcoat: .34, clearcoatRoughness:.13 });
+  accent(new THREE.LatheGeometry(profile.map(([x,y])=>new THREE.Vector2(x,y)),44), glaze,.265,stack+.096,.042);
+
+  // One batch for each material instead of six draw calls per book.
+  const batches = new Map();
+  for (const book of [...bc.children]) {
+    if (!Array.isArray(book.material)) continue;
+    book.updateMatrix();
+    const g = book.geometry.toNonIndexed().applyMatrix4(book.matrix);
+    for (const face of g.groups) {
+      const mat = book.material[face.materialIndex];
+      if (!batches.has(mat)) batches.set(mat, { position: [], normal: [], uv: [] });
+      const batch = batches.get(mat);
+      for (const key of Object.keys(batch)) {
+        const { array, itemSize } = g.attributes[key];
+        batch[key].push(...array.subarray(face.start*itemSize,(face.start+face.count)*itemSize));
+      }
+    }
+    bc.remove(book);
+    g.dispose();
+    book.geometry.dispose();
+  }
+  for (const [material, batch] of batches) {
+    const geo = new THREE.BufferGeometry();
+    for (const [key, data] of Object.entries(batch)) {
+      geo.setAttribute(key, new THREE.Float32BufferAttribute(data, key === 'uv' ? 2 : 3));
+    }
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.castShadow = mesh.receiveShadow = true;
+    bc.add(mesh);
+  }
   return bc;
 }
 
@@ -1208,29 +1268,17 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   const kotatsu = buildKotatsuLounge(textures, cushionMat);
   room.add(kotatsu);
 
-  const depthProxyMat = new THREE.MeshBasicMaterial({
-    colorWrite: false,
-    depthWrite: true,
-    side: THREE.DoubleSide,
-  });
-
   function setStaticVisible(visible) {
     room.children.forEach((child) => {
-      if (child === windowGlass || child.isLight || child === hallwaySpot.target) return;
+      if (child === bookcase || child === windowGlass || child.isLight || child === hallwaySpot.target) return;
       child.visible = visible;
     });
   }
 
-  let recessedDepthShell = null;
-
   function setDepthOnlyProxy() {
-    // 100% UNCLIPPED 3DGS MODE: Hide ALL static room meshes with ZERO depth proxies!
-    // In 3DGS, Brush places wide wall/floor/ceiling splat centers up to 0.5–1.5m behind architectural
-    // planes; ANY depth-only wall/floor proxy depth-culls those solid splats and punches holes in the room!
-    // Because city/weather render BEFORE SparkRenderer (renderOrder -10..0 vs 1), the 100% solid splat
-    // walls naturally occlude the skyline everywhere except the alpha=0 panoramic window!
+    // Splat centres can lie behind the architectural plane. Keep only
+    // the dynamic room objects to avoid cutting holes in the walls.
     setStaticVisible(false);
-    if (recessedDepthShell) recessedDepthShell.visible = false;
   }
 
   return {

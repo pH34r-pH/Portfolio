@@ -283,7 +283,9 @@ export function buildPhysicalCameraTripod(lookTarget) {
   // Localized glowing point light on the physical tripod head (visible when viewing tripod from across the room!)
   const tripodRingGlow = new THREE.PointLight(0xfff6eb, 0.0, 2.2, 1.8);
   tripodRingGlow.position.set(0, 0, 0.06);
-  ringGroup.add(tripodRingGlow);
+  // Keep the light in the scene even when the camera model is hidden.
+  // Changing light count recompiles every lit material during a dolly.
+  const ringLocal = tripodRingGlow.position.clone();
 
   headPivot.add(ringGroup);
 
@@ -314,6 +316,7 @@ export function buildPhysicalCameraTripod(lookTarget) {
     ringDiffuserMat.emissiveIntensity = v * 6.8;
     ringDiffuserMat.color.setHex(v > 0.05 ? 0xfffaf2 : 0xd0d4dc);
     tripodRingGlow.intensity = root.visible ? v * 1.45 : 0.0;
+    if (root.visible) ringGroup.localToWorld(tripodRingGlow.position.copy(ringLocal));
   }
 
   function update(time, cameraPos) {
@@ -330,6 +333,7 @@ export function buildPhysicalCameraTripod(lookTarget) {
 
   return {
     group: root,
+    glow: tripodRingGlow,
     lensPos: TRIPOD_LENS_POS,
     setCameraShape,
     setRingLight,

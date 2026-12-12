@@ -1,0 +1,314 @@
+// Same metric, fixed-step simulation for the recorded drop and the live handoff.
+// The renderer subdivides this cage. No RGB video quantisation or readback is needed.
+export const N = 25,
+  COUNT = N * N,
+  MID = (COUNT - 1) / 2;
+export const SIDE = 0.46,
+  DS = SIDE / (N - 1),
+  H = 1 / 120;
+export const PIN_Y = 1.08,
+  CENTER_Z = -0.657;
+export const HOLD = 0.37,
+  DROP = 1.6,
+  NUM_FRAMES = 41;
+
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+// A gently twisted cone with uneven radial pleats. The bake relaxes this under
+// gravity while holding the middle. It also serves as a network-free fallback.
+function drape(p) {
+  for (let i = 0; i < COUNT; i++) {
+    const u = ((i % N) - (N - 1) / 2) * DS;
+    const v = (Math.floor(i / N) - (N - 1) / 2) * DS;
+    const a = Math.atan2(v, u),
+      r = Math.hypot(u, v);
+    const b = a * 7 + 0.6 * Math.sin(a * 3 + 1.7) + 2.8 * r;
+    const radial = 0.455 + 0.196 * Math.cos(b) + 0.035 * Math.cos(3 * a);
+    const phi = a + 0.05 * Math.sin(b) + 1.05 * r + 0.3;
+    p[3 * i] = r * radial * Math.cos(phi);
+    p[3 * i + 1] = PIN_Y - r * Math.sqrt(1 - radial * radial);
+    p[3 * i + 2] = CENTER_Z + r * radial * Math.sin(phi);
+  }
+}
+
+export function createClothSolver(floor) {
+  const p = new Float32Array(3 * COUNT),
+    prev = new Float32Array(p.length);
+  drape(p);
+  prev.set(p);
+  const water = new Float32Array(COUNT),
+    massInv = new Float32Array(COUNT);
+  const edges = [];
+  function seam(a, b, length, compliance) {
+    edges.push(a, b, DS * length, compliance);
+  }
+  for (let i = 0; i < COUNT; i++) {
+    const x = i % N,
+      y = Math.floor(i / N);
+    if (x) seam(i, i - 1, 1, 0.006);
+    if (y) seam(i, i - N, 1, 0.006);
+    if (x && y) {
+      seam(i, i - N - 1, Math.SQRT2, 0.32);
+      seam(i - 1, i - N, Math.SQRT2, 0.32);
+    }
+    // Hem is stiffer than the main fabric.
+    if (x >= 2) seam(i, i - 2, 2, y === 0 || y === N - 1 ? 7 : 27);
+    if (y >= 2) seam(i, i - 2 * N, 2, x === 0 || x === N - 1 ? 7 : 27);
+  }
+  const constraints = new Float32Array(edges);
+  const lambda = new Float32Array(edges.length / 4);
+  function solve(reverse) {
+    const end = reverse ? -4 : constraints.length;
+    for (let k = reverse ? constraints.length - 4 : 0; k !== end; k += reverse ? -4 : 4) {
+      const a = constraints[k],
+        b = constraints[k + 1],
+        c = constraints[k + 3];
+      const i = a * 3,
+        j = b * 3;
+      const x = p[j] - p[i],
+        y = p[j + 1] - p[i + 1],
+        z = p[j + 2] - p[i + 2];
+      const len = Math.sqrt(x * x + y * y + z * z + 1e-15);
+      const d = (len - constraints[k + 2] - c * lambda[k >> 2]) / (massInv[a] + massInv[b] + c);
+      lambda[k >> 2] += d;
+      const wa = (massInv[a] * d) / len,
+        wb = (massInv[b] * d) / len;
+      p[i] += x * wa;
+      p[i + 1] += y * wa;
+      p[i + 2] += z * wa;
+      p[j] -= x * wb;
+      p[j + 1] -= y * wb;
+      p[j + 2] -= z * wb;
+    }
+  }
+
+  // Separate locally overlapping layers. Hashes can share a bucket because the
+  // actual distance determines contact. Linked lists reuse storage each step.
+  const heads = new Int16Array(4096),
+    links = new Int16Array(COUNT);
+  function bucket(x, y, z) {
+    return ((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) & 4095;
+  }
+  function separate() {
+    heads.fill(-1);
+    const distance = DS * 0.76,
+      scale = 0.5 / distance;
+    for (let a = 0; a < COUNT; a++) {
+      const i = a * 3;
+      const xx = p[i] * scale,
+        yy = p[i + 1] * scale,
+        zz = p[i + 2] * scale;
+      const x0 = Math.floor(xx - 0.5),
+        y0 = Math.floor(yy - 0.5),
+        z0 = Math.floor(zz - 0.5);
+      for (let x = x0; x <= x0 + 1; x++) {
+        for (let y = y0; y <= y0 + 1; y++) {
+          for (let z = z0; z <= z0 + 1; z++) {
+            for (let b = heads[bucket(x, y, z)]; b !== -1; b = links[b]) {
+              const j = b * 3;
+              const dx = p[j] - p[i],
+                dy = p[j + 1] - p[i + 1],
+                dz = p[j + 2] - p[i + 2];
+              const d2 = dx * dx + dy * dy + dz * dz;
+              if (d2 >= distance * distance || d2 < 1e-14) continue;
+              const s = (distance / Math.sqrt(d2) - 1) / (massInv[a] + massInv[b]);
+              const wa = s * massInv[a],
+                wb = s * massInv[b];
+              p[i] -= dx * wa;
+              p[i + 1] -= dy * wa;
+              p[i + 2] -= dz * wa;
+              p[j] += dx * wb;
+              p[j + 1] += dy * wb;
+              p[j + 2] += dz * wb;
+            }
+          }
+        }
+      }
+      const key = bucket(Math.floor(xx), Math.floor(yy), Math.floor(zz));
+      links[a] = heads[key];
+      heads[key] = a;
+    }
+  }
+
+  let grip = -1;
+  const handle = new Float32Array(3),
+    target = new Float32Array(3),
+    tether = new Float32Array(COUNT);
+  let clock, barometer, pencil;
+  function setProps(desk, items) {
+    clock = desk.clockGroup;
+    barometer = desk.baroGroup;
+    pencil = items.find((item) => item.userData.kind === 'pencil')?.position;
+  }
+  // Keep the hem inside the two dials with clearance for the beveled stands.
+  // A moving pencil raises the sheet locally along the length of its shaft.
+  function avoidProps(a, k) {
+    const dial = a[k] < 0 ? barometer : clock;
+    if (dial && Math.abs(a[k]) > 0.3) {
+      const size = dial.scale.x;
+      const dz = Math.abs(a[k + 2] - dial.position.z);
+      const over = a[k + 1] - dial.position.y;
+      if (dz < 0.083 * size && over < 0.09 * size) {
+        const inset = Math.min(0.087 * size, (0.083 * size - dz) * 5, (0.09 * size - over) * 6);
+        a[k] =
+          dial === clock ? Math.min(a[k], dial.position.x - inset) : Math.max(a[k], dial.position.x + inset);
+      }
+    }
+    if (pencil && a[k + 1] < floor + 0.016) {
+      const dz = a[k + 2] - pencil.z;
+      const dx = Math.max(0, Math.abs(a[k] - pencil.x - 0.01) - 0.084);
+      const d2 = dz * dz + dx * dx;
+      if (d2 < 0.0004) a[k + 1] = Math.max(a[k + 1], floor + 0.014 * (1 - d2 / 0.0004));
+    }
+  }
+  function contacts() {
+    for (let k = 0; k < p.length; k += 3) avoidProps(p, k);
+  }
+  function catchAt(index) {
+    grip = index;
+    const offset = grip * 3;
+    for (let j = 0; j < 3; j++) handle[j] = target[j] = p[offset + j];
+    for (let i = 0; i < COUNT; i++) {
+      tether[i] = 1.025 * DS * Math.hypot((i % N) - (grip % N), Math.floor(i / N) - Math.floor(grip / N));
+    }
+  }
+  function release() {
+    grip = -1;
+  }
+  function moveHandle() {
+    const x = target[0] - handle[0],
+      y = target[1] - handle[1],
+      z = target[2] - handle[2];
+    const s = Math.min(0.39, (2.2 * H) / (1e-9 + Math.sqrt(x * x + y * y + z * z)));
+    handle[0] += s * x;
+    handle[1] += s * y;
+    handle[2] += s * z;
+    avoidProps(handle, 0);
+    p.set(handle, grip * 3);
+  }
+  // Inextensible long-range tethers keep a fast fingertip from stretching the
+  // fabric while the local weave constraints converge across the sheet.
+  function restrict() {
+    for (let i = 0; i < COUNT; i++) {
+      if (i === grip) continue;
+      const k = i * 3;
+      const x = p[k] - handle[0],
+        y = p[k + 1] - handle[1],
+        z = p[k + 2] - handle[2];
+      const d2 = x * x + y * y + z * z;
+      if (d2 <= tether[i] * tether[i]) continue;
+      const s = 1 - tether[i] / Math.sqrt(d2);
+      p[k] -= x * s;
+      p[k + 1] -= y * s;
+      p[k + 2] -= z * s;
+    }
+  }
+
+  const normal = new Float32Array(p.length);
+  // Estimate the air trapped in a gathered, falling canopy from the downward
+  // speed and horizontal spread of the sheet. The pocket vents as the folds
+  // open, or when they reach the table. This is evaluated on each free drop.
+  function trappedAir() {
+    let cx = 0,
+      cy = 0,
+      cz = 0,
+      speed = 0,
+      radial = 0;
+    for (let i = 0; i < p.length; i += 3) {
+      cx += p[i];
+      cy += p[i + 1];
+      cz += p[i + 2];
+      speed += prev[i + 1] - p[i + 1];
+      radial += p[i] * p[i] + p[i + 2] * p[i + 2];
+    }
+    if (speed <= 0) return;
+    cx /= COUNT;
+    cy /= COUNT;
+    cz /= COUNT;
+    speed /= COUNT * H;
+    const spread = Math.sqrt(Math.max(0, radial / COUNT - cx * cx - cz * cz));
+    const pocket = clamp((0.17 - spread) * 11, 0, 1) * clamp((cy - floor - 0.03) * 8, 0, 1);
+    const impulse = H * H * Math.min(19, speed * speed * 12.6) * pocket;
+    if (impulse <= 0) return;
+    for (let i = 0; i < p.length; i += 3) {
+      const x = p[i] - cx,
+        z = p[i + 2] - cz;
+      const rim = clamp(0.72 + (cy - p[i + 1]) * 3, 0.3, 1.15);
+      const lift = (impulse * rim) / (1 + water[i / 3] * 0.7);
+      const side = lift / Math.sqrt(0.0004 + x * x + z * z);
+      prev[i] -= side * x;
+      prev[i + 1] -= 0.87 * lift;
+      prev[i + 2] -= side * z;
+    }
+  }
+
+  function step(iterations = 4, captureAir = true) {
+    if (captureAir && grip < 0) trappedAir();
+    // Project relative air speed onto the material normal. A cupped patch gets
+    // lift, while the hanging folds feel little resistance until they unfurl.
+    for (let i = 0; i < COUNT; i++) {
+      const col = i % N,
+        k = i * 3;
+      const a = col === 0 ? k : k - 3,
+        b = col === N - 1 ? k : k + 3;
+      const c = i < N ? k : k - 3 * N,
+        d = i >= COUNT - N ? k : k + 3 * N;
+      const ux = p[b] - p[a],
+        uy = p[b + 1] - p[a + 1],
+        uz = p[b + 2] - p[a + 2];
+      const vx = p[d] - p[c],
+        vy = p[d + 1] - p[c + 1],
+        vz = p[d + 2] - p[c + 2];
+      const nx = uy * vz - uz * vy,
+        ny = uz * vx - ux * vz,
+        nz = ux * vy - uy * vx;
+      const il = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz + 1e-13);
+      normal[k] = nx * il;
+      normal[k + 1] = ny * il;
+      normal[k + 2] = nz * il;
+    }
+    for (let i = 0; i < COUNT; i++) {
+      const k = 3 * i;
+      const weight = 1 / (1 + 0.65 * water[i]);
+      massInv[i] = i === grip ? 0 : weight;
+      const dx = p[k] - prev[k],
+        dy = p[k + 1] - prev[k + 1],
+        dz = p[k + 2] - prev[k + 2];
+      const nx = normal[k],
+        ny = normal[k + 1],
+        nz = normal[k + 2];
+      const dot = dx * nx + dy * ny + dz * nz;
+      const pressure = dot * Math.min(0.6, 14.3 * Math.abs(dot) * weight);
+      const drag = 0.989 - 0.013 * water[i];
+      prev[k] = p[k];
+      prev[k + 1] = p[k + 1];
+      prev[k + 2] = p[k + 2];
+      p[k] += dx * drag - pressure * nx;
+      p[k + 1] += dy * drag - pressure * ny - 9.81 * H * H;
+      p[k + 2] += dz * drag - pressure * nz;
+    }
+    if (grip !== -1) moveHandle();
+    lambda.fill(0);
+    for (let iter = 0; iter < iterations; iter++) {
+      if (grip !== -1) restrict();
+      solve(iter & 1);
+      if (iter === iterations - 2) separate();
+      for (let i = 0; i < p.length; i += 3) {
+        // Keep the handkerchief on the working surface and behind the weir.
+        p[i] = clamp(p[i], -0.465, 0.465);
+        p[i + 2] = clamp(p[i + 2], -0.975, -0.384);
+        if (p[i + 1] < floor) {
+          p[i + 1] = floor;
+          if (iter === iterations - 1) {
+            const friction = 0.22 + 0.32 * water[i / 3];
+            prev[i] += (p[i] - prev[i]) * friction;
+            prev[i + 1] = floor;
+            prev[i + 2] += (p[i + 2] - prev[i + 2]) * friction;
+          }
+        }
+      }
+    }
+    contacts();
+  }
+  return { p, prev, water, target, step, catchAt, release, setProps, contacts };
+}

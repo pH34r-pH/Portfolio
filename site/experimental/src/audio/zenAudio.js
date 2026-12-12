@@ -658,9 +658,16 @@ export class ZenAudioEngine {
     return this.muted;
   }
 
+  pauseWater() {
+    if (!this.waterGain || this.waterPaused) return;
+    this.waterPaused = true;
+    this.waterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+  }
+
   updateWater(weirParam, dragSpeed, waterWorldPos = null) {
     if (!this.initialized || !this.ctx) return;
     const now = this.ctx.currentTime;
+    this.waterPaused = false;
     const freq = 480 + weirParam * 540 + Math.min(dragSpeed * 420, 600);
     const gain = 0.062 + weirParam * 0.044 + Math.min(dragSpeed * 0.095, 0.11);
     this.waterFilter.frequency.setTargetAtTime(freq, now, 0.08);

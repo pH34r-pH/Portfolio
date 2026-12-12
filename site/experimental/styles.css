@@ -986,3 +986,67 @@ body {
   padding: 24px;
   z-index: 99;
 }
+
+/* The desk is the picker. The film controls tuck away behind the camera menu. */
+[hidden], body:not(.walking) #walk-joystick, .walking #glass-pane,
+.brand-sub, .brand-ext, .hud-divider, #hud-vat-status, #pane-specs {display:none!important}
+.corpo-hud {flex-wrap:nowrap;align-items:flex-start}
+.main-tools {display:flex;gap:5px;pointer-events:auto}
+.main-tools .hud-btn,.main-tools summary,.hud-brand {
+  background:rgba(11,17,23,.68); color:#f2f5fa; font:500 12px system-ui,sans-serif;
+  letter-spacing:.02em; padding:0 14px; border:1px solid #d6e8ff36; border-radius:20px;
+  min-height:40px; display:flex; align-items:center;justify-content:center;
+  backdrop-filter:blur(16px); cursor:pointer
+}
+.main-tools summary {list-style:none;letter-spacing:.09em}
+.main-tools summary::-webkit-details-marker {display:none}
+#camera-menu .hud-telemetry {
+  display:grid;grid-template-columns:1fr 1fr;position:absolute;top:48px;right:0;
+  width:min(330px,94vw);background:#0c121ae8;backdrop-filter:blur(16px);
+  border:1px solid #bbe2ff33;padding:10px;border-radius:16px;max-height:74dvh;overflow:auto
+}
+#camera-menu .hud-btn,#camera-menu .hud-pill {font:500 10px var(--font-mono);padding:0 4px;border-radius:8px}
+#camera-menu .hud-btn:disabled {opacity:.45}
+.drawer-label {
+  position:absolute;left:0;top:0;pointer-events:auto;cursor:pointer;touch-action:manipulation;
+  font:550 11px system-ui,sans-serif;letter-spacing:.04em;color:#ffdfab;background:transparent;
+  border:0;height:41px;min-width:80px;text-shadow:0 1px 3px black,0 0 4px #000;
+  padding:0 5px 22px;transition:color .18s
+}
+.drawer-label.active, .drawer-label:hover {color:#b6ebff;text-shadow:0 0 4px #004e9f,0 1px 2px black}
+#gem-tray {pointer-events:auto;position:fixed;bottom:max(102px,calc(92px + env(safe-area-inset-bottom)));
+  left:50%;transform:translateX(-50%);z-index:12;display:flex;gap:4px;padding:4px;
+  background:rgba(20,24,31,.78);backdrop-filter:blur(12px);border:1px solid #d8c59a55;border-radius:22px}
+#gem-tray button {border:none;border-radius:18px;min-height:36px;white-space:nowrap;background:transparent;
+  cursor:pointer;color:#efdfbc;font:500 12px system-ui;padding:0 14px}
+#gem-tray button[aria-pressed=true] {color:#111;background:#e8cd98}
+.glass-pane.is-mobile {
+  width:min(400px,calc(100% - 24px));left:0;right:0;margin:auto;
+  bottom:max(14px,env(safe-area-inset-bottom));background:rgba(10,17,24,.72);
+  padding:10px 18px 18px;border-radius:17px;max-height:72px
+}
+.glass-pane.is-mobile:not(.is-expanded) :is(.fabric-row,.pane-collapsible) {display:none}
+.glass-pane.is-mobile:not(.is-expanded) .sheet-handle {position:absolute;inset:0;align-items:flex-start;z-index:1;padding-top:7px}
+.glass-pane.is-mobile .sheet-chevron {display:none}
+.glass-pane.is-mobile .pane-header {margin:6px 0 0;min-height:18px}
+.glass-pane.is-mobile .etch-title {font:500 20px system-ui,sans-serif;letter-spacing:.02em;color:#f0f4fa;line-height:1.18}
+#pane-code {font:500 10px var(--font-mono);letter-spacing:.15em;text-transform:uppercase;color:#9ed5ff}
+.weir-badge {position:absolute;right:14px;top:24px;font-size:12px}
+.weir-badge .weir-badge-v {width:auto;min-width:0}
+#weir-readout {font-size:12px;white-space:nowrap}
+.glass-pane.is-expanded .weir-badge {top:30px}
+.live-tokyo-osd {bottom:20px;left:20px;top:auto}
+@media (max-width:870px) {.live-tokyo-osd{top:66px;bottom:auto;left:18px;opacity:.8}.live-tokyo-osd .osd-row-sub{display:none}}
+@media (max-width:365px) {.main-tools .hud-btn,.main-tools summary,.hud-brand{padding:0 9px} .weir-badge-k{display:none}}
+@media (max-height:530px) {.glass-pane.is-mobile:not(.is-expanded) {left:10px;right:auto;width:210px;max-height:57px;padding:6px 12px}
+  .glass-pane:not(.is-expanded) .weir-badge{display:none}.live-tokyo-osd{display:none}}
+
+.glass-pane .pane-header {position:static}
+.glass-pane .weir-badge {top:25px}
+#btn-ring.is-active {color:#ffe2ac;background:#33291ce0;border-color:#f9d59e99}
+@media(max-width:450px){.main-tools .hud-btn,.main-tools summary,.hud-brand{padding:0 10px}}
+@media(max-width:385px){.brand-title{font-size:0}.brand-title::before{content:'\2190';font-size:16px}.hud-brand .brand-glyph{display:none}}
+.drawer-label.covered {
+  background:rgba(12,18,26,.8);border:1px solid #d8c59a55;border-radius:18px;
+  height:36px;padding:0 10px;font-size:11px
+}
