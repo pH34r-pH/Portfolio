@@ -24,6 +24,8 @@ function box(centre, half, rho, row = -2) {
 }
 const furniture = [
   box([0, 0.396, -0.58], [0.78, 0.024, 0.41], 0.126, 4),
+  box([0, 0.2, -0.911], [0.31, 0.142, 0.019], 0.105),
+  box([-0.65, 0.446, -0.878], [0.095, 0.026, 0.08], 0.19),
   box([-0.53, 0.185, -0.58], [0.24, 0.185, 0.39], 0.105),
   box([0.53, 0.185, -0.58], [0.24, 0.185, 0.39], 0.105),
   box([0.72, 0.19, 1.12], [0.525, 0.19, 0.525], 0.275),
@@ -110,7 +112,7 @@ function lampBounce(point, face, normal) {
   for (const shape of furniture) {
     if (hitBox(lamp, ray, shape, 0.99999)) return 0;
   }
-  return ((3 / PI) * cosine * t * t * (3 - 2 * t)) / max(0.024, distance ** 1.6);
+  return ((3 / PI) * cosine * t * t * (3 - 2 * t)) / max(0.024, distance ** 2);
 }
 
 // The directly visible window and frosted hallway act as extended

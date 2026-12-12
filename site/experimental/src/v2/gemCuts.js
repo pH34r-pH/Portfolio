@@ -2,12 +2,113 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 // Generate the visible facets and the optical boundary from exactly the same
 // half-spaces. Each plane is outward facing and dot(normal, point) <= distance.
-export const CUT_NAMES = ['Crystal rod', 'Princess', 'Pixel'];
-export const MAX_BATCHES = 16;
+export const CUT_NAMES = ['Crystal rod', 'Princess', 'Pixel', 'Round', 'Oval', 'Emerald'];
+export const MAX_BATCHES = 23; // 57 brilliant facets plus a 32-panel girdle
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
+
+// GIA round brilliant anatomy. In units of girdle radius, a 56% table,
+// 50% stars and 78% lower halves fix the meeting points of the facets.
+// Scale the same construction along the second axis for the oval.
+function brilliant(face, width, length) {
+  const half = Math.PI / 8;
+  const bisector = Math.cos(half / 2);
+  const table = 0.56;
+  const bezel = Math.tan(34.5 * Math.PI / 180);
+  const pavilion = Math.tan(40.8 * Math.PI / 180);
+  const crown = (1 - table) * bezel;
+  const star = (1 + table * Math.cos(half)) / 2;
+  const shoulder = (1 - star * Math.cos(half)) * bezel;
+  const starSlope = (crown - shoulder) / (star - table * Math.cos(half));
+  const upper = shoulder / ((1 - star) * bisector);
+  const lower = pavilion * (1 - 0.22 * Math.cos(half)) / (0.78 * bisector);
+  // Move the girdle toward the crown to keep the stone centred as it spins.
+  const top = 0.29, bottom = 0.225;
+  function radial(angle, slope, side, offset) {
+    face(slope * Math.cos(angle), slope * Math.sin(angle) * width / length, side, width * offset);
+  }
+  face(0, 0, 1, width * (top + crown));
+  for (let k = 0; k < 8; k++) {
+    const axis = 2 * k * half;
+    radial(axis, bezel, 1, top + bezel);
+    radial(axis + half, starSlope, 1, top + shoulder + star * starSlope);
+    radial(axis, pavilion, -1, pavilion - bottom);
+    for (const a of [axis - half / 2, axis + half / 2]) {
+      radial(a, upper, 1, top + bisector * upper);
+      radial(a, lower, -1, bisector * lower - bottom);
+    }
+  }
+  // A finer girdle keeps the silhouette smooth at loupe distance. Group
+  // these faces last so most internal rays can skip them as one block.
+  for (let k = 0; k < 32; k++) radial((k + 0.5) * half / 2, 1, 0, Math.cos(half / 4));
+  return new THREE.Vector2(1 / width, 1 / length).divideScalar(Math.cos(half / 4));
+}
+
+// Concentric octagons. The short bevels taper to zero at a straight keel.
+function stepCut(face) {
+  const width = 0.142;
+  function tier(slope, side, height, inset) {
+    for (const sign of [-1, 1]) {
+      face(sign * slope, 0, side, width * (height + (1 - inset) * slope));
+      face(0, sign * slope, side, width * (height + (1.4 - inset) * slope));
+      for (const other of [-1, 1]) {
+        const bevel = slope / 1.72;
+        face(sign * bevel, other * bevel, side, width * (height + (2.12 - 1.72 * inset) * bevel));
+      }
+    }
+  }
+  tier(1, 0, 0, 0);
+  function stairs(side, height, steps) {
+    let inset = 0;
+    for (const [end, slope] of steps) {
+      tier(slope, side, height, inset);
+      height += slope * (end - inset);
+      inset = end;
+    }
+    if (side === 1) face(0, 0, 1, width * height);
+  }
+  stairs(1, 0.31, [[0.075, 1.14], [0.2, 0.81], [0.34, 0.49]]);
+  stairs(-1, -0.25, [[0.17, 1.49], [0.43, 1.08], [0.75, 0.845], [1, 0.59]]);
+}
+
+// Opposed bar construction (https://usfacetersguild.org/faceting-diagram/smithsonian-bar/). The
+// pavilion is a stepped roof mirror. Near normal incidence a ray reflects
+// off both sides of its keel, then exits through a perpendicular crown bar.
+// The crossed rows of images form the pixels inside the stone.
+function opposedBar(face) {
+  const x = 0.134, y = 0.192;
+  const slope = (degrees) => Math.tan(degrees * Math.PI / 180);
+  const top = 0.041;
+  const bottom = top - 0.007;
+  for (const sign of [-1, 1]) {
+    face(sign, 0, 0, x);
+    face(0, sign, 0, y);
+    face(sign * slope(74), 0, 1, top + slope(74) * x);
+    face(0, sign * slope(73), -1, slope(73) * y - bottom);
+    for (const corner of [-1, 1]) {
+      const edge = x + y - 0.024;
+      face(sign, corner, 0, edge);
+      face(sign, corner, 1.16, edge + 1.16 * top);
+      face(sign, corner, -0.84, edge - 0.84 * bottom);
+    }
+    let z = bottom;
+    for (const [i, angle] of [49.4, 46.6, 43.8, 41].entries()) {
+      const s = slope(angle);
+      face(sign * s, 0, -1, (1 - i / 4) * x * s - z);
+      z -= x * s / 4;
+    }
+    z = top;
+    for (const [i, angle] of [31, 22, 15, 7.5].entries()) {
+      const s = slope(angle);
+      face(0, sign * s, 1, (1 - 2 * i / 9) * y * s + z);
+      z += 2 * y * s / 9;
+    }
+    if (sign === 1) face(0, 0, 1, z);
+  }
+}
 
 function design(index) {
   const planes = [];
+  let girdle = null;
   function face(x, y, z, d) {
     const n = v(x, y, z);
     planes.push({ normal: n.clone().normalize(), distance: d / n.length() });
@@ -46,23 +147,12 @@ function design(index) {
     four(0.72, 0.54, -1, 0.148);
     four(0.72, -0.54, -1, 0.148);
     four(0.78, 0.78, -1, 0.185);
-  } else {
-    // The sum of two convex, piecewise-linear profiles creates a true
-    // checkerboard of square facets, with a steeper pavilion underneath.
-    four(1, 0, 0, 0.157);
-    four(1, 1, 0, 0.293);
-    for (const [side, depth, slope] of [
-      [1, 0.08, 0.175],
-      [-1, 0.121, 0.292],
-    ]) {
-      for (let i = -2; i <= 2; i++) {
-        for (let j = -2; j <= 2; j++) {
-          face(i * slope, j * slope, side, depth + (i * i + j * j) * slope * 0.0314);
-        }
-      }
-    }
-  }
-  return planes;
+  } else if (index === 2) opposedBar(face);
+  else if (index === 3) girdle = brilliant(face, 0.176, 0.176);
+  else if (index === 4) girdle = brilliant(face, 0.145, 0.204);
+  else if (index === 5) stepCut(face);
+  else throw new RangeError('Unknown gemstone cut');
+  return { bounds: planes, girdle };
 }
 
 function polygon(plane, bounds) {
@@ -127,7 +217,7 @@ function polishFace(face, bounds, { vertices, normals, polish }) {
 }
 
 export function createCut(index) {
-  const bounds = design(index);
+  const { bounds, girdle } = design(index);
   const data = { vertices: [], normals: [], polish: [] };
   const planes = bounds.filter((face) => polishFace(face, bounds, data));
   const geometry = new THREE.BufferGeometry();
@@ -148,5 +238,67 @@ export function createCut(index) {
     packed[start + 8] = normal.z;
     packed[start + 12] = distance;
   }
-  return { geometry, packed, batches };
+  return { geometry, packed, batches, girdle };
 }
+
+// Shared by the camera rays, projected light and transmission shadows.
+export const BOUNDARY = /* glsl */ `
+uniform mat4 uToWorld;
+uniform mat3 uRotation;
+uniform mat4 uViewProjection;
+uniform mat4 uPlanes[${MAX_BATCHES}];
+uniform int uBatches;
+uniform vec2 uGirdle;
+uniform vec3 uIndex;
+uniform float uBirefringence;
+uniform vec3 uOpticalDepth;
+uniform float uTanzanite;
+uniform float uDetail;
+uniform float uSpan;
+
+// First-order uniaxial approximation along the internal ray. The optical
+// axis lies along local Y. Both polarization modes coincide along that axis.
+float crystalSplit(vec3 incident, vec3 n) {
+  float axis = refract(incident,n,1./uIndex.g).y;
+  return .5*uBirefringence*(1.-axis*axis);
+}
+
+// Exact average of the s and p polarization reflectances at a dielectric
+// interface. The air-side cosine is the transmitted one for escaping rays.
+float dielectric(float air, float stone, float eta) {
+  vec2 a = vec2(air, eta * air);
+  vec2 b = vec2(eta * stone, stone);
+  vec2 r = (a - b) / max(a + b, vec2(.00001));
+  return .5 * dot(r, r);
+}
+
+// The ray starts inside the convex solid. Its exit is the earliest positive
+// outward plane crossing. The same geometry drives both the raster and rays.
+float exitFace(vec3 p, vec3 dir, out vec3 normal) {
+  float t = 100.0;
+  normal = vec3(0.,0.,1.);
+  for (int i = 0; i < uBatches; i++) {
+    // For brilliants the first 15 batches contain all 57 crown and pavilion
+    // facets. An exit inside the inscribed ellipse cannot cross the girdle.
+    if (i == 15 && uGirdle.x > 0.) {
+      vec2 q = (p.xy + dir.xy * t) * uGirdle;
+      if (dot(q, q) < .99999) break;
+    }
+    mat4 f = uPlanes[i];
+    vec4 denom = f * vec4(dir, 0.);
+    // Reject receding planes and whole four-plane groups behind a closer exit.
+    vec4 distances = max(f * vec4(-p, 1.), vec4(0.));
+    if (!any(lessThan(distances, denom * t))) continue;
+    vec4 h = distances / max(denom, vec4(0.000001));
+    h = mix(vec4(100.), h, greaterThan(denom, vec4(0.000001)));
+    float m = min(min(h.x,h.y), min(h.z,h.w));
+    if (m < t) {
+      t = m;
+      int k = m == h.x ? 0 : (m == h.y ? 1 : (m == h.z ? 2 : 3));
+      normal = vec3(f[0][k], f[1][k], f[2][k]);
+    }
+  }
+  return min(t, 1.0);
+}
+
+`;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createTreeRoomShadow } from './treeRoomShadow.js';
 
 // World-space low-poly collision hulls. Kept separate from the splat depth
 // pass. Format: xmin, xmax, zmin, zmax, top, bottom (metres).
@@ -8,11 +9,13 @@ export const furniture = [
   [-1.8, -0.85, -1.2, -0.35, 1.14, 0],
   [-1.61, -1.23, -0.34, 0.01, 1.35, 0],
   [0.36, 1.08, 0.76, 1.48, 0.402, 0],
-  [-1.72, -0.64, 0.38, 1.7, 0.57, 0],
+  [-1.72, -0.64, 0.38, 1.7, 0.17, 0],
+  [-1.54, -1.22, 1.14, 1.46, 0.58, 0],
+  [-0.77, -0.54, -0.98, -0.77, 0.473, 0.42],
   [-0.56, -0.35, -0.95, -0.74, 0.58, 0.41],
   [0.35, 0.56, -0.95, -0.74, 0.58, 0.41],
   [-0.7, -0.58, -0.76, -0.64, 0.5, 0.41],
-  [-1.745, -1.415, 0.08, 0.4, 0.885, 0],
+  [-1.745, -1.415, 0.049, 0.37, 0.885, 0],
 ];
 // These narrow parts obstruct the lens only at their own height. The
 // removable head is hidden within the docking radius at the desk.
@@ -146,6 +149,7 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
     uTreeAir: { value: new THREE.Vector2() },
   };
   const fade = createGroveTransition();
+  const castIntoRoom = createTreeRoomShadow(scene, renderer, sun, lamp, mobile, uniforms);
   let loading = false,
     shadows,
     group;
@@ -159,6 +163,7 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
   const frustum = new THREE.Frustum();
   const vp = new THREE.Matrix4();
   return (camera, day, twilight, lightning, ring, detail = 1, air = {}) => {
+    castIntoRoom();
     const distance = camera.position.distanceTo(center);
     if (!group && (loading || distance >= 1.52)) return 0;
     frustum.setFromProjectionMatrix(

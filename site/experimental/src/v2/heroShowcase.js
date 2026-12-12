@@ -1,3 +1,5 @@
+import { worktopLight } from './deskVisibility.js';
+import { sunAperture } from './roomSources.js';
 import { windowView } from './windowProbe.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { DESK_Y, DESK_Z, WEIR_Z } from './deskBuilder.js';
@@ -72,6 +74,8 @@ uniform sampler2D uBedTex;
 uniform float uDetail;
 uniform vec3 uSunDir;
 uniform float uSunPower;
+${worktopLight}
+${sunAperture}
 ${windowView}
 
 // Tiny entrained air pockets drift with the current. Edge highlights
@@ -217,7 +221,16 @@ void main() {
   N = normalize(N);
   float depth = max(.001, .025 + vWaveH);
   vec3 bed = riverbed(refract(-V, N, .7502), p, rimDist, wall, depth);
-  bed *= bedFlux(p, N, depth);
+  // Reproject through the opening at the actual water height. The LED,
+  // warm task lamp and sun are occluded independently of the sky reflection.
+  vec3 sunPath = throughDesk(vWorldPos,0) * windowSun(vWorldPos,uSunDir);
+  vec3 lampPath = throughDesk(vWorldPos,1);
+  vec3 ringPath = throughDesk(vWorldPos,2);
+  float beam = .58*uSunPower;
+  float tungsten = .24-.17*uDayFactor;
+  float studio = .19*uRing;
+  vec3 indirect = vec3(1.-beam-tungsten-studio);
+  bed *= indirect + beam*sunPath*bedFlux(p, N, depth) + tungsten*lampPath + studio*ringPath;
   float NdotV = clamp(dot(N, V), .001, 1.);
   float F = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
   vec3 R = reflect(-V, N);
@@ -248,7 +261,7 @@ void main() {
   float sLamp = pow(max(dot(N, normalize(V + lampDir)), 0.0), 340.0) * mix(3.4, 0.85, uDayFactor);
   float sWin  = pow(max(dot(N, normalize(V + winDir)), 0.0), 380.0) * (.08 + 4.2 * uSunPower);
   float sHall = pow(max(dot(N, normalize(V + hallDir)), 0.0), 260.0) * 1.15;
-  vec3 specGlints = vec3(1.0, 0.82, 0.56) * sLamp + vec3(1.0, 0.99, 0.97) * sWin + vec3(0.88, 0.95, 1.0) * sHall;
+  vec3 specGlints = vec3(1.0, 0.82, 0.56) * sLamp * lampPath + vec3(1.0, 0.99, 0.97) * sWin * sunPath + vec3(0.88, 0.95, 1.0) * sHall;
 
   specGlints *= .52;
 
@@ -259,7 +272,7 @@ void main() {
   float ringD = abs(length(hit) - 0.088);
   float aa = max(fwidth(ringD) * 0.6, 0.0001);
   float led = (1.0 - smoothstep(0.0082 - aa, 0.0082 + aa, ringD)) * min(1.0, 0.0082 / aa);
-  specGlints += vec3(1.0, 0.975, 0.94) * uRing * step(0.0, reflected.z) * F * 35.0 * led;
+  specGlints += vec3(1.0, 0.975, 0.94) * uRing * step(0.0, reflected.z) * F * 35.0 * led * ringPath;
 
   float foam = smoothstep(.46, .98, max(wSample.a,vWaveFoam));
   vec3 col = mix(bed, refl, min(F,.94)) + specGlints;
@@ -308,6 +321,8 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
     uSunPower: { value: 1 },
     uRing: { value: 0.0 },
   };
+  const { uSunDir, uSunPower, uLamp, uRing } = waterUniforms;
+  Object.assign(incenseSystem.smokeLight, { uSunDir, uSunPower, uLamp, uRing });
   const waterGeo = new THREE.PlaneGeometry(1.04, 0.16, 96, 20);
   waterGeo.rotateX(-Math.PI / 2);
   const waterMesh = new THREE.Mesh(

@@ -184,10 +184,43 @@ function linkage(add, start, end, turns, side) {
   tensionSpring(add, offset(springA, pivot, side * 0.011), offset(springB, pivot, side * 0.011), turns);
 }
 
+// A shallow impact near the rolled lip. Carry the deformation through
+// the reflector as well as the enamel shell, keeping the wall thickness.
+function dentedShell(add, name, profile, tint) {
+  const points = profile.map(([x,y])=>new THREE.Vector2(x,y));
+  const g = new THREE.LatheGeometry(points,112);
+  const p = g.attributes.position;
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+    const r=Math.hypot(x,z);
+    const d2=((x-.052)/.012)**2+((z-.080)/.011)**2+((y+.007)/.014)**2;
+    const offset=.0032*Math.exp(-d2)-.0005*Math.exp(-d2*.32);
+    const s=1-offset/Math.max(r,.01);
+    p.setXYZ(i,x*s,y-offset*.36,z*s);
+  }
+  g.computeVertexNormals();
+  add(name,g,light,axis,tint);
+}
+
+function chippedEnamel(shader) {
+  const impact = vec(.051,-.009,.078).applyQuaternion(
+    new THREE.Quaternion().setFromUnitVectors(up,axis)).add(light);
+  shader.uniforms.chipPoint = { value:impact };
+  shader.fragmentShader = 'uniform vec3 chipPoint;\n' + shader.fragmentShader.replace(
+    '#include <roughnessmap_fragment>', `
+    #include <roughnessmap_fragment>
+    vec3 dp = cameraPosition - vViewPosition*mat3(viewMatrix) - chipPoint;
+    float scratch = length(dp*vec3(.47,1.,.82)) + .00067*sin(dp.x*3200.)*cos(dp.y*2350.);
+    float bare = 1.-smoothstep(.002,.0038+fwidth(scratch),scratch);
+    diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.42,.36,.28),bare);
+    roughnessFactor = mix(roughnessFactor,.57,bare);
+  `);
+}
+
 function shade(add) {
   const at = (h) => offset(light, axis, h);
   // Rolled edge, spun enamel shell, stepped neck and rear ventilation gaps.
-  turn(add, 'graphite', light, axis, [
+  dentedShell(add, 'graphite', [
     [0.101, -0.026],
     [0.105, -0.026],
     [0.107, -0.023],
@@ -214,11 +247,9 @@ function shade(add) {
   add('brass', rim.rotateX(Math.PI * 0.5), at(-0.025), axis);
 
   // Reverse winding inside the bell, with a warmer, brighter throat.
-  turn(
+  dentedShell(
     add,
     'diffuser',
-    light,
-    axis,
     [
       [0, 0.051],
       [0.034, 0.051],
@@ -293,7 +324,9 @@ function mains(add) {
 }
 
 export function addArchitectLamp(room, textures) {
-  const { add, finish } = workshop(finishes(textures));
+  const materials = finishes(textures);
+  materials.graphite.onBeforeCompile = chippedEnamel;
+  const { add, finish } = workshop(materials);
   plinth(add);
   linkage(add, shoulder, elbow, 18, 1);
   linkage(add, elbow, wrist, 16, -1);

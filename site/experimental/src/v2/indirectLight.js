@@ -1,5 +1,4 @@
 import { createPropLighting, glassResponse, sources } from './propLighting.js';
-import { mobileLampShadows } from './lampShadows.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 // Match the five islands in scripts/bake_sanctuary_light.py. A single RGBA
@@ -42,6 +41,8 @@ const contacts = /* glsl */ `
     float foot = edgeDistance(offset / scale, vec2(.043,.031), vec2(.94275,.33349));
     light *= mix(1., contactLight(foot, .035), smoothstep(.26, .34, abs(p.x)));
     if (p.x < 0.) {
+      float book = edgeDistance(p - vec2(-.65,-.878),vec2(.095,.073),vec2(.99639,-.08490));
+      light *= contactLight(book, .012);
       float cup = max(0., length(p - vec2(-.64,-.70)) - .026);
       return light * contactLight(cup, .022);
     }
@@ -55,8 +56,7 @@ const stone = /* glsl */ `
   if (P.y > .416) {
     vec3 N = inverseTransformDirection(normal, viewMatrix);
     float ao = deskLight(P.xz);
-    reflectedLight.directDiffuse *= sqrt(ao);
-    reflectedLight.directSpecular *= sqrt(ao);
+    // Preserve direct sources that can see into the contact patch.
     vec2 uv = (P.xz + vec2(.775,.99)) / vec2(1.55,.82);
     reflectedLight.indirectDiffuse *= mix(1.,.56,resolved);
     reflectedLight.indirectDiffuse += diffuseColor.rgb * indirectAt(uv, 4.);
@@ -96,19 +96,18 @@ export function createIndirectLight() {
   };
   fetchTransport(uniforms);
   const attachProp = createPropLighting(uniforms);
-  function attach(material, lighting, id, mobile = false) {
+  function attach(material, lighting, id) {
     const prior = material.onBeforeCompile;
     const key = material.customProgramCacheKey();
     material.onBeforeCompile = function (shader, renderer) {
       prior.call(this, shader, renderer);
       Object.assign(shader.uniforms, uniforms);
-      if (mobile) shader.fragmentShader = mobileLampShadows(shader.fragmentShader);
       shader.fragmentShader =
         (id === 'slate' ? glassResponse + contacts : '') +
         declaration +
         shader.fragmentShader.replace('#include <aomap_fragment>', '#include <aomap_fragment>\n' + lighting);
     };
-    material.customProgramCacheKey = () => key + '-bounce-' + id + (mobile ? '-lamp' : '');
+    material.customProgramCacheKey = () => key + '-bounce-' + id;
     material.needsUpdate = true;
   }
   return {
@@ -117,10 +116,10 @@ export function createIndirectLight() {
     attachWorkspace(desk) {
       attachProp(desk.group, desk.graniteMat);
     },
-    attachDesk(material, texture, mobile = false) {
+    attachDesk(material, texture) {
       uniforms.uWindowMap.value = texture;
       Object.assign(uniforms, material.userData.contacts);
-      attach(material, stone, 'slate', mobile);
+      attach(material, stone, 'slate');
     },
     attachPlane(material, row) {
       attach(
@@ -134,8 +133,8 @@ export function createIndirectLight() {
         row
       );
     },
-    update(sun, sky, lamp, twilight) {
-      uniforms.power.value.set(sun, sky * 0.87 + 0.04, lamp / 3, 0.72);
+    update(sun, sky, lamp, twilight, hall = 2.25) {
+      uniforms.power.value.set(sun, sky * 0.91, lamp / 3, 0.32 * hall);
       uniforms.dusk.value = twilight;
     },
   };

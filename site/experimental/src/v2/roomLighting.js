@@ -63,9 +63,9 @@ function shadow(map, shape, spread, ambient, contact = 0) {
   stamp(map, shape, spread, (i, distance) => {
     const tight = softEdge(distance * 4.2);
     const sky = 1 - ambient * softEdge(distance);
-    data[i] = Math.max(30, Math.round(data[i] * sky * (1 - contact * tight)));
+    data[i] = Math.round(data[i] * sky * (1 - contact * tight));
     // Real-time directional and spot shadow maps already supply long shadows.
-    data[i + 3] = Math.max(56, Math.round(data[i + 3] * (1 - 0.88 * contact * tight)));
+    data[i + 3] = Math.round(data[i + 3] * (1 - 0.88 * contact * tight));
   });
 }
 
@@ -99,7 +99,9 @@ function deskAndShelf(map) {
     shadow(map, [x, -0.58, 0.48, 0.78, 0.006], 0.18, 0.31, 0.76);
   }
   shadow(map, [0, -0.58, 1.36, 0.64, 0.1], 0.39, 0.29);
-  shadow(map, [0, -0.34, 0.64, 0.038], 0.14, 0.31, 0.18);
+  // The back of the knee opening sees only a sliver of the room.
+  shadow(map, [0, -.76, .62, .30], .39, .62);
+  shadow(map, [0, -0.911, 0.64, 0.038], 0.14, 0.31, 0.18);
   shadow(map, [0, 0.14, 0.55, 0.51, 0.082, 0.04], 0.112, 0.36, 0.48);
 
   // Open toe space beneath the lowest shelf, with narrow upright contacts.
@@ -110,15 +112,19 @@ function deskAndShelf(map) {
 }
 
 function gardenAndLounge(map) {
-  // The bonsai slab stands clear of the floor. Only its four legs touch.
-  shadow(map, [-1.32, -0.78, 0.54, 0.4, 0.07], 0.31, 0.33);
-  for (const x of [-1.58, -1.06]) {
-    for (const z of [-0.98, -0.58]) shadow(map, [x, z, 0.032, 0.032], 0.088, 0.35, 0.64);
+  // Rotate the four contact patches with the display stand and the
+  // corresponding light blockers in scripts/bake-room-sources.mjs.
+  const yaw = 0.33, c = Math.cos(yaw), s = Math.sin(yaw);
+  shadow(map, [-1.32, -0.78, 0.54, 0.4, 0.07, yaw], 0.31, 0.33);
+  for (const x of [-0.26, 0.26]) {
+    for (const z of [-0.2, 0.2]) {
+      const leg = [-1.32 + x*c + z*s, -0.78 + z*c - x*s, 0.036, 0.036, 0.003, yaw];
+      shadow(map, leg, 0.088, 0.35, 0.64);
+    }
   }
   shadow(map, [-1.46, -0.18, 0.26, 0.26, 0.006], 0.19, 0.35, 0.68);
-  shadow(map, [-1.58, 0.24, 0.26, 0.28, 0.006, Math.PI * 0.44], 0.12, 0.32, 0.46);
+  shadow(map, [-1.58, 0.209, 0.26, 0.28, 0.006, Math.PI * 0.44], 0.12, 0.32, 0.46);
   shadow(map, [-1.18, 1.04, 1.075, 1.335], 0.081, 0.19, 0.32);
-  bounce(map, [-1.38, 1.3, 0.07, 0.07], 0.87, 0.65);
 
   // A broad shadow beneath the quilt, softer at the raised hem. The three
   // distinct cushions have rotated footprints matching the Cycles layout.
@@ -148,10 +154,9 @@ function plaster(left, rear) {
   shadow(left, [-1.79, 1.475, 0.1, 2.95], 0.14, 0.2, 0.37);
   shadow(left, [0.92, 1.34, 0.54, 0.68], 0.115, 0.27, 0.5);
   shadow(left, [0.3, 0.15, 0.072, 0.11], 0.046, 0.13, 0.31);
-  shadow(left, [0.24, 0.65, 0.24, 0.28, 0.05], 0.32, 0.25);
+  shadow(left, [0.209, 0.65, 0.24, 0.28, 0.05], 0.32, 0.25);
   shadow(left, [-0.18, 0.21, 0.26, 0.42], 0.42, 0.22);
   shadow(left, [-0.78, 0.32, 0.47, 0.17, 0.07], 0.42, 0.19);
-  bounce(left, [1.3, 0.39, 0.14, 0.1], 0.88, 0.49);
   bounce(left, [-1.66, 1.52, 0.08, 1.68], 0.7, 0, 0.19);
 }
 
@@ -180,14 +185,32 @@ function lightShader(shader) {
       vec3 fill = texture2D(aoMap, vAoMapUv).gba;
       vec3 bounce = fill.r * vec3(1., .64, .35) + fill.g * vec3(.65, .83, 1.);
       reflectedLight.indirectDiffuse += diffuseColor.rgb * ambientOcclusion * bounce * (1. - .71 * resolved);
-      reflectedLight.directDiffuse *= fill.b;
-      reflectedLight.directSpecular *= fill.b;
-      #ifdef USE_SHEEN
-        sheenSpecularDirect *= fill.b;
-      #endif
+      // Contact crevices occlude the remaining ambient term. Direct
+      // shadows are evaluated per light in roomSources.
+      reflectedLight.indirectDiffuse *= fill.b;
+      reflectedLight.indirectSpecular *= fill.b;
     #endif
   `
   );
+}
+
+// The concrete finish on the back wall rubs through near the two
+// corners of the table. Keep the pitted surface visible inside a scrape.
+function rubbedPlaster(shader) {
+  lightShader(shader);
+  shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+    #include <roughnessmap_fragment>
+    vec2 q = (cameraPosition - vViewPosition*mat3(viewMatrix)).xy;
+    float grit = clamp(diffuseColor.r * 340., 0., .65);
+    vec2 edge = vec2(q.x-.39, q.y-.371);
+    float scuff = length(vec2(edge.x*.15, edge.y+.042*edge.x));
+    float mark = length(vec2((q.x-1.05)*.32, q.y-.356-.14*(q.x-1.05)));
+    float gouge = min(scuff,mark) + .012*grit;
+    float abraded = 1.-smoothstep(.002,.009+fwidth(gouge),gouge);
+    float buff = 1.-smoothstep(.032,.20,length((q-vec2(.60,.48))*vec2(.52,1.)));
+    diffuseColor.rgb += vec3(.11,.075,.049)*abraded*(.19+1.9*grit);
+    roughnessFactor = max(.27,roughnessFactor - .17*buff - .12*abraded);
+  `);
 }
 
 function attach(map, flipU, flipV) {
@@ -225,6 +248,8 @@ export function applyRoomLighting({ floor, leftWall, rearWall, ceiling }) {
   attach(left, true, false);
   attach(rear, true, false);
   attach(top, false, false);
+  rearWall.material.onBeforeCompile = rubbedPlaster;
+  rearWall.material.customProgramCacheKey = () => 'sanctuary-plaster-wear';
   const indirect = createIndirectLight();
   [floor, leftWall, rearWall, ceiling].forEach((mesh, row) => indirect.attachPlane(mesh.material, row));
   return indirect;

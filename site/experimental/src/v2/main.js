@@ -1,8 +1,12 @@
+import { shadeRecess } from './deskOpening.js';
+import { sourceBalance } from './sourceBalance.js';
 /**
  * Sanctuary. Mesh architecture and interactive subjects share a linear HDR
  * scene with the streamed botanical captures and rigid drawer panels.
  * The camera runs after water, glass, splat updates and the selective mirror.
  */
+import { createShadowRefresh } from './shadowRefresh.js';
+import { createDeskProjector } from './deskProjector.js';
 import { createRenderBudget, renderRatio } from './renderBudget.js';
 import { prepareMaterials } from './prepareMaterials.js';
 import { stoneRoll } from './weirStone.js';
@@ -19,6 +23,7 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createTextureLibrary, DynamicOfficeIBL } from './pbrTextures.js';
 import { buildResoluteSittingDesk, DESK_Y, DESK_Z, WEIR_MIN_X, WEIR_MAX_X, WEIR_Z } from './deskBuilder.js';
 import { buildExecutiveOfficeRoom } from './roomBuilder.js';
+import { gardenControls, gardenPose } from './gardenView.js';
 import { createSplatSanctuary } from './splatRoomLoader.js';
 import { createWeirSplashSystem } from './weirSplashPhysics.js';
 import { buildDowntownCity } from './cityBuilder.js';
@@ -158,7 +163,7 @@ async function bootstrap() {
   const city = buildDowntownCity(textures);
   scene.add(city.group);
   const windowProbe = createWindowProbe(city.sky);
-  office.indirect.attachDesk(desk.graniteMat, windowProbe.texture, isMobileGPU);
+  office.indirect.attachDesk(desk.graniteMat, windowProbe.texture);
   splatRoom.film.uWindowMap.value = windowProbe.texture;
 
   const weather = new WeatherSystem();
@@ -218,12 +223,12 @@ async function bootstrap() {
   // Anchor the dial feet on the granite. Filter the sun over the same
   // physical footprint at both shadow resolutions.
   sunLight.shadow.normalBias = 0.003;
-  sunLight.shadow.radius = 2.6 * (shadowRes / 1024);
-  sunLight.shadow.intensity = .94;
+  sunLight.shadow.radius = 1.1 * (shadowRes / 1024);
+  sunLight.shadow.intensity = 1;
   scene.add(sunLight, sunLight.target);
 
   // 2. Warm Executive Architect Lamp (aligned 1:1 with the physical Poly Haven lampshade & Cycles bake!)
-  const deskLamp = new THREE.SpotLight(0xffb46e, 5.4, 6.2, Math.PI * 0.34, 0.80, 1.60);
+  const deskLamp = new THREE.SpotLight(0xffb46e, 5.4, 6.2, Math.PI * 0.34, 0.80, 2);
   deskLamp.position.set(-1.24, 1.18, -0.18);
   deskLamp.target.position.set(0.05, 0.36, DESK_Z);
   deskLamp.castShadow = !isMobileGPU;
@@ -233,7 +238,7 @@ async function bootstrap() {
   deskLamp.shadow.bias = -0.00018;
   deskLamp.shadow.normalBias = 0.0035;
   scene.add(deskLamp, deskLamp.target);
-  office.hallwaySpot.shadow.normalBias = 0.016;
+  deskLamp.shadow.radius = 2.8 * (shadowRes / 1024);
 
   // 4. Subtle Ambient Hemisphere Fill (dark charcoal carpet bounce + sky/office ceiling)
   const hemiLight = new THREE.HemisphereLight(0x6e85a8, 0x12141a, 0.42);
@@ -247,11 +252,14 @@ async function bootstrap() {
   scene.add(lightningLight);
 
   // 6. V12 Camera-Mounted Studio LED Ring Light (5200K soft beauty-dish SpotLight + close fill!)
-  const ringSpotLight = new THREE.SpotLight(0xfff6eb, 0.0, 5.4, Math.PI * 0.36, 0.88, 1.42);
-  ringSpotLight.castShadow = false;
+  const ringSpotLight = new THREE.SpotLight(0xfff6eb, 0.0, 5.4, Math.PI * 0.36, 0.88, 2);
+  const refreshShadows = createShadowRefresh(renderer, sunLight, deskLamp, ringSpotLight, isMobileGPU);
   scene.add(ringSpotLight, ringSpotLight.target);
-  const ringFillLight = new THREE.PointLight(0xfff4e6, 0.0, 2.8, 1.6);
+  const ringFillLight = new THREE.PointLight(0xfff4e6, 0.0, 2.8, 2);
   scene.add(ringFillLight);
+  const projectDesk = createDeskProjector(renderer, desk, hero, cloth, deskLamp, ringSpotLight, isMobileGPU);
+  Object.assign(splatRoom.film, projectDesk.uniforms);
+  Object.assign(hero.waterUniforms, projectDesk.uniforms);
 
   // 8. V12 Airborne Sunlit & Lamp-Lit Office Dust Motes (140 soft bokeh motes drifting lazily in 3D!)
   const dustCount = 140;
@@ -503,6 +511,26 @@ async function bootstrap() {
 
   const prismRot = new THREE.Euler(0.08, 0.4, 0.04);
   const prismAngVel = { x: 0, y: 0.28 };
+  let pixelPhase = 0, presentPixel = false;
+  function turnGem(dt) {
+    if (dragMode === 'hero') return;
+    if (presentPixel) {
+      // Sweep through the return angles of the crossed facets. The
+      // front normal follows the actual lens as Inspect moves overhead.
+      const x = camera.position.x - HERO_CENTER.x;
+      const y = camera.position.y - HERO_CENTER.y;
+      const z = camera.position.z - HERO_CENTER.z;
+      pixelPhase += .83 * dt;
+      const yaw = Math.asin(x / Math.max(.001, Math.hypot(x,y,z)));
+      prismRot.set(-Math.atan2(y,z) + .065 - .094 * Math.cos(pixelPhase),
+        yaw - .028 + .13 * Math.sin(pixelPhase), camera.aspect < .437 ? .025 : 1.595);
+      return;
+    }
+    prismAngVel.y += ((cabinet.cut===2 ? .09 : .22) - prismAngVel.y) * Math.min(1, dt * 1.8);
+    prismAngVel.x *= Math.exp(-dt * 3.0);
+    prismRot.y += prismAngVel.y * dt;
+    prismRot.x += prismAngVel.x * dt;
+  }
 
   // V7 Camera System: Starts aligned directly inside the center-room tripod camera lens,
   // supports FULL 360° orbit/free-look, two-finger pinch-to-zoom, and bottom-center Walk Joystick + WASD!
@@ -521,6 +549,19 @@ async function bootstrap() {
   const trayView = new Spring1D(0,53,14);
   const drawerView = new Spring1D(0,82,18);
   const focusButton=document.getElementById('btn-focus');
+  const garden = gardenControls(office,canvas,camera,enterGarden,()=>applyCameraView(0));
+  function enterGarden(lamp = false) {
+    menu.open = false;
+    applyCameraView(CAMERA_VIEWS.findIndex(v => v.id === 'garden'),lamp);
+  }
+  function frameGarden() {
+    const pose = gardenPose(vpWidth,vpHeight,garden.lamp);
+    camYawSpring.target = pose.yaw;
+    camPitchSpring.target = pose.pitch;
+    camDistSpring.target = focusDistSpring.target = pose.distance;
+    [camTgtX.target,camTgtY.target,camTgtZ.target] = pose.target;
+    camZoomSpring.target = pose.fov/deskFov();
+  }
   function deskFov(){
     if(!isPortrait) return 45;
     if(viewIdx!==0 || walkMode) return 62;
@@ -577,6 +618,10 @@ async function bootstrap() {
   const viewBtn = document.getElementById('btn-view');
   function enterWalkModeFromCurrentCamera() {
     if (walkMode) return;
+    if (garden.active) {
+      garden.show(false);
+      camZoomSpring.target = 1;
+    }
     walkMode = true;
     // Release the inspection lens before navigating. Otherwise Walk
     // inherits the tighter framing of a drawer or the bonsai portrait.
@@ -599,7 +644,7 @@ async function bootstrap() {
     }
   }
 
-  function applyCameraView(idx) {
+  function applyCameraView(idx, lamp = false) {
     closeUp=false;
     weirView = false;
     walkMode = false;
@@ -620,6 +665,8 @@ async function bootstrap() {
     camTgtX.target = t[0];
     camTgtY.target = t[1];
     camTgtZ.target = t[2];
+    garden.show(v.id === 'garden', lamp);
+    if (garden.active) frameGarden();
     if (viewBtn) {
       viewBtn.textContent = `VIEW: ${v.label}`;
       viewBtn.classList.toggle('is-active', viewIdx !== 0);
@@ -686,6 +733,7 @@ async function bootstrap() {
       camTgtX.target=(isPortrait?v.tgtP:v.tgtD)[0];
     }
 
+    if (garden.active) frameGarden();
     glassUI.setLayoutMode(isPortrait);
     if(gyroHudBtn) gyroHudBtn.hidden=!gyro.supported;
   }
@@ -722,6 +770,7 @@ async function bootstrap() {
   }
   const cabinet=createCabinet(desk,hero,cloth,selectDemo,i=>audio.playStoneClick(i));
   finishTimber(scene, textures.wood.map);
+  shadeRecess(desk);
   const updateDeskCache=createDeskSplatCache(renderer,scene,splatRoom,desk,cabinet,office.architecture);
   const drawerLabels=cabinet.proxies.map((mesh,i)=>{
     const btn=document.createElement('button');
@@ -800,6 +849,11 @@ async function bootstrap() {
 
   function selectDemo(idx, withSound = true) {
     const demo = DEMOS[idx];
+    presentPixel = idx===2 && cabinet.cut===2;
+    if (presentPixel) {
+      pixelPhase = -1.48;
+      prismAngVel.x = prismAngVel.y = 0;
+    } else if (idx===2) prismRot.z = .04;
     const setting=idx===2 && activeDemoIdx===2 ? weirParamSpring.target : demo.defaultParam;
     activeDemoIdx = idx;
     if(closeUp) frameInspection(idx);
@@ -937,6 +991,11 @@ async function bootstrap() {
     else if (k === 'l') toggleLabelsMode();
     else if (e.key === '5') inspectBonsai();
     else if (e.key === '6') inspectWeir();
+    else if (e.key === '7') enterGarden();
+    else if (e.key === 'Escape' && garden.active) {
+      if (garden.lamp) enterGarden();
+      else applyCameraView(0);
+    }
     else if (k === 'v') applyCameraView(walkMode ? 0 : viewIdx + 1);
     else if (!awayFromDesk() && !cabinet.paused && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault();
@@ -1026,6 +1085,7 @@ async function bootstrap() {
 
   // Multi-touch Pinch-to-Zoom tracking!
   const activeTouches = new Map();
+  let gardenTap = null;
   let lastPinchDist = 0;
 
   function setWeir(x){
@@ -1104,7 +1164,10 @@ async function bootstrap() {
 
   canvas.addEventListener('pointerdown', (e) => {
     audio.init();
+    if (garden.active) return garden.press(e);
     activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    gardenTap = walkMode && activeTouches.size === 1 && garden.target(e)
+      ? {x:e.clientX,y:e.clientY, id:e.pointerId} : null;
     if (activeTouches.size >= 2) {
       if(dragMode==='handkerchief') cloth.release();
       if(dragMode==='weir' && activeDemoIdx===0) cloth.resume();
@@ -1181,6 +1244,8 @@ async function bootstrap() {
   });
 
   canvas.addEventListener('pointermove', (e) => {
+    if (garden.active) return garden.move(e);
+    if (gardenTap && Math.hypot(gardenTap.x-e.clientX,gardenTap.y-e.clientY)>7) gardenTap=null;
     if (activeTouches.has(e.pointerId)) {
       activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
@@ -1263,6 +1328,7 @@ async function bootstrap() {
     if (dragMode === 'hero') {
       if (activeDemoIdx === 2) {
         // Crystal Prism: tactile 3D rotational drag with angular inertia!
+        presentPixel = false;
         prismAngVel.y = dx * 0.045;
         prismAngVel.x = dy * 0.032;
         prismRot.y += dx * 0.012;
@@ -1311,8 +1377,17 @@ async function bootstrap() {
       : 'default';
   });
 
+  function finishGardenTap(e) {
+    const tap = gardenTap;
+    gardenTap = null;
+    if (tap?.id !== e.pointerId || !walkMode || dragMode !== 'orbit' || e.type !== 'pointerup') return;
+    const dest = garden.target(e);
+    if (dest) enterGarden(dest === 'lamp');
+  }
   function onPointerRelease(e) {
+    if (garden.active) garden.release(e);
     if(!activeTouches.delete(e.pointerId)) return;
+    finishGardenTap(e);
     hoveredHit = null;
     if (dragMode === 'pinch') {
       if (activeTouches.size < 2) {
@@ -1341,6 +1416,7 @@ async function bootstrap() {
     'wheel',
     (e) => {
       e.preventDefault();
+      if (garden.active) return;
       if (walkMode) {
         camZoomSpring.target = Math.max(0.42, Math.min(1.28, camZoomSpring.target + e.deltaY * 0.0007));
       } else {
@@ -1362,15 +1438,19 @@ async function bootstrap() {
   const fogDay = new THREE.Color(0x9cb4cc);
   const fogCloud = new THREE.Color(0x7c8a98);
   const fogTwi = new THREE.Color(0x8a5238);
-  let shadowPose = null;
-  function shadowKey(hour, weirX) {
-    const roomKey = [activeCamId, tripod.group.visible, Math.round(hour * 120), props.shadowRevision];
+  const deskBounds = new THREE.Box3(new THREE.Vector3(-.8, .4, -1), new THREE.Vector3(.8, .69, -.14));
+  const worktopView = new THREE.Frustum(), worktopVP = new THREE.Matrix4();
+  function shadowKey(weirX) {
+    const roomKey = [office.garden.visible, activeCamId, tripod.group.visible, props.shadowRevision,
+      Math.round(desk.clockGroup.scale.x * 512), Math.round(desk.baroGroup.scale.x * 512)];
     if (cabinet.parked) return roomKey.join('/');
-    if (cabinet.busy || activeDemoIdx === 1 || activeDemoIdx === 3) return null;
-    const linen = cloth.mesh.geometry.attributes.position.version;
-    return [...roomKey, activeDemoIdx, linen, Math.round(weirX * 2048)].join('/');
+    if (cabinet.busy || activeDemoIdx === 1) return null;
+    if (activeDemoIdx === 3) roomKey.push(hero.incense.shadowRevision);
+    return [...roomKey, activeDemoIdx, Math.round(weirX * 2048)].join('/');
   }
-  const prepareDrawer = prepareMaterials(renderer, scene, camera, hero, mirror.view);
+  const prepareDrawer = prepareMaterials(renderer, scene, camera, hero, {
+    mirrorView: mirror.view, filters: projectDesk.view, cutSample: cabinet.cuts[0],
+  });
   let fpsAccum = 0;
   let fpsFrames = 0;
   let osdAccum = 0;
@@ -1432,29 +1512,27 @@ async function bootstrap() {
     // 3. Update the environment map and switch to the decoded regions once sorted.
     scene.environment = officeIBL.update(dayFactor, twilight, wx.cloudCover, wx.lightning);
     const splatReady = splatRoom.isReady();
-    if (splatReady && !usingSplatRoom) {
-      office.hallwaySpot.castShadow = false;
-      usingSplatRoom = true;
-    }
+    usingSplatRoom = splatReady;
     scene.environmentRotation.y = officeIBL.iblReadyCount >= officeIBL.neededCount ? Math.PI / 2 : 0;
     // Cloud hides direct sun long before it extinguishes the sky dome.
     // The garden streaming in must never turn down the room lights.
     const overcast = THREE.MathUtils.smoothstep(wx.cloudCover, .16, .98);
-    const sun = (dayFactor * (1 - twilight * .65) + .14 * twilight) * (1 - overcast * .99);
+    const lights = sourceBalance(dayFactor,twilight,overcast);
+    const { sky } = lights;
+    const sun = lights.sun / 5.655;
     const solarHour = THREE.MathUtils.clamp(activeHour, 5.5, 20);
     const azimuth = (solarHour - 11) * .207;
     sunLight.position.x = 4.86 * Math.sin(azimuth);
     sunLight.position.y = 1.18 + 2.24 * Math.sin((solarHour - 5.5) * Math.PI / 14.5);
-    const sky = dayFactor * (1 - .42 * overcast) * (1 - .48 * twilight) + .14 * twilight;
-    scene.environmentIntensity = .43 + .25 * sky;
-    sunLight.intensity = .055 + 5.6 * sun;
+    scene.environmentIntensity = .086 + .624 * sky;
+    sunLight.intensity = lights.sun;
     sunLight.color.setRGB(1, .84 - twilight * .36, .65 - twilight * .46);
-    deskLamp.intensity = 5.32 - 2.6 * sky;
-    hemiLight.intensity = .105 + .09 * dayFactor * overcast;
-    office.hallwaySpot.intensity = 2.25;
-    office.spillLight.intensity = .55;
-    office.lanternLight.intensity = .85 - .17 * dayFactor + .022 * Math.sin(time * 4.2);
-    office.indirect.update(sun, sky + wx.lightning * .65, deskLamp.intensity, twilight);
+    deskLamp.intensity = lights.lamp;
+    hemiLight.intensity = .004 + .079 * sky + .13 * dayFactor * overcast;
+    office.hallwaySpot.intensity = lights.hall;
+    office.spillLight.intensity = lights.spill;
+    office.oil.update(dt,time,lights.oil);
+    office.indirect.update(sun, sky + wx.lightning * .65, lights.lamp, twilight, lights.hall);
     lightningLight.intensity = wx.lightning * 6.5;
 
     // Update exterior atmospheric fog color & density to match time of day + weather
@@ -1574,8 +1652,8 @@ async function bootstrap() {
       camera.lookAt(target);
     } else {
       // Uncapped 360° orbit around target (starts aligned with tripod lens, leaves tripod planted when swiping!)
-      activeYaw = camYawSpring.step(dt) + gyroOff.yaw;
-      activePitch = Math.max(-0.36, Math.min(0.96, camPitchSpring.step(dt) + gyroOff.pitch + .223*trayFraming));
+      activeYaw = camYawSpring.step(dt) + (garden.active ? 0 : gyroOff.yaw);
+      activePitch = Math.max(-0.36, Math.min(garden.active ? 1.48 : 0.96, camPitchSpring.step(dt) + (garden.active ? 0 : gyroOff.pitch) + .223*trayFraming));
       activePitch = THREE.MathUtils.lerp(activePitch, .39, reveal);
       activeYaw *= 1-reveal;
       const dist = THREE.MathUtils.lerp(camDistSpring.step(dt) + .27*trayFraming, isPortrait?2.13:1.72, reveal);
@@ -1637,7 +1715,7 @@ async function bootstrap() {
     ringSpotLight.target.position.copy(ringTargetPos);
     ringSpotLight.target.updateMatrixWorld();
     // Walk can get within 15 cm of a book. Protect the close highlights.
-    const ringPower = walkMode ? 2.35 : 6.8;
+    const ringPower = lights.ring * (walkMode ? .35 : garden.lamp ? .18 : 1);
     ringSpotLight.intensity = ringVal * ringPower;
     ringFillLight.position.copy(camera.position);
     ringFillLight.intensity = ringVal * ringPower * .096;
@@ -1654,6 +1732,7 @@ async function bootstrap() {
     tripod.update(time, camera.position);
     // A lens looking down into the open tray is still on its own tripod.
     if (!walkMode && viewIdx===0 && Math.abs(activeYaw)<.22 && camera.position.z>.9) tripod.group.visible=false;
+    if (garden.active) tripod.group.visible=false;
     tripod.setRingLight(ringVal);
 
     office.windowGlassUniforms.uWind.value = wx.wind;
@@ -1695,12 +1774,7 @@ async function bootstrap() {
       // Crystal with independent angular inertia
       hero.prismGroup.visible = pVis > 0.02;
       if (hero.prismGroup.visible) {
-        if (dragMode !== 'hero') {
-          prismAngVel.y += (0.22 - prismAngVel.y) * Math.min(1, dt * 1.8);
-          prismAngVel.x *= Math.exp(-dt * 3.0);
-          prismRot.y += prismAngVel.y * dt;
-          prismRot.x += prismAngVel.x * dt;
-        }
+        turnGem(dt);
         hero.prismGroup.rotation.copy(prismRot);
         hero.prismGroup.position.y = HERO_CENTER.y + Math.sin(time * 1.2) * 0.012;
         hero.prismGroup.scale.setScalar(pVis);
@@ -1722,29 +1796,22 @@ async function bootstrap() {
       }
     }
 
-    // Cloth supplies a silhouette shadow. The remaining sculptures have a
-    // moving soft penumbra and actual key-light shadows on the live slab.
-    const heroShadowInfo = {
-      pos: fVis ? hero.ferroMesh.position : pVis ? hero.prismGroup.position : hero.incense.group.position,
-      strength: paused ? 0 : cabinet.lift * (fVis*.80+pVis*.36+iVis*.40),
-      radius: fVis?.22:pVis?.155:.13
-    };
-
-    splatRoom.overlay.visible = weirSplash.wet || heroShadowInfo.strength > .001;
-    splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, heroShadowInfo, camera, {
+    splatRoom.overlay.visible = weirSplash.wet;
+    splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, camera, {
       coverage: groveCoverage,
-      weather: {direction: hero.waterUniforms.uSunDir.value, sun, sky, hour: solarHour, lamp: deskLamp.intensity}
+      weather: {direction: hero.waterUniforms.uSunDir.value, sun, sky, hour: solarHour, lamp: deskLamp.intensity, ring: ringSpotLight.intensity / 6.8}
     });
+    garden.update(dt);
     updateDeskCache(camera,sceneRT,splatReady && !cabinet.busy && !walkMode && viewIdx===0
       && Math.abs(activeYaw)<.05 && camera.position.z>.25 && activePitch>.1 && activePitch<.7);
     needsSnapshot=wx.film>.02 || (!paused && (!!pVis || !isMobileGPU || (weirView && weirSplash.intercepted > 0)));
     hero.waterUniforms.uHasRefract.value=needsSnapshot?1:0;
-    // The crystal casts an analytic shadow. Its animation and the ring
-    // light do not invalidate the sun or lamp maps. Keep every sample
-    // for moving opaque subjects, and track the actual linen vertices.
-    const nextPose = splatReady ? shadowKey(solarHour, weirX) : null;
-    renderer.shadowMap.autoUpdate = nextPose === null || shadowPose !== nextPose;
-    shadowPose = nextPose;
+    // Keep moving light filters independent of the full-room depth maps.
+    const nextPose = splatReady ? shadowKey(weirX) : null;
+    worktopView.setFromProjectionMatrix(worktopVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    projectDesk(hero.waterUniforms.uSunDir.value, activeDemoIdx, nextPose, cabinet.parked,
+      !cabinet.parked || worktopView.intersectsBox(deskBounds));
+    refreshShadows(nextPose, Math.round(solarHour * 120));
     renderer.setRenderTarget(sceneRT);
     if (splatReady && !away && dragMode==='none' && (activeDemoIdx===0 || !cabinet.busy)) prepareDrawer();
     mirror.render(renderer, camera, paused || weirView ? -1 : activeDemoIdx, cabinet.lift, renderDetail);
@@ -1803,7 +1870,7 @@ async function bootstrap() {
       button.hidden=!atDesk || closeUp || camera.position.z<.35 || !p || p.x<-24 || p.x>vpWidth+24;
       if(button.hidden)return;
       // With a top drawer extended the lower pull can be occluded.
-      // Keep its touch target outside the tray so all three cuts can be picked.
+      // Keep its touch target outside the tray so all six cuts can be picked.
       const above = i%2 ? cabinet.drawers[i-1].group.position : null;
       const covered = above && above.z > pos.z+.07;
       button.classList.toggle('covered',!!covered);

@@ -3,6 +3,7 @@
 import { createZabutonMesh } from './zabuton.js';
 export { createZabutonMesh };
 import { RX, RY, RZ, CENTRE, stoneRadius } from './weirStone.js';
+import { readingStack } from './readingStack.js';
 import { weirBed } from './weirBed.js';
 import { createSlab, polishedStone, softenStoneNormals } from './stoneSlab.js';
 import { createClockDialCanvas, createBarometerDialCanvas, pressureAngle } from './deskDials.js';
@@ -154,25 +155,29 @@ export function buildResoluteSittingDesk(textures) {
 
   addPedestals(deskGroup, woodTrimMat);
 
-  // Set the carved panel into the 620 mm opening below the apron.
+  // The sitter faces -Z. Recess the relief just inside the rear uprights.
   const centerPanel = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.284, 0.038), darkGraniteCarvedMat);
-  centerPanel.position.set(0, 0.20, 0.24);
+  centerPanel.name = 'Window-facing relief';
+  centerPanel.position.set(0, 0.20, -0.331);
+  centerPanel.rotation.y = Math.PI;
+  // The sitter sees the uncarved back of the panel.
+  centerPanel.material = [woodTrimMat, woodTrimMat, woodTrimMat, woodTrimMat, darkGraniteCarvedMat, woodTrimMat];
   centerPanel.castShadow = true;
   centerPanel.receiveShadow = true;
   deskGroup.add(centerPanel);
 
   // Dark walnut architectural frame molding framing the central Resolute carved shield panel
   const frameTop = new THREE.Mesh(createBeveledBox(0.62, 0.03, 0.055, 0.003), woodTrimMat);
-  frameTop.position.set(0, 0.357, 0.245);
+  frameTop.position.set(0, 0.357, -0.337);
   frameTop.castShadow = frameTop.receiveShadow = true;
   deskGroup.add(frameTop);
   const frameBot = new THREE.Mesh(createBeveledBox(0.62, 0.022, 0.055, 0.003), woodTrimMat);
-  frameBot.position.set(0, 0.047, 0.245);
+  frameBot.position.set(0, 0.047, -0.337);
   frameBot.castShadow = frameBot.receiveShadow = true;
   deskGroup.add(frameBot);
   // Subtle recessed brass hairline accent across the Resolute center frieze
   const brassFrieze = new THREE.Mesh(createBeveledBox(1.52, 0.008, 0.012, 0.001), brassMat);
-  brassFrieze.position.set(0, 0.368, 0.391);
+  brassFrieze.position.set(0, 0.368, -0.391);
   deskGroup.add(brassFrieze);
 
   // =========================================================================
@@ -293,7 +298,7 @@ export function buildResoluteSittingDesk(textures) {
       map: clockDial.texture,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: clockDial.texture,
-      emissiveIntensity: 0.78,
+      emissiveIntensity: 0.26,
       roughness: 0.46,
       metalness: 0.08,
     })
@@ -376,7 +381,7 @@ export function buildResoluteSittingDesk(textures) {
       map: baroDial.texture,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: baroDial.texture,
-      emissiveIntensity: 0.78,
+      emissiveIntensity: 0.26,
       roughness: 0.48,
       metalness: 0.08,
     })
@@ -432,7 +437,7 @@ export function buildResoluteSittingDesk(textures) {
   const zabuton = createZabutonMesh(0.56, 0.075, 0.52, cushionMat);
   zabuton.position.set(0, 0.036, DESK_Z + 0.72);
   zabuton.rotation.y = 0.04;
-  group.add(zabuton);
+  group.add(zabuton, readingStack(textures));
 
   // Live vectors keep the slab shadows attached while the dials or pencil move.
   graniteMat.userData.contacts = {

@@ -32,8 +32,8 @@ function walnutSlab() {
   return geometry;
 }
 
-// An oiled, hand-burnished edge and a faint broken coaster imprint in the
-// finish. The imprint affects the spread of grazing reflections only.
+// Dried coffee concentrates along the receding edge. A little residue
+// soaked into the grain and two drops followed the cup when lifted.
 function satinFinish(shader) {
   shader.vertexShader =
     'varying vec3 vTimber;\n' +
@@ -56,12 +56,24 @@ function satinFinish(shader) {
         `
       #include <roughnessmap_fragment>
       vec2 local = vTimber.xz - vec2(.166,-.153);
-      float rim = abs(length(local) - .041);
-      float aa = max(.0004, fwidth(rim));
-      float trace = 1. - smoothstep(.001, .0015+aa, rim);
-      float broken = smoothstep(-.2,.9, sin(138.*local.x + 65.*local.y) + .22);
-      float worn = smoothstep(.012,.018,vTimber.y)*trace*broken*min(1.,.002/aa);
-      roughnessFactor = clamp(roughnessFactor + .049*worn - .052*burnish, .235, .72);
+      float grain = texture2D(map,vMapUv*3.1).r;
+      float rim = length(local)-.04+.00024*sin(480.*local.y)-grain*.002;
+      float aa = max(.00024,fwidth(rim));
+      float wet = .58+.26*sin(124.*local.x+55.*local.y)+.14*sin(367.*local.y);
+      float traced = 1.-smoothstep(.00065,.0011+aa+.0022*wet,abs(rim));
+      float haze = (1.-smoothstep(.001,.006+aa,abs(rim+.002))) * wet;
+      float coffee = traced*(.16+.93*wet)*min(1.,.004/aa)+.18*haze+.16*(1.-smoothstep(-.004,.001,rim));
+      float drip = min(length(local+vec2(.047,.037))-.003,length(local+vec2(.058,.041))-.00155);
+      float mark = smoothstep(.012,.018,vTimber.y)*(coffee+.62*(1.-smoothstep(-aa,aa,drip)));
+      float chip = length((vTimber.xz-vec2(-.108,-.337))*vec2(.4,1.));
+      float nick = (1.-smoothstep(.001,.005+aa,chip+grain*.004))*burnish;
+      diffuseColor.rgb *= mix(vec3(1.),vec3(.38,.19,.08),min(mark,1.));
+      // The residue feathering just outside the dark tide mark has
+      // clouded the varnish. It catches diffuse as well as raking light.
+      float blush = 1.-smoothstep(.0001,.0016+aa,abs(rim-.003));
+      diffuseColor.rgb += vec3(.046,.026,.008)*blush*wet;
+      diffuseColor.rgb += nick*vec3(.14,.08,.04);
+      roughnessFactor = clamp(roughnessFactor+.32*mark+.23*nick-.085*burnish, .235, .79);
     `
       );
 }

@@ -188,11 +188,6 @@ void main() {
   float veilAmt = uLiveFeed * 0.020 + uRingGlare * 0.012;
   if (veilAmt > 0.001) {
     col += min(vec3(1.0),bloom / max(bWeightSum,.001)) * veilAmt;
-    // Subtle warm-neutral circular front-element stray bounce when Ring Light is switched ON
-    if (uRingGlare > 0.01) {
-      float ringHalo = exp(-abs(length(centered) - 0.38) * 7.0) * 0.014 + 0.006 * (1.0 - r2 * 1.4);
-      col += vec3(1.0, 0.95, 0.89) * max(ringHalo, 0.0) * uRingGlare;
-    }
   }
 
   if (uAnamorphic > 0.01) {
@@ -206,7 +201,12 @@ void main() {
   // Optical vignetting and white balance precede filmic compression.
   col *= vec3(1.0 + uLensWarmth, 1.0, 1.0 - uLensWarmth * 0.88);
   col *= clamp(1.0 - r2 * (uLensVig + uLiveFeed * 0.10), 0.52, 1.0);
-  col = agxToneMap(col * uLensExposure * uAutoExposure);
+  // Roll the lowest sensor values into black without lifting the noise
+  // floor on unlit pixels. Keep brighter surfaces on the same AgX curve.
+  col *= uLensExposure * uAutoExposure;
+  float signal = dot(col,vec3(.2126,.7152,.0722));
+  float toe = smoothstep(0.,.007,signal);
+  col = agxToneMap(col)*mix(.72,1.,toe);
   // Subtle Punchy AgX cinema look: crisp shadow anchor & natural photographic saturation
   float lumaOut = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(lumaOut), col, mix(1.12, 1.05, uLiveFeed));
@@ -218,7 +218,7 @@ void main() {
   float tick = floor(uTime * 29.97);
   float grain = hashGrain(gl_FragCoord.xy + tick * 17.31) - .5;
   float gain = .38 + uLiveFeed * (.25 + .82 * uIsoNoise);
-  col = clamp(col + grain * uLensGrain * gain * (1.25 - lumaFinal), 0., 1.);
+  col = clamp(col + grain * uLensGrain * gain * (1.25 - lumaFinal) * smoothstep(.0,.045,lumaFinal), 0., 1.);
 
   fragColor = vec4(col, 1.0);
 }

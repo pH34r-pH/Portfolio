@@ -2,26 +2,8 @@ import { windowView } from './windowProbe.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createMagneticSurface, MAGNETIC_VERTEX } from './magneticSurface.js';
 import { createCaustics, photonSeeds } from './gemCaustics.js';
-import { createCut, CUT_NAMES, MAX_BATCHES } from './gemCuts.js';
-
-// Representative nD, red-violet spread (B–G), birefringence, and fitted
-// three-band optical depth per 25 cm of the enlarged display specimen.
-// nD ranges: https://www.gemsociety.org/article/table-refractive-index-double-refraction-gems/
-// Dispersion: https://www.gemselect.com/gem-info/dispersion-chart.php
-// Moissanite: GIA Gems & Gemology, Winter 1997, p. 266. Optical depth is
-// an art-directed specimen fit, not a measured universal color for a species.
-const SAMPLES = [
-  ['Moissanite', 2.648, 0.104, 0.043, [0.008, 0.01, 0.019]],
-  ['Pyrope garnet', 1.744, 0.022, 0.0, [0.68, 4.19, 3.04]],
-  ['Ruby', 1.762, 0.018, 0.008, [0.105, 3.95, 2.56]],
-  ['Citrine', 1.544, 0.013, 0.009, [0.045, 0.73, 3.04]],
-  ['Yellow sapphire', 1.762, 0.018, 0.008, [0.055, 0.21, 3.69]],
-  ['Emerald', 1.577, 0.014, 0.006, [3.6, 0.39, 1.64]],
-  ['Blue sapphire', 1.762, 0.018, 0.008, [3.88, 2.01, 0.19]],
-  ['Tanzanite', 1.691, 0.03, 0.009, [1.73, 2.43, 0.26]],
-  ['Amethyst', 1.544, 0.013, 0.009, [0.85, 2.98, 0.43]],
-  ['Diamond', 2.417, 0.044, 0.0, [0.003, 0.004, 0.006]],
-];
+import { createCut, CUT_NAMES, BOUNDARY } from './gemCuts.js';
+import { applySpecimen, GEM_NAMES, inclusionMasks, INCLUSIONS } from './gemSpecimens.js';
 
 const LIGHT = /* glsl */ `
 ${windowView}
@@ -179,90 +161,52 @@ void main() {
 }
 `;
 
-const BOUNDARY = /* glsl */ `
-uniform mat4 uToWorld;
-uniform mat3 uRotation;
-uniform mat4 uViewProjection;
-uniform mat4 uPlanes[${MAX_BATCHES}];
-uniform int uBatches;
-uniform vec3 uIndex;
-uniform float uBirefringence;
-uniform vec3 uOpticalDepth;
-uniform float uTanzanite;
-uniform float uDetail;
-uniform float uSpan;
-
-// Exact average of the s and p polarization reflectances at a dielectric
-// interface. The air-side cosine is the transmitted one for escaping rays.
-float dielectric(float air, float stone, float eta) {
-  vec2 a = vec2(air, eta * air);
-  vec2 b = vec2(eta * stone, stone);
-  vec2 r = (a - b) / max(a + b, vec2(.00001));
-  return .5 * dot(r, r);
-}
-
-// The ray starts inside the convex solid. Its exit is the earliest positive
-// outward plane crossing. The same geometry drives both the raster and rays.
-float exitFace(vec3 p, vec3 dir, out vec3 normal) {
-  float t = 100.0;
-  normal = vec3(0.,0.,1.);
-  for (int i = 0; i < uBatches; i++) {
-    mat4 f = uPlanes[i];
-    vec4 denom = f * vec4(dir, 0.);
-    // Reject receding planes and whole four-plane groups behind a closer exit.
-    vec4 distances = max(f * vec4(-p, 1.), vec4(0.));
-    if (!any(lessThan(distances, denom * t))) continue;
-    vec4 h = distances / max(denom, vec4(0.000001));
-    h = mix(vec4(100.), h, greaterThan(denom, vec4(0.000001)));
-    float m = min(min(h.x,h.y), min(h.z,h.w));
-    if (m < t) {
-      t = m;
-      int k = m == h.x ? 0 : (m == h.y ? 1 : (m == h.z ? 2 : 3));
-      normal = vec3(f[0][k], f[1][k], f[2][k]);
-    }
-  }
-  return min(t, 1.0);
-}
-
-`;
-
 const GEM = /* glsl */ `
 ${LIGHT}
 in vec3 vLocal;
 in vec4 vPolish;
 uniform sampler2D uRefractTex;
 ${BOUNDARY}
-vec3 exitLight(vec3 p, vec3 d) {
+${INCLUSIONS}
+vec3 exitLight(vec3 p, vec3 d, out vec3 direct) {
   vec3 hit = roomHit(p, d);
   vec3 sky = roomLight(hit, d);
-  vec3 direct = emitters(p, d, .003, hit);
-  if (uMirror > .5) return sky + direct;
+  direct = emitters(p, d, .003, hit);
+  if (uMirror > .5) return sky;
   vec4 clip = uViewProjection * vec4(hit,1.);
   vec2 uv = clip.xy / max(clip.w, .001) * .5 + .5;
   vec2 border = min(uv, 1. - uv);
   float visible = smoothstep(.0,.065,min(border.x,border.y));
   visible *= smoothstep(.15,.62,dot(d,normalize(hit - cameraPosition))) * step(0.,clip.w);
-  if (visible <= 0.) return sky + direct;
+  if (visible <= 0.) return sky;
   vec3 live = textureLod(uRefractTex, clamp(uv,.001,.999), 0.).rgb;
-  return mix(sky, live, visible) + direct;
+  return mix(sky, live, visible);
 }
 
-float throughGem(int band, vec3 incident, vec3 n, float eta, float absorption) {
+vec2 throughGem(int band, vec3 incident, vec3 n, float eta, float absorption,
+                float pixel, inout vec2 defects) {
   vec3 d = refract(incident, n, 1./eta);
   vec3 p = vLocal;
-  float radiance = 0., weight = 1.;
+  vec2 radiance = vec2(0.);
+  float weight = 1.;
   int limit = uMirror > .5 ? 4 : (uDetail > .72 ? 9 : 6);
   for (int stepIdx = 0; stepIdx < limit; stepIdx++) {
     vec3 outward;
     float t = exitFace(p, d, outward);
+    // Reuse the central ray for near-neutral defects. The first internal
+    // reflection can show a second, fainter view of the same inclusion.
+    if (pixel > .0 && stepIdx < 2) {
+      defects += inclusions(p, d, t, pixel) * (stepIdx == 0 ? 1. : .58 * weight);
+    }
     p += d * t;
     weight *= exp(-absorption * max(0., t) * 4.);
     if (weight < .003) break;
     vec3 exitDir = refract(d, -outward, eta);
     if (dot(exitDir,exitDir) > .01) {
       float fresnel = dielectric(dot(outward,exitDir), dot(outward,d), eta);
-      vec3 light = exitLight((uToWorld * vec4(p,1.)).xyz, uRotation * exitDir);
-      radiance += light[band] * weight * (1.-fresnel);
+      vec3 direct;
+      vec3 light = exitLight((uToWorld * vec4(p,1.)).xyz, uRotation * exitDir, direct);
+      radiance += vec2(light[band], direct[band]) * weight * (1.-fresnel);
       weight *= fresnel;
     }
     if (weight < (uDetail > .72 && uMirror < .5 ? .012 : .055)) break;
@@ -277,19 +221,25 @@ float throughGem(int band, vec3 incident, vec3 n, float eta, float absorption) {
     float window = smoothstep(-.12, .92, -ray.z + .18 * ray.y);
     vec3 ambient = vec3(.024,.018,.013) * uLampPower + vec3(.042,.055,.08) * uSky;
     ambient += window * (vec3(.02,.024,.039) + vec3(.15,.17,.21) * uSky);
-    radiance += weight * ambient[band] * exp(-.64 * absorption);
+    radiance.x += weight * ambient[band] * exp(-.64 * absorption);
   }
   return radiance;
 }
+
+// Overlapping display responses for 650, 560, 472, 600, 520 and 434 nm.
+// Co-located samples add to exact white. Separate refracted paths split
+// into warmer oranges, greens and violets instead of isolated RGB dots.
+const vec3 response[6] = vec3[6](
+  vec3(.47,.008,0.), vec3(.10,.427,.005), vec3(0.,.055,.51),
+  vec3(.409,.2,0.), vec3(0.,.31,.13), vec3(.021,0.,.355)
+);
 
 void main() {
   vec3 n = normalize(vNormal);
   vec3 incident = normalize(vWorldPos - cameraPosition);
   vec3 local = transpose(uRotation) * incident;
   float axial = local.y * local.y;
-  // Model the ordinary and extraordinary rays separately at inspection
-  // distance. Each also samples a different part of the spectral band.
-  float split = .5 * uBirefringence * (1.-axial);
+  float split = crystalSplit(local,n);
   vec3 eta = uIndex + split;
   vec3 absorb = uOpticalDepth + uTanzanite * vec3(.88, -.24, -.035) * (local.x*local.x-axial);
   // Resolve a sub-millimetre polished facet junction at the pixel footprint.
@@ -303,40 +253,35 @@ void main() {
   vec3 hit = roomHit(vWorldPos,d);
   vec3 reflected = roomLight(hit,d) + emitters(vWorldPos,d,footprint,hit);
   float air = clamp(dot(-local, polished),0.,1.);
-  vec3 F;
+  vec3 F = vec3(0.);
   vec3 transmitted = vec3(0.);
+  vec2 defects = vec2(0.);
+  float footprintLocal = max(length(dFdx(vLocal)), length(dFdy(vLocal)));
+  bool resolve = uSpecimen > 0. && uMirror < .5 && footprintLocal < .009;
   bool paired = uDetail > .85 && uMirror < .5;
   int rays = paired ? 6 : 3;
   for (int j = 0; j < rays; j++) {
     int i = j % 3;
     float stone = sqrt(1. - (1.-air*air)/(eta[i]*eta[i]));
     F[i] = dielectric(air,stone,eta[i]);
-    float offset = split + uSpan * vec3(.059,.072,.112)[i];
+    // Match the mean and variance of four wavelength/polarization
+    // combinations with two samples. Only dispersion tints the split.
+    float spectral = uSpan * vec3(.063,.078,.126)[i];
+    float offset = length(vec2(split,spectral));
     float index = eta[i] + (paired ? (j < 3 ? -offset : offset) : 0.);
-    transmitted[i] += throughGem(i, local, n, index, absorb[i]) * (paired ? .5 : 1.);
+    vec2 light = throughGem(i, local, n, index, absorb[i],
+                            resolve && j == 1 ? footprintLocal : .0, defects);
+    transmitted[i] += light.x * (paired ? .5 : 1.);
+    vec3 band = response[i] + response[i+3];
+    vec3 tint = paired ? mix(.5*band,response[j],spectral/max(offset,.00001)) : band;
+    transmitted += light.y * tint;
   }
+  vec3 fill = vec3(.10,.075,.057) * uLampPower + .105 * uSunColor + .20*uSky + .26*uRing;
+  transmitted *= 1. - min(.82, defects.r);
+  transmitted += defects.g * fill * exp(-absorb * .48);
   fragColor = vec4(mix(transmitted, reflected, F), uAlpha);
 }
 `;
-
-function applySpecimen(uniforms) {
-  const phase = THREE.MathUtils.clamp(uniforms.uDispersion.value, 0, 1) * (SAMPLES.length - 1);
-  const i = Math.floor(phase),
-    j = Math.min(i + 1, SAMPLES.length - 1);
-  const t = THREE.MathUtils.smoothstep(phase - i, 0, 1);
-  const a = SAMPLES[i],
-    b = SAMPLES[j];
-  const index = THREE.MathUtils.lerp(a[1], b[1], t);
-  const dispersion = THREE.MathUtils.lerp(a[2], b[2], t);
-  // Three bands sampling a two-term Cauchy fit, referenced to sodium D.
-  uniforms.uIndex.value.set(index - 0.15 * dispersion, index + 0.13 * dispersion, index + 0.61 * dispersion);
-  uniforms.uSpan.value = dispersion;
-  uniforms.uBirefringence.value = THREE.MathUtils.lerp(a[3], b[3], t);
-  uniforms.uTanzanite.value = (i === 7 ? 1 - t : 0) + (j === 7 ? t : 0);
-  for (let k = 0; k < 3; k++) {
-    uniforms.uOpticalDepth.value.setComponent(k, THREE.MathUtils.lerp(a[4][k], b[4][k], t));
-  }
-}
 
 function makeMagneticInk(light, center) {
   const ferroUniforms = {
@@ -389,6 +334,8 @@ function makeCrystal(light, center, refractTex, initialResolution) {
     uViewProjection: { value: new THREE.Matrix4() },
     uRotation: { value: new THREE.Matrix3() },
     uDispersion: { value: 0 },
+    uInclusions: { value: inclusionMasks(GEM_NAMES) },
+    uSpecimen: { value: 0 },
     uAlpha: { value: 1 },
     uIndex: { value: new THREE.Vector3() },
     uOpticalDepth: { value: new THREE.Vector3() },
@@ -397,6 +344,7 @@ function makeCrystal(light, center, refractTex, initialResolution) {
     uSpan: { value: 0 },
     uPlanes: { value: cuts[0].packed },
     uBatches: { value: cuts[0].batches },
+    uGirdle: { value: new THREE.Vector2() },
   };
   const prismGroup = new THREE.Group();
   const prism = new THREE.Mesh(
@@ -464,6 +412,8 @@ export function createDeskOptics(center, refractTex, initialResolution) {
     caustics.geometry = seeds[index];
     prismUniforms.uPlanes.value = cut.packed;
     prismUniforms.uBatches.value = cut.batches;
+    if (cut.girdle) prismUniforms.uGirdle.value.copy(cut.girdle);
+    else prismUniforms.uGirdle.value.set(0, 0);
     prism.name = CUT_NAMES[index];
   }
   setCut(0);
@@ -513,7 +463,7 @@ export function createDeskOptics(center, refractTex, initialResolution) {
       detail = THREE.MathUtils.clamp(level, 0, 1);
     },
     cutNames: CUT_NAMES,
-    gemNames: SAMPLES.map((g) => g[0]),
+    gemNames: GEM_NAMES,
     cutGeometry: (i) => cuts[i]?.geometry,
   };
   return { ferroMesh, ferroUniforms, prismGroup, prismUniforms, optics };

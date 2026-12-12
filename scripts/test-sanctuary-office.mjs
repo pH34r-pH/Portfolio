@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import * as THREE from 'three';
+import { installDeskReceivers } from '../site/experimental/src/v2/deskVisibility.js';
 import { createIndirectLight } from '../site/experimental/src/v2/indirectLight.js';
 import { makeSlabWear } from '../site/experimental/src/v2/surfaceWear.js';
 
@@ -37,17 +38,23 @@ brass.onBeforeCompile = (shader) => {
 const windowMap = new THREE.Texture();
 const pencil = new THREE.Vector3(0.6, 0.4255, -0.491);
 graniteMat.userData.contacts = { pencilBase: { value: pencil } };
-light.attachDesk(graniteMat, windowMap, true);
+light.attachDesk(graniteMat, windowMap);
 for (const mat of [graniteMat, brass, wood, brass]) group.add(new THREE.Mesh(undefined, mat));
 light.attachWorkspace({ group, graniteMat });
 
+const worktopAtlas = { value: new THREE.Texture() };
+installDeskReceivers({ worktopAtlas }, { group, graniteMat }, { mesh: new THREE.Group() },
+  { incense: { group: new THREE.Group() } });
 const slate = shaderOf(graniteMat);
-assert.ok(slate.fragmentShader.includes('directLight.color *= lampVisibility('));
+assert.equal(slate.uniforms.worktopAtlas, worktopAtlas);
+assert.ok(slate.fragmentShader.includes('windowSun(worktopPoint,worktopSun) * throughDesk(worktopPoint,0)'));
+assert.ok(slate.fragmentShader.includes('directLight.color *= throughDesk(worktopPoint,1)'));
+assert.ok(slate.fragmentShader.includes('directLight.color *= worktopLED;'));
 assert.ok(!slate.fragmentShader.includes('uniform highp sampler3D officeVolume'));
 assert.equal(slate.uniforms.pencilBase.value, pencil);
 const desktopSlate = new THREE.MeshPhysicalMaterial();
 light.attachDesk(desktopSlate, windowMap);
-assert.ok(!shaderOf(desktopSlate).fragmentShader.includes('lampVisibility'));
+assert.ok(!shaderOf(desktopSlate).fragmentShader.includes('worktopAtlas'));
 assert.notEqual(graniteMat.customProgramCacheKey(), desktopSlate.customProgramCacheKey());
 
 const metal = shaderOf(brass);

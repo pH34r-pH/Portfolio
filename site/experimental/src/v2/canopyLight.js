@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createTreeShadowPass, treeProjectors } from './treeShadow.js';
+import { sunAperture } from './roomSources.js';
 
 // Bend the geometry and sample both visibility maps at vertex frequency.
 // Resolve the changing normal and cuticle reflection across the blade per pixel.
@@ -99,6 +100,7 @@ const tissue = /* glsl */ `
 
 const lighting = /* glsl */ `
   ${treeProjectors}
+  ${sunAperture}
   uniform vec3 uTreeLampAxis;
   uniform vec3 uTreeLampProfile;
   uniform vec2 uTreeAir;
@@ -145,6 +147,7 @@ const lighting = /* glsl */ `
     sky += uCyclesLightning * vec3(.43,.57,.93);
     sky *= mix(vec3(1.),vec3(1.27,.84,.69),uCyclesTwilight);
     vec3 beam = mix(vec3(1.,.91,.79),vec3(1.,.53,.29),uCyclesTwilight)*uGroveEnergy.x;
+    beam *= windowSun(world.xyz, W);
     float t = clamp(2.+3.04*(W.x-.027),0.,4.);
     vec2 visibility = exposureAt(aLightBase,t);
     #ifndef MOSS
