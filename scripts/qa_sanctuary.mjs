@@ -125,7 +125,30 @@ try {
     await page.screenshot({ path: path.join(out, name + '.png') });
     console.log(name, await page.locator('#hud-fps').textContent());
   };
-  if (process.argv.includes('--macro')) {
+  if (process.argv.includes('--contact')) {
+    await wait(() => window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy);
+    await page.keyboard.press('4');
+    await wait(() => qa.cabinet.active === 3 && !qa.cabinet.busy);
+    await page.keyboard.press('6');
+    const slider = page.locator('#weir-control');
+    await slider.press('Home');
+    await wait(() => qa.desk.weirStone.position.x < -.4399);
+    await page.waitForTimeout(2350);
+    await shot('impact');
+    await wait(() => qa.weirSplash.intercepted > .99);
+    await wait(() => qa.weirSplash.impacts.w - qa.weirSplash.impacts.y > .056);
+    await slider.press('PageUp');
+    await wait(() => qa.desk.weirStone.position.x > -.353);
+    await page.waitForTimeout(1450);
+    await shot('clear');
+    await wait(() => qa.weirSplash.intercepted === 0);
+    await wait(() => qa.weirSplash.impacts.w - qa.weirSplash.impacts.y < .024);
+    await slider.press('Home');
+    await wait(() => qa.desk.weirStone.position.x < -.4399);
+    await page.waitForTimeout(1450);
+    await shot('return');
+    await wait(() => qa.weirSplash.impacts.w - qa.weirSplash.impacts.y > .056);
+  } else if (process.argv.includes('--macro')) {
     const { inspectDetails } = await import('./sanctuary-macro.mjs');
     await inspectDetails(page, shot, out, files);
   } else if (desktop) {

@@ -59,6 +59,7 @@ varying vec2 vProjection;
 uniform sampler2D uRefractTex;
 uniform sampler2D uWaveTex;
 uniform vec2 uResolution;
+uniform vec4 uLandings;
 uniform float uWaterPhase;
 uniform float uWeirX;
 uniform float uDayFactor;
@@ -194,10 +195,13 @@ void main() {
   ));
 
   // Disturbance at the inlet and the much smaller curl at the drain.
-  vec2 inlet = p - vec2(-0.491, ${(WEIR_Z - 0.047).toFixed(3)});
+  vec2 localWater = p - vec2(0., ${weirCenter});
+  vec2 inlet = localWater - uLandings.xy;
+  vec2 fork = localWater - uLandings.zw;
   vec2 drain = p - vec2(0.491, ${(WEIR_Z + 0.047).toFixed(3)});
-  float ripple = sin(length(inlet) * 380.0 - uWaterPhase * 100.0) * exp(-length(inlet) * 28.0);
-  N.xz += 0.11 * ripple * inlet / max(0.001, length(inlet));
+  vec2 dist = vec2(length(inlet),length(fork));
+  vec2 ripple = sin(dist * 380.0 - uWaterPhase * 100.0) * exp(-dist * 28.0);
+  N.xz += .065 * (ripple.x * inlet / max(.001, dist.x) + ripple.y * fork / max(.001, dist.y));
   N.xz += vec2(drain.y - drain.x, -drain.x - drain.y) * exp(-length(drain) * 57.0) * 9.0;
   // The capillary slope curls the reflection up the sides of the channel
   // and around the stone. A flat surface has no luminous painted rim.
@@ -259,7 +263,7 @@ void main() {
 
   float foam = smoothstep(.46, .98, max(wSample.a,vWaveFoam));
   vec3 col = mix(bed, refl, min(F,.94)) + specGlints;
-  float aeration = max(wSample.a, exp(-length(inlet) * 44.) * .84);
+  float aeration = max(wSample.a, exp(-min(dist.x,dist.y) * 56.) * .81);
   float sparkle = bubbles(pStream, uWaterPhase, aeration, length(fwidth(p)));
   col = mix(col, vec3(.58,.62,.65), foam * .13);
   col += (.23 + .72 * uDayFactor) * vec3(.85,.94,1.) * sparkle * uDetail;
@@ -288,6 +292,7 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
   const waterUniforms = {
     uRefractTex: { value: refractTex },
     uWaveTex: { value: dummyWaveTex },
+    uLandings: { value: new THREE.Vector4() },
     uResolution: { value: initialResolution.clone() },
     uWaterPhase: { value: 0.0 },
     uWeirX: { value: 0.0 },

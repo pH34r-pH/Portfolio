@@ -2,6 +2,7 @@
 
 import { createZabutonMesh } from './zabuton.js';
 export { createZabutonMesh };
+import { RX, RY, RZ, CENTRE, stoneRadius } from './weirStone.js';
 import { weirBed } from './weirBed.js';
 import { createSlab, polishedStone, softenStoneNormals } from './stoneSlab.js';
 import { createClockDialCanvas, createBarometerDialCanvas, pressureAngle } from './deskDials.js';
@@ -32,19 +33,17 @@ function addInstrumentFoot(group, finish, trim) {
   group.add(foot);
 }
 
-function createOrganicStoneGeometry(seed, rx, ry, rz) {
+function createOrganicStoneGeometry() {
   const geo = new THREE.SphereGeometry(1, 80, 52);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i);
     let y = pos.getY(i);
     let z = pos.getZ(i);
-    const n1 = Math.sin(x * 3.1 + seed) * Math.cos(z * 2.7 - seed * 0.6) * 0.09;
-    const n2 = Math.sin((x + z) * 5.2 + seed * 1.4) * 0.04;
-    const scale = 1.0 + n1 + n2;
-    x *= rx * scale;
-    y *= ry * scale;
-    z *= rz * scale;
+    const scale = stoneRadius(x, z);
+    x *= RX * scale;
+    y *= RY * scale;
+    z *= RZ * scale;
     // The centre is 36 mm above the gravel. Flatten the foot at that
     // depth without changing the contour where it pierces the surface.
     y = Math.max(-.036, y);
@@ -241,12 +240,15 @@ export function buildResoluteSittingDesk(textures) {
     clearcoat: 0.47,
     clearcoatRoughness: 0.155,
   });
+  const runoff = { value: null };
+  weirStoneMat.userData.runoff = runoff;
   weirStoneMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRunoff = runoff;
     softenStoneNormals(shader);
     const local = 'varying vec3 vRiverLocal;\n';
     shader.vertexShader = local + shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\n vRiverLocal = position;');
-    shader.fragmentShader = local + shader.fragmentShader.replace(
+    shader.fragmentShader = 'uniform sampler2D uRunoff;\n' + local + shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
        vec3 riverPoint = cameraPosition - vec3(vec4(vViewPosition,0.) * viewMatrix);
@@ -254,6 +256,8 @@ export function buildResoluteSittingDesk(textures) {
        float mottling = texture2D(map, wetUV).g;
        float film = 1. - smoothstep(.408, .432, riverPoint.y + .006 * mottling);
        vec3 p = vRiverLocal;
+       float runoff = texture2D(uRunoff, .5 + p.xz / .132).r;
+       film = max(film, smoothstep(.02, .87, runoff + .025 * mottling));
        float chip = sin(614. * p.x + 5. * sin(p.z * 90.)) * .00048 +
                     sin(1222. * p.z - 1513. * p.x) * .00016;
        float seam = chip + p.y + .36 * p.x - .26 * p.z + .0018 * sin(p.x * 106.)
@@ -270,8 +274,8 @@ export function buildResoluteSittingDesk(textures) {
       `
     );
   };
-  const weirStone = new THREE.Mesh(createOrganicStoneGeometry(9.4, 0.056, 0.042, 0.046), weirStoneMat);
-  weirStone.position.set(0, DESK_Y - 0.004, WEIR_Z);
+  const weirStone = new THREE.Mesh(createOrganicStoneGeometry(), weirStoneMat);
+  weirStone.position.set(0, DESK_Y + CENTRE, WEIR_Z);
   weirStone.castShadow = true;
   weirStone.receiveShadow = true;
   weirStone.userData = { kind: 'weir' };

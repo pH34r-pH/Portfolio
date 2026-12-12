@@ -2,13 +2,18 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { DESK_Y, WEIR_Z } from './deskBuilder.js';
 import { createBeveledBox } from './geoUtils.js';
 
-export const INLET_X = -0.491,
-  INLET_Z = WEIR_Z - 0.047;
+import { LIP, HEIGHT, WIDTH } from './weirStream.js';
+import { windowView } from './windowProbe.js';
 export const DRAIN_X = 0.491,
   DRAIN_Z = WEIR_Z + 0.047;
 
-export function addWeirCircuit(group) {
-  const brass = new THREE.MeshStandardMaterial({ color: 0xc49451, metalness: 0.82, roughness: 0.28 });
+export function addWeirCircuit(group, stream, finish = null) {
+  const brass = new THREE.MeshStandardMaterial({
+    color: 0xb58a48,
+    metalness: 0.89,
+    roughness: 0.41,
+    roughnessMap: finish,
+  });
   const iron = new THREE.MeshStandardMaterial({ color: 0x272b30, metalness: 0.76, roughness: 0.31 });
   function add(geo, material, x, y, z) {
     const mesh = new THREE.Mesh(geo, material);
@@ -19,10 +24,14 @@ export function addWeirCircuit(group) {
   }
 
   // Scalloped brass lip and a narrow slot fed up through the left cheek.
-  add(createBeveledBox(0.043, 0.062, 0.052, 0.004, 3), iron, -0.546, 0.031, INLET_Z);
-  add(createBeveledBox(0.048, 0.004, 0.056, 0.001), brass, -0.545, 0.002, INLET_Z);
-  add(createBeveledBox(0.067, 0.016, 0.052, 0.003, 3), brass, -0.536, 0.062, INLET_Z);
-  add(createBeveledBox(0.003, 0.007, 0.041, 0.001), iron, -0.502, 0.062, INLET_Z);
+  add(createBeveledBox(0.043, 0.062, 0.052, 0.004, 3), iron, -0.546, 0.031, WEIR_Z);
+  add(createBeveledBox(0.048, 0.004, 0.056, 0.001), brass, -0.545, 0.002, WEIR_Z);
+  const nozzle = createBeveledBox(0.083, 0.016, 0.052, 0.003, 4);
+  const uv = nozzle.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 3.9, 0.796 + uv.getY(i) * 1.25);
+  add(nozzle, brass, LIP - 0.043, HEIGHT, WEIR_Z);
+  add(createBeveledBox(0.077, 0.0022, 0.048, 0.0005), iron, LIP - 0.047, HEIGHT - 0.008, WEIR_Z);
+  add(createBeveledBox(0.003, 0.007, WIDTH + 0.002, 0.001), iron, LIP - 0.0015, HEIGHT, WEIR_Z);
 
   const grating = add(new THREE.CylinderGeometry(0.019, 0.018, 0.004, 36), iron, DRAIN_X, -0.036, DRAIN_Z);
   grating.name = 'Recessed drain';
@@ -37,38 +46,53 @@ export function addWeirCircuit(group) {
   }
   group.add(bars);
 
-  return addFallingSheet(add);
+  return addFallingSheet(add, stream);
 }
 
-function addFallingSheet(add) {
-  // Vertices follow the trajectory of a thin sheet leaving a horizontal slot.
-  // The stream narrows as it accelerates and terminates below the local level.
-  const uniforms = { uTime: { value: 0 }, uDrop: { value: 0.06 }, uDay: { value: 0 } };
+function addFallingSheet(add, stream) {
+  const uniforms = {
+    uTime: { value: 0 },
+    uIntercepted: { value: 0 },
+    uDay: { value: 0 },
+    uWindowMap: { value: null },
+    uRefractTex: { value: null },
+    uResolution: { value: new THREE.Vector2(1, 1) },
+    uHasRefract: { value: 0 },
+  };
   const fall = add(
-    new THREE.PlaneGeometry(1, 1, 18, 24),
+    stream.mesh,
     new THREE.ShaderMaterial({
       uniforms,
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
       vertexShader: /* glsl */ `
-      uniform float uTime;
-      uniform float uDrop;
       varying vec2 vUv;
       varying vec3 vWorld;
       void main() {
         vUv = uv;
-        float p = 1.0 - uv.y;
-        float age = p * sqrt(2.0 * uDrop / 9.81);
-        float flow = sin(43.0 * (uTime - age) + 16.0 * uv.x);
-        vec3 offset = vec3(0.117 * age + flow * p * 0.00055,
-                           -0.5 * 9.81 * age * age,
-                           (uv.x - 0.5) * 0.039 * (1.0 - 0.29 * p * p));
-        vWorld = (modelMatrix * vec4(offset, 1.0)).xyz;
+        vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
         gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
       }
     `,
-      fragmentShader: /* glsl */ `
+      fragmentShader: sheetFragment,
+    }),
+    0,
+    0,
+    WEIR_Z
+  );
+  fall.name = 'Spillway';
+  fall.renderOrder = 7;
+  fall.material.forceSinglePass = true;
+  return uniforms;
+}
+
+const sheetFragment = /* glsl */ `
+      ${windowView}
+      uniform sampler2D uRefractTex;
+      uniform float uHasRefract;
+      uniform vec2 uResolution;
+      uniform float uIntercepted;
       uniform float uTime;
       uniform float uDay;
       varying vec2 vUv;
@@ -76,26 +100,34 @@ function addFallingSheet(add) {
       void main() {
         vec3 N = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
         vec3 V = normalize(cameraPosition - vWorld);
-        float phase = 62.0 * uTime + 7.4 * vUv.y;
-        float thread = pow(0.5 + 0.5 * sin(49.0 * vUv.x + 0.62 * sin(phase)), 6.0);
-        float edge = smoothstep(0.77, 1.0, abs(vUv.x * 2.0 - 1.0));
-        float fresnel = pow(1.0 - abs(dot(N, V)), 3.0);
-        vec3 soft = mix(vec3(0.22, 0.26, 0.31), vec3(0.67, 0.73, 0.79), uDay);
-        gl_FragColor = vec4(soft + 0.58 * edge + 0.35 * thread + fresnel * 0.35,
-          min(0.90, 0.15 + edge * 0.46 + thread * 0.13 + fresnel * 0.31));
+        float phase = 49. * (uTime - vUv.y);
+        float rib = sin(41. * vUv.x + .82 * sin(phase + 11. * vUv.x)
+                      + .51 * sin(phase * 1.72 + vUv.x * 23.) + 1.2 * sin(19. * vUv.x));
+        float edge = smoothstep(.81, 1., abs(vUv.x * 2. - 1.));
+        N = normalize(N + vec3(.028 * sin(phase), .044 * cos(phase + 7. * vUv.x), .095 * rib));
+        float fresnel = .02 + .98 * pow(1. - abs(dot(N, V)), 5.);
+        vec3 R = reflect(-V, N);
+        vec3 room = mix(vec3(.055,.051,.047), vec3(.88,.92,.96), smoothstep(.03,.91,R.y));
+        vec3 pane = cityLight(R, 1.2);
+        vec3 reflected = mix(room * (.14 + .74*uDay), pane, smoothstep(.16,.76,-R.z));
+        float sparkle = pow(max(dot(R,normalize(vec3(-.72,.79,-.17))),0.), 95.);
+        float glint = edge * .21 + .083 * pow(max(0.,rib), 5.) + sparkle * .6;
+        float alpha = clamp(.063 + .76 * fresnel + glint, .065, .89);
+        vec3 color = reflected + vec3(.55,.68,.77) * glint * (.38 + uDay);
+        // Share the basin's unwarped background. At the crown a thin
+        // moving lens reveals the mineral vein through the running water.
+        if (uHasRefract > .5 && uIntercepted > .01) {
+          vec2 uv = gl_FragCoord.xy / uResolution;
+          vec3 front = faceforward(N, -V, N);
+          vec3 bend = mat3(viewMatrix) * (refract(-V, front, .7502) + V);
+          float film = smoothstep(.418,.441,vWorld.y) * smoothstep(.029,.064,vUv.y);
+          float lens = .014 + edge*.014 + .008 * rib;
+          vec2 offset = bend.xy * lens * vec2(uResolution.y / uResolution.x, 1.);
+          vec3 through = texture2D(uRefractTex, clamp(uv + offset,.001,.999)).rgb;
+          float transmission = (1. - alpha) * film * .69 * uIntercepted;
+          color = (color * alpha + through * transmission) / (alpha + transmission);
+          alpha += transmission;
+        }
+        gl_FragColor = vec4(color,alpha);
       }
-    `,
-    }),
-    -0.501,
-    0.062,
-    INLET_Z
-  );
-  fall.name = 'Spillway';
-  fall.renderOrder = 7;
-  fall.material.forceSinglePass = true;
-  return (dt, level, day) => {
-    uniforms.uTime.value = (uniforms.uTime.value + dt) % 1000;
-    uniforms.uDrop.value = 0.062 + 0.04 - level + 0.003;
-    uniforms.uDay.value = day;
-  };
-}
+    `;

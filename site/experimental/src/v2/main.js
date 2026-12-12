@@ -5,6 +5,7 @@
  */
 import { createRenderBudget, renderRatio } from './renderBudget.js';
 import { prepareMaterials } from './prepareMaterials.js';
+import { stoneRoll } from './weirStone.js';
 import { connectWeir } from './weirControl.js';
 import { createWindowProbe } from './windowProbe.js';
 import { createHandkerchief } from './handkerchief.js';
@@ -146,7 +147,8 @@ async function bootstrap() {
   scene.add(office.room);
 
   // V14 High-Density 96x20 Shallow-Water Slosh, 280 Glass-Clear 3D Splash Droplets & Dynamic Drying Wetness Map!
-  const weirSplash = createWeirSplashSystem();
+  const weirSplash = createWeirSplashSystem(Math.random, desk.brassMat.roughnessMap);
+  desk.weirStone.material.userData.runoff.value = weirSplash.runoff;
   scene.add(weirSplash.group);
 
   const splatRoom = createSplatSanctuary(scene, renderer, weirSplash.wetTex, isMobileGPU, office.showFallback);
@@ -165,6 +167,8 @@ async function bootstrap() {
   const hero = createHeroShowcase(textures, refraction, initRes);
   hero.ferroUniforms.uWindowMap.value = windowProbe.texture;
   hero.waterUniforms.uWaveTex.value = weirSplash.waveTex;
+  hero.waterUniforms.uLandings.value = weirSplash.impacts;
+  weirSplash.shareOptics(hero.waterUniforms);
   scene.add(hero.group,hero.incense.light);
   hero.waterMesh.onBeforeRender=captureBackground;
   hero.prismGroup.children[0].onBeforeRender=captureBackground;
@@ -1495,7 +1499,7 @@ async function bootstrap() {
         camTgtX.target = weirX * 1.067;
         camYawSpring.target = weirX < 0 ? 1.04 * weirX : .48 * weirX;
       }
-      desk.weirStone.rotation.z = Math.max(-0.14, Math.min(0.14, -weirVel * 0.04));
+      desk.weirStone.rotation.z = stoneRoll(weirVel);
 
       // Properly time-integrated water phase + V14 high-density 96x20 shallow-water sloshing & crystal droplets!
       waterPhase += dt * (0.14 + 0.07 * weirParam);
@@ -1727,7 +1731,7 @@ async function bootstrap() {
     splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, heroShadowInfo, camera, groveCoverage);
     updateDeskCache(camera,sceneRT,splatReady && !cabinet.busy && !walkMode && viewIdx===0
       && Math.abs(activeYaw)<.05 && camera.position.z>.25 && activePitch>.1 && activePitch<.7);
-    needsSnapshot=wx.film>.02 || (!paused && (!!pVis || !isMobileGPU));
+    needsSnapshot=wx.film>.02 || (!paused && (!!pVis || !isMobileGPU || (weirView && weirSplash.intercepted > 0)));
     hero.waterUniforms.uHasRefract.value=needsSnapshot?1:0;
     // The crystal casts an analytic shadow. Its animation and the ring
     // light do not invalidate the sun or lamp maps. Keep every sample
