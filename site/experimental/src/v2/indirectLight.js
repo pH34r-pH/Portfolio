@@ -20,6 +20,40 @@ const declaration = /* glsl */ `
   }
 `;
 
+// Metre-scale contact footprints. A tight occlusion at the edge opens out
+// into a softer penumbra. The dial groups advance and scale on selection.
+const contacts = /* glsl */ `
+  uniform vec3 clockBase, barometerBase, pencilBase;
+
+  float edgeDistance(vec2 p, vec2 halfSize, vec2 axis) {
+    vec2 local = vec2(dot(p, axis), dot(p, vec2(-axis.y, axis.x)));
+    return length(max(abs(local) - halfSize, 0.));
+  }
+  float contactLight(float distanceToEdge, float width) {
+    float decay = exp2(-distanceToEdge / width);
+    float tight = decay * decay;
+    return 1. - decay * (.43 + .47 * tight * tight);
+  }
+  float deskLight(vec2 p) {
+    if (p.y > -.38) return 1.;
+    vec2 lead = p - pencilBase.xz;
+    float pencil = length(vec2(max(0.,abs(lead.x - .003) - .077), lead.y));
+    float light = contactLight(pencil, .005);
+    if (abs(p.x) < .26 || p.y > -.46) return light;
+    vec3 dial = p.x > 0. ? clockBase : barometerBase;
+    vec2 offset = vec2(abs(p.x), p.y) - vec2(abs(dial.x), dial.z);
+    float scale = (dial.y - .42) / .078;
+    float foot = edgeDistance(offset / scale, vec2(.043,.031), vec2(.94275,.33349));
+    light *= mix(1., contactLight(foot, .035), smoothstep(.26, .34, abs(p.x)));
+    if (p.x < 0.) {
+      float cup = max(0., length(p - vec2(-.64,-.70)) - .026);
+      return light * contactLight(cup, .022);
+    }
+    float pad = edgeDistance(p - vec2(.64,-.675), vec2(.0785,.105), vec2(.99281,.11971));
+    return light * contactLight(pad, .012);
+  }
+`;
+
 const stone = /* glsl */ `
   vec3 P = cameraPosition - vec3(vec4(vViewPosition, 0.) * viewMatrix);
   if (P.y > .416) {
@@ -32,12 +66,7 @@ const stone = /* glsl */ `
     float windowRefl = (1.-smoothstep(-sigma, sigma, max(edge.x, edge.y))) * step(.01, -R.z);
     windowRefl *= mix(.36, 1., smoothstep(.01, .035+.33*sigma, abs(abs(q.x)-1.16)));
     float f = .028+.972*pow(1.-clamp(dot(N,eye),0.,1.),5.);
-    // The two brass instrument feet and the pad stay on the desk.
-    vec2 foot = (vec2(abs(P.x),P.z)-vec2(.456,-.85))*vec2(.8,1.22);
-    vec2 pad = P.xz - vec2(.64,-.675);
-    vec2 pot = P.xz - vec2(-.64,-.70);
-    float ao = (1.-.83*exp(-dot(foot,foot)*128.)) * (1.-.84*exp(-dot(pad,pad)*76.));
-    ao *= 1.-.78*exp(-dot(pot,pot)*173.);
+    float ao = deskLight(P.xz);
     reflectedLight.directDiffuse *= sqrt(ao);
     reflectedLight.directSpecular *= sqrt(ao);
     vec2 uv = (P.xz + vec2(.775,.99)) / vec2(1.55,.82);
@@ -86,7 +115,7 @@ export function createIndirectLight() {
       prior.call(this, shader, renderer);
       Object.assign(shader.uniforms, uniforms);
       shader.fragmentShader =
-        (id === 'slate' ? windowView : '') +
+        (id === 'slate' ? windowView + contacts : '') +
         declaration +
         shader.fragmentShader.replace('#include <aomap_fragment>', '#include <aomap_fragment>\n' + lighting);
     };
@@ -97,6 +126,7 @@ export function createIndirectLight() {
     uniforms,
     attachDesk(material, texture) {
       uniforms.uWindowMap = { value: texture };
+      Object.assign(uniforms, material.userData.contacts);
       attach(material, stone, 'slate');
     },
     attachPlane(material, row) {

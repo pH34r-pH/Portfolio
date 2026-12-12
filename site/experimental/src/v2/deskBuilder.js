@@ -33,6 +33,56 @@ function addInstrumentFoot(group, finish, trim) {
   group.add(foot);
 }
 
+// A single turned case includes the back cover seam, stepped bezel and
+// retaining lip. Radii and axial distances are in millimetres.
+function addDialCase(group, material, kind) {
+  const profile = [
+    [0, -16], [68, -16], [70.5, -15.7], [71.8, -14.4], [72, -13],
+    [72, -11.4], [71.6, -11], [70.7, -10.9], [70.7, -10], [71.6, -9.8],
+    [71.8, -9], [69.6, 10.5], [69, 12], [67.6, 12.6], [67.6, 13.5],
+    [68.4, 13.9], [68.4, 16.9], [68, 18.1], [65, 21.1], [63.4, 21.8],
+    [60, 21.8], [58.6, 21.2], [57.8, 19.8], [57.8, 16], [0, 16],
+  ].map(([r, z]) => new THREE.Vector2(r / 1000, z / 1000));
+  const housing = new THREE.Mesh(new THREE.LatheGeometry(profile, 64), material);
+  housing.rotation.x = Math.PI / 2;
+  housing.castShadow = housing.receiveShadow = true;
+  housing.userData.kind = kind;
+  group.add(housing);
+}
+
+// Cut the two carcasses from different strips of veneer. On the exposed
+// ends of the uprights the grain runs vertically, along the stile.
+function addPedestals(group, material) {
+  for (const side of [-1, 1]) {
+    const px = side * 0.53;
+    // Keep the back, uprights, shelves and cornice flush at each joint.
+    for (const [x, y, z, w, h, d, bevel] of [
+      [px, 0.194, -0.36, 0.44, 0.316, 0.02, 0.002],
+      [px - 0.204, 0.194, 0.01, 0.032, 0.316, 0.72, 0.002],
+      [px + 0.204, 0.194, 0.01, 0.032, 0.316, 0.72, 0.002],
+      [px, 0.044, 0.01, 0.376, 0.016, 0.72, 0.002],
+      [px, 0.192, 0.01, 0.376, 0.014, 0.72, 0.002],
+      [px, 0.342, 0.01, 0.376, 0.016, 0.72, 0.002],
+      [px, 0.018, 0, 0.48, 0.036, 0.78, 0.004],
+      [px + side * 0.0075, 0.362, 0, 0.455, 0.02, 0.77, 0.003],
+      [px + side * 0.229, 0.19, 0, 0.018, 0.25, 0.62, 0.003],
+    ]) {
+      const geometry = createBeveledBox(w, h, d, bevel);
+      const { uv, normal } = geometry.attributes;
+      for (let i = 0; i < uv.count; i++) {
+        const stile = h > w && Math.abs(normal.getZ(i)) > 0.7;
+        const u = stile ? uv.getY(i) : uv.getX(i);
+        const v = stile ? -uv.getX(i) : uv.getY(i);
+        uv.setXY(i, u + 1.71 * x, v * 0.76 + 3.02 * y + x);
+      }
+      const plank = new THREE.Mesh(geometry, material);
+      plank.position.set(x, y, z);
+      plank.castShadow = plank.receiveShadow = true;
+      group.add(plank);
+    }
+  }
+}
+
 function createOrganicStoneGeometry() {
   const geo = new THREE.SphereGeometry(1, 80, 52);
   const pos = geo.attributes.position;
@@ -76,8 +126,8 @@ export function buildResoluteSittingDesk(textures) {
     color: 0x957762,
     roughness: 0.46,
     metalness: 0.02,
-    clearcoat: 0.14,
-    clearcoatRoughness: 0.36,
+    clearcoat: 0.11,
+    clearcoatRoughness: 0.42,
   });
 
   const brushed = brushedFinish();
@@ -95,33 +145,6 @@ export function buildResoluteSittingDesk(textures) {
     roughness: 0.335,
   });
 
-  // Soft radial ambient-occlusion contact-shadow texture grounding every desk object onto the basalt slab!
-  const aoCanvas = document.createElement('canvas');
-  aoCanvas.width = 128;
-  aoCanvas.height = 128;
-  const aoCtx = aoCanvas.getContext('2d');
-  const aoGrad = aoCtx.createRadialGradient(64, 64, 14, 64, 64, 62);
-  aoGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.78)');
-  aoGrad.addColorStop(0.52, 'rgba(0, 0, 0, 0.36)');
-  aoGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
-  aoCtx.fillStyle = aoGrad;
-  aoCtx.fillRect(0, 0, 128, 128);
-  const deskContactAoTex = new THREE.CanvasTexture(aoCanvas);
-  const deskContactAoMat = new THREE.MeshBasicMaterial({
-    map: deskContactAoTex,
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.65,
-  });
-  function addDeskContactAO(x, z, sx, sz) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(sx, sz), deskContactAoMat);
-    m.rotation.x = -Math.PI / 2;
-    // renderOrder = 2 draws grounded contact shadows cleanly ON TOP of the 3DGS splatted desk (renderOrder = 1)!
-    m.position.set(x, DESK_Y + 0.0022, z);
-    m.renderOrder = 2;
-    group.add(m);
-  }
-
   // =========================================================================
   // 1. FULL 3D RESOLUTE-STYLED BASE (Japanese Sitting Height: 0.42m total!)
   // =========================================================================
@@ -129,54 +152,23 @@ export function buildResoluteSittingDesk(textures) {
   deskGroup.position.set(0, 0, DESK_Z);
   group.add(deskGroup);
 
-  // Left & Right Carved Pedestal Cabinets (facing camera cleanly!)
-  const pedW = 0.44, pedH = 0.34, pedD = 0.74;
-  for (const side of [-1, 1]) {
-    const px = side * 0.53;
-    // Open bays. All parts stay visible when the room splat is ready.
-    for (const [x,y,z,w,h,d] of [
-      [px,.189,-.36,pedW,.326,.02],
-      [px-.204,.189,0,.032,.326,pedD],[px+.204,.189,0,.032,.326,pedD],
-      [px,.044,0,.38,.016,pedD],[px,.192,0,.38,.014,pedD],[px,.342,0,.38,.016,pedD]
-    ]) {
-      const timber = new THREE.Mesh(createBeveledBox(w,h,d,.002),woodTrimMat);
-      timber.position.set(x,y,z);
-      timber.castShadow=timber.receiveShadow=true;
-      deskGroup.add(timber);
-    }
+  addPedestals(deskGroup, woodTrimMat);
 
-    // Stepped Resolute plinth base resting solidly on the black corporate carpet
-    const plinth = new THREE.Mesh(createBeveledBox(pedW + 0.04, 0.036, pedD + 0.04, 0.004), woodTrimMat);
-    plinth.position.set(px, 0.018, 0);
-    plinth.castShadow = true;
-    plinth.receiveShadow = true;
-    deskGroup.add(plinth);
-
-    // Upper cornice molding directly under the mitered granite slab
-    const cornice = new THREE.Mesh(createBeveledBox(pedW + 0.03, 0.024, pedD + 0.03, 0.003), woodTrimMat);
-    cornice.position.set(px, pedH + 0.028, 0);
-    deskGroup.add(cornice);
-
-    // Side recessed architectural panels on outer flanks (-X and +X)
-    const sidePanel = new THREE.Mesh(createBeveledBox(0.018, 0.25, pedD - 0.12, 0.003), woodTrimMat);
-    sidePanel.position.set(px + side * (pedW * 0.5 + 0.004), 0.19, 0);
-    deskGroup.add(sidePanel);
-  }
-
-  // Central Resolute-Styled Carved Modesty / Shield Panel spanning between the two pedestals!
-  // Slightly recessed under the front overhang so sitting knees tuck comfortably, yet clearly visible to camera!
-  const centerPanel = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.30, 0.038), darkGraniteCarvedMat);
+  // Set the carved panel into the 620 mm opening below the apron.
+  const centerPanel = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.284, 0.038), darkGraniteCarvedMat);
   centerPanel.position.set(0, 0.20, 0.24);
   centerPanel.castShadow = true;
   centerPanel.receiveShadow = true;
   deskGroup.add(centerPanel);
 
   // Dark walnut architectural frame molding framing the central Resolute carved shield panel
-  const frameTop = new THREE.Mesh(createBeveledBox(0.68, 0.026, 0.055, 0.003), woodTrimMat);
-  frameTop.position.set(0, 0.355, 0.245);
+  const frameTop = new THREE.Mesh(createBeveledBox(0.62, 0.03, 0.055, 0.003), woodTrimMat);
+  frameTop.position.set(0, 0.357, 0.245);
+  frameTop.castShadow = frameTop.receiveShadow = true;
   deskGroup.add(frameTop);
-  const frameBot = new THREE.Mesh(createBeveledBox(0.68, 0.026, 0.055, 0.003), woodTrimMat);
-  frameBot.position.set(0, 0.045, 0.245);
+  const frameBot = new THREE.Mesh(createBeveledBox(0.62, 0.022, 0.055, 0.003), woodTrimMat);
+  frameBot.position.set(0, 0.047, 0.245);
+  frameBot.castShadow = frameBot.receiveShadow = true;
   deskGroup.add(frameBot);
   // Subtle recessed brass hairline accent across the Resolute center frieze
   const brassFrieze = new THREE.Mesh(createBeveledBox(1.52, 0.008, 0.012, 0.001), brassMat);
@@ -291,15 +283,8 @@ export function buildResoluteSittingDesk(textures) {
   clockGroup.position.set(0.456, DESK_Y + 0.078, DESK_Z - 0.27);
   clockGroup.rotation.set(-0.22, -0.34, 0);
   group.add(clockGroup);
-  addDeskContactAO(0.456, DESK_Z - 0.27, 0.145, 0.085);
 
-  const clockHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.072, 0.032, 40), titaniumMat);
-  clockHousing.rotation.x = Math.PI / 2;
-  clockHousing.castShadow = true;
-  clockHousing.receiveShadow = true;
-  clockHousing.userData = { kind: 'clock' };
-  clockGroup.add(clockHousing);
-
+  addDialCase(clockGroup, titaniumMat, 'clock');
   addInstrumentFoot(clockGroup, titaniumMat, woodTrimMat);
 
   const clockFace = new THREE.Mesh(
@@ -317,11 +302,6 @@ export function buildResoluteSittingDesk(textures) {
   clockFace.receiveShadow = true;
   clockFace.userData = { kind: 'clock' };
   clockGroup.add(clockFace);
-
-  // Machined 3D stepped titanium bezel ring framing the recessed enamel dial
-  const clockBezelRing = new THREE.Mesh(new THREE.TorusGeometry(0.063, 0.0052, 14, 44), titaniumMat);
-  clockBezelRing.position.z = 0.0175;
-  clockGroup.add(clockBezelRing);
 
   // Physical 3D metallic horological hands hovering 3mm above the dial face!
   const steelHandMat = new THREE.MeshStandardMaterial({ color: 0xe6edf6, metalness: 0.92, roughness: 0.18 });
@@ -360,17 +340,17 @@ export function buildResoluteSittingDesk(textures) {
 
   // Curved domed sapphire crystal lens catching authentic specular highlights!
   const sapphireMat = new THREE.MeshPhysicalMaterial({
-    color: 0xf4f9ff,
+    color: 0x455567,
     transparent: true,
-    opacity: 0.10,
+    opacity: 0.14,
+    depthWrite: false,
     roughness: 0.025,
     metalness: 0.0,
     clearcoat: 1.0,
     clearcoatRoughness: 0.02,
     ior: 1.77,
-    reflectivity: 0.96,
   });
-  const domeGeo = new THREE.SphereGeometry(0.115, 28, 12, 0, Math.PI * 2, 0, 0.56);
+  const domeGeo = new THREE.SphereGeometry(0.115, 48, 10, 0, Math.PI * 2, 0, 0.56);
   domeGeo.rotateX(Math.PI / 2);
   const clockGlass = new THREE.Mesh(domeGeo, sapphireMat);
   clockGlass.position.z = -0.079;
@@ -386,15 +366,8 @@ export function buildResoluteSittingDesk(textures) {
   baroGroup.position.set(-0.456, DESK_Y + 0.078, DESK_Z - 0.27);
   baroGroup.rotation.set(-0.22, 0.34, 0);
   group.add(baroGroup);
-  addDeskContactAO(-0.456, DESK_Z - 0.27, 0.145, 0.085);
 
-  const baroBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.072, 0.032, 40), brassMat);
-  baroBezel.rotation.x = Math.PI / 2;
-  baroBezel.castShadow = true;
-  baroBezel.receiveShadow = true;
-  baroBezel.userData = { kind: 'barometer' };
-  baroGroup.add(baroBezel);
-
+  addDialCase(baroGroup, brassMat, 'barometer');
   addInstrumentFoot(baroGroup, woodTrimMat, brassMat);
 
   const baroFace = new THREE.Mesh(
@@ -412,10 +385,6 @@ export function buildResoluteSittingDesk(textures) {
   baroFace.receiveShadow = true;
   baroFace.userData = { kind: 'barometer' };
   baroGroup.add(baroFace);
-
-  const baroBezelRing = new THREE.Mesh(new THREE.TorusGeometry(0.063, 0.0054, 14, 44), brassMat);
-  baroBezelRing.position.z = 0.0175;
-  baroGroup.add(baroBezelRing);
 
   // Physical 3D tapered antique-bronze barometer needle + cap
   const baroNeedlePivot = new THREE.Group();
@@ -465,6 +434,13 @@ export function buildResoluteSittingDesk(textures) {
   zabuton.rotation.y = 0.04;
   group.add(zabuton);
 
+  // Live vectors keep the slab shadows attached while the dials or pencil move.
+  graniteMat.userData.contacts = {
+    clockBase: { value: clockGroup.position },
+    barometerBase: { value: baroGroup.position },
+    pencilBase: { value: new THREE.Vector3() },
+  };
+
   function setStaticVisible(visible) {
     deskGroup.visible = visible;
     zabuton.visible = visible;
@@ -476,7 +452,6 @@ export function buildResoluteSittingDesk(textures) {
     woodTrimMat,
     brassMat,
     titaniumMat,
-    deskContactAoMat,
     deskGroup,
     zabuton,
     weirStone,

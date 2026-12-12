@@ -15,15 +15,43 @@ function ruledPage() {
   page.width = 450;
   page.height = 588;
   const ctx = page.getContext('2d');
-  ctx.fillStyle = '#fff';
+  const fold = ctx.createLinearGradient(0, 0, 0, 52);
+  fold.addColorStop(0, '#c6bba8');
+  fold.addColorStop(0.45, '#ebe1d2');
+  fold.addColorStop(1, '#ffffff');
+  ctx.fillStyle = fold;
   ctx.fillRect(0, 0, page.width, page.height);
-  ctx.fillStyle = '#b7ccda';
-  for (let row = 57; row < 571; row += 21) ctx.fillRect(20, row, 410, 1.25);
-  ctx.fillStyle = '#e7ba9b';
-  ctx.fillRect(53, 42, 1.25, 531);
+  ctx.fillStyle = '#779fb7';
+  for (let row = 63; row < 571; row += 24) ctx.fillRect(18, row, 414, 1.9);
+  ctx.fillStyle = '#d78473';
+  ctx.fillRect(53, 42, 1.8, 531);
+  // The 21 mm binding pitch gives 63 pixels between punch holes.
+  for (let x = 36; x < 450; x += 63) {
+    const hole = ctx.createRadialGradient(x, 24, 5, x, 24, 14);
+    hole.addColorStop(0, '#4c3b2e');
+    hole.addColorStop(0.24, 'rgba(87,59,40,.32)');
+    hole.addColorStop(1, 'rgba(87,59,40,0)');
+    ctx.fillStyle = hole;
+    ctx.fillRect(x - 14, 10, 28, 28);
+  }
   const map = new THREE.CanvasTexture(page);
   map.anisotropy = 4;
   map.colorSpace = THREE.SRGBColorSpace;
+  return map;
+}
+
+function pageEdges() {
+  const edge = document.createElement('canvas');
+  edge.width = 1;
+  edge.height = 64;
+  const ctx = edge.getContext('2d');
+  ctx.fillStyle = '#f5efdf';
+  ctx.fillRect(0, 0, 1, 64);
+  ctx.fillStyle = '#b8a58e';
+  for (const line of [2, 5, 9, 14, 16, 19, 26, 32, 37, 41, 47, 49, 55, 61]) ctx.fillRect(0, line, 1, 1);
+  const map = new THREE.CanvasTexture(edge);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.repeat.y = 0.35 / 0.009; // Undo the common box UV scale for the 9 mm page block.
   return map;
 }
 
@@ -34,6 +62,7 @@ function stationeryMaterials(desk, water) {
   const cover = new THREE.MeshStandardMaterial({ color: 0x572f1a, roughness: 0.73 });
   const paper = new THREE.MeshStandardMaterial({ color: 0xe4d3ae, roughness: 0.86, side: THREE.DoubleSide });
   const block = paper.clone();
+  block.map = pageEdges();
   paper.map = ruledPage();
   const graphite = new THREE.MeshStandardMaterial({ color: 0x20222a, roughness: 0.6 });
   const cedar = new THREE.MeshStandardMaterial({ color: 0xc0945b, roughness: 0.65 });
@@ -50,7 +79,12 @@ function stationeryMaterials(desk, water) {
         'varying vec3 surfacePoint;\n' +
         shader.vertexShader.replace(
           '#include <project_vertex>',
-          '#include <project_vertex>\nsurfacePoint=(modelMatrix*vec4(transformed,1.)).xyz;'
+          `#include <project_vertex>
+          vec4 wetPoint = vec4(transformed, 1.);
+          #ifdef USE_INSTANCING
+            wetPoint = instanceMatrix * wetPoint;
+          #endif
+          surfacePoint = (modelMatrix * wetPoint).xyz;`
         );
       shader.fragmentShader =
         'uniform sampler2D wetFilm; varying vec3 surfacePoint;\n' +
@@ -67,7 +101,7 @@ function stationeryMaterials(desk, water) {
   }
   return { cover, block, paper, graphite, cedar };
 }
-function addNotepad(group, brassMat, stationery, shade, deskItems) {
+function addNotepad(group, brassMat, stationery, deskItems) {
   const { cover, block, paper } = stationery;
   // Open leather-bound pad, pages hinged at the rear binding.
   const book = new THREE.Group();
@@ -76,27 +110,22 @@ function addNotepad(group, brassMat, stationery, shade, deskItems) {
   book.userData.kind = 'paper';
   group.add(book);
   deskItems.push(book);
-  shade(0.64, -0.675, 0.245, 0.299);
   obj(book, createBeveledBox(0.157, 0.006, 0.21, 0.002), cover, 0, 0.003, 0);
-  obj(book, createBeveledBox(0.15, 0.009, 0.2, 0.001), block, 0, 0.01, 0);
+  obj(book, createBeveledBox(0.15, 0.009, 0.2, 0.001), block, 0, 0.0105, 0);
   const pages = [];
   for (let i = 0; i < 6; i++) {
-    const geo = new THREE.PlaneGeometry(0.15, 0.196, 3, 20);
-    geo.rotateX(-Math.PI / 2);
-    const page = obj(book, geo, paper, 0, 0.0148 + i * 0.00038, 0);
+    const geo = new THREE.PlaneGeometry(0.15, 0.196, 6, 20);
+    curlPage(geo, i, 2, 0);
+    const page = obj(book, geo, paper, 0, 0.01515 + i * 0.00026, 0);
     pages.push(page);
   }
+  const rings = new THREE.InstancedMesh(new THREE.TorusGeometry(0.008, 0.00095, 6, 20), brassMat, 7);
+  const transform = new THREE.Matrix4().makeRotationY(Math.PI / 2);
   for (let i = 0; i < 7; i++) {
-    const loop = obj(
-      book,
-      new THREE.TorusGeometry(0.008, 0.00095, 6, 16),
-      brassMat,
-      (i - 3) * 0.021,
-      0.013,
-      -0.097
-    );
-    loop.rotation.y = Math.PI / 2;
+    rings.setMatrixAt(i, transform.setPosition((i - 3) * 0.021, 0.013, -0.097));
   }
+  rings.castShadow = rings.receiveShadow = true;
+  book.add(rings);
   return pages;
 }
 // Integrate the tangent of each strip so a page stays the same length
@@ -109,76 +138,97 @@ function curlPage(geometry, index, elapsed, riffle) {
   const radius = angle > 0.00001 ? 0.196 / angle : 0;
   for (let i = 0; i < position.count; i++) {
     const t = 1 - uv.getY(i);
-    position.setY(i, radius * (1 - Math.cos(angle * t)));
+    const corner = (t * uv.getX(i)) ** 5 * (index * 0.00034);
+    position.setY(i, radius * (1 - Math.cos(angle * t)) + corner);
     position.setZ(i, -0.098 + (radius ? radius * Math.sin(angle * t) : 0.196 * t));
   }
   position.needsUpdate = true;
   geometry.computeVertexNormals();
 }
 
-function addPencil(group, brassMat, graphite, cedar, shade, deskItems) {
+function addPencil(group, brassMat, graphite, cedar, deskItems) {
   const pencil = new THREE.Group();
   pencil.position.set(0.601, y + 0.0055, -0.491);
   pencil.userData.kind = 'pencil';
   group.add(pencil);
   deskItems.push(pencil);
-  const shadow = shade(0.601, -0.491, 0.21, 0.026);
   for (const [a, b, h, x, mat] of [
     [0.005, 0.005, 0.149, 0, graphite],
-    [0.0055, 0.0055, 0.014, -0.065, brassMat],
     [0.0008, 0.005, 0.015, 0.082, cedar],
     [0, 0.0012, 0.004, 0.091, graphite],
   ]) {
     obj(pencil, new THREE.CylinderGeometry(a, b, h, mat === graphite ? 6 : 16), mat, x, 0, 0).rotation.z =
       -Math.PI / 2;
   }
-  return { pencil, shadow };
+  // Rolled edges on the brass ferrule catch two separate lines of light.
+  const collar = [
+    [4.9, -72], [5.5, -71.6], [5.5, -70.8], [5.2, -70.3], [5.2, -59.7],
+    [5.5, -59.2], [5.5, -58.4], [4.9, -58],
+  ].map(([r, h]) => new THREE.Vector2(r / 1000, h / 1000));
+  obj(pencil, new THREE.LatheGeometry(collar, 18), brassMat, 0, 0, 0).rotation.z = -Math.PI / 2;
+  return pencil;
 }
-function addCup(group, shade) {
-  const cup = new THREE.MeshPhysicalMaterial({ color: 0x424e55, clearcoat: 0.55, roughness: 0.35 });
+// Profile in millimetres, running from the unglazed foot over the lip
+// and down the inside. Use the same silhouette for the reflecting tea.
+function wheelThrownCup() {
   const profile = [
-    [0, 0],
-    [0.026, 0],
-    [0.028, 0.006],
-    [0.034, 0.022],
-    [0.039, 0.07],
-    [0.038, 0.073],
-    [0.035, 0.073],
-    [0.031, 0.02],
-    [0, 0.014],
+    [0, 2.3, 0x503a30], [22, 2.3, 0x725035], [23, 0, 0x91664c], [26, 0, 0x91664c],
+    [26, 3, 0x9a7654], [25, 4, 0x684733], [25, 5, 0x202327], [28, 7, 0x20252a],
+    [30, 10, 0x283338], [32.5, 16, 0x313f43], [34, 22, 0x455354], [34.3, 24, 0x364b4f],
+    [34.5, 27, 0x475e5c], [35.3, 30, 0x43575a], [35.6, 34, 0x364e54], [36.2, 38, 0x3e5355],
+    [36.4, 42, 0x35494e], [37, 46, 0x3b5255], [37.1, 49, 0x354b50], [37.9, 55, 0x364a50],
+    [38.6, 63, 0x4c6666], [39.1, 69.5, 0x647b74], [39, 71.5, 0x46514b], [38.5, 72.6, 0x74563a],
+    [37, 73, 0x986d44], [35.8, 72.7, 0x654733], [35.1, 71.6, 0x4c5e57], [34.5, 57, 0x22302f],
+    [31, 20, 0x141b1b], [0, 14, 0x182021],
   ];
-  obj(
-    group,
-    new THREE.LatheGeometry(
-      profile.map((a) => new THREE.Vector2(...a)),
-      36
-    ),
-    cup,
-    -0.64,
-    y,
-    -0.7
-  );
-  const tea = new THREE.MeshPhysicalMaterial({ color: 0x381e09, ior: 1.33, roughness: 0.095 });
-  const meniscus = [new THREE.Vector2(0.034, 0.0008), new THREE.Vector2(0.033, 0), new THREE.Vector2(0, 0)];
-  obj(group, new THREE.LatheGeometry(meniscus, 36), tea, -0.64, y + 0.057, -0.7);
-  shade(-0.64, -0.7, 0.132, 0.132);
+  const sides = 56;
+  const points = profile.map(([r, h]) => new THREE.Vector2(r / 1000, h / 1000));
+  const geo = new THREE.LatheGeometry(points, sides);
+  const colors = new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3);
+  const color = new THREE.Color();
+  for (let i = 0; i <= sides; i++) {
+    const a = (i * 2 * Math.PI) / sides;
+    const glaze = Math.sin(9 * a) + 0.5 * Math.cos(23 * a) + 0.8 * Math.sin(4 * a);
+    for (let j = 0; j < profile.length; j++) {
+      const [, h, tint] = profile[j];
+      const index = i * profile.length + j;
+      color.setHex(tint).multiplyScalar(1 + glaze * 0.14 + 0.06 * Math.cos(11 * a + h * 0.52));
+      colors.setXYZ(index, color.r, color.g, color.b);
+      const rim = THREE.MathUtils.smoothstep(h, 58, 73);
+      geo.attributes.position.setY(index, h / 1000 + rim * 0.00042 * Math.sin(3 * a + 1));
+    }
+  }
+  geo.setAttribute('color', colors);
+  return geo;
+}
+
+function addCup(group) {
+  const cup = new THREE.MeshPhysicalMaterial({
+    vertexColors: true,
+    clearcoat: 0.48,
+    clearcoatRoughness: 0.19,
+    roughness: 0.35,
+  });
+  obj(group, wheelThrownCup(), cup, -0.64, y, -0.7);
+  const tea = new THREE.MeshPhysicalMaterial({ color: 0x49200a, ior: 1.33, roughness: 0.07 });
+  const meniscus = [
+    new THREE.Vector2(0.0346, 0.0011),
+    new THREE.Vector2(0.0342, 0.00028),
+    new THREE.Vector2(0.0333, 0),
+    new THREE.Vector2(0, 0),
+  ];
+  obj(group, new THREE.LatheGeometry(meniscus, 56), tea, -0.64, y + 0.057, -0.7);
 }
 
 export function addDeskProps(desk, water) {
-  const { group, brassMat, deskContactAoMat } = desk;
+  const { group, brassMat, graniteMat } = desk;
   const deskItems = [];
   const stationery = stationeryMaterials(desk, water);
   const { graphite, cedar } = stationery;
-  function shade(x, z, w, d) {
-    const shadow = obj(group, new THREE.PlaneGeometry(w, d), deskContactAoMat, x, y + 0.001, z);
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.renderOrder = 2;
-    shadow.castShadow = false;
-    return shadow;
-  }
-  const pages = addNotepad(group, brassMat, stationery, shade, deskItems);
-  const { pencil, shadow } = addPencil(group, brassMat, graphite, cedar, shade, deskItems);
-  addCup(group, shade);
+  const pages = addNotepad(group, brassMat, stationery, deskItems);
+  const pencil = addPencil(group, brassMat, graphite, cedar, deskItems);
+  graniteMat.userData.contacts.pencilBase.value = pencil.position;
+  addCup(group);
   let shadowRevision = 0;
   let riffle = 0,
     elapsed = 2,
@@ -200,7 +250,6 @@ export function addDeskProps(desk, water) {
     roll += (z - pencil.position.z) / 0.005;
     pencil.position.set(x, y + 0.0055, z);
     shadowRevision++;
-    shadow.position.set(x, y + 0.001, z);
   }
   function update(dt) {
     pencil.rotation.x = roll;
