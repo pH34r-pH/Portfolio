@@ -153,8 +153,9 @@ async function bootstrap() {
   const weirSplash = createWeirSplashSystem();
   scene.add(weirSplash.group);
 
-  // Only the architecture and fixed furnishings are baked into the room.
-  const splatRoom = createSplatSanctuary(scene, renderer, weirSplash.wetTex, isMobileGPU);
+  // Stream the garden and the distant bonsai at the initial lighting state.
+  const splatRoom = createSplatSanctuary(scene, renderer, weirSplash.wetTex, isMobileGPU,
+    computeSolarFactors(getLocalHour()).dayFactor);
   scene.add(splatRoom.group);
   let usingSplatRoom = false;
   splatRoom.loadPromise.catch(err => console.warn('Using the mesh room', err));
@@ -179,7 +180,7 @@ async function bootstrap() {
   document.addEventListener('pointerdown', event=>{if(!menu.contains(event.target))menu.open=false;});
   document.addEventListener('keydown', event=>{if(event.key==='Escape'){menu.open=false;glassUI.setMobileExpanded(false);}});
 
-  const botanicalDetail=createBotanicalDetail(scene);
+  const botanicalDetail=createBotanicalDetail(scene, textures);
   const lastSafePosition=TRIPOD_LENS_POS.clone();
   const cameraCandidate=new THREE.Vector3();
 
@@ -213,7 +214,11 @@ async function bootstrap() {
   sunLight.shadow.camera.top = 2.05;
   sunLight.shadow.camera.bottom = -1.35;
   sunLight.shadow.bias = -0.00018;
-  sunLight.shadow.normalBias = 0.012;
+  // Anchor the dial feet on the granite. Filter the sun over the same
+  // physical footprint at both shadow resolutions.
+  sunLight.shadow.normalBias = 0.003;
+  sunLight.shadow.radius = 2.6 * (shadowRes / 1024);
+  sunLight.shadow.intensity = .82;
   scene.add(sunLight, sunLight.target);
 
   // 2. Warm Executive Architect Lamp (aligned 1:1 with the physical Poly Haven lampshade & Cycles bake!)
@@ -243,12 +248,7 @@ async function bootstrap() {
   lightningLight.position.set(-2.0, 4.0, -8.0);
   scene.add(lightningLight);
 
-  // 6. Warm Stone Lantern Firebox Point Light in Corner Zen Sand Garden (casts golden specular on sand/rocks/grate)
-  const lanternFireLight = new THREE.PointLight(0xffb45c, 1.05, 1.65, 1.75);
-  lanternFireLight.position.set(-1.42, 0.36, 0.72);
-  scene.add(lanternFireLight);
-
-  // 7. V12 Camera-Mounted Studio LED Ring Light (5200K soft beauty-dish SpotLight + close fill!)
+  // 6. V12 Camera-Mounted Studio LED Ring Light (5200K soft beauty-dish SpotLight + close fill!)
   const ringSpotLight = new THREE.SpotLight(0xfff6eb, 0.0, 5.4, Math.PI * 0.36, 0.88, 1.42);
   ringSpotLight.castShadow = false;
   scene.add(ringSpotLight, ringSpotLight.target);
@@ -671,7 +671,7 @@ async function bootstrap() {
     });
   }
   const cabinet=createCabinet(desk,hero,cloth,selectDemo,i=>audio.playStoneClick(i));
-  const updateDeskCache=createDeskSplatCache(renderer,scene,splatRoom,desk,cabinet);
+  const updateDeskCache=createDeskSplatCache(renderer,scene,splatRoom,desk,cabinet,office.architecture);
   const drawerLabels=cabinet.proxies.map((mesh,i)=>{
     const btn=document.createElement('button');
     btn.className='drawer-label';
@@ -1305,6 +1305,7 @@ async function bootstrap() {
   // MAIN RENDER LOOP (120–240Hz Ready!)
   // =========================================================================
   let lastTime = performance.now();
+  let shadowPose = null;
   let fpsAccum = 0;
   let fpsFrames = 0;
   let osdAccum = 0;
@@ -1360,11 +1361,10 @@ async function bootstrap() {
       desk.baroDial.redraw(wx.pressure, wx.label, dragMode === 'barometer' ? 1 : 0);
     }
 
-    // 3. Update Dynamic Office/City PMREM IBL, V14 Hybrid 3DGS Splat Room (or V4 Mesh Fallback) & Physical Lighting
+    // 3. Update the environment map and switch to the decoded regions once sorted.
     scene.environment = officeIBL.update(dayFactor, twilight, wx.cloudCover, wx.lightning);
     const splatReady = splatRoom.isReady();
     if (splatReady && !usingSplatRoom) {
-      desk.setDepthOnlyProxy();
       office.setDepthOnlyProxy();
       office.hallwaySpot.castShadow = false;
       usingSplatRoom = true;
@@ -1373,8 +1373,7 @@ async function bootstrap() {
     scene.environmentIntensity = baked ? (0.58 + 0.25 * dayFactor) : (0.72 + 0.35 * dayFactor);
 
 
-    // When Cycles 3DGS splats or lightmaps are active, dial down redundant direct lights so Cycles GI
-    // owns the room's diffuse radiosity while live lights drive specular highlights & moving hero shadows!
+    // Account for the indirect light in the captured regions.
     const sunStrength = ((0.30 + 2.45 * dayFactor) * (1.0 - wx.cloudCover * 0.58) + twilight * 1.0) * (baked ? 0.55 : 1.0);
     sunLight.intensity = sunStrength;
     sunLight.color.setRGB(
@@ -1537,7 +1536,7 @@ async function bootstrap() {
     lastSafePosition.copy(camera.position);
     camera.lookAt(target);
     camera.updateMatrixWorld();
-    if(splatReady) botanicalDetail(camera,dayFactor,twilight,wx.lightning);
+    const groveCoverage = splatReady ? botanicalDetail(camera,dayFactor,twilight,wx.lightning,ringVal) : 0;
     hero.waterUniforms.uRing.value=ringVal;
     camera.getWorldDirection(camFwdVec);
 
@@ -1643,11 +1642,16 @@ async function bootstrap() {
       radius: fVis?.22:pVis?.155:.13
     };
 
-    splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, heroShadowInfo, camera);
+    splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, heroShadowInfo, camera, groveCoverage);
     updateDeskCache(camera,sceneRT,splatReady && !cabinet.busy && !walkMode && viewIdx===0
       && Math.abs(activeYaw)<.05 && camera.position.z>.25 && activePitch>.1 && activePitch<.7);
     needsSnapshot=wx.rain>.02 || (!paused && (!!pVis || !isMobileGPU));
     hero.waterUniforms.uHasRefract.value=needsSnapshot?1:0;
+    // All shadow casters are stationary with the cabinet shut. Varying
+    // light intensity and exposure do not move the lights or shadow maps.
+    const nextPose = cabinet.parked && splatReady ? activeCamId + '/' + tripod.group.visible : null;
+    renderer.shadowMap.autoUpdate = nextPose === null || shadowPose !== nextPose;
+    shadowPose = nextPose;
     renderer.setRenderTarget(sceneRT);
     renderer.render(scene, camera);
 

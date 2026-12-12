@@ -1,7 +1,23 @@
 import assert from 'node:assert/strict';
 import { Vector3 } from 'three';
-import { furniture, constrainCamera } from '../site/experimental/src/v2/roomNavigation.js';
+import {
+  createGroveTransition,
+  furniture,
+  tripodHulls,
+  constrainCamera,
+} from '../site/experimental/src/v2/roomNavigation.js';
 import { AV_SPECS, flightX, routeLimit } from '../site/experimental/src/v2/cityBuilder.js';
+
+const fade = createGroveTransition();
+assert.equal(fade(1.5, 0), 0);
+const partial = fade(1.03, 40);
+assert.ok(partial > 0 && partial < 1);
+assert.ok(fade(1.21, 80) > partial, 'keep approaching through the hysteresis band');
+assert.equal(fade(1.39, 120), partial, 'reverse without a jump');
+for (let time = 160; time <= 400; time += 40) fade(0.96, time);
+assert.equal(fade(1.24, 440), 1, 'no stationary dither at the handoff');
+for (let time = 480; time <= 720; time += 40) fade(1.35, time);
+assert.equal(fade(1.24, 760), 0, 'the distant view stays on the splat');
 
 const drawers = [{ group: { position: new Vector3(0.53, 0.268, 0.15) } }];
 const boxes = [...furniture, [0.346, 0.714, -0.33, 0.2, 0.331, 0.205]];
@@ -19,8 +35,21 @@ function move(start, desired, walk = true) {
       (!walk && eye.y >= y1 + r);
     assert.ok(clear, JSON.stringify({ start, desired, eye, walk, box: [x0, x1, z0, z1, y1, y0] }));
   }
+  checkTripod(eye, r);
   return eye;
 }
+function checkTripod({ x, y, z }, r) {
+  for (const [a, b, c, d, top, base] of tripodHulls) {
+    if (y >= top + r || y <= base - r) continue;
+    assert.ok(x <= a - r || x >= b + r || z <= c - r || z >= d + r, 'tripod collision');
+  }
+}
+const rail = move(new Vector3(-0.34, 0.82, 0.39), new Vector3(-0.34, 0.82, 1.5));
+assert.ok(rail.z < 1.1, 'rail blocks a low pass');
+const high = move(new Vector3(-0.34, 1.35, 0.39), new Vector3(-0.34, 1.35, 1.5));
+assert.ok(high.z > 1.49, 'lens has clearance over the rail');
+const orbit = move(new Vector3(0.08, 0.94, 1.28), new Vector3(-0.4, 0.82, 1.28), false);
+assert.ok(orbit.x >= -0.055001 || orbit.y >= 0.962, 'orbit clears the visible rail');
 const center = new Vector3(0, 0.98, 1.445);
 const shelf = move(new Vector3(1, 1, -1.3), new Vector3(3, 1, -1.3));
 assert.ok(Math.abs(shelf.x - 1.365) < 1e-7);

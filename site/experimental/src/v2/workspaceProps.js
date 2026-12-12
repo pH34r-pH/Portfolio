@@ -18,7 +18,9 @@ function stationeryMaterials(desk, water) {
   const paper = new THREE.MeshStandardMaterial({ color: 0xe4d3ae, roughness: 0.86, side: THREE.DoubleSide });
   const graphite = new THREE.MeshStandardMaterial({ color: 0x20222a, roughness: 0.6 });
   const cedar = new THREE.MeshStandardMaterial({ color: 0xc0945b, roughness: 0.65 });
-  for (const material of [desk.graniteMat, desk.woodTrimMat, brassMat, cover, paper, graphite, cedar]) {
+  // The slab has its own film overlay. Its granite material also belongs
+  // to the dry sliding lid above the trough, which must stay uncoated.
+  for (const material of [desk.woodTrimMat, brassMat, cover, paper, graphite, cedar]) {
     material.onBeforeCompile = (shader) => {
       shader.uniforms.wetFilm = { value: water.wetTex };
       shader.vertexShader =
@@ -33,10 +35,10 @@ function stationeryMaterials(desk, water) {
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
         vec2 filmUV=(surfacePoint.xz+1.15)/vec2(2.3,1.6);
-        float film=smoothstep(.025,.85,texture2D(wetFilm,filmUV).r)
+        float film=texture2D(wetFilm,filmUV).g
           *smoothstep(.38,.419,surfacePoint.y)*(1.-smoothstep(.45,.51,surfacePoint.y));
         diffuseColor.rgb*=1.-.38*film;
-        roughnessFactor=mix(roughnessFactor,.052,film);`
+        roughnessFactor=mix(roughnessFactor,min(roughnessFactor,.18),film);`
         );
     };
   }

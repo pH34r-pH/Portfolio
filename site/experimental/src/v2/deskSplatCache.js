@@ -88,10 +88,10 @@ function createCapture(renderer, scene, spark, texture, overlay) {
 // Reuse only the premultiplied splat pass while the tripod, lighting and
 // drawer fronts are stationary. The window, water, cloth and every other
 // live object continue rendering with their own depth on every frame.
-export function createDeskSplatCache(renderer, scene, room, desk, cabinet) {
+export function createDeskSplatCache(renderer, scene, room, desk, cabinet, architecture) {
   const { spark } = room;
   spark.layers.enable(SPLATS);
-  for (const root of [desk.deskGroup, ...cabinet.drawers.map((d) => d.group)]) {
+  for (const root of [...architecture, desk.deskGroup, desk.zabuton, ...cabinet.drawers.map((d) => d.group)]) {
     root.traverse((m) => {
       if (m.isMesh && m.material.visible && !m.material.alphaTest) m.layers.enable(DEPTH);
     });

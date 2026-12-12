@@ -12,7 +12,11 @@
  */
 
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
-import { createZabutonMesh } from './deskBuilder.js';
+import { addKotatsuTop } from './kotatsu.js';
+import { addArchitectLamp } from './architectLamp.js';
+import { addGallery, addNameplate } from './gallery.js';
+import { applyRoomLighting } from './roomLighting.js';
+import { addKotatsuQuilt } from './kotatsuQuilt.js';
 import { createBeveledBox } from './geoUtils.js';
 
 /**
@@ -325,8 +329,8 @@ void main() {
  * Builds a sculptural multi-branch Japanese Black Pine bonsai tree in a stoneware tray on a low granite plinth.
  */
 function buildBonsaiDisplay(textures) {
-  const bonsaiGroup = new THREE.Group();
-  bonsaiGroup.position.set(-1.32, 0, -0.78);
+  const stand = new THREE.Group();
+  stand.position.set(-1.32, 0, -0.78);
 
   // Low honed granite display table (H = 0.28m) with beveled architectural edges
   const stoneMat = new THREE.MeshPhysicalMaterial({
@@ -340,20 +344,31 @@ function buildBonsaiDisplay(textures) {
   });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x262b33, metalness: 0.85, roughness: 0.34 });
 
-  const tableTop = new THREE.Mesh(createBeveledBox(0.52, 0.045, 0.44, 0.006, 2), stoneMat);
+  const tableTop = new THREE.Mesh(createBeveledBox(0.64, 0.044, 0.50, 0.006, 2), stoneMat);
   tableTop.position.y = 0.26;
   tableTop.castShadow = true;
   tableTop.receiveShadow = true;
-  bonsaiGroup.add(tableTop);
+  stand.add(tableTop);
 
-  for (const sx of [-0.21, 0.21]) {
-    for (const sz of [-0.17, 0.17]) {
+  for (const sx of [-0.26, 0.26]) {
+    for (const sz of [-0.2, 0.2]) {
       const leg = new THREE.Mesh(createBeveledBox(0.036, 0.24, 0.036, 0.003, 1), steelMat);
       leg.position.set(sx, 0.12, sz);
       leg.castShadow = true;
-      bonsaiGroup.add(leg);
+      stand.add(leg);
     }
   }
+
+  // Both stone supports meet the inclined underside of the slate.
+  for (const [x,z,w,h,d] of [[-.18,0,.11,.033,.13],[.17,.02,.09,.010,.11]]) {
+    const foot = new THREE.Mesh(createBeveledBox(w,h,d,.003,2),stoneMat);
+    foot.position.set(x,.282+h/2,z);
+    foot.castShadow = foot.receiveShadow = true;
+    stand.add(foot);
+  }
+  const bonsaiGroup = new THREE.Group();
+  stand.name = 'Redwood display stand';
+  bonsaiGroup.position.copy(stand.position);
 
   // Shallow dark glazed Tokoname stoneware bonsai pot with beveled rim & corner feet
   const potMat = new THREE.MeshPhysicalMaterial({
@@ -516,7 +531,7 @@ function buildBonsaiDisplay(textures) {
   if (needleInst.instanceColor) needleInst.instanceColor.needsUpdate = true;
   bonsaiGroup.add(needleInst);
 
-  return bonsaiGroup;
+  return { bonsai: bonsaiGroup, stand };
 }
 
 /**
@@ -651,7 +666,7 @@ function buildZenSandGarden(textures) {
     roughness: 0.88,
   });
   const lantern = new THREE.Group();
-  lantern.position.set(-0.18, 0.008, 0.22);
+  lantern.position.set(-0.20, 0.008, 0.26);
 
   // Smooth carved stone pedestal + lotus column + chūdai firebox platform via LatheGeometry
   const baseProfile = [
@@ -717,8 +732,8 @@ function buildZenSandGarden(textures) {
   lantern.add(roofLathe);
 
   const lanternLight = new THREE.PointLight(0xffaa55, 0.95, 2.2, 2.0);
-  lanternLight.position.set(0, 0.38, 0);
-  lantern.add(lanternLight);
+  // The emitter must keep illuminating the room after its mesh is hidden.
+  lanternLight.position.copy(garden.position).add(lantern.position).add(glowCore.position);
 
   garden.add(lantern);
 
@@ -911,70 +926,6 @@ function buildRealBookcase(textures) {
     bc.add(mesh);
   }
   return bc;
-}
-
-/**
- * Builds the Rear Japanese Kotatsu Lounge Table + Quilted Futon + 3 Sitting Cushions.
- */
-function buildKotatsuLounge(textures, cushionMat) {
-  const kot = new THREE.Group();
-  // Spacious rear-right lounge zone in the 12x12 ft office!
-  kot.position.set(0.72, 0, 1.12);
-
-  const woodMat = new THREE.MeshPhysicalMaterial({
-    map: textures.wood.map,
-    normalMap: textures.wood.normalMap,
-    normalScale: new THREE.Vector2(0.22, 0.22),
-    roughnessMap: textures.wood.roughnessMap,
-    color: 0x4e3728,
-    roughness: 0.50,
-    metalness: 0.02,
-    clearcoat: 0.12,
-    clearcoatRoughness: 0.40,
-  });
-
-  // Low dark walnut beveled tabletop (H = 0.34m)
-  const top = new THREE.Mesh(createBeveledBox(0.66, 0.034, 0.66, 0.008, 3), woodMat);
-  top.position.y = 0.33;
-  top.castShadow = true;
-  top.receiveShadow = true;
-  kot.add(top);
-
-  // Draped quilted kotatsu-buton blanket flowing from table edge onto the black carpet
-  const quiltGeo = new THREE.CylinderGeometry(0.38, 0.54, 0.31, 4, 5, true);
-  quiltGeo.rotateY(Math.PI / 4);
-  const qPos = quiltGeo.attributes.position;
-  for (let i = 0; i < qPos.count; i++) {
-    const x = qPos.getX(i), y = qPos.getY(i), z = qPos.getZ(i);
-    const wave = 1.0 + 0.05 * Math.sin(Math.atan2(z, x) * 8.0) * (0.5 - y / 0.31);
-    qPos.setXYZ(i, x * wave, y, z * wave);
-  }
-  quiltGeo.computeVertexNormals();
-  const quilt = new THREE.Mesh(quiltGeo, cushionMat);
-  quilt.position.y = 0.158;
-  quilt.castShadow = true;
-  quilt.receiveShadow = true;
-  kot.add(quilt);
-
-  // Subtle warm amber heater glow underneath the kotatsu
-  const kotGlow = new THREE.PointLight(0xff7d3a, 0.30, 1.2, 2.0);
-  kotGlow.position.set(0, 0.14, 0);
-  kot.add(kotGlow);
-
-  // Three sitting cushions arranged around the kotatsu
-  const cushionLocs = [
-    [-0.56, 0.032, 0.0, 0.12],
-    [ 0.02, 0.032, -0.54, 0.05],
-    [ 0.54, 0.032, 0.04, -0.10],
-  ];
-  for (const [cx, cy, cz, ry] of cushionLocs) {
-    const z = createZabutonMesh(0.42, 0.062, 0.40, cushionMat);
-    z.position.set(cx, cy, cz);
-    z.rotation.y = ry;
-    kot.add(z);
-  }
-
-  return kot;
 }
 
 export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initialResolution) {
@@ -1256,33 +1207,41 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   // =========================================================================
   // 4. FURNITURE & ORGANIC SANCTUARY FEATURES
   // =========================================================================
+  // Seal the outer jamb between the door edge and the rear wall.
+  const jamb = new THREE.Mesh(new THREE.BoxGeometry(.067, doorH, .078), doorWoodMat);
+  jamb.position.set(HALF_W-.02, doorH*.5, HALF_D-.034);
+  room.add(jamb);
+  applyRoomLighting({ floor, leftWall, rearWall, ceiling });
+  addArchitectLamp(room, textures);
+  addGallery(room, textures);
+  addKotatsuTop(room, textures);
+  const architecture = room.children.filter(m => m.isMesh && !m.material.transparent && !m.material.alphaTest);
   const bookcase = buildRealBookcase(textures);
   room.add(bookcase);
 
-  const bonsai = buildBonsaiDisplay(textures);
-  room.add(bonsai);
+  const { bonsai, stand } = buildBonsaiDisplay(textures);
+  room.add(bonsai, stand);
+  addNameplate(stand);
+  architecture.push(stand);
 
   const { garden, lanternLight } = buildZenSandGarden(textures);
-  room.add(garden);
+  room.add(garden, lanternLight);
 
-  const kotatsu = buildKotatsuLounge(textures, cushionMat);
-  room.add(kotatsu);
+  architecture.push(addKotatsuQuilt(room, textures, cushionMat));
 
+  // Only the two botanical regions stream. Keep solid surfaces, seating
+  // and glazing in the live scene, including during fallback.
   function setStaticVisible(visible) {
-    room.children.forEach((child) => {
-      if (child === bookcase || child === windowGlass || child.isLight || child === hallwaySpot.target) return;
-      child.visible = visible;
-    });
+    bonsai.visible = garden.visible = visible;
   }
 
   function setDepthOnlyProxy() {
-    // Splat centres can lie behind the architectural plane. Keep only
-    // the dynamic room objects to avoid cutting holes in the walls.
     setStaticVisible(false);
   }
 
   return {
     room,
+    architecture,
     windowGlass,
     windowGlassUniforms,
     lanternLight,

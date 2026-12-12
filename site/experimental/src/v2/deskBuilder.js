@@ -7,6 +7,8 @@
  * interactive analog Desk Clock, interactive Desk Barometer, and front zabuton sitting cushion).
  */
 
+import { createZabutonMesh } from './zabuton.js';
+export { createZabutonMesh };
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createBeveledBox } from './geoUtils.js';
 
@@ -15,6 +17,23 @@ export const DESK_Z = -0.58;
 export const WEIR_MIN_X = -0.44;
 export const WEIR_MAX_X = 0.44;
 export const WEIR_Z = DESK_Z + 0.285;
+
+// Keep the foot seated on the stone even though the face tilts back.
+function addInstrumentFoot(group, finish, trim) {
+  const foot = new THREE.Group();
+  foot.quaternion.copy(group.quaternion).invert();
+  foot.position.set(0,-.078,0).applyQuaternion(foot.quaternion);
+  foot.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),group.rotation.y));
+  for (const [width,height,depth,y,mat] of [
+    [.086,.005,.062,.0025,trim], [.078,.017,.056,.0135,finish]
+  ]) {
+    const part = new THREE.Mesh(createBeveledBox(width,height,depth,.0015,2),mat);
+    part.position.y = y;
+    part.castShadow = part.receiveShadow = true;
+    foot.add(part);
+  }
+  group.add(foot);
+}
 
 function createOrganicStoneGeometry(seed, rx, ry, rz) {
   const geo = new THREE.SphereGeometry(1, 36, 24);
@@ -491,12 +510,7 @@ export function buildResoluteSittingDesk(textures) {
   clockHousing.userData = { kind: 'clock' };
   clockGroup.add(clockHousing);
 
-  const clockStand = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.022, 0.056), titaniumMat);
-  clockStand.position.set(0, -.067*Math.cos(.22), -.067*Math.sin(.22));
-  clockStand.quaternion.copy(clockGroup.quaternion).invert()
-    .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0), -.34));
-  clockStand.castShadow = true;
-  clockGroup.add(clockStand);
+  addInstrumentFoot(clockGroup, titaniumMat, woodTrimMat);
 
   const clockFace = new THREE.Mesh(
     new THREE.CircleGeometry(0.060, 40),
@@ -591,12 +605,7 @@ export function buildResoluteSittingDesk(textures) {
   baroBezel.userData = { kind: 'barometer' };
   baroGroup.add(baroBezel);
 
-  const baroStand = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.022, 0.056), woodTrimMat);
-  baroStand.position.set(0, -.067*Math.cos(.22), -.067*Math.sin(.22));
-  baroStand.quaternion.copy(baroGroup.quaternion).invert()
-    .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0), .34));
-  baroStand.castShadow = true;
-  baroGroup.add(baroStand);
+  addInstrumentFoot(baroGroup, woodTrimMat, brassMat);
 
   const baroFace = new THREE.Mesh(
     new THREE.CircleGeometry(0.060, 40),
@@ -679,7 +688,7 @@ export function buildResoluteSittingDesk(textures) {
     brassMat,
     deskContactAoMat,
     deskGroup,
-    setDepthOnlyProxy() { zabuton.visible = false; },
+    zabuton,
     weirStone,
     weirTicks: interactiveGroup,
     clockGroup,
@@ -690,33 +699,4 @@ export function buildResoluteSittingDesk(textures) {
     setStaticVisible,
     updateInstruments,
   };
-}
-
-/**
- * Helper to create a plump, slightly tufted Japanese zabuton sitting cushion with soft pillow edges.
- */
-export function createZabutonMesh(w, h, d, material) {
-  const geo = new THREE.BoxGeometry(w, h, d, 14, 4, 14);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i);
-    let y = pos.getY(i);
-    let z = pos.getZ(i);
-    const nx = x / (w * 0.5);
-    const nz = z / (d * 0.5);
-    const edgeFalloff = Math.max(0, 1.0 - (nx * nx * 0.45 + nz * nz * 0.45));
-    // Soft pillow dome + subtle center tuft dimple
-    const r = Math.hypot(nx, nz);
-    const tuft = -0.18 * Math.exp(-r * r * 14.0);
-    const pinch = 0.45 + 0.55 * Math.pow(edgeFalloff, 0.55);
-    y = y * pinch + (y > 0 ? tuft * h : 0);
-    // Slightly soften square corners
-    const cornerPull = 1.0 - 0.06 * Math.abs(nx * nz);
-    pos.setXYZ(i, x * cornerPull, y, z * cornerPull);
-  }
-  geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, material);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
 }

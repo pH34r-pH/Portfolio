@@ -14,6 +14,15 @@ export const furniture = [
   [-0.7, -0.58, -0.76, -0.64, 0.5, 0.41],
   [-1.745, -1.415, 0.08, 0.4, 0.885, 0],
 ];
+// These narrow parts obstruct the lens only at their own height. The
+// removable head is hidden within the docking radius at the desk.
+export const tripodHulls = [
+  [-0.567, -0.198, 0.929, 1.631, 0.17, 0, true],
+  [-0.523, -0.217, 0.987, 1.573, 0.47, 0.17, true],
+  [-0.436, -0.264, 1.114, 1.446, 0.78, 0.47, true],
+  [-0.626, -0.15, 1.233, 1.327, 0.867, 0.773, true],
+];
+const fixed = furniture.concat(tripodHulls);
 const empty = new THREE.Vector3();
 function drawerHull({ group }) {
   const { x, y, z } = group.position;
@@ -25,8 +34,8 @@ function drawerHull({ group }) {
 function recoverOverlap(out, desired, hulls, radius, walk) {
   function clear(x, z) {
     if (Math.abs(x) > 1.65 || z < -1.54 || z > 1.63) return false;
-    for (const [a, b, c, d, top, bottom] of hulls) {
-      if ((!walk && out.y >= top + radius) || out.y <= bottom - radius) continue;
+    for (const [a, b, c, d, top, bottom, lensOnly] of hulls) {
+      if (((!walk || lensOnly) && out.y >= top + radius) || out.y <= bottom - radius) continue;
       if (x > a - radius && x < b + radius && z > c - radius && z < d + radius) return false;
     }
     return true;
@@ -51,7 +60,7 @@ function recoverOverlap(out, desired, hulls, radius, walk) {
 }
 
 export function constrainCamera(prev, desired, walk, drawers = [], out = empty) {
-  const hulls = drawers.length ? furniture.concat(drawers.map(drawerHull)) : furniture;
+  const hulls = drawers.length ? fixed.concat(drawers.map(drawerHull)) : fixed;
   const radius = walk ? 0.145 : 0.095;
   // Substep both walk and orbit so a fast swipe cannot tunnel through a side.
   const steps = Math.max(1, Math.ceil(prev.distanceTo(desired) / 0.04));
@@ -59,8 +68,8 @@ export function constrainCamera(prev, desired, walk, drawers = [], out = empty) 
     dz = (desired.z - prev.z) / steps;
   const dy = (desired.y - prev.y) / steps;
   out.copy(prev);
-  function push(x0, x1, z0, z1, top, bottom) {
-    if ((!walk && out.y - radius > top) || out.y + radius < bottom) return;
+  function push(x0, x1, z0, z1, top, bottom, lensOnly) {
+    if (((!walk || lensOnly) && out.y - radius > top) || out.y + radius < bottom) return;
     const left = out.x - (x0 - radius),
       right = x1 + radius - out.x;
     const back = out.z - (z0 - radius),
@@ -88,37 +97,56 @@ export function constrainCamera(prev, desired, walk, drawers = [], out = empty) 
   return out;
 }
 
-export function createBotanicalDetail(scene) {
-  const group = new THREE.Group();
+// The overlapping thresholds prevent camera sway from alternating LODs.
+// Finish in time even when the viewer stops halfway through the approach.
+// Reversing midway retraces the same easing curve with no opacity jump.
+export function createGroveTransition() {
+  let close = false,
+    previous,
+    t = 0;
+  return (distance, now) => {
+    if (distance < 1.15) close = true;
+    if (distance > 1.3) close = false;
+    const dt = Math.min(60, now - (previous ?? now));
+    previous = now;
+    t = THREE.MathUtils.clamp(t + (close ? dt : -dt) / 220, 0, 1);
+    return THREE.MathUtils.smoothstep(t, 0, 1);
+  };
+}
+
+export function createBotanicalDetail(scene, textures) {
   const uniforms = {
     uCyclesDay: { value: 0 },
     uCyclesTwilight: { value: 0 },
     uCyclesLightning: { value: 0 },
+    uGroveRing: { value: 0 },
+    uGroveCoverage: { value: 0 },
   };
-  scene.add(group);
-  let loading = false;
-  const center = new THREE.Vector3(-1.28, 0.57, -0.78);
-  return (camera, day, twilight, lightning) => {
+  const fade = createGroveTransition();
+  let loading = false,
+    group;
+  const center = new THREE.Vector3(-1.32, 0.57, -0.78);
+  return (camera, day, twilight, lightning, ring) => {
     const distance = camera.position.distanceTo(center);
     if (!loading && distance < 1.52) {
       loading = true;
-      Promise.all([import('./kyotoMoss3D.js'), import('./redwoodFoliage3D.js')])
-        .then(([a, b]) =>
-          Promise.all([a.loadTrue3DKyotoMoss(uniforms), b.loadTrue3DRedwoodFoliage(uniforms)])
-        )
-        .then((parts) => {
-          for (const part of parts) {
-            part.traverse((m) => {
-              m.castShadow = false;
-            });
-            group.add(part);
-          }
+      import('./botanicalDetail.js')
+        .then(({ loadGrove }) => loadGrove(textures, uniforms))
+        .then((detail) => {
+          group = detail;
+          group.visible = false;
+          scene.add(group);
         })
         .catch((err) => console.warn('Keeping the baked bonsai', err));
     }
+    if (!group) return 0;
+    uniforms.uGroveRing.value = ring;
     uniforms.uCyclesDay.value = day;
     uniforms.uCyclesTwilight.value = twilight;
     uniforms.uCyclesLightning.value = lightning;
-    group.visible = distance < (group.visible ? 1.12 : 1.04);
+    const coverage = fade(distance, performance.now());
+    uniforms.uGroveCoverage.value = coverage;
+    group.visible = coverage > 0;
+    return coverage;
   };
 }
