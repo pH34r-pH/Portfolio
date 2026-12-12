@@ -15,7 +15,11 @@ export function connectWeir({ seek, finish }) {
   for (const type of ['change', 'pointercancel', 'blur', 'lostpointercapture']) {
     slider.addEventListener(type, release);
   }
-  slider.addEventListener('keydown', (event) => event.stopPropagation());
+  slider.addEventListener('keydown', (event) => {
+    // Keep range navigation local, but leave the drawer shortcuts usable
+    // after the last pointer or keyboard movement.
+    if (/^(Arrow|Page|Home$|End$)/.test(event.key)) event.stopPropagation();
+  });
   return function sync(value, label, disabled) {
     if (disabled !== slider.disabled) {
       release();

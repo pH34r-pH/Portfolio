@@ -1,3 +1,4 @@
+import { pigmentResponse } from './microRelief.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 // All cuts use the same coordinate system, including the separate sliding
@@ -86,8 +87,11 @@ export function polishedStone(slate, wear) {
       float wear = texture2D(uSlabWear, wearUV).r - .5;
       roughnessFactor = clamp(roughnessFactor + wear * .37, .23, .52);
       diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * vec3(.020, .023, .027), .28);
-      diffuseColor.rgb *= 1. + min(0., wear) * .26;`
+      float wearTint = 1. + min(0., wear) * .26;
+      diffuseColor.rgb *= wearTint;
+      vec3 broadPigment = diffuse * mix(texture2D(map,vMapUv,3.7).rgb,vec3(.020,.023,.027),.28)*wearTint;`
       );
+    shader.fragmentShader = pigmentResponse(shader.fragmentShader);
   };
   material.customProgramCacheKey = () => 'v18-honed-slate';
   return material;

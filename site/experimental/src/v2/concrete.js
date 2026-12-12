@@ -1,3 +1,4 @@
+import { pigmentResponse } from './microRelief.js';
 // The finish has its own continuous coordinates in metres. The original UVs
 // remain available to the contact shadows and the baked visibility masks.
 // Walk +Z along the right wall, then -X across the rear, then -Z on the left.
@@ -84,7 +85,7 @@ const finish = /* glsl */ `
   weights *= weights;
   weights /= dot(weights,vec3(1.));
   float contrast = inversesqrt(dot(weights,weights));
-  vec3 pigment = vec3(0.);
+  vec3 pigment = vec3(0.), broad = vec3(0.);
   vec2 slope = vec2(0.);
   float matte = 0.;
   for (int i=0;i<3;i++) {
@@ -98,6 +99,7 @@ const finish = /* glsl */ `
     vec2 du = rot*dx*.82, dv = rot*dy*.82;
     float weight = i==0 ? weights.x : (i==1 ? weights.y : weights.z);
     pigment += weight*textureGrad(map,uv,du,dv).rgb;
+    broad += weight*textureGrad(map,uv,du*7.,dv*7.).rgb;
     // The scan's neutral normal is encoded at 138 in both channels.
     vec2 n = textureGrad(normalMap,uv,du,dv).rg - 138./255.;
     slope += weight*2.*(n*rot);
@@ -115,12 +117,13 @@ const finish = /* glsl */ `
   vec3 meanColor = vec3(.0142,.0159,.0176);
   pigment = max(meanColor+(pigment-meanColor)*contrast,.001);
   pigment *= tone*(1.-.62*pits.z);
+  vec3 broadPigment = diffuseColor.rgb*max(meanColor+(broad-meanColor)*contrast,.001)*tone*(1.-.22*pits.z);
   diffuseColor.rgb *= pigment;
   vec2 surfaceSlope = normalScale * (slope*contrast + pits.xy*1.58);
 `;
 
 function shadeConcrete(shader) {
-  shader.fragmentShader = material + shader.fragmentShader
+  shader.fragmentShader = material + pigmentResponse(shader.fragmentShader)
     .replace('#include <map_fragment>', finish)
     .replace('#include <roughnessmap_fragment>', `
       float roughnessFactor = roughness;

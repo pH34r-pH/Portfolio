@@ -1,6 +1,7 @@
 import { carveGranite, stoneFinish, drainGrille } from './gardenStone.js';
 import { createOilLamp } from './oilLamp.js';
-import { bookBinding, shadeBooks } from './bookBinding.js';
+import { fillBooks } from './bookshelf.js';
+import { lightLibrary } from './bookLight.js';
 /**
  * Complete 10x10 ft (3.05m x 3.05m x 2.85m) Japanese-Modern Executive Office Builder.
  *
@@ -495,12 +496,10 @@ function buildZenSandGarden(textures) {
   return { garden, lantern, oil, lanternLight: oil.light, sandBed, rock1, rock2 };
 }
 
-/**
- * Builds the Right-Wall Floor-to-Ceiling Executive Bookcase populated with ~90 individually
- * sized 3D books UV-mapped to our 2K real-title spine atlas!
- */
+// Dark walnut case with six separately culled rows of physical books.
 function buildRealBookcase(textures) {
   const bc = new THREE.Group();
+  bc.name = 'Executive library';
   bc.position.set(HALF_W - 0.17, 0, -1.12);
   bc.rotation.y = -Math.PI / 2; // Faces into the room (-X)
 
@@ -509,16 +508,16 @@ function buildRealBookcase(textures) {
     normalMap: textures.wood.normalMap,
     normalScale: new THREE.Vector2(0.22, 0.22),
     roughnessMap: textures.wood.roughnessMap,
-    color: 0x543c2c,
-    roughness: 0.48,
+    color: 0x644836,
+    roughness: 0.67,
     metalness: 0.02,
-    clearcoat: 0.12,
-    clearcoatRoughness: 0.40,
+    clearcoat: 0.05,
+    clearcoatRoughness: 0.56,
   });
 
   const bcW = 1.12, bcH = 2.48, bcD = 0.30;
   // Back panel + beveled side uprights + shelves
-  const back = new THREE.Mesh(new THREE.BoxGeometry(bcW, bcH, 0.022), woodMat);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(bcW - .072, bcH, 0.022), woodMat);
   back.position.set(0, bcH * 0.5, -bcD * 0.5 + 0.011);
   back.receiveShadow = true;
   bc.add(back);
@@ -532,12 +531,12 @@ function buildRealBookcase(textures) {
     bc.add(side);
   }
 
-  // 7 horizontal beveled shelves (forming 6 rich book bays!)
+  // Seven boards enclose the six bays.
   const shelfYs = [0.05, 0.45, 0.85, 1.25, 1.65, 2.05, 2.46];
-  const shelfGeo = createBeveledBox(bcW - 0.04, 0.028, bcD, 0.004, 2);
+  const shelfGeo = createBeveledBox(bcW - 0.072, 0.028, bcD - .022, 0.004, 2);
   for (const sy of shelfYs) {
     const sh = new THREE.Mesh(shelfGeo, woodMat);
-    sh.position.set(0, sy, 0);
+    sh.position.set(0, sy, .011);
     sh.castShadow = true;
     sh.receiveShadow = true;
     bc.add(sh);
@@ -551,66 +550,13 @@ function buildRealBookcase(textures) {
     bc.add(strip);
   }
 
-  // Populate all 6 shelves with 3D books referencing the 24 real titles in books_albedo.webp!
-  const spineBaseMat = new THREE.MeshStandardMaterial({
-    map: textures.books.map,
-    normalMap: textures.books.normalMap,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    roughnessMap: textures.books.roughnessMap,
-    roughness: 0.72,
-    metalness: 0.08,
-  });
-  const pagesMat = new THREE.MeshStandardMaterial({ color: 0xbdb5a2, roughness: 0.92 });
-  const coverPalette = [0x1c222e, 0x2a231c, 0x361a1a, 0x1d2e28, 0x26242c, 0x2d2820].map(
-    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.78 })
-  );
+  addShelfAccents(bc, shelfYs, woodMat);
+  return fillBooks(bc, shelfYs, woodMat);
+}
 
-  let seed = 1337;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-
-  shadeBooks(spineBaseMat, pagesMat);
-  let titleIdx = 0;
-  for (let row = 0; row < 6; row++) {
-    const baseY = shelfYs[row] + 0.014;
-    let curX = -bcW * 0.5 + 0.052;
-    const maxX = bcW * 0.5 - 0.055;
-    while (curX < maxX - 0.045) {
-      // Occasional curated gap for breathing room / small art book stack
-      if (rand() > 0.91 && curX > -0.25 && curX < 0.25) {
-        curX += 0.055;
-        continue;
-      }
-      const bw = 0.032 + rand() * 0.022;
-      const bh = 0.235 + rand() * 0.088;
-      const bd = 0.175 + rand() * 0.055;
-      const slightTilt = (rand() - .5) * .046;
-      const c = Math.cos(slightTilt), a = Math.abs(Math.sin(slightTilt));
-      const width = bw*c + bh*a;
-      if (row===1 && curX < .143 && curX+width > -.143) curX=.143;
-      if (row===2 && curX < .425 && curX+width > .095) curX=.425;
-      if (curX + width > maxX) break;
-
-      const geo = bookBinding(bw, bh, bd, titleIdx++);
-      const coverMat = coverPalette[titleIdx % coverPalette.length];
-      // BoxGeometry faces: 0=+X(cover), 1=-X(cover), 2=+Y(pages), 3=-Y(pages), 4=+Z(spine!), 5=-Z(pages)
-      const mats = [coverMat, coverMat, pagesMat, pagesMat, spineBaseMat, pagesMat];
-      const book = new THREE.Mesh(geo, mats);
-
-      book.position.set(curX + width * 0.5, baseY + (bh*c + bw*a) * 0.5, bcD * 0.5 - bd * 0.5 - 0.015 - rand() * 0.018);
-      book.rotation.z = slightTilt;
-      book.castShadow = true;
-      book.receiveShadow = true;
-      bc.add(book);
-
-      curX += width + .001;
-    }
-  }
-
-  // Reserve the same footprints as the baked bookends. At reading
-  // distance the silhouetted brass and the lip of the vase need real depth.
+// Reserve the same footprints as the baked bookends. At reading
+// distance the silhouetted brass and the lip of the vase need real depth.
+function addShelfAccents(bc, shelfYs, woodMat) {
   function accent(geo, mat, x, y, z) {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
@@ -624,47 +570,12 @@ function buildRealBookcase(textures) {
   accent(new THREE.CylinderGeometry(.009,.012,.042,24), bronze, 0,base+.047,.042);
   accent(new THREE.TorusGeometry(.078,.011,14,72), bronze, 0,base+.145,.042);
   const stack = shelfYs[2] + .014;
-  for (let i = 0; i < 3; i++) {
-    const w=.259-i*.012, height=stack+.032*i, x=.252+i*.006;
-    const cover=coverPalette[(i+1)*2-1];
-    accent(createBeveledBox(w,.032,.186,.002,2), cover, x,height+.016,.031);
-    // A small recessed page block between the covers.
-    accent(new THREE.BoxGeometry(w-.014,.023,.001), pagesMat, x,height+.016,.1245);
-  }
-  const profile = [[0,0],[.035,0],[.037,.005],[.037,.012],[.05,.03],[.055,.062],
-    [.048,.088],[.027,.113],[.023,.128],[.026,.134],[.025,.138],[.021,.138],[.019,.129],[.022,.114],[0,.065]];
+  const profile = [[0,0],[.035,0],[.037,.002],[.037,.008],[.036,.011],[.043,.018],
+    [.05,.03],[.054,.045],[.055,.054],[.054,.064],[.051,.077],[.046,.087],[.036,.100],
+    [.031,.106],[.027,.113],[.024,.121],[.023,.128],[.024,.132],[.026,.134],
+    [.026,.136],[.025,.138],[.021,.138],[.019,.129],[.022,.114],[0,.065]];
   const glaze = new THREE.MeshPhysicalMaterial({ color: 0x436760, roughness: .38, clearcoat: .34, clearcoatRoughness:.13 });
-  accent(new THREE.LatheGeometry(profile.map(([x,y])=>new THREE.Vector2(x,y)),44), glaze,.265,stack+.096,.042);
-
-  // One batch for each material instead of six draw calls per book.
-  const batches = new Map();
-  for (const book of [...bc.children]) {
-    if (!Array.isArray(book.material)) continue;
-    book.updateMatrix();
-    const g = book.geometry.toNonIndexed().applyMatrix4(book.matrix);
-    for (const face of g.groups) {
-      const mat = book.material[face.materialIndex];
-      if (!batches.has(mat)) batches.set(mat, { position: [], normal: [], uv: [] });
-      const batch = batches.get(mat);
-      for (const key of Object.keys(batch)) {
-        const { array, itemSize } = g.attributes[key];
-        batch[key].push(...array.subarray(face.start*itemSize,(face.start+face.count)*itemSize));
-      }
-    }
-    bc.remove(book);
-    g.dispose();
-    book.geometry.dispose();
-  }
-  for (const [material, batch] of batches) {
-    const geo = new THREE.BufferGeometry();
-    for (const [key, data] of Object.entries(batch)) {
-      geo.setAttribute(key, new THREE.Float32BufferAttribute(data, key === 'uv' ? 2 : 3));
-    }
-    const mesh = new THREE.Mesh(geo, material);
-    mesh.castShadow = mesh.receiveShadow = true;
-    bc.add(mesh);
-  }
-  return bc;
+  accent(new THREE.LatheGeometry(profile.map(([x,y])=>new THREE.Vector2(x,y)),64), glaze,.265,stack+.096,.042);
 }
 
 export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initialResolution) {
@@ -962,8 +873,8 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   indirect.attachProp(addKotatsuTop(room, textures));
   const architecture = room.children.filter(m => m.isMesh && !m.material.transparent && !m.material.alphaTest);
   const bookcase = buildRealBookcase(textures);
-  room.add(bookcase);
-  indirect.attachProp(bookcase);
+  room.add(bookcase.group);
+  indirect.attachProp(bookcase.group);
 
   const { bonsai, stand } = buildBonsaiDisplay(textures);
   room.add(bonsai, stand);
@@ -978,6 +889,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   indirect.attachProp(quilt);
   architecture.push(quilt);
   attachRoomSources(room, [floor, leftWall, rearWall]);
+  lightLibrary(bookcase);
 
   // Cull the live sand bed while retaining the lamp as a room light.
   function showFallback(tree, sand) {

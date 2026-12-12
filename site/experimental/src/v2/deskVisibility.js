@@ -133,6 +133,7 @@ function attach(mat, uniforms, elevated) {
 
 export function installDeskReceivers(uniforms, desk, cloth, hero) {
   const materials = new Set([desk.graniteMat]);
+  desk.attachWeirFinish = material => attach(material, uniforms, true);
   function collect(m) {
     if (m.isMesh && m.material.isMeshStandardMaterial) materials.add(m.material);
   }

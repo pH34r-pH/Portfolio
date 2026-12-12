@@ -5,7 +5,7 @@ export const LIP = -0.485,
   HEIGHT = 0.062,
   WIDTH = 0.039;
 const count = 24,
-  rows = 72,
+  rows = 82,
   dt = 0.0055;
 const gravity = 9.81,
   flight = Math.sqrt((2 * (HEIGHT + 0.015)) / gravity);
@@ -23,6 +23,11 @@ function wetStone() {
     elapsed = 0;
   return {
     texture,
+    clear() {
+      water.fill(0);
+      remaining = elapsed = 0;
+      texture.needsUpdate = true;
+    },
     mark(x, z) {
       const index = Math.floor(size * (0.5 + z / 0.132)) * size + Math.floor(size * (0.5 + x / 0.132));
       water[index] = remaining = 255;
@@ -79,10 +84,34 @@ function edges(path, positions) {
   positions.needsUpdate = true;
 }
 
+// Share normals where the traced ribbons touch. Never average across
+// the two sheets that part on opposite sides of a moving object.
+function smoothSheet(mesh, path) {
+  const {position} = mesh.attributes;
+  edges(path,position);
+  mesh.computeVertexNormals();
+  const {normal} = mesh.attributes;
+  for (let k=rows; k<path.length; k++) {
+    if (path[k].distanceToSquared(path[k-rows])>.000068) continue;
+    const a = 2*k, b = 2*(k-rows)+1;
+    const x = normal.getX(a)+normal.getX(b);
+    const y = normal.getY(a)+normal.getY(b);
+    const z = normal.getZ(a)+normal.getZ(b);
+    const len = Math.sqrt(x*x+y*y+z*z);
+    if (len<1.15) continue;
+    normal.setXYZ(a,x/len,y/len,z/len);
+    normal.setXYZ(b,x/len,y/len,z/len);
+  }
+}
+
 function guide(p, v, across) {
   // Neighbouring lanes push a stalled crest sideways. Stop at the
   // inside of the channel lip, allowing the film to run down its face.
   if (Math.abs(v.z) < 0.115 && Math.abs(v.x) < 0.27) v.z = Math.sign(across) * 0.115;
+  if (p.x < -.515) {
+    p.x = -.515;
+    v.x = Math.abs(v.x)*.19;
+  }
   if (Math.abs(p.z) > 0.073) {
     p.z = Math.sign(p.z) * 0.073;
     v.z *= -0.22;
@@ -140,7 +169,11 @@ export function createStream() {
   const film = wetStone();
   const mesh = ribbonMesh();
   const impacts = new THREE.Vector4();
-  function solve(x, velocity, time, level, land, draw) {
+  function solve(x, velocity, time, level, land, draw, model) {
+    const index = model?.index ?? 0;
+    if (index !== body.index) film.clear();
+    body.index = index;
+    body.lift = model?.lift ?? 0;
     const roll = stoneRoll(velocity);
     body.x = x;
     body.c = Math.cos(roll);
@@ -155,12 +188,12 @@ export function createStream() {
       impacts.setComponent(j, impacts.getComponent(j) + (p.x * 2) / count);
       impacts.setComponent(j + 1, impacts.getComponent(j + 1) + (p.z * 2) / count);
     }
-    if (draw) edges(path, mesh.attributes.position);
+    if (draw) smoothSheet(mesh,path);
   }
   // Reuse the same transform and contact normal for the free beads.
   function collide(d, y, z) {
     const { p, v } = body;
-    if (Math.abs(d.x - body.x) > 0.065 || d.y - y > 0.048) return;
+    if (Math.abs(d.x-body.x) > .072 || d.y-y > .048+body.lift) return;
     p.set(d.x, d.y - y, d.z - z);
     v.set(d.vx, d.vy, d.vz);
     if (!deflect(p, v, body, film)) return;

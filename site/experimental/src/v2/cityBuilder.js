@@ -1,3 +1,4 @@
+import { aircraftLight } from './aircraftLight.js';
 import { addLedge } from './facadeLedge.js';
 /** Registered Shinjuku photography with moving traffic, beacons and aircraft. */
 import { createSkyline, plateToWorld, STREET_RADIUS } from './shinjuku.js';
@@ -470,14 +471,7 @@ export function buildDowntownCity(textures) {
     `,
   });
 
-  const avSearchMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.85, 0.94, 1.15),
-    transparent: true,
-    opacity: 0.08,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
+  const searchCone = aircraftLight();
 
   function createBeveledProfileGeo(pts, depth, bevel = 0.045) {
     const shape = new THREE.Shape();
@@ -628,9 +622,6 @@ export function buildDowntownCity(textures) {
     navG.position.set(0.58, 0.06, 1.02);
     const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 6), strobeMat);
     strobe.position.set(-0.22, 0.54, 0);
-    const searchCone = new THREE.Mesh(new THREE.ConeGeometry(0.88, 4.8, 14, 1, true), avSearchMat);
-    searchCone.position.set(1.68, -2.35, 0);
-    searchCone.rotation.z = 0.34;
     ship.add(tailBar, navR, navG, strobe, searchCone);
 
     return ship;
@@ -688,7 +679,8 @@ export function buildDowntownCity(textures) {
     const nightVis = Math.max(0.08, 1.0 - dayFactor * 0.88 + twilight * 0.45);
     avFlameUniforms.uTime.value = time;
     avFlameUniforms.uNightVis.value = nightVis;
-    avSearchMat.opacity = Math.max(0.0, nightVis * (0.075 + weatherState.fogDensity * 0.08 + weatherState.rain * 0.06));
+    searchCone.material.uniforms.intensity.value =
+      nightVis*(.34 + weatherState.fogDensity*.42 + weatherState.rain*.28);
     carHeadMat.opacity = Math.max(0.16, nightVis * 0.92);
     carTailMat.opacity = Math.max(0.22, nightVis * 0.94);
 

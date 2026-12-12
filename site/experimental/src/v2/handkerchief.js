@@ -344,6 +344,8 @@ export function createHandkerchief(textures, weir) {
     mesh: surface.mesh,
     shadow: surface.shadow,
     setDetail: surface.setDetail,
+    setPattern: surface.setPattern,
+    getPattern: surface.getPattern,
     center: surface.center,
     ready,
     reset,

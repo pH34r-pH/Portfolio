@@ -69,8 +69,10 @@ function addFallingSheet(add, stream) {
       vertexShader: /* glsl */ `
       varying vec2 vUv;
       varying vec3 vWorld;
+      varying vec3 vSheetNormal;
       void main() {
         vUv = uv;
+        vSheetNormal = mat3(modelMatrix)*normal;
         vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
         gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
       }
@@ -97,12 +99,14 @@ const sheetFragment = /* glsl */ `
       uniform float uDay;
       varying vec2 vUv;
       varying vec3 vWorld;
+      varying vec3 vSheetNormal;
       void main() {
-        vec3 N = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
         vec3 V = normalize(cameraPosition - vWorld);
+        vec3 N = normalize(vSheetNormal);
+        N = faceforward(N,-V,N);
         float phase = 49. * (uTime - vUv.y);
-        float rib = sin(41. * vUv.x + .82 * sin(phase + 11. * vUv.x)
-                      + .51 * sin(phase * 1.72 + vUv.x * 23.) + 1.2 * sin(19. * vUv.x));
+        float rib = sin(33. * vUv.x + .82 * sin(phase + 11. * vUv.x)
+                      + .51 * sin(phase * 1.72 + vUv.x * 23.) + 1.2 * sin(19. * vUv.x + .41*phase));
         float edge = smoothstep(.81, 1., abs(vUv.x * 2. - 1.));
         N = normalize(N + vec3(.028 * sin(phase), .044 * cos(phase + 7. * vUv.x), .095 * rib));
         float fresnel = .02 + .98 * pow(1. - abs(dot(N, V)), 5.);

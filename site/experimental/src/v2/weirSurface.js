@@ -158,18 +158,7 @@ export class SurfaceFilm {
   }
 }
 
-// Draw only active droplets, stretched along their trajectories. Their
-// simulation tracks physical volume independently of render geometry.
-function addDropMesh(group) {
-  const dropGeo = new THREE.IcosahedronGeometry(0.0046, 1);
-  const dropUniforms = {
-    uDayFactor: { value: 0.0 },
-  };
-  const dropMat = new THREE.ShaderMaterial({
-    uniforms: dropUniforms,
-    transparent: true,
-    depthWrite: false,
-    vertexShader: /* glsl */ `
+const dropVertex = /* glsl */ `
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       void main() {
@@ -181,10 +170,13 @@ function addDropMesh(group) {
         vWorldNormal = normalize(mat3(modelMatrix) * scale * (normal / scale2));
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
-    `,
-    fragmentShader: /* glsl */ `
+    `;
+const dropFragment = /* glsl */ `
       precision highp float;
-      uniform float uDayFactor;
+      uniform float uDayFactor, uSunPower, uHasRefract, uRing;
+      uniform vec3 uLamp, uSunDir;
+      uniform vec2 uResolution;
+      uniform sampler2D uRefractTex;
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       void main() {
@@ -193,11 +185,11 @@ function addDropMesh(group) {
         float ndv = clamp(dot(N, V), 0.0, 1.0);
         // Physical water IOR 1.333: crystal-transparent interior, crisp gleaming refractive rim + bright pinpoint glints!
         float fres = pow(1.0 - ndv, 2.8);
-        vec3 lampDir = normalize(vec3(-1.24, 1.18, -0.18) - vWorldPos);
-        vec3 winDir  = normalize(vec3(0.15, 0.55, -0.82));
+        vec3 lampDir = normalize(uLamp - vWorldPos);
+        vec3 winDir  = uSunDir;
         vec3 hallDir = normalize(vec3(1.80, 1.45, 0.20) - vWorldPos);
         float sLamp = pow(max(dot(N, normalize(V + lampDir)), 0.0), 140.0) * mix(2.8, 0.9, uDayFactor);
-        float sWin  = pow(max(dot(N, normalize(V + winDir)), 0.0), 180.0) * (0.65 + 2.4 * uDayFactor);
+        float sWin  = pow(max(dot(N, normalize(V + winDir)), 0.0), 180.0) * (.11 + 3.8*uSunPower);
         float sHall = pow(max(dot(N, normalize(V + hallDir)), 0.0), 120.0) * 1.1;
         // Internal caustic refraction glow near lower hemisphere of droplet
         float caust = pow(clamp(1.0 - abs(ndv - 0.35), 0.0, 1.0), 3.0) * 0.38;
@@ -207,9 +199,39 @@ function addDropMesh(group) {
                  + vec3(1.0, 0.99, 0.97) * sWin
                  + vec3(0.86, 0.94, 1.0) * sHall;
         float alpha = clamp(0.14 + fres * 0.68 + clamp(sLamp + sWin + sHall, 0.0, 1.0) * 0.85, 0.0, 0.96);
+        // Bend the same capture as the basin. Restrict displacement to
+        // the drop footprint and add the camera ring to the curved lens.
+        vec3 ray = reflect(-V,N);
+        float angle = length(cross(ray,V));
+        float ring = uRing*step(0.,dot(ray,V))*(1.-smoothstep(.018,.071,
+          abs(angle-.088/max(.14,distance(cameraPosition,vWorldPos)))));
+        col += vec3(1.,.98,.94)*ring*1.65;
+        alpha = min(.98,alpha+ring);
+        if (uHasRefract>.5) {
+          vec3 bend = mat3(viewMatrix)*(refract(-V,N,.7502)+V);
+          vec2 uv = (gl_FragCoord.xy+bend.xy*9.)/uResolution;
+          vec3 image = texture2D(uRefractTex,clamp(uv,.001,.999)).rgb;
+          float transmit = (1.-alpha)*.52;
+          col = (col*alpha+image*transmit)/(alpha+transmit);
+          alpha += transmit;
+        }
         gl_FragColor = vec4(col, alpha);
       }
-    `,
+    `;
+
+// Draw only active droplets, stretched along their trajectories. Their
+// simulation tracks physical volume independently of render geometry.
+function addDropMesh(group) {
+  const dropGeo = new THREE.IcosahedronGeometry(0.0046, 1);
+  const dropUniforms = {
+    uDayFactor: { value: 0.0 },
+  };
+  const dropMat = new THREE.ShaderMaterial({
+    uniforms: dropUniforms,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: dropVertex,
+    fragmentShader: dropFragment,
   });
   const dropInst = new THREE.InstancedMesh(dropGeo, dropMat, MAX_DROPS);
   dropInst.name = 'Weir_SplashDroplets';
@@ -262,5 +284,5 @@ export function createDroplets(group) {
     if (active) dropInst.instanceMatrix.needsUpdate = true;
   }
 
-  return { drops, upload };
+  return { drops, upload, uniforms: dropInst.material.uniforms };
 }

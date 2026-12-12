@@ -117,7 +117,12 @@ function makeMagnetProjection(uniforms, pole) {
     const x2 = magnet.lengthSq();
     magnet.addScaledVector(view, Math.sqrt(Math.max(0.002, 0.041 - x2)));
     pole.copy(magnet).normalize();
-    magnet.copy(pole).multiplyScalar(0.267 + Math.max(0, Math.sqrt(x2) - 0.19) * 0.86);
+    // Compress the approach outside the cap so a magnet held off the
+    // silhouette still acts on several neighbouring peaks. Farther out,
+    // restore full travel for the dipole's inverse-cube decay on withdrawal.
+    const radial = Math.sqrt(x2);
+    const travel = 0.34 + 0.52 * THREE.MathUtils.smoothstep(radial, 0.39, 0.95);
+    magnet.copy(pole).multiplyScalar(0.267 + Math.max(0, radial - 0.19) * travel);
 
     return magnet;
   };

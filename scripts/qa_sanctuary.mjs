@@ -128,7 +128,16 @@ try {
     console.log(name, await page.locator('#hud-fps').textContent());
     return png;
   };
-  if (process.argv.includes('--walls')) {
+  if (process.argv.includes('--library')) {
+    const { checkLibrary } = await import('./sanctuary-library.mjs');
+    await checkLibrary(page, shot);
+  } else if (process.argv.includes('--beam')) {
+    const { checkBeam } = await import('./sanctuary-beam.mjs');
+    await checkBeam(page, shot);
+  } else if (process.argv.includes('--relief')) {
+    const { checkRelief } = await import('./sanctuary-relief.mjs');
+    await checkRelief(page, shot);
+  } else if (process.argv.includes('--walls')) {
     const { checkWalls } = await import('./sanctuary-walls.mjs');
     await checkWalls(page, shot);
   } else if (process.argv.includes('--pixel')) {
@@ -142,6 +151,9 @@ try {
   } else if (process.argv.includes('--shadows')) {
     const { checkShadows } = await import('./sanctuary-shadows.mjs');
     await checkShadows(page, shot);
+  } else if (process.argv.includes('--weir')) {
+    const { inspectWeir } = await import('./sanctuary-weir.mjs');
+    await inspectWeir(page, shot);
   } else if (process.argv.includes('--contact')) {
     await wait(() => window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy);
     await page.keyboard.press('4');

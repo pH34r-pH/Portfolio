@@ -157,7 +157,14 @@ void main() {
       texture(uSceneTex, vUv + texel * vec2(0., 1.)).rgb +
       texture(uSceneTex, vUv - texel * vec2(0., 1.)).rgb
     ) * .25;
-    col += clamp(col - avg, -.25 * col, .25 * col) * uLensSharpen * .45;
+    // Reuse the lens taps to roll off fine contrast in the toe. Reject
+    // high-contrast edges so narrow lettering and unlit silhouettes hold.
+    vec3 band = col-avg;
+    float light = dot(col,vec3(.2126,.7152,.0722));
+    float acuity = smoothstep(.006,.076,light*uLensExposure*uAutoExposure);
+    float edge = max(max(abs(band.r),abs(band.g)),abs(band.b)) / max(.001,light);
+    float filterWeight = (1.-smoothstep(.18,.62,edge)) * (1.-acuity);
+    col += clamp(band, -.32 * col, .32 * col) * (uLensSharpen*.45*acuity-.66*filterWeight);
   }
 
   // Contact occlusion precedes optical glare.
