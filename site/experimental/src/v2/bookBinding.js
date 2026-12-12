@@ -1,7 +1,7 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
-// Curve each spine and recess the page block inside the cover boards.
-// Keep the outer bounding box (and therefore the shelf packing) fixed.
+// Desk reading stack. Its jackets use the original shared 24-title sheet.
+// The full library uses individual editions built in bookGeometry.js.
 export function bookBinding(width, height, depth, title) {
   const geometry = new THREE.BoxGeometry(width, height, depth, 12, 1, 1);
   const { position, normal, uv } = geometry.attributes;
@@ -27,34 +27,4 @@ export function bookBinding(width, height, depth, title) {
     );
   }
   return geometry;
-}
-
-// Short-range occlusion from the adjoining bindings. The inset catches
-// less illumination than the rounded shoulders facing the reader.
-export function shadeBooks(spine, pages) {
-  spine.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <map_fragment>',
-      `
-      #include <map_fragment>
-      vec2 cover = fract(vMapUv * vec2(12.,2.));
-      float edge = min(cover.x, 1. - cover.x);
-      float contact = smoothstep(.005, .082, cover.y);
-      diffuseColor.rgb *= (.54+.46*smoothstep(.024,.145,edge)) * (.51+.49*contact);
-      diffuseColor.rgb *= 1.-.27*exp(-abs(edge-.091)*125.);
-    `
-    );
-  };
-  pages.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <color_fragment>',
-      `
-      #include <color_fragment>
-      vec3 world = cameraPosition - vec3(vec4(vViewPosition,0.) * viewMatrix);
-      float pitch = world.z*1791. + world.x*3.1;
-      float sheets = cos(pitch) * (1.-smoothstep(.6,3.,fwidth(pitch)));
-      diffuseColor.rgb *= vec3(.88,.84,.79) * (.89+.08*sheets);
-    `
-    );
-  };
 }

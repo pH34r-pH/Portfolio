@@ -1,5 +1,6 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createBinding, createFoldOcclusion } from './handkerchiefRelief.js';
+import { PRINTS, paintPrint, printedDye } from './handkerchiefPrint.js';
 import { withFibres } from './textileFinish.js';
 import { COUNT, N, SIDE } from './handkerchiefDynamics.js';
 
@@ -46,20 +47,24 @@ const seamNormals = /* glsl */ `#include <normal_fragment_maps>
         normal = normalize(normal + tbn * vec3(inward * relief * hemFade * (.45+.55*uLinenDetail), 0.));
       #endif`;
 
+const linenCommon = /* glsl */ `
+  #include <common>
+  varying vec4 vWeave;
+  varying vec2 vShelter;
+  uniform float uLinenDetail;
+  ${printedDye}
+  float stripe(float d, float width, float aa) {
+    return 1.0 - smoothstep(width - aa, width + aa, abs(d));
+  }
+`;
+
 function linenFragment(source) {
   return source
-    .replace(
-      '#include <common>',
-      `
-      #include <common>
-      varying vec4 vWeave;
-      varying vec2 vShelter;
-      uniform float uLinenDetail;
-      float stripe(float d, float width, float aa) {
-        return 1.0 - smoothstep(width - aa, width + aa, abs(d));
-      }
-    `
-    )
+    .replace('#include <common>', linenCommon)
+    .replace('#include <map_fragment>', `
+      diffuseColor.rgb = printedDye(diffuseColor.rgb, vWeave.xy);
+      #include <map_fragment>
+    `)
     .replace(
       '#include <color_fragment>',
       `
@@ -75,7 +80,7 @@ function linenFragment(source) {
       float border = max(stripe(edge - 0.043, 0.0045, aa), stripe(edge - 0.058, 0.0017, aa));
       // Indigo woven border, turned edge and a narrow line of raised thread.
       float visibility = 1.0 - smoothstep(0.007, 0.026, aa);
-      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.15, 0.26, 0.43), border * visibility);
+      if (!uPrinted) diffuseColor.rgb *= mix(vec3(1.0), vec3(0.15, 0.26, 0.43), border * visibility);
       diffuseColor.rgb *= 1.0 - visibility * (0.29 * seam + 0.19 * stripe(edge, 0.009, aa));
       diffuseColor.rgb += vec3(0.18, 0.15, 0.095) * stitches * seam;
       // Dyed yarn carries moisture farther along the warp. Vary the wet
@@ -130,7 +135,9 @@ function linenMaterial(hemp, detail) {
     sheenRoughness: 0.64,
     sheen: 0.58,
   });
+  material.ink = { uHandPrint: { value: null }, uPrinted: { value: false } };
   material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, material.ink);
     shader.uniforms.uLinenDetail = detail;
     shader.vertexShader = linenVertex(shader.vertexShader);
     shader.fragmentShader = withFibres(
@@ -140,8 +147,46 @@ function linenMaterial(hemp, detail) {
       true
     );
   };
-  material.customProgramCacheKey = () => 'v19-bound-linen';
+  material.customProgramCacheKey = () => 'bound-linen-print';
   return material;
+}
+
+function createFinish(material, binding, aux) {
+  const { uHandPrint, uPrinted } = material.ink;
+  let dye = -1;
+  let pattern = 0;
+  function finish(idx, nextPattern = pattern) {
+    if (idx === dye && nextPattern === pattern) return;
+    dye = idx;
+    pattern = nextPattern;
+    const [color, sheen, roughness, luster, metalness] = finishes[idx] || finishes[0];
+    material.color.setHex(color).multiplyScalar(2.6);
+    binding.material.color.copy(material.color);
+    material.sheenColor.setHex(sheen);
+    material.roughness = roughness;
+    material.sheen = luster;
+    material.metalness = metalness;
+    uPrinted.value = pattern !== 0;
+    if (uPrinted.value) {
+      if (!uHandPrint.value) {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1024;
+        const map = new THREE.CanvasTexture(canvas);
+        map.colorSpace = THREE.SRGBColorSpace;
+        map.anisotropy = 4;
+        uHandPrint.value = map;
+      }
+      const ground = paintPrint(uHandPrint.value.image, pattern, idx);
+      binding.material.color.set(ground).multiplyScalar(2.6);
+      uHandPrint.value.needsUpdate = true;
+    }
+    // Invalidate the projected transmission and desk reflection at rest too.
+    aux.needsUpdate = true;
+  }
+  function setPattern(id) {
+    if (Number.isInteger(id) && PRINTS[id]) finish(dye, id);
+  }
+  return { finish, setPattern, getPattern: () => pattern };
 }
 
 // The same smooth mesh is used for display, CPU raycasts and the shadow pass.
@@ -246,18 +291,7 @@ export function createLinenSurface(hemp, floor) {
   const tmp = new Float32Array(N * R * 4);
   const info = new Float32Array(COUNT * 4);
   const center = new THREE.Vector3();
-  let dye = -1;
-  function finish(idx) {
-    if (idx === dye) return;
-    dye = idx;
-    const [color, sheen, roughness, luster, metalness] = finishes[idx] || finishes[0];
-    material.color.setHex(color).multiplyScalar(2.6);
-    binding.material.color.copy(material.color);
-    material.sheenColor.setHex(sheen);
-    material.roughness = roughness;
-    material.sheen = luster;
-    material.metalness = metalness;
-  }
+  const finish = createFinish(material, binding, aux);
   function update(p, water, shapeChanged) {
     if (shapeChanged) {
       smoothGrid(p, tmp, pos.array, 3);
@@ -295,5 +329,5 @@ export function createLinenSurface(hemp, floor) {
   function setDetail(level) {
     detail.value = THREE.MathUtils.clamp(level, 0, 1);
   }
-  return { mesh, shadow, center, update, finish, setDetail };
+  return { mesh, shadow, center, update, ...finish, setDetail };
 }

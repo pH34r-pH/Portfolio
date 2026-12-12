@@ -1,6 +1,7 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { DESK_Y } from './deskBuilder.js';
 import { BOUNDARY } from './gemCuts.js';
+import { printedDye } from './handkerchiefPrint.js';
 
 // Every layer multiplies the direct light left by the previous layer. White
 // clears to full transmission. Min blending in inverse height retains the
@@ -54,7 +55,7 @@ const filter = /* glsl */ `
 
 function linen(source) {
   const material = filterMaterial(
-    { uDye: { value: source.material.color }, uMetal: { value: 0 } },
+    { ...source.material.ink, uDye: { value: source.material.color }, uMetal: { value: 0 } },
     /* glsl */ `${project}
       attribute vec4 moistureFold;
       varying vec4 vSheet;
@@ -64,13 +65,14 @@ function linen(source) {
         vSheet = vec4(uv, moistureFold.x, abs(dot(incident, normalize(normalMatrix * normal))));
       }`,
     /* glsl */ `${filter}
+      ${printedDye}
       uniform vec3 uDye;
       uniform float uMetal;
       varying vec4 vSheet;
       void main() {
         // Account for the same dye gain and folded binding as the visible
         // cloth. A wet yarn scatters less, and oblique paths see more fibre.
-        vec3 dye = sqrt(clamp(uDye / 2.6, 0., 1.));
+        vec3 dye = sqrt(clamp(printedDye(uDye, vSheet.xy) / 2.6, 0., 1.));
         float wet = smoothstep(.014,.63,vSheet.z);
         vec3 light = (.025 + dye * (.19 + .11*wet)) * (1. - .94*uMetal);
         vec2 hem = min(vSheet.xy, 1. - vSheet.xy);

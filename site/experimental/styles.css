@@ -1014,10 +1014,10 @@ body {
   padding:0 5px 22px;transition:color .18s
 }
 .drawer-label.active, .drawer-label:hover {color:#b6ebff;text-shadow:0 0 4px #004e9f,0 1px 2px black}
-#gem-tray {pointer-events:auto;position:fixed;bottom:max(102px,calc(92px + env(safe-area-inset-bottom)));
+:is(#gem-tray, #weir-tray) {pointer-events:auto;position:fixed;bottom:max(102px,calc(92px + env(safe-area-inset-bottom)));
   left:50%;transform:translateX(-50%);z-index:12;display:flex;gap:4px;padding:4px;
   background:rgba(20,24,31,.78);backdrop-filter:blur(12px);border:1px solid #d8c59a55;border-radius:22px}
-#gem-tray button {border:none;border-radius:18px;min-height:36px;white-space:nowrap;background:transparent;
+:is(#gem-tray, #weir-tray) button {border:none;border-radius:18px;min-height:36px;white-space:nowrap;background:transparent;
   cursor:pointer;color:#efdfbc;font:500 12px system-ui;padding:0 14px}
 #btn-wick {
   position:fixed; left:50%; bottom:max(30px,env(safe-area-inset-bottom)); transform:translateX(-50%);
@@ -1025,10 +1025,16 @@ body {
   min-height:44px; border-radius:24px; font:500 14px system-ui; padding:0 26px
 }
 @media(max-width:600px) {
-  #gem-tray {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:min(calc(100vw - 16px),360px)}
-  #gem-tray button {padding-inline:4px; min-height:39px}
+  :is(#gem-tray, #weir-tray) {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:min(calc(100vw - 16px),360px)}
+  :is(#gem-tray, #weir-tray) button {padding-inline:4px; min-height:39px}
 }
-#gem-tray button[aria-pressed=true] {color:#111;background:#e8cd98}
+#weir-tray button {min-height:44px}
+@media(orientation:landscape) and (max-height:530px) {
+  #weir-tray {display:flex;flex-direction:column;left:auto;right:max(12px,env(safe-area-inset-right));
+    width:106px;bottom:48%;transform:translateY(50%)}
+  #weir-tray button {padding-inline:4px}
+}
+:is(#gem-tray, #weir-tray) button[aria-pressed=true] {color:#111;background:#e8cd98}
 .glass-pane.is-mobile {
   width:min(400px,calc(100% - 24px));left:0;right:0;margin:auto;
   bottom:max(14px,env(safe-area-inset-bottom));background:rgba(10,17,24,.72);
@@ -1047,8 +1053,16 @@ body {
 .live-tokyo-osd {bottom:20px;left:20px;top:auto}
 @media (max-width:870px) {.live-tokyo-osd{top:66px;bottom:auto;left:18px;opacity:.8}.live-tokyo-osd .osd-row-sub{display:none}}
 @media (max-width:365px) {.main-tools .hud-btn,.main-tools summary,.hud-brand{padding:0 9px} .weir-badge-k{display:none}}
-@media (max-height:530px) {.glass-pane.is-mobile:not(.is-expanded) {left:10px;right:auto;width:210px;max-height:57px;padding:6px 12px}
-  .glass-pane:not(.is-expanded) .weir-badge{display:none}.live-tokyo-osd{display:none}}
+/* Leave the two lower drawer pulls accessible on landscape phones. */
+@media (orientation:landscape) and (min-height:531px) and (max-height:735px) {
+  .glass-pane.is-mobile:not(.is-expanded) {width:52dvh}
+  .glass-pane.is-mobile:not(.is-expanded) .etch-title {font-size:17px}
+}
+@media (max-height:530px) {
+  .glass-pane.is-mobile:not(.is-expanded) {width:144px;max-height:57px;padding:6px 12px}
+  .glass-pane.is-mobile:not(.is-expanded) .etch-title {font-size:16px}
+  .glass-pane:not(.is-expanded) .weir-badge,.live-tokyo-osd{display:none}
+}
 
 .glass-pane .pane-header {position:static}
 .glass-pane .weir-badge {top:25px}

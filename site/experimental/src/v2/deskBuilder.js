@@ -203,14 +203,14 @@ export function buildResoluteSittingDesk(textures) {
 
   // Brushed titanium trim framing the recessed water channel
   const rimThick = 0.008;
-  const rimBack = new THREE.Mesh(createBeveledBox(1.052, 0.006, rimThick, 0.001), titaniumMat);
-  rimBack.position.set(0, DESK_Y + 0.002, 0.205);
-  const rimFront = new THREE.Mesh(createBeveledBox(1.052, 0.006, rimThick, 0.001), titaniumMat);
-  rimFront.position.set(0, DESK_Y + 0.002, 0.365);
-  const rimL = new THREE.Mesh(createBeveledBox(rimThick, 0.006, 0.152, 0.001), titaniumMat);
-  rimL.position.set(-0.522, DESK_Y + 0.002, 0.285);
-  const rimR = new THREE.Mesh(createBeveledBox(rimThick, 0.006, 0.152, 0.001), titaniumMat);
-  rimR.position.set(0.522, DESK_Y + 0.002, 0.285);
+  const rimBack = new THREE.Mesh(createBeveledBox(1.052, 0.045, rimThick, 0.001), titaniumMat);
+  rimBack.position.set(0, DESK_Y - 0.0175, 0.205);
+  const rimFront = new THREE.Mesh(createBeveledBox(1.052, 0.045, rimThick, 0.001), titaniumMat);
+  rimFront.position.set(0, DESK_Y - 0.0175, 0.365);
+  const rimL = new THREE.Mesh(createBeveledBox(rimThick, 0.045, 0.152, 0.001), titaniumMat);
+  rimL.position.set(-0.522, DESK_Y - 0.0175, 0.285);
+  const rimR = new THREE.Mesh(createBeveledBox(rimThick, 0.045, 0.152, 0.001), titaniumMat);
+  rimR.position.set(0.522, DESK_Y - 0.0175, 0.285);
   deskGroup.add(rimBack, rimFront, rimL, rimR);
 
   // Inset the graduations in the front lip in a single draw call.

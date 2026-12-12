@@ -9,7 +9,9 @@ import { createShadowRefresh } from './shadowRefresh.js';
 import { createDeskProjector } from './deskProjector.js';
 import { createRenderBudget, renderRatio } from './renderBudget.js';
 import { prepareMaterials } from './prepareMaterials.js';
-import { stoneRoll } from './weirStone.js';
+import { createWeirTray } from './weirTray.js';
+import { createHandkerchiefTray } from './handkerchiefTray.js';
+import { createMagnetPointer } from './magnetPointer.js';
 import { connectWeir } from './weirControl.js';
 import { createWindowProbe } from './windowProbe.js';
 import { createHandkerchief } from './handkerchief.js';
@@ -151,9 +153,7 @@ async function bootstrap() {
   const office = buildExecutiveOfficeRoom(textures, desk.cushionMat, refraction, initRes);
   scene.add(office.room);
 
-  // V14 High-Density 96x20 Shallow-Water Slosh, 280 Glass-Clear 3D Splash Droplets & Dynamic Drying Wetness Map!
   const weirSplash = createWeirSplashSystem(Math.random, desk.brassMat.roughnessMap);
-  desk.weirStone.material.userData.runoff.value = weirSplash.runoff;
   scene.add(weirSplash.group);
 
   const splatRoom = createSplatSanctuary(scene, renderer, weirSplash.wetTex, isMobileGPU, office.showFallback);
@@ -502,7 +502,6 @@ async function bootstrap() {
   let activeDemoIdx = 0;
   const weirParamSpring = new Spring1D(DEMOS[0].defaultParam, 140, 20);
   let autoPlayFlow = false;
-  let waterPhase = 0.0; // Properly time-integrated water phase (ZERO speed jump!)
 
   // Unified direct touch-and-drag hero interaction state!
   const dragStrengthSpring = new Spring1D(0, 110, 16);
@@ -577,6 +576,8 @@ async function bootstrap() {
     if (awayFromDesk()) applyCameraView(0);
     closeUp = true;
     weirView = true;
+    glassUI.setMobileExpanded(false);
+    weirTray.warm();
     camTgtX.target = desk.weirStone.position.x;
     camTgtY.target = DESK_Y - .012;
     camTgtZ.target = WEIR_Z;
@@ -782,6 +783,15 @@ async function bootstrap() {
     labelsContainer.appendChild(btn);
     return btn;
   });
+  const weirTray = createWeirTray(desk, weirSplash, () => {
+    audio.init();
+    audio.playStoneClick(1);
+  }, (model, field) => {
+    renderer.initTexture(field);
+    renderer.compileAsync(model,camera,scene)
+      .catch(error => console.warn('Weir finish will compile on first draw',error));
+  });
+  const clothTray = createHandkerchiefTray(cloth, () => { audio.init(); audio.playHoverPing(); });
   const cutButtons=hero.optics.cutNames.map((name,i)=>{
     const button=document.createElement('button');
     button.type='button';
@@ -1074,6 +1084,7 @@ async function bootstrap() {
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
   const dragPlaneY = new THREE.Plane(new THREE.Vector3(0, 1, 0), -DESK_Y);
+  const magnetPointer = createMagnetPointer(camera, HERO_CENTER);
   const dragPlaneHero = new THREE.Plane(new THREE.Vector3(0, 0, 1), -HERO_CENTER.z);
   const hitPoint = new THREE.Vector3();
 
@@ -1112,7 +1123,7 @@ async function bootstrap() {
     hero.heroHitMesh,
   ];
 
-  function raycastScene(clientX, clientY) {
+  function raycastScene(clientX, clientY, pointerType = 'mouse') {
     pointerNdc.x = (clientX / vpWidth) * 2 - 1;
     pointerNdc.y = -(clientY / vpHeight) * 2 + 1;
     raycaster.setFromCamera(pointerNdc, camera);
@@ -1149,7 +1160,10 @@ async function bootstrap() {
       if (obj?.userData?.kind === 'tripod' && !tripod.group.visible) continue;
       if (obj?.userData?.kind) return { kind: obj.userData.kind, data: obj.userData, point: h.point, uv:h.uv };
     }
-    return heroHit;
+    if (activeDemoIdx === 1 && !cabinet.busy) {
+      return weirView ? null : magnetPointer.pick(raycaster.ray, pointerType, vpHeight);
+    }
+    return weirView ? null : heroHit;
   }
 
   function tryCapture(pid) {
@@ -1181,7 +1195,7 @@ async function bootstrap() {
     lastPtr.y = e.clientY;
     dragMoved = false;
     dialTravel = 0;
-    const hit = raycastScene(e.clientX, e.clientY);
+    const hit = raycastScene(e.clientX, e.clientY, e.pointerType);
 
     menu.open=false;
     if (!hit) {
@@ -1343,15 +1357,7 @@ async function bootstrap() {
           dragWorld.copy(hitPoint);
         }
       } else {
-        // Project the moving magnet into the working plane.
-        dragPlaneHero.setFromNormalAndCoplanarPoint(
-          camera.getWorldDirection(new THREE.Vector3()).negate(),
-          HERO_CENTER
-        );
-        if (raycaster.ray.intersectPlane(dragPlaneHero, hitPoint)) {
-          dragDelta.copy(hitPoint).sub(dragWorld).clampLength(0, 0.24);
-          dragWorld.lerp(hitPoint, 0.48);
-        }
+        magnetPointer.move(raycaster.ray,e.pointerType,vpHeight,dragWorld);
       }
       return;
     }
@@ -1370,7 +1376,7 @@ async function bootstrap() {
     }
 
     // Hover cursor & diegetic label peek feedback
-    const h = raycastScene(e.clientX, e.clientY);
+    const h = raycastScene(e.clientX, e.clientY, e.pointerType);
     hoveredHit = h ? { kind: h.kind, index: h.data?.index } : null;
     canvas.style.cursor = h
       ? (h.kind === 'drawer' || h.kind === 'tripod') ? 'pointer' : 'grab'
@@ -1446,10 +1452,11 @@ async function bootstrap() {
     if (cabinet.parked) return roomKey.join('/');
     if (cabinet.busy || activeDemoIdx === 1) return null;
     if (activeDemoIdx === 3) roomKey.push(hero.incense.shadowRevision);
-    return [...roomKey, activeDemoIdx, Math.round(weirX * 2048)].join('/');
+    if (weirSplash.body.age < .8) return null;
+    return [...roomKey, activeDemoIdx, weirSplash.body.index, Math.round(weirX * 2048)].join('/');
   }
   const prepareDrawer = prepareMaterials(renderer, scene, camera, hero, {
-    mirrorView: mirror.view, filters: projectDesk.view, cutSample: cabinet.cuts[0],
+    mirrorView: mirror.view, filters: projectDesk.view, cutSample: cabinet.cuts[0], garden: office.garden,
   });
   let fpsAccum = 0;
   let fpsFrames = 0;
@@ -1573,23 +1580,17 @@ async function bootstrap() {
       weirParam = Math.max(0, Math.min(1, weirParamSpring.step(dt)));
       const weirVel = (WEIR_MAX_X-WEIR_MIN_X)*(weirParam - prevWeir) / Math.max(dt, 0.001);
       weirX = WEIR_MIN_X + weirParam * (WEIR_MAX_X - WEIR_MIN_X);
-      desk.weirStone.position.x = weirX;
       // Hold the camera while a pointer owns the 3D stone. Tracking the
       // pointer and the camera simultaneously would feed back into picking.
       if (weirView && dragMode !== 'weir') {
         camTgtX.target = weirX * 1.067;
         camYawSpring.target = weirX < 0 ? 1.04 * weirX : .48 * weirX;
       }
-      desk.weirStone.rotation.z = stoneRoll(weirVel);
-
-      // Properly time-integrated water phase + V14 high-density 96x20 shallow-water sloshing & crystal droplets!
-      waterPhase += dt * (0.14 + 0.07 * weirParam);
-      hero.waterUniforms.uWaterPhase.value = waterPhase;
-      hero.waterUniforms.uWeirX.value = weirX;
       hero.waterUniforms.uDayFactor.value = dayFactor;
       weirSplash.step(dt,weirX,weirVel,gyroOffNow.yaw*.6,gyroOffNow.pitch*.6,dayFactor,
         cabinet.busy || (activeDemoIdx===0 && dragMode!=='weir'));
 
+      weirTray.sync();
       audio.updateWater(
         weirParam * 0.55 + weirSplash.getSplashEnergy() * 0.45,
         Math.abs(weirVel) * 0.40 + weirSplash.getSplashEnergy() * 0.55,
@@ -1804,7 +1805,7 @@ async function bootstrap() {
     garden.update(dt);
     updateDeskCache(camera,sceneRT,splatReady && !cabinet.busy && !walkMode && viewIdx===0
       && Math.abs(activeYaw)<.05 && camera.position.z>.25 && activePitch>.1 && activePitch<.7);
-    needsSnapshot=wx.film>.02 || (!paused && (!!pVis || !isMobileGPU || (weirView && weirSplash.intercepted > 0)));
+    needsSnapshot=wx.film>.02 || (!paused && (!!pVis || !isMobileGPU || weirView));
     hero.waterUniforms.uHasRefract.value=needsSnapshot?1:0;
     // Keep moving light filters independent of the full-room depth maps.
     const nextPose = splatReady ? shadowKey(weirX) : null;
@@ -1863,7 +1864,9 @@ async function bootstrap() {
     document.body.classList.toggle('walking',walkMode);
     walkButton.textContent=away?'Desk':'Walk';
     const gemTray=document.getElementById('gem-tray');
-    gemTray.hidden=activeDemoIdx!==2 || !atDesk;
+    gemTray.hidden=activeDemoIdx!==2 || !atDesk || weirView;
+    clothTray.hidden=activeDemoIdx!==0 || !atDesk || weirView || glassUI.mobileExpanded;
+    weirTray.tray.hidden=!weirView || !atDesk;
     drawerLabels.forEach((button,i)=>{
       const pos=cabinet.drawers[i].group.position;
       const p=projectToScreen(new THREE.Vector3(pos.x,pos.y,pos.z+.047),camera,vpWidth,vpHeight);

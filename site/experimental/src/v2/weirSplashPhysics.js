@@ -1,49 +1,21 @@
+import { distanceField } from './weirDistance.js';
+import { createBubbles } from './weirBubbles.js';
 import { createStream } from './weirStream.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { DESK_Y, DESK_Z, WEIR_Z } from './deskBuilder.js';
 import { addWeirCircuit, DRAIN_X, DRAIN_Z } from './weirCircuit.js';
 import { SurfaceFilm, createDroplets } from './weirSurface.js';
 
-const NX = 96;
-const NZ = 16;
-const TROUGH_W = 1.03;
-const TROUGH_D = 0.152;
-const TROUGH_HALF_W = TROUGH_W * 0.5;
-const TROUGH_HALF_D = TROUGH_D * 0.5;
+import { Hydraulics, NX, NZ, dx, dz, cells, area, TROUGH_W, TROUGH_D,
+  nominal, fixedDt, xx, zz, col, row } from './weirHydraulics.js';
+import { createWaves, confine } from './weirWaves.js';
 
-// Finite volumes. h in metres, face velocities in m/s, all exchanged volumes in cubic metres.
-const cells = NX * NZ;
-const dx = TROUGH_W / NX,
-  dz = TROUGH_D / NZ,
-  area = dx * dz;
-const bed = DESK_Y - 0.04,
-  nominal = 0.025,
-  fixedDt = 1 / 180;
-const xx = Float64Array.from({ length: NX }, (_, i) => (i + 0.5) * dx - TROUGH_HALF_W);
-const zz = Float64Array.from({ length: NZ }, (_, i) => WEIR_Z + (i + 0.5) * dz - TROUGH_HALF_D);
-const clamp = THREE.MathUtils.clamp;
-const col = (x) => clamp(Math.floor((x + TROUGH_HALF_W) / dx), 0, NX - 1);
-const row = (z) => clamp(Math.floor((z - WEIR_Z + TROUGH_HALF_D) / dz), 0, NZ - 1);
+const TROUGH_HALF_W = TROUGH_W / 2, TROUGH_HALF_D = TROUGH_D / 2;
+const bed = DESK_Y - .04, clamp = THREE.MathUtils.clamp;
 
-function createWaves() {
-  const waveBytes = new Uint8Array(NX * NZ * 4);
-  for (let i = 0; i < NX * NZ; i++) {
-    waveBytes[i * 4 + 0] = 128;
-    waveBytes[i * 4 + 1] = 128;
-    waveBytes[i * 4 + 2] = 128;
-    waveBytes[i * 4 + 3] = 0;
-  }
-  const waveTex = new THREE.DataTexture(waveBytes, NX, NZ, THREE.RGBAFormat, THREE.UnsignedByteType);
-  waveTex.minFilter = THREE.LinearFilter;
-  waveTex.magFilter = THREE.LinearFilter;
-  waveTex.wrapS = THREE.ClampToEdgeWrapping;
-  waveTex.wrapT = THREE.ClampToEdgeWrapping;
-  waveTex.needsUpdate = true;
-  return { waveTex, waveBytes };
-}
-
-class Channel {
+class Channel extends Hydraulics {
   constructor(random, finish) {
+    super();
     this.random = random;
     this.group = new THREE.Group();
     this.group.name = 'Recirculating water weir';
@@ -52,13 +24,6 @@ class Channel {
     this.land = this.deposit.bind(this);
     this.depth = nominal;
     this.allowSpray = false;
-    this.h = new Float64Array(cells);
-    this.change = new Float64Array(cells);
-    this.u = new Float32Array(cells);
-    this.w = new Float32Array(cells);
-    this.energy = new Float32Array(cells);
-    this.solidMask = new Uint8Array(cells);
-    this.initial = 0;
     this.incoming = 0;
     this.drained = 0;
     this.spilled = 0;
@@ -66,6 +31,7 @@ class Channel {
     this.elapsed = 0;
     this.clock = 0;
     this.dropCursor = 0;
+    this.sprayFraction = 0;
     this.splashCooldown = 0;
     this.totalSplashEnergy = 0;
     this.waves = createWaves();
@@ -83,68 +49,6 @@ class Channel {
     return j * NX + i;
   }
 
-  // Update a moving, impermeable ellipse. The fluid displaced by the nose
-  // replenishes cells exposed at the tail. Spread any residual over nearby
-  // open cells (the amount varies as the ellipse crosses cell boundaries).
-  moveStone(next, speed = 0) {
-    const { stone, h, solidMask } = this;
-    if (next === stone) return;
-    const first = stone === null;
-    const start = first ? 0 : col(Math.min(next, stone) - 0.093);
-    const end = first ? NX - 1 : col(Math.max(next, stone) + 0.093);
-    let volume = 0,
-      fluid = 0,
-      open = 0;
-    for (let j = 0; j < NZ; j++) {
-      const side = (zz[j] - WEIR_Z) / 0.045;
-      for (let i = start; i <= end; i++) {
-        const k = j * NX + i;
-        const inside = ((xx[i] - next) / 0.054) ** 2 + side * side < 1;
-        if (first) {
-          h[k] = inside ? 0 : nominal;
-          this.initial += h[k] * area;
-        } else if (inside) {
-          volume += h[k];
-          h[k] = 0;
-        } else {
-          // A provisional depth for the just-exposed wake. Correct below
-          // even if the channel is almost drained after repeated splashes.
-          if (solidMask[k]) {
-            const exposed = nominal * (1 - Math.min(0.65, Math.abs(speed) * 0.32));
-            h[k] = exposed;
-            volume -= exposed;
-          }
-          fluid += h[k];
-          open++;
-        }
-        solidMask[k] = inside;
-      }
-    }
-    if (!first) this.displace(next, speed, start, end, volume, fluid, open);
-    this.stone = next;
-  }
-
-  displace(next, speed, start, end, volume, fluid, open) {
-    const { h, solidMask, u, w } = this;
-    const scale = volume < 0 && fluid > 0 ? Math.max(0, 1 + volume / fluid) : 1;
-    const fill = Math.max(0, volume) / open;
-    const push = clamp(speed, -1.8, 1.8);
-    for (let j = 0; j < NZ; j++) {
-      for (let i = start; i <= end; i++) {
-        const k = j * NX + i;
-        if (solidMask[k]) continue;
-        h[k] = h[k] * scale + fill;
-        // Drag along the moving boundary, with stronger pressure on the
-        // leading side. Tangential velocity can flow past the stone.
-        const sx = (xx[i] - next) / 0.054,
-          sz = (zz[j] - WEIR_Z) / 0.045;
-        const impact = Math.max(0, push * sx) * Math.max(0, 1.65 - sx * sx - sz * sz);
-        u[k] += (push * 0.7 - u[k]) * impact * 0.28;
-        w[k] += (sz * Math.abs(push) - w[k]) * impact * 0.2;
-      }
-    }
-  }
-
   // A droplet carries the exact volume removed from its source cell.
   eject(k, vx, vy, vz, radius) {
     const { h, energy } = this;
@@ -156,7 +60,7 @@ class Channel {
     d.active = true;
     d.x = xx[k % NX] + dx * (this.random() - 0.5);
     d.z = zz[Math.floor(k / NX)] + dz * (this.random() - 0.5);
-    d.y = bed + h[k];
+    d.y = bed + h[k] + this.occupied[k];
     d.vx = vx;
     d.vy = vy;
     d.vz = vz;
@@ -187,6 +91,7 @@ class Channel {
     }
     this.totalSplashEnergy = Math.min(1, this.totalSplashEnergy + power * 0.45);
     if (this.splashCooldown > 0) return;
+    this.waves.ripple(x,z,this.clock,power);
     this.splashCooldown = 0.032;
     const burst = Math.floor((6 + speed * 6 + this.random() * 9) * power);
     const direction = Math.atan2(vz, vx) + (this.random() - 0.5) * 0.7;
@@ -227,7 +132,7 @@ class Channel {
     const volume = this.feed * share;
     const free = contact && this.allowSpray ? this.bead(contact, volume) : 0;
     const depth = (volume - free) / area;
-    this.landingDepth += this.h[k] * share;
+    this.landingDepth += (this.h[k]+this.occupied[k]) * share;
     this.h[k] += depth;
     const mix = depth / Math.max(0.01, this.h[k]);
     this.u[k] += mix * (v.x - this.u[k]);
@@ -244,7 +149,7 @@ class Channel {
     this.feed = feed;
     this.landingDepth = 0;
     this.fall.uIntercepted.value = 0;
-    this.stream.solve(this.stone, velocity, this.clock, this.depth - 0.046, this.land, draw);
+    this.stream.solve(this.body.x, velocity, this.clock, this.depth - 0.046, this.land, draw, this.body);
     this.depth += (this.landingDepth - this.depth) * 0.2;
     const mean = (h[drain] + h[drain - 1] + h[drain - NX] + h[drain - NX - 1]) * 0.25;
     const out = 0.000052 * dt * Math.pow(Math.max(0, (mean - 0.015) / 0.0094), 1.5);
@@ -253,42 +158,6 @@ class Channel {
       const flux = Math.min(h[b] * area * 0.3, out * 0.25);
       h[b] -= flux / area;
       this.drained += flux;
-    }
-  }
-
-  transport(dt, tiltX, tiltZ) {
-    const { h, u, w, change, solidMask } = this;
-    change.fill(0);
-    const fric = Math.exp(-dt * 1.9);
-    const gx = (9.81 * dt) / dx,
-      gz = (9.81 * dt) / dz;
-    for (let j = 0; j < NZ; j++) {
-      for (let i = 0; i < NX; i++) {
-        const k = j * NX + i;
-        if (solidMask[k]) {
-          u[k] = 0;
-          w[k] = 0;
-          continue;
-        }
-        // Each face transfers at most 1/4 of its donor volume. Preserve
-        // nonnegative depths at all speeds without ever clipping mass.
-        if (i < NX - 1 && !solidMask[k + 1]) {
-          const vel = (u[k] = clamp((u[k] + gx * (h[k] - h[k + 1]) - dt * tiltX * 0.27) * fric, -0.95, 0.95));
-          const flux = clamp((vel * dt) / dx, -0.24, 0.24) * (vel > 0 ? h[k] : h[k + 1]);
-          change[k] -= flux;
-          change[k + 1] += flux;
-        } else u[k] = 0;
-        if (j < NZ - 1 && !solidMask[k + NX]) {
-          const vel = (w[k] = clamp(
-            (w[k] + gz * (h[k] - h[k + NX]) - dt * tiltZ * 0.27) * fric,
-            -0.95,
-            0.95
-          ));
-          const flux = clamp((vel * dt) / dz, -0.24, 0.24) * (vel > 0 ? h[k] : h[k + NX]);
-          change[k] -= flux;
-          change[k + NX] += flux;
-        } else w[k] = 0;
-      }
     }
   }
 
@@ -313,12 +182,12 @@ class Channel {
     for (let k = 0; k < cells; k++) {
       h[k] += change[k];
       energy[k] *= 0.966;
-      if (h[k] < 0.033) continue;
+      if (h[k]+this.occupied[k] < 0.033 || this.solidMask[k]) continue;
       const i = k % NX,
         j = (k / NX) | 0;
-      const breaking = (h[k] - 0.033) * 80 + Math.max(0, change[k] / dt) * 0.25;
+      const breaking = (h[k]+this.occupied[k] - 0.033) * 80 + Math.max(0, change[k] / dt) * 0.25;
       this.overflow(k, i, j);
-      if (change[k] <= 0 || this.random() > Math.min(0.65, breaking * 0.34)) continue;
+      if (!this.allowSpray || change[k] <= 0 || this.random() > Math.min(0.65, breaking * 0.34)) continue;
       const side = Math.sign(zz[j] - WEIR_Z);
       const drive = Math.abs(xx[i] - this.stone) < 0.09 ? clamp(vx, -3, 3) : 0;
       const kick = Math.min(1.6, 0.44 + 0.41 * breaking + 0.23 * Math.abs(drive));
@@ -333,32 +202,54 @@ class Channel {
     }
   }
 
+  // Sample the instantaneous waterline. The projected area swept per
+  // second sets the spray budget. No per-model splash presets.
   sprayFromStone(vx) {
-    const { u, w } = this;
+    const { body, displaced, entryRate } = this;
     const moving = Math.abs(vx);
-    if (moving > 0.37 && this.splashCooldown <= 0) {
-      const impulse = Math.min(2, (moving - 0.28) * 0.78);
-      const sideBias = this.random();
-      const sign = Math.sign(vx);
-      const count = Math.floor((4 + this.random() * 8) * impulse * clamp(moving / 3, 1, 2.25));
-      for (let i = 0; i < count; i++) {
-        const side = this.random() < sideBias ? 1 : -1;
-        const k = this.closestWater(
-          this.stone + sign * (0.035 + this.random() * 0.026),
-          WEIR_Z + side * (0.028 + this.random() * 0.026)
-        );
-        const r = 0.0014 + this.random() ** 1.4 * (0.0032 + 0.0016 * impulse);
-        const kick = (1.08 - r * 60) * (0.45 + impulse * 0.51);
-        this.eject(
-          k,
-          u[k] + sign * kick * (0.21 + this.random()),
-          kick * (0.39 + 1.14 * this.random()),
-          w[k] + side * kick * (0.22 + this.random() * 0.89),
-          r
-        );
+    const falling = body.verticalSpeed < -.08;
+    if (body.verticalSpeed > 0) this.sprayFraction = 0;
+    // Entry lasts only a few substeps. Integrate displaced volume over
+    // the whole strike instead of letting a surface graze use up the
+    // cooldown for a lateral sweep.
+    if (falling ? !entryRate : this.splashCooldown > 0 || moving < .37) return;
+    const rate = falling ? entryRate*.36 : (moving-.28)*displaced/.087;
+    const impulse = Math.min(2,rate*448);
+    let count;
+    if (falling) {
+      this.sprayFraction += 145000*entryRate*fixedDt*Math.min(1.4,-body.verticalSpeed);
+      count = Math.floor(this.sprayFraction);
+      this.sprayFraction -= count;
+    } else count = Math.floor((5+this.random()*8)*impulse);
+    if (!count) return;
+    this.sprayRim(count, impulse, falling, vx);
+    this.waves.ripple(body.x,WEIR_Z,this.clock,impulse);
+    this.splashCooldown = Math.max(.016, .042-impulse*.011);
+    this.totalSplashEnergy = Math.min(1,this.totalSplashEnergy+impulse*.21);
+  }
+
+  sprayRim(count, impulse, falling, vx) {
+    const { body, u, w } = this;
+    const sign = Math.sign(vx), sideBias = .22+this.random()*.56;
+    for (let i=0; i<count; i++) {
+      const side = this.random() < sideBias ? 1 : -1;
+      const t = falling ? this.random()*2-1 : sign*this.random();
+      let x = body.x + .064*t;
+      const edge = side < 0 ? 8 : 9;
+      let span = body.column(x,nominal)[edge];
+      // A narrow keel can intersect only the centre for the first few
+      // millimetres. Move the sample toward it until a wet flank is found.
+      for (let j=0; !span && j<4; j++) {
+        x = (body.x+x)*.5;
+        span = body.column(x,nominal)[edge];
       }
-      this.splashCooldown = Math.max(0.016, 0.042 - impulse * 0.011);
-      this.totalSplashEnergy = Math.min(1, this.totalSplashEnergy + impulse * 0.21);
+      if (!span) continue;
+      const z = WEIR_Z + side*(span+.004+this.random()*.009);
+      const k = this.closestWater(x,z);
+      const r = .0011 + this.random()**1.55*(.0032+.0016*impulse);
+      const kick = (1.08-r*60)*(.45+impulse*.51);
+      this.eject(k,u[k]+t*kick*(.21+this.random()),kick*(.39+1.14*this.random()),
+        w[k]+side*kick*(.22+this.random()*.89),r);
     }
   }
 
@@ -376,11 +267,16 @@ class Channel {
       d.y += d.vy * dt;
       d.z += d.vz * dt;
       this.stream.collide(d, DESK_Y, WEIR_Z);
+      confine(d,DESK_Y,WEIR_Z,TROUGH_HALF_W,TROUGH_HALF_D,dt);
       if (d.vy > 0) continue;
       const inside = Math.abs(d.x) < TROUGH_HALF_W && Math.abs(d.z - WEIR_Z) < TROUGH_HALF_D;
       if (inside) {
         const k = this.closestWater(d.x, d.z);
-        if (d.y > bed + h[k]) continue;
+        if (d.y > bed + h[k]+this.occupied[k]) continue;
+        if (d.r>.44) {
+          this.waves.ripple(d.x,d.z,this.clock,d.r*.39);
+          this.bubbles?.emit(d.x,d.z-WEIR_Z,.007);
+        }
         h[k] += d.volume / area;
         u[k] += 0.09 * d.vx * d.r;
         w[k] += 0.09 * d.vz * d.r;
@@ -396,30 +292,9 @@ class Channel {
     }
   }
 
-  uploadWaves() {
-    const { h, energy, solidMask } = this;
-    const { waveBytes, waveTex } = this.waves;
-    for (let j = 0; j < NZ; j++) {
-      for (let i = 0; i < NX; i++) {
-        const k = j * NX + i;
-        const left = i && !solidMask[k - 1] ? h[k - 1] : h[k];
-        const right = i < NX - 1 && !solidMask[k + 1] ? h[k + 1] : h[k];
-        const back = j && !solidMask[k - NX] ? h[k - NX] : h[k];
-        const front = j < NZ - 1 && !solidMask[k + NX] ? h[k + NX] : h[k];
-        const p = k * 4;
-        const height = solidMask[k] ? nominal : h[k];
-        waveBytes[p] = clamp(Math.round(((height - nominal) * 127) / 0.03 + 128), 0, 255);
-        waveBytes[p + 1] = clamp(Math.round(((right - left) * 63.5) / dx + 128), 0, 255);
-        waveBytes[p + 2] = clamp(Math.round(((front - back) * 63.5) / dz + 128), 0, 255);
-        waveBytes[p + 3] = Math.min(255, Math.round(energy[k] * 255));
-      }
-    }
-    waveTex.needsUpdate = true;
-  }
-
   step(dt, weirX, weirVel = 0, tiltX = 0, tiltZ = 0, day = 0, quiet = false) {
     const target = clamp(weirX, -0.44, 0.44);
-    this.allowSpray = !quiet;
+    this.allowSpray = !quiet || this.body.age < .82;
     if (this.stone === null) this.moveStone(target);
     const start = this.stone;
     this.elapsed += clamp(dt, 0, 0.1);
@@ -436,33 +311,33 @@ class Channel {
       this.clock += fixedDt;
       this.splashCooldown -= fixedDt;
       this.totalSplashEnergy *= Math.exp(-fixedDt * 4.5);
-      this.moveStone(start + ((target - start) * n) / count, velocity);
+      this.moveStone(start + ((target - start) * n) / count, velocity, weirVel);
       this.exchange(fixedDt, weirVel, n === count);
       this.transport(fixedDt, tiltX, tiltZ);
       this.breakCrests(fixedDt, velocity);
-      this.sprayFromStone(velocity);
+      if (this.allowSpray) this.sprayFromStone(velocity);
       this.fly(fixedDt);
     }
     this.surface.evaporate(count * fixedDt);
     this.stream.film.update(count * fixedDt);
     this.fall.uTime.value = this.clock % 1000;
     this.fall.uDay.value = day;
-    this.uploadWaves();
+    this.waves.upload(this);
+    if (this.optics) this.optics.uWaterPhase.value = this.clock;
     this.spray.upload(day);
+    this.bubbles?.upload(this,count*fixedDt);
   }
 
   getVolumes() {
-    const { h, solidMask, initial, incoming, drained, spilled } = this;
+    const { h, displaced, initial, incoming, drained, spilled } = this;
     const { evaporated, absorbed } = this.surface;
     const { drops } = this.spray;
     // All fields are in cubic metres except meanDepth (m). Spilled includes water that
     // left the desk. Evaporated and absorbed are subsets of that spill.
     let basin = 0,
-      airborne = 0,
-      open = 0;
+      airborne = 0;
     for (let k = 0; k < cells; k++) {
       basin += h[k] * area;
-      if (!solidMask[k]) open++;
     }
     for (const d of drops) if (d.active) airborne += d.volume;
     return {
@@ -474,7 +349,8 @@ class Channel {
       basin,
       evaporated,
       absorbed,
-      meanDepth: basin / (open * area || 1),
+      displaced,
+      meanDepth: (basin+displaced) / (cells*area),
     };
   }
 }
@@ -484,6 +360,8 @@ export function createWeirSplashSystem(random = Math.random, finish) {
   const { surface } = channel;
   return {
     group: channel.group,
+    body: channel.body,
+    drop: index => channel.body.drop(index),
     waveTex: channel.waves.waveTex,
     runoff: channel.stream.film.texture,
     impacts: channel.stream.impacts,
@@ -491,6 +369,16 @@ export function createWeirSplashSystem(random = Math.random, finish) {
       return channel.fall.uIntercepted.value;
     },
     shareOptics(uniforms) {
+      channel.optics = uniforms;
+      channel.bubbles = createBubbles(channel.group);
+      channel.bubbles.uniforms.uDayFactor = uniforms.uDayFactor;
+      channel.bubbles.uniforms.uResolution = uniforms.uResolution;
+      for (const key of ['uHasRefract','uRefractTex','uResolution','uLamp','uSunDir','uSunPower','uRing']) {
+        channel.spray.uniforms[key] = uniforms[key];
+      }
+      uniforms.uPose = { value: channel.body.pose };
+      uniforms.uHull = { get value() { return distanceField(channel.body.section); } };
+      uniforms.uHits = { value: channel.waves.hits };
       for (const key of ['uWindowMap', 'uResolution', 'uHasRefract', 'uRefractTex']) {
         channel.fall[key] = uniforms[key];
       }

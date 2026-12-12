@@ -1,0 +1,74 @@
+/* Keep the print samples close to the collapsed fabric controls. */
+#handkerchief-tray {
+  position: fixed;
+  z-index: 12;
+  bottom: max(96px, calc(82px + env(safe-area-inset-bottom)));
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: min(358px, calc(100% - 20px));
+  padding: 4px;
+  pointer-events: auto;
+  border: 1px solid #d8c59a55;
+  border-radius: 25px;
+  background: rgba(15, 22, 29, .82);
+  backdrop-filter: blur(12px);
+}
+#handkerchief-tray button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: #f4e2bf;
+  background: transparent;
+  border: none;
+  border-radius: 20px;
+  padding: 0;
+  min-height: 42px;
+  cursor: pointer;
+  touch-action: manipulation;
+  font: 500 12px system-ui, sans-serif;
+}
+#handkerchief-tray button:hover { background: #fff1; }
+#handkerchief-tray button[aria-pressed=true] { color: #111; background: #e8cd98; }
+#handkerchief-tray button:focus-visible { outline: 2px solid #b6ebff; }
+#handkerchief-tray canvas {
+  width: 22px;
+  height: 22px;
+  border: 1px solid #f2e7d788;
+  border-radius: 6px;
+  transform: rotate(-5deg);
+  box-shadow: 0 1px 2px #0006;
+}
+@media (max-width: 355px) {
+  #handkerchief-tray button { font-size: 11px; gap: 4px; }
+  #handkerchief-tray canvas { width: 18px; height: 18px; }
+}
+@media (min-width: 1190px) {
+  #handkerchief-tray {
+    left: auto;
+    right: max(14px, env(safe-area-inset-right));
+    bottom: max(14px, env(safe-area-inset-bottom));
+    transform: none;
+  }
+}
+/* On compact landscape screens the lower drawer pulls reach the bottom
+   controls, leaving a better spot alongside the camera toolbar. */
+@media (orientation: landscape) and (max-height: 735px) and (max-width: 1189px) {
+  #handkerchief-tray {
+    left: 140px;
+    width: min(358px, calc(100% - 448px));
+    top: max(6px, env(safe-area-inset-top));
+    bottom: auto;
+    transform: none;
+  }
+}
+@media (orientation: landscape) and (max-height: 735px) and (max-width: 775px) {
+  #handkerchief-tray { width: 186px; }
+  #handkerchief-tray button { font-size: 0; gap: 0; }
+  #handkerchief-tray canvas { width: 27px; height: 27px; }
+}
+@media (orientation: landscape) and (max-width: 635px) {
+  #handkerchief-tray { top: 58px; left: auto; right: 12px; }
+}

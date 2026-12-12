@@ -13,6 +13,7 @@
   <meta name="description" content="Experimental physical-space portfolio sanctuary by Tyler Harbin-Giuntoli — interactive linen, magnetic ferrofluid, refractive gems, sandalwood incense, a flowing weir, and live high-rise skyline." />
   <title>Experimental Sanctuary // Tyler J.H.G.</title>
   <link rel="stylesheet" href="/experimental/styles.css" />
+  <link rel="stylesheet" href="/experimental/handkerchief.css" />
   <link rel="stylesheet" href="/experimental/zen-garden.css" />
   <script type="importmap">
     {
@@ -49,7 +50,7 @@
       <div class="hud-telemetry">
       <span id="hud-vat-status" class="hud-pill hud-desktop-only">LOADING VAT…</span>
       <button id="btn-bonsai" class="hud-btn" type="button" title="Inspect the coast redwood (5)">Inspect bonsai</button>
-      <button id="btn-weir" class="hud-btn" type="button" title="Follow the river stone (6)">Inspect weir</button>
+      <button id="btn-weir" class="hud-btn" type="button" title="Choose and drop a weir stone (6)">Inspect weir</button>
       <button id="btn-garden" class="hud-btn" type="button" title="Rake the zen garden (7)">Zen garden</button>
       <button id="btn-view" class="hud-btn" type="button" title="Switch room camera angle: Desk, Bonsai, Office, Zen Garden, Street (V)">VIEW: DESK</button>
       <button id="btn-weather" class="hud-btn" type="button" title="Sync real local weather via geolocation or cycle barometer (W)">WX: CLEAR</button>
@@ -66,6 +67,7 @@
     </div>
   </header>
   <button id="btn-wick" type="button" hidden>Blow out</button>
+  <div id="weir-tray" hidden role="group" aria-label="Choose a weir stone or drop it again"></div>
   <div id="gem-tray" hidden role="group" aria-label="Choose a cut from the gemstone drawer"></div>
 
   <!-- Subtle Mobile Orientation Parallax Permission Prompt -->

@@ -3,7 +3,8 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 // Pulling back from portrait Inspect can reveal previously culled materials.
 // Compile those versions with the room lights while the lens is at rest.
 // The temporary group shares geometry and materials and is never rendered.
-export function prepareMaterials(renderer, scene, camera, hero, { mirrorView, filters, cutSample }) {
+export function prepareMaterials(renderer, scene, camera, hero, options) {
+  const { mirrorView, filters, cutSample, garden } = options;
   // The six tray samples share one finish. All are hidden during ordinary
   // desk warmup and would otherwise compile during the drawer movement.
   const queue = [hero.ferroMesh, hero.prismGroup, filters, cutSample, hero.incense.group];
@@ -33,6 +34,11 @@ export function prepareMaterials(renderer, scene, camera, hero, { mirrorView, fi
       const proxy = mesh.isInstancedMesh ? mesh.clone(false) : new THREE.Mesh(mesh.geometry, material);
       proxy.material = material;
       batch.add(proxy);
+    }
+    // The portrait tray can reveal a corner of the garden. It is culled
+    // at startup, so prepare its floor and grate with the room lights.
+    for (const mesh of garden.children) {
+      if (mesh.isMesh) warm(mesh, mesh.material);
     }
     room?.traverseVisible((mesh) => {
       if (Array.isArray(mesh.material)) mesh.material.forEach((m) => warm(mesh, m));
