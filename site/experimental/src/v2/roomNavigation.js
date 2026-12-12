@@ -114,7 +114,22 @@ export function createGroveTransition() {
   };
 }
 
-export function createBotanicalDetail(scene, textures, sun, lamp) {
+function updateTreeWeather(uniforms, lamp, air, day) {
+  if (lamp) {
+    uniforms.uGroveEnergy.value.y = lamp.intensity / 5.32;
+    uniforms.uTreeLampAxis.value.subVectors(lamp.position, lamp.target.position).normalize();
+    uniforms.uTreeLampProfile.value.set(
+      Math.cos(lamp.angle),
+      Math.cos(lamp.angle * (1 - lamp.penumbra)),
+      lamp.decay
+    );
+  }
+  uniforms.uTreeSky.value = air.sky ?? day;
+  const wind = THREE.MathUtils.clamp(air.wind ?? 0, -7, 7);
+  uniforms.uTreeAir.value.set((air.time ?? 0) % (20 * Math.PI), 0.00008 * wind);
+}
+
+export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobile = false) {
   const uniforms = {
     uCyclesDay: { value: 0 },
     uCyclesTwilight: { value: 0 },
@@ -124,9 +139,15 @@ export function createBotanicalDetail(scene, textures, sun, lamp) {
     uGroveSun: { value: new THREE.Vector3(0.28, 0.53, -1).normalize() },
     uGroveEnergy: { value: new THREE.Vector2(1, 0.52) },
     uGroveDetail: { value: 1 },
+    uTreeSky: { value: 1 },
+    uTreeLampPosition: { value: lamp?.position ?? new THREE.Vector3(-1.24, 1.18, -0.18) },
+    uTreeLampAxis: { value: new THREE.Vector3() },
+    uTreeLampProfile: { value: new THREE.Vector3() },
+    uTreeAir: { value: new THREE.Vector2() },
   };
   const fade = createGroveTransition();
   let loading = false,
+    shadows,
     group;
   const center = new THREE.Vector3(-1.32, 0.57, -0.78);
   // The guard band starts the fetch just before the first branch enters
@@ -137,15 +158,18 @@ export function createBotanicalDetail(scene, textures, sun, lamp) {
   );
   const frustum = new THREE.Frustum();
   const vp = new THREE.Matrix4();
-  return (camera, day, twilight, lightning, ring, detail = 1) => {
+  return (camera, day, twilight, lightning, ring, detail = 1, air = {}) => {
     const distance = camera.position.distanceTo(center);
     if (!group && (loading || distance >= 1.52)) return 0;
-    frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    frustum.setFromProjectionMatrix(
+      vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    );
     if (!loading && frustum.intersectsBox(approach)) {
       loading = true;
       import('./botanicalDetail.js')
         .then(({ loadGrove }) => loadGrove(textures, uniforms))
         .then((detail) => {
+          if (renderer) shadows = detail.userData.setupShadows({ scene, renderer, uniforms, mobile, lamp });
           group = detail;
           group.visible = false;
           scene.add(group);
@@ -154,13 +178,15 @@ export function createBotanicalDetail(scene, textures, sun, lamp) {
     }
     if (!group) return 0;
     const coverage = fade(distance, performance.now());
-    group.visible = coverage > 0 && frustum.intersectsBox(approach);
-    if (!group.visible) return coverage;
+    const inView = (coverage > 0 || distance < 1.52) && frustum.intersectsBox(approach);
+    group.visible = coverage > 0 && inView;
     if (sun) {
       uniforms.uGroveSun.value.subVectors(sun.position, sun.target.position).normalize();
       uniforms.uGroveEnergy.value.x = sun.intensity / 5.655;
     }
-    if (lamp) uniforms.uGroveEnergy.value.y = lamp.intensity / 5.32;
+    shadows?.(coverage, inView);
+    if (!group.visible) return coverage;
+    updateTreeWeather(uniforms, lamp, air, day);
     uniforms.uGroveDetail.value = detail;
     uniforms.uGroveRing.value = ring;
     uniforms.uCyclesDay.value = day;

@@ -132,7 +132,7 @@ function checkPortrait() {
     for (let i = 0; i < position.count; i++) {
       p.fromBufferAttribute(position, i)
         .add(new THREE.Vector3(1.32, 0, 0.78))
-        .applyAxisAngle(axis, -0.51);
+        .applyAxisAngle(axis, -0.84);
       box.expandByPoint(p);
     }
     return box;
@@ -146,20 +146,62 @@ function checkPortrait() {
   assert.ok(stem.max.y > 0.97 && stem.max.y < 0.99);
   assert.ok(stem.min.x < -0.17 && stem.max.x > 0.17);
   const low = new THREE.Vector3();
+  const origin = new THREE.Vector3(-1.32, 0, -0.78);
+  const backToPhoto = new THREE.Vector3(0, 1, 0);
   let pendant = 0,
     bare = 0;
   for (const mesh of batches) {
     if (!mesh.geometry.attributes.aBlade) continue;
     for (let i = 0; i < mesh.count; i++) {
-      low.fromArray(mesh.instanceMatrix.array, 16 * i + 12);
+      low
+        .fromArray(mesh.instanceMatrix.array, 16 * i + 12)
+        .sub(origin)
+        .applyAxisAngle(backToPhoto, -0.84);
       if (low.y < 0.45) bare++;
-      if (low.y < 0.51 && low.x < -1.36) pendant++;
+      if (low.y < 0.51 && low.x < -0.04) pendant++;
     }
   }
   assert.equal(bare, 0, 'bare lower leader');
   assert.ok(pendant > 45, 'drooping branch on the left');
 }
 checkPortrait();
+
+// Pruning scars and buttresses now share the leader's surface. A detached
+// cap or an overlapping root cone would introduce a second component below
+// the bottom branch even if its silhouette remained plausible.
+function checkRootFlare() {
+  const { attributes, index } = grove.getObjectByName('Redwood | trunks, roots and boughs').geometry;
+  const p = attributes.position;
+  const parents = Int32Array.from({ length: p.count }, (_, i) => i);
+  const below = (i) => p.getY(i) < 0.45;
+  function find(i) {
+    while (parents[i] !== i) {
+      parents[i] = parents[parents[i]];
+      i = parents[i];
+    }
+    return i;
+  }
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i);
+    if (!below(a)) continue;
+    for (const b of [index.getX(i + 1), index.getX(i + 2)]) {
+      if (below(b)) parents[find(b)] = find(a);
+    }
+  }
+  const components = new Set();
+  let foot = 0,
+    neck = 0;
+  for (let i = 0; i < parents.length; ++i) {
+    if (!below(i)) continue;
+    components.add(find(i));
+    const radius = Math.hypot(p.getX(i) + 1.32, p.getZ(i) + 0.78);
+    if (p.getY(i) >= 0.369 && p.getY(i) < 0.38) foot = Math.max(foot, radius);
+    if (p.getY(i) >= 0.42) neck = Math.max(neck, radius);
+  }
+  assert.equal(components.size, 1, 'continuous leader and root flare');
+  assert.ok(neck > 0.012 && foot > 1.5 * neck, 'swollen root base');
+}
+checkRootFlare();
 
 // The offline light field stays registered to plant sockets as the
 // camera switches between folded and solid meshes and changes its crop.

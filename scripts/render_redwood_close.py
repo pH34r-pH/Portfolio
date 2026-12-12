@@ -31,9 +31,9 @@ def orbit_views(training):
     # out of training, including the corresponding camera elevations.
     target = (-1.32, .637, -.78)
     distance = 1.155
-    poses = [("front", .51, 8), ("side", 1.86, 21)]
+    poses = [("front", .84, 6), ("side", 1.86, 21)]
     if training:
-        poses = [(f"{layer}-{i}", .51 + math.tau * (i + layer / 3) / 18, elevation)
+        poses = [(f"{layer}-{i}", .84 + math.tau * (i + layer / 3) / 18, elevation)
                  for layer, elevation in enumerate((-5, 16, 39)) for i in range(18)]
     for name, yaw, elevation in poses:
         pitch = math.radians(elevation)

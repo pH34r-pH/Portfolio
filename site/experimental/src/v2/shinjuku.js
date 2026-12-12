@@ -179,7 +179,13 @@ vec3 officeLight(vec2 suite, float aperture) {
   float seed = textureLod(uClouds,atlas,0.).r;
   float kelvin = textureLod(uClouds,vec2(.75,atlas.y)+.21,0.).r;
   float late = smoothstep(-.25,.91,cos((uHour-2.)*.261799));
-  float on = smoothstep(.34,.51,seed-.36*late+.032*sin(.052*uTime+21.*seed));
+  // Independent occupancy intervals, stable within each suite. Crossfade
+  // a relay over a fraction of a second without a building-wide pulse.
+  float clock = uTime*(.0031+.007*kelvin) + seed*57.;
+  float shift = floor(clock);
+  vec2 cycles = fract((shift+vec2(0.,1.)+seed*67.3)*.618034);
+  float change = mix(cycles.x,cycles.y,smoothstep(.994,1.,fract(clock)));
+  float on = smoothstep(.34,.51,seed-.36*late+.19*(change-.5));
   vec3 lamp = mix(vec3(1.,.54,.24),vec3(.61,.85,1.),smoothstep(.13,.87,kelvin));
   return lamp * aperture * (.017+on*(.34+.76*seed));
 }

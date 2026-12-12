@@ -202,6 +202,70 @@ function wheelThrownCup() {
   return geo;
 }
 
+function cupCoordinates(shader) {
+  const local = 'varying vec3 cupPoint;\n';
+  shader.vertexShader = local + shader.vertexShader.replace(
+    '#include <begin_vertex>', '#include <begin_vertex>\n cupPoint = position;'
+  );
+  shader.fragmentShader = local + shader.fragmentShader;
+}
+
+function firedGlaze(shader) {
+  cupCoordinates(shader);
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <roughnessmap_fragment>',
+    `#include <roughnessmap_fragment>
+    // Fine inclusions in the glaze and a darker tide line above the tea.
+    // Sample in millimetres and fade small features at a grazing angle.
+    vec3 mm = cupPoint*1000.;
+    float span = length(fwidth(mm));
+    float relief = sin(2.8 * mm.y + .39 * sin(.54*mm.x+.22*mm.z));
+    vec3 cell = mm*.8;
+    vec3 seed = fract(floor(cell)*vec3(.137,.175,.219));
+    seed += dot(seed, seed.yzx+19.19);
+    float inclusion = fract((seed.x+seed.y)*seed.z);
+    float spot = (1.-smoothstep(.087,.31,length(fract(cell)-.5))) * step(.85,inclusion);
+    float teaLine = abs(mm.y - 59.6 + .23*sin(mm.x*.67+mm.z*.31));
+    float stain = (1.-smoothstep(.15,1.25,teaLine)) * (1.-smoothstep(34.9,35.6,length(mm.xz)));
+    float visible = 1.-smoothstep(.24,1.6,span);
+    diffuseColor.rgb *= 1. - vec3(.12,.30,.48)*stain;
+    diffuseColor.rgb *= 1. + visible*(.032*relief - .74*spot);
+    roughnessFactor += .24*(1.-smoothstep(4.,5.,mm.y)) + visible*(.065*relief+.32*spot);`
+  );
+}
+
+// Two standing waves in a cup of radius 34 mm. The first lateral and
+// radial modes have kR = 1.84 and 3.83. Their deep-water frequencies
+// follow sqrt(g*k). Only a tap on the desk excites them.
+function teaResponse(tea) {
+  const slopes = { value: new THREE.Vector2() };
+  tea.onBeforeCompile = (shader) => {
+    cupCoordinates(shader);
+    shader.uniforms.teaSlopes = slopes;
+    shader.fragmentShader = 'uniform vec2 teaSlopes;\n' + shader.fragmentShader.replace(
+      '#include <normal_fragment_maps>',
+      `#include <normal_fragment_maps>
+      vec2 q = cupPoint.xz/.0346;
+      float r2 = dot(q,q);
+      vec2 lateral = vec2(1.-r2/3.,0.) - (2./3.)*q.x*q;
+      vec2 radial = q*(1.-r2);
+      vec2 tilt = teaSlopes.x*lateral + teaSlopes.y*radial;
+      normal = normalize(normal + mat3(viewMatrix)*vec3(tilt.x,0.,tilt.y));
+      diffuseColor.rgb *= 1. - .65*smoothstep(.79,1.,r2);`
+    );
+  };
+  let elapsed = 2;
+  return {
+    tap() { if (elapsed > .3) elapsed = 0; },
+    step(dt) {
+      if (elapsed >= 2) return;
+      elapsed += dt;
+      const decay = elapsed >= 2 ? 0 : .017 * Math.exp(-3.6*elapsed);
+      slopes.value.set(decay * Math.sin(23*elapsed), decay * Math.sin(33.2*elapsed));
+    },
+  };
+}
+
 function addCup(group) {
   const cup = new THREE.MeshPhysicalMaterial({
     vertexColors: true,
@@ -209,6 +273,7 @@ function addCup(group) {
     clearcoatRoughness: 0.19,
     roughness: 0.35,
   });
+  cup.onBeforeCompile = firedGlaze;
   obj(group, wheelThrownCup(), cup, -0.64, y, -0.7);
   const tea = new THREE.MeshPhysicalMaterial({ color: 0x49200a, ior: 1.33, roughness: 0.07 });
   const meniscus = [
@@ -218,6 +283,7 @@ function addCup(group) {
     new THREE.Vector2(0, 0),
   ];
   obj(group, new THREE.LatheGeometry(meniscus, 56), tea, -0.64, y + 0.057, -0.7);
+  return teaResponse(tea);
 }
 
 export function addDeskProps(desk, water) {
@@ -228,7 +294,7 @@ export function addDeskProps(desk, water) {
   const pages = addNotepad(group, brassMat, stationery, deskItems);
   const pencil = addPencil(group, brassMat, graphite, cedar, deskItems);
   graniteMat.userData.contacts.pencilBase.value = pencil.position;
-  addCup(group);
+  const tea = addCup(group);
   let shadowRevision = 0;
   let riffle = 0,
     elapsed = 2,
@@ -238,6 +304,7 @@ export function addDeskProps(desk, water) {
   function interact(kind, ray, dx = 0) {
     if (kind === 'paper') {
       if (elapsed > 1.05) {
+        tea.tap();
         elapsed = 0;
         riffle = 0;
       }
@@ -247,11 +314,13 @@ export function addDeskProps(desk, water) {
     if (!ray.intersectPlane(plane, point)) return;
     const x = THREE.MathUtils.clamp(point.x, -0.672, 0.672);
     const z = THREE.MathUtils.clamp(point.z, -0.552, -0.418);
+    if (!dx) tea.tap();
     roll += (z - pencil.position.z) / 0.005;
     pencil.position.set(x, y + 0.0055, z);
     shadowRevision++;
   }
   function update(dt) {
+    tea.step(dt);
     pencil.rotation.x = roll;
     if (elapsed > 1.1) return;
     elapsed += dt;

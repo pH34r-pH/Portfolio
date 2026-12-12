@@ -266,7 +266,7 @@ class Incense {
     if (puff || push.lengthSq() > 1e-8) smoke.disturb(localRay, push, puff);
   }
 
-  update(dt, time, visible, airflow, day, twilight, cameraPos) {
+  update(dt, time, visible, airflow, day, wind, cameraPos) {
     const { group, light, smoke, localCamera, inverse, emitter, tip } = this;
     group.visible = visible > 0.012;
     if (!group.visible) {
@@ -278,6 +278,12 @@ class Incense {
     dt = Math.min(dt, 0.1);
     localCamera.copy(cameraPos).applyMatrix4(inverse.copy(group.matrixWorld).invert());
     localCamera.subVectors(emitter, localCamera).normalize();
+    // Use the same filtered window draught as the terminal shoots. Only
+    // the plume drifts. The user's breath still arrives from the lens.
+    smoke.draft
+      .set(1, 0, 0.34)
+      .transformDirection(inverse)
+      .multiplyScalar(THREE.MathUtils.clamp(wind || 0, -7, 7) * 0.008);
     this.stoke *= Math.exp(-dt * 2.5);
     const elapsed = Math.min(BURN_SECONDS - this.seconds, dt * (1 + this.stoke * 5.5));
     this.seconds += elapsed;

@@ -125,4 +125,5 @@ export function addGallery(room, textures) {
     depthWrite: false,
   });
   box(frame, [0.5, 0.64, 0.002], [0, 0, 0.018], glass, 0.0006);
+  return frame;
 }

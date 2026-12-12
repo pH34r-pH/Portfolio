@@ -50,7 +50,8 @@ function makePoints(positions, sizes, opacity) {
   points.renderOrder = 7;
   const size = new THREE.Vector2();
   points.onBeforeRender = (renderer) => {
-    mat.uniforms.uHeight.value = renderer.getRenderTarget()?.height || renderer.getDrawingBufferSize(size).y;
+    mat.uniforms.uHeight.value =
+      renderer.getRenderTarget()?.height || renderer.getDrawingBufferSize(size).y;
   };
   return points;
 }
@@ -72,6 +73,7 @@ class Smoke {
     this.carry = 0;
     this.strand = new Float32Array(count);
     this.v = new THREE.Vector3();
+    this.draft = new THREE.Vector3();
     this.radial = new THREE.Vector3();
     this.direction = new THREE.Vector3();
   }
@@ -179,10 +181,16 @@ class Smoke {
       // A narrow laminar core sheds two outer sheets into small eddies.
       // The secondary curl has zero divergence in the x/y plane.
       const swirl = 0.29 * Math.sin((x + y) * 57 - t * 5.1 + phase);
-      const dx = eddy * (Math.sin(b) + 0.64 * Math.cos(c) + swirl) + breeze * cameraDirection.x + tremor;
+      const drift = churn * (0.62 + 0.38 * Math.sin(t * 3.1 + y * 8));
+      const dx =
+        this.draft.x * drift +
+        eddy * (Math.sin(b) + 0.64 * Math.cos(c) + swirl) +
+        breeze * cameraDirection.x +
+        tremor;
       const dy =
         0.24 - 0.048 * churn + eddy * (Math.sin(c) - Math.cos(a) - swirl) + breeze * cameraDirection.y;
-      const dz = eddy * (Math.sin(a) - 0.75 * Math.cos(b)) + breeze * cameraDirection.z;
+      const dz =
+        this.draft.z * drift + eddy * (Math.sin(a) - 0.75 * Math.cos(b)) + breeze * cameraDirection.z;
       const ease = Math.min(1, step * (6.5 - scatter[i] * 2.8));
       velocity[j] += (dx - velocity[j]) * ease;
       velocity[j + 1] += (dy - velocity[j + 1]) * ease;

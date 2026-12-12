@@ -106,7 +106,32 @@ export async function inspectRedwood(page, shot) {
   await wait(() => qa.splatRoom.spark.display.mapping.some(({ node }) => node.name === 'redwood'));
   await page.waitForTimeout(900);
   assert.equal(await page.evaluate(() => qa.scene.getObjectByName('Redwood | near field').visible), false);
+  const flat = process.argv.includes('--flat');
+  if (!flat) await wait(() => qa.splatRoom.group.getObjectByName('redwood').userData.relightable);
+  assert.equal(
+    await page.evaluate(() => !!qa.splatRoom.group.getObjectByName('redwood').userData.relightable),
+    !flat
+  );
   await shot('splat');
+  for (const [label, hour] of [
+    ['morning', 9],
+    ['evening', 17.5],
+    ['lamp', 22],
+  ]) {
+    await page.evaluate((h) => qa.setSky(h, 0), hour);
+    await page.waitForTimeout(1050);
+    await shot('splat-' + label);
+    if (flat) continue;
+    await page.evaluate(() => {
+      qa.splatOnly = false;
+    });
+    await page.waitForTimeout(1100);
+    await shot('mesh-' + label);
+    await page.evaluate(() => {
+      qa.splatOnly = true;
+    });
+  }
+  await page.evaluate(() => qa.setSky(13, 0));
   await page.evaluate(() => {
     qa.splatOnly = false;
   });
@@ -117,7 +142,7 @@ export async function inspectRedwood(page, shot) {
   await page.waitForTimeout(1100);
   await shot('twilight');
   await page.evaluate(() => qa.setSky(13, 0));
-  await page.evaluate(() => qa.plant(-0.58, -0.93, 1.77, 0.79, -0.23));
+  await page.evaluate(() => qa.plant(-0.6, -1.32, 2.214, 0.82, -0.202));
   await page.waitForTimeout(1500);
   await shot('side');
   await page.evaluate(() => qa.plant(-0.59, 0.47, 0.53, 0.88, -0.16));

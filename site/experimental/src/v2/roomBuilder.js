@@ -300,6 +300,7 @@ void main() {
 function buildBonsaiDisplay(textures) {
   const stand = new THREE.Group();
   stand.position.set(-1.32, 0, -0.78);
+  stand.rotation.y = 0.33;
 
   // Low honed slate display table (H = 0.28m) with beveled architectural edges
   const stoneMat = new THREE.MeshPhysicalMaterial({
@@ -811,8 +812,11 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
 
   // Clean structural beveled vertical mullions framing the wide center glass pane (never bisecting center!)
   const mullionGeo = createBeveledBox(0.062, ROOM_H, 0.11, 0.004, 2);
-  for (const mx of [-HALF_W + 0.04, -1.16, 1.16, HALF_W - 0.04]) {
-    const mullion = new THREE.Mesh(mullionGeo, frameMetalMat);
+  // Recess the end jambs into the plaster, otherwise a strip of unobstructed
+  // sky shows through at grazing angles between the bevel and the wall.
+  const jambGeo = createBeveledBox(0.078, ROOM_H, 0.11, 0.004, 2);
+  for (const mx of [-HALF_W + 0.032, -1.16, 1.16, HALF_W - 0.032]) {
+    const mullion = new THREE.Mesh(Math.abs(mx) > 1.7 ? jambGeo : mullionGeo, frameMetalMat);
     mullion.position.set(mx, ROOM_H * 0.5, -HALF_D + 0.02);
     mullion.castShadow = true;
     room.add(mullion);
@@ -996,12 +1000,13 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   jamb.position.set(HALF_W-.02, doorH*.5, HALF_D-.034);
   room.add(jamb);
   const indirect = applyRoomLighting({ floor, leftWall, rearWall, ceiling });
-  addArchitectLamp(room, textures);
-  addGallery(room, textures);
-  addKotatsuTop(room, textures);
+  indirect.attachProp(addArchitectLamp(room, textures));
+  indirect.attachProp(addGallery(room, textures));
+  indirect.attachProp(addKotatsuTop(room, textures));
   const architecture = room.children.filter(m => m.isMesh && !m.material.transparent && !m.material.alphaTest);
   const bookcase = buildRealBookcase(textures);
   room.add(bookcase);
+  indirect.attachProp(bookcase);
 
   const { bonsai, stand } = buildBonsaiDisplay(textures);
   room.add(bonsai, stand);
@@ -1011,7 +1016,9 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   const { garden, lanternLight } = buildZenSandGarden(textures);
   room.add(garden, lanternLight);
 
-  architecture.push(addKotatsuQuilt(room, textures, cushionMat));
+  const quilt = addKotatsuQuilt(room, textures, cushionMat);
+  indirect.attachProp(quilt);
+  architecture.push(quilt);
 
   // Keep each solid proxy until its own region reaches the sorted buffer.
   function showFallback(tree, sand) {

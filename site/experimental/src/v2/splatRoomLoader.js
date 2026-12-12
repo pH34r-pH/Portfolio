@@ -1,6 +1,7 @@
 // Two independently culled subjects. Only the lantern needs a night capture.
 import * as THREE from 'three';
 import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
+import { attachSplatTransport } from './splatTransport.js';
 import { createDeskFilm } from './deskFilm.js';
 
 const SPLAT_BASE = new URL('../../assets/v17_splats/', import.meta.url).href;
@@ -11,7 +12,8 @@ function createRenderer(scene, renderer, isMobile) {
     sortRadial: true,
     minSortIntervalMs: isMobile ? 24 : 0,
     maxStdDev: isMobile ? Math.sqrt(6.8) : Math.sqrt(8.0),
-    minPixelRadius: isMobile ? 1.5 : 1.0,
+    minPixelRadius: isMobile ? 1.0 : 0.85,
+    blurAmount: 0.17,
     maxPixelRadius: isMobile ? 110 : 180,
     minAlpha: 0.008,
     clipXY: 1.18,
@@ -35,35 +37,24 @@ export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, show
   const light = new THREE.Color();
   const shade = new THREE.Color(0.91, 0.95, 0.86);
 
-  function lightTree(inView, coverage, day) {
-    const drawTree = !!tree?.ready && inView && coverage < 1;
-    if (tree) tree.mesh.visible = drawTree;
-    if (drawTree) {
-      tree.mesh.opacity = 1 - coverage;
-      tree.mesh.recolor
-        .copy(light)
-        .multiply(shade)
-        .multiplyScalar(0.46 + 0.54 * day);
-    }
-  }
-
-  function update(
-    dayFactor,
-    twilight,
-    lightning,
-    ringVal = 0,
-    heroShadow = null,
-    camera = null,
-    coverage = 0
-  ) {
+  function update(dayFactor, twilight, lightning, ringVal, heroShadow, camera, state) {
+    const { coverage } = state;
     updateFilm(overlay.material.uniforms, dayFactor, ringVal, heroShadow);
     const visible = cull(camera);
-    if (visible.tree && !tree) tree = stream(group, 'redwood', 'domoto');
+    if (visible.tree && !tree) tree = streamRedwood(group);
     const day = Math.round(dayFactor * 512) / 512;
     const mix = visible.garden ? twilightBlend(group, garden, day) : 0;
     colorLight(light, day, Math.round(twilight * 512) / 512, lightning, Math.round(ringVal * 512) / 512);
     lightGarden(garden, visible.garden, mix, day, light);
-    lightTree(visible.tree, coverage, day);
+    if (tree) {
+      tree.mesh.visible = tree.ready && visible.tree && coverage < 1;
+      if (tree.mesh.visible) {
+        tree.mesh.opacity = 1 - coverage;
+        tree.mesh.recolor.copy(shade);
+        if (tree.relight) tree.relight(camera, state.weather, ringVal, twilight, lightning);
+        else tree.mesh.recolor.multiply(light).multiplyScalar(0.46 + 0.54 * day);
+      }
+    }
     // Sorting is asynchronous. A newly in-view subject may need another
     // frame after decoding, or a network failure may leave only its mesh.
     const mapped = spark.display?.mapping;
@@ -128,12 +119,32 @@ function stream(group, name, asset = name) {
   return record;
 }
 
+// Loading the transport must never hold up the fitted tree. Only apply
+// the sidecar after checking the packed order against this exact capture.
+function streamRedwood(group) {
+  const tree = stream(group, 'redwood', 'domoto');
+  tree.mesh.initialized
+    .then(async () => {
+      tree.relight = await attachSplatTransport(tree.mesh, SPLAT_BASE + 'domoto-light.bin');
+    })
+    .catch((error) => {
+      if (!tree.failed) console.warn('Using fitted tree colour', error);
+    });
+  return tree;
+}
+
 function regionVisibility() {
   const frustum = new THREE.Frustum();
   const matrix = new THREE.Matrix4();
   // Capture extents plus a 5 cm border. The solid floor hides buried splats.
-  const tree = new THREE.Box3(new THREE.Vector3(-1.7, 0.215, -1.06), new THREE.Vector3(-0.89, 1.045, -0.48));
-  const garden = new THREE.Box3(new THREE.Vector3(-1.77, -0.02, 0.32), new THREE.Vector3(-0.59, 0.64, 1.76));
+  const tree = new THREE.Box3(
+    new THREE.Vector3(-1.7, 0.215, -1.06),
+    new THREE.Vector3(-0.89, 1.045, -0.48)
+  );
+  const garden = new THREE.Box3(
+    new THREE.Vector3(-1.77, -0.02, 0.32),
+    new THREE.Vector3(-0.59, 0.64, 1.76)
+  );
   const visible = {};
   return (camera) => {
     if (camera) {

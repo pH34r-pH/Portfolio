@@ -72,6 +72,9 @@ try {
     const filename = path.resolve(site, '.' + u.pathname + (u.pathname.endsWith('/') ? 'index.html' : ''));
     if (!filename.startsWith(site + path.sep)) return route.abort();
     files.set(u.pathname, filename);
+    if (process.argv.includes('--flat') && u.pathname.endsWith('domoto-light.bin')) {
+      return route.fulfill({ body: Buffer.alloc(56) });
+    }
     if (u.pathname.endsWith('v2/main.js')) {
       // Expose closures in the intercepted copy only, never in the site.
       // Pin the solar hour without changing the real RAF or performance clock.

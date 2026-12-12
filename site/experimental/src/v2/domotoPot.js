@@ -136,6 +136,19 @@ function potFoot(geo, sx, sz) {
   });
 }
 
+// Small areas of exposed clay on the outside of the lip. The same
+// patch field continues down as a faint stain under the beaded edge.
+function kilnColour(a, h, tone) {
+  const bloom = max(0, cos(a * 7 + 0.28 * sin(21 * a) + h * 0.014)) ** 5;
+  const run = max(0, sin(31 * a + sin(9 * a) + 0.01 * h)) ** 3;
+  const salts = bloom * (0.26 + 0.74 * run) * exp(-(((h - 352) / 10) ** 2));
+  const powder = exp(-(((h - 304) / 1.65) ** 2)) * 0.024;
+  const value =
+    tone *
+    (0.94 + 0.066 * cos(a * 4 + h * 0.05) + 0.062 * sin(a * 14 + h * 0.17) + 0.067 * cos(47 * a) * sin(h));
+  return clay.map((v, i) => v * value + (0.027 * salts + powder * run) * (0.85 + 0.09 * i));
+}
+
 function stoneware(textures) {
   const geo = batch();
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) potFoot(geo, sx, sz);
@@ -170,17 +183,18 @@ function stoneware(textures) {
   ];
   layers(
     geo,
-    112,
+    208,
     profile,
     ([h, inset, tone], fraction) => {
       const a = fraction * tau;
-      const varied = 0.16 * sin(5 * a) + 0.1 * cos(9 * a);
+      const rim = smoothstep(h, 352, 356);
+      const wear = max(0, sin(21 * a + cos(9 * a))) ** 14 * max(0, cos(8 * a));
+      const varied = 0.31 * sin(5 * a) + 0.16 * cos(9 * a) + 0.19 * rim * wear;
       const offset = (inset + varied) * 0.001;
       const x = (0.175 - offset) * cos(a),
         z = (0.125 - offset) * sin(a);
-      const y = (h + 0.18 * sin(a * 7 + h * 0.03)) * 0.001;
-      const patina = 1 + 0.034 * sin(a * 14 + h * 0.17) + 0.042 * cos(31 * a) * sin(h);
-      return geo.point(x, y, z, tint(clay, tone * patina), 3 * fraction, (y + inset * 0.0004) * 3.2);
+      const y = (h + 0.24 * sin(a * 7 + h * 0.03) + rim * (0.22 * sin(4 * a) - 0.46 * wear)) * 0.001;
+      return geo.point(x, y, z, kilnColour(a, h, tone), 3 * fraction, (y + inset * 0.0004) * 3.2);
     },
     geo.point(0, 0.301, 0, tint(clay, 0.3))
   );
@@ -215,7 +229,9 @@ export function soilHeight(x, z) {
   const rise = 0.014 * exp(-4.5 * radius2);
   const ridges = 0.0015 * sin(57 * x + 35 * z) * cos(78 * z);
   const grain = 0.00058 * sin(351 * x + 142 * z) * cos(454 * z - 82 * x);
-  return 0.35 + rise + ridges + 0.0022 * substrate(x, z) + grain;
+  const near = exp(-(((Math.hypot(x, z) - 0.046) / 0.022) ** 2));
+  const bank = 0.0048 * near * (0.72 + 0.37 * sin(139 * x + 47 * z) + 0.24 * cos(167 * z - 28 * x));
+  return 0.35 + rise + ridges + 0.0022 * substrate(x, z) + grain + bank;
 }
 
 function soilBed(geo, random) {
@@ -229,9 +245,12 @@ function soilBed(geo, random) {
       const x = 0.167 * r * cos(a),
         z = 0.117 * r * sin(a);
       const green = mossCover(x, z);
-      const under = [0.063, 0.031, 0.013],
-        algae = [0.063, 0.094, 0.016];
-      const shade = (0.45 + 0.9 * random()) * (1 - smoothstep(r, 0.94, 1) * 0.56);
+      const under = [0.047, 0.027, 0.013],
+        algae = [0.045, 0.073, 0.017];
+      const shade =
+        (0.32 + 1.17 * random()) *
+        (1 - smoothstep(r, 0.94, 1) * 0.56) *
+        (0.56 + 0.44 * smoothstep(r, 0.18, 0.57));
       const color = under.map((c, i) => lerp(c, algae[i], green) * shade);
       return geo.point(x, soilHeight(x, z), z, color, 0.5 + x * 2.8, 0.5 + z * 2.8);
     }
@@ -306,6 +325,38 @@ function sachet(geo, cx, cz, angle, width, random) {
   }
 }
 
+// Bronze leaf litter lodges in the valleys between the rosettes.
+// The tips dip into the height field to anchor the curved blades.
+function litter(geo, random) {
+  for (let i = 0; i < 155; i++) {
+    const angle = random() * tau;
+    const r = 0.29 + 0.61 * random();
+    const x = 0.166 * r * cos(angle),
+      z = 0.116 * r * sin(angle);
+    if (mossCover(x, z) > 0.85 || sachets.some(([cx, cz, , w]) => Math.hypot(x - cx, z - cz) < w * 1.6))
+      continue;
+    const a = angle + 1.5 + sin(93 * x + 42 * z) + 2 * (random() - 0.5);
+    const width = 0.00036 + random() * 0.00032;
+    const length = 0.006 + 0.008 * random();
+    const colour = tint([0.149, 0.061, 0.015], 0.45 + 0.79 * random());
+    let last;
+    for (let k = 0; k <= 4; k++) {
+      const t = k / 4,
+        curve = sin(Math.PI * t);
+      const row = [-1, 0, 1].map((s) => {
+        const u = (t - 0.5) * length;
+        const v = 0.0013 * curve + width * s * (0.05 + 0.95 * curve);
+        const px = x + u * cos(a) + v * sin(a),
+          pz = z + u * sin(a) - v * cos(a);
+        const y = soilHeight(px, pz) - 0.00068 + 0.00255 * curve - abs(s) * 0.00031;
+        return geo.point(px, y, pz, tint(colour, 1 + 0.18 * s), px, pz);
+      });
+      if (last) geo.join(last, row, false);
+      last = row;
+    }
+  }
+}
+
 async function soil(pause, textures) {
   const geo = batch();
   let seed = 201505;
@@ -314,6 +365,7 @@ async function soil(pause, textures) {
   await pause();
   gravel(geo, random);
   for (const bag of sachets) sachet(geo, ...bag, random);
+  litter(geo, random);
   return geo.mesh('soil', {
     color: 0xa5a295,
     roughness: 0.96,

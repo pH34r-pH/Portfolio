@@ -2,16 +2,16 @@
 // 2015-06 103, at 852 x 1278 with an 8 px margin. Positive Z faces the
 // viewer. Front and rear depths are an interpretation of the two photos.
 export const unit = 0.00066;
-export const yaw = 0.51;
+export const yaw = 0.84;
 
 // Centre line and local half-width. Preserve the old asymmetric basal
 // swelling, the straighter stretch below the first fork, and the lean.
 export const leader = [
-  [429, 1076, -4, 55],
-  [425, 1045, -3, 61],
-  [435, 1015, 1, 48],
-  [433, 998, 2, 43],
-  [429, 977, 0, 34],
+  [429, 1076, -4, 70],
+  [423, 1045, -3, 60],
+  [430, 1015, 1, 50],
+  [434, 998, 2, 42],
+  [429, 977, 0, 32],
   [427, 956, -4, 27],
   [429, 935, -6, 30],
   [429, 902, -7, 25],
@@ -38,8 +38,8 @@ export const leader = [
 // The lower-left pendant branch was still present in 2015 and 2016.
 // prettier-ignore
 export const tiers = [
-  [713,12,[[393,727,14],[357,784,30],[318,801,40],[265,829,57],[204,841,61]],
-    [246,811,45,56,24,73],[217,865,74,48,24,76],[299,876,108,35,15,50],[339,836,134,36,22,55],[303,811,18,30,13,29]],
+  [713,12,[[395,726,12],[379,747,20],[358,782,27],[337,791,32],[318,801,40],[267,822,50],[211,834,67]],
+    [249,787,29,56,16,73],[216,852,54,48,13,76],[284,865,85,35,10,50],[348,809,111,36,12,55],[277,823,19,30,8,29]],
   [679,12,[[459,677,-5],[498,705,-4],[565,726,3],[639,757,19],[699,776,39]],
     [670,769,35,52,19,79],[613,752,89,52,23,69],[553,694,-30,56,22,64],[647,709,-9,33,16,48]],
   [645,8,[[471,683,108],[490,706,184],[548,747,236]],
@@ -99,3 +99,126 @@ export const tiers = [
   [141,4,[[371,136,-12],[358,132,-15]],
     [403,140,19,23,10,38],[377,132,-10,27,8,35],[431,139,-20,27,9,36]]
 ];
+
+// The visible fork at the shoulder of the pendant limb divides before
+// the first spray. Five separate twigs support the horizontal fans below.
+export const pendantForks = [
+  [
+    [355, 779, 26],
+    [321, 784, 25],
+    [292, 795, 24],
+    [252, 802, 29],
+    [212, 801, 28],
+  ],
+  [
+    [318, 801, 40],
+    [296, 816, 47],
+    [268, 837, 59],
+    [222, 854, 55],
+    [182, 852, 53],
+  ],
+  [
+    [269, 822, 50],
+    [271, 845, 59],
+    [296, 861, 78],
+    [264, 882, 86],
+    [232, 880, 82],
+  ],
+  [
+    [360, 779, 27],
+    [349, 789, 61],
+    [361, 798, 91],
+    [332, 812, 113],
+    [318, 818, 118],
+  ],
+  [
+    [337, 791, 32],
+    [306, 805, 26],
+    [290, 824, 20],
+    [246, 832, 25],
+  ],
+];
+
+const { sin, cos, exp } = Math;
+
+// Azimuth from the front, height in the traced image, lateral and
+// vertical radii, slant, depth. Wound wood is part of the living surface.
+const wounds = [
+  [0.92, 997, 15, 19, 0.38, 0.21],
+  [-0.29, 986, 11, 17, -0.49, 0.13],
+  [0.1, 938, 10, 13, -0.36, 0.2],
+  [0.67, 787, 6, 11, 0.48, 0.17],
+  [-0.56, 692, 6, 11, 0.17, 0.24],
+  [-0.29, 495, 6, 12, 0.36, 0.22],
+  [2.9, 970, 17, 23, -0.31, 0.21],
+  [-2.41, 871, 8, 20, 0.26, 0.18],
+  [2.26, 747, 9, 13, 0.16, 0.18],
+];
+
+function woundField(y, radius) {
+  const nearby = wounds.filter((w) => Math.abs(w[1] - y) < w[3] * 2.1);
+  return (a, mark) => {
+    for (const [angle, h, w, l, lean, depth] of nearby) {
+      const v = (y - h) / l;
+      const d = Math.atan2(sin(a - angle), cos(a - angle));
+      const u = (radius * d) / w + v * lean + 0.13 * sin(v * 3);
+      const r = Math.hypot(u, v) * (1 + 0.08 * sin(v * 7 + u * 2));
+      if (r > 2.15) continue;
+      const rim = exp(-((r - 1) ** 2) * 6.3);
+      const hollow = exp(-r * r * 3.7);
+      mark.width += depth * (0.54 * rim - 1.28 * hollow);
+      mark.tone *= 1 + 0.23 * rim - 0.83 * hollow;
+      mark.warp += (u * exp(-r * r * 0.93) * w) / radius;
+    }
+  };
+}
+
+// Root buttresses merge all the way around the trunk. Their undersides
+// spread below the crown, letting each ridge disappear into the soil.
+function rootField(a, y) {
+  if (y < 860) return 0;
+  const crown = exp(-(((y - 1000) / 54) ** 2));
+  const spread = exp(-(((y - 1068) / 41) ** 2));
+  const turn = a + 0.15 * sin(a * 3 + y * 0.054) + 0.004 * (y - 982);
+  const ridge = (0.5 + 0.5 * cos(7 * turn - 0.84 * sin(a * 4))) ** 3;
+  const knee = exp(-(((y - 997) / 28) ** 2)) * Math.max(0, cos(a + 0.48)) ** 7;
+  return 0.19 * knee + (0.19 * crown + 0.59 * spread) * (ridge - 0.2) + 0.12 * crown * cos(a * 3 - 1.1);
+}
+
+// Horizontal rings prevent the rapid bends at the foot from folding an
+// orthogonal sweep over itself. Bow both the fibre and UV fields around
+// old cuts. Keep the main split deeper than the fine parallel fissures.
+export function boleRing(bark, p, radius, t) {
+  const y = 1045 - (p.y - 0.366) / unit;
+  const wound = woundField(y, radius / unit);
+  const row = [];
+  for (let i = 0; i <= 112; i++) {
+    const a = (i / 112 - 0.5) * Math.PI * 2;
+    const mark = { width: 1 + rootField(a, y), tone: 1, warp: 0 };
+    wound(a, mark);
+    const turn =
+      a -
+      mark.warp +
+      0.042 * sin(5 * a + 36 * t) +
+      0.027 * cos(11 * a + 12 * t) +
+      0.012 * sin(131 * t + 8 * a);
+    const grain = sin(17 * turn + sin(6 * a + 16 * t) + 2 * t);
+    const split = (0.5 + 0.5 * grain) ** 6 * (0.62 + 0.38 * cos(4 * a + 33 * t));
+    const ridge = 0.048 * sin(7 * turn + 13 * t) + 0.035 * cos(11 * turn - 5 * t);
+    const r = radius * (mark.width + ridge - 0.115 * split + 0.017 * sin(54 * a + 81 * t));
+    const grey = 0.5 + 0.5 * sin(5 * a + 9 * t + cos(32 * a - 24 * t));
+    const tone = mark.tone * (0.88 + 0.23 * grey + 2.6 * ridge) * (1 - 0.79 * split);
+    const rgb = [tone, (0.77 + 0.16 * grey) * tone, (0.61 + 0.24 * grey) * tone];
+    row.push(
+      bark.point(
+        p.x + sin(a) * r,
+        p.y,
+        p.z + cos(a) * r,
+        rgb,
+        0.51 + turn / (Math.PI * 2),
+        (p.y - 0.27) * 3.7 + 0.027 * sin(6 * a + 22 * t)
+      )
+    );
+  }
+  return row;
+}

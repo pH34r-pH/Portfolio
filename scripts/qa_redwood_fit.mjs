@@ -1,4 +1,4 @@
-// node scripts/qa_redwood_fit.mjs <held-out/day> <Brush.ply> <packed.spz> <out>
+// node scripts/qa_redwood_fit.mjs <held-out/day> <Brush.ply> <packed.spz> <out> [domoto-light.bin]
 // Compare the two exports through the same Spark mobile renderer. No
 // application tint, fog, bloom, UI, adaptive detail or camera interpolation.
 import { chromium } from '@playwright/test';
@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-const [, , folder, ply, spz, out] = process.argv;
+const [, , folder, ply, spz, out, sidecar] = process.argv;
 const meta = JSON.parse(await fs.readFile(path.join(folder, 'transforms.json'), 'utf8'));
 const modules = (await fs.readFile('site/experimental/index.html', 'utf8')).match(
   /<script type="importmap">[^]*?<\/script>/
@@ -15,6 +15,7 @@ const urls = new Map([
   ['/source.ply', ply],
   ['/packed.spz', spz],
 ]);
+if (sidecar) urls.set('/light.bin', sidecar);
 for (const frame of meta.frames) urls.set('/' + frame.file_path, path.join(folder, frame.file_path));
 const site = path.resolve('site');
 async function routeFile(route) {
@@ -27,7 +28,7 @@ async function routeFile(route) {
   return route.fulfill({ path: filename });
 }
 
-async function render({ dataset, file, minPixelRadius }) {
+async function render({ dataset, file, minPixelRadius, relight }) {
   const THREE = await import('three');
   const { SplatMesh, SparkRenderer } = await import('@sparkjsdev/spark');
   const scene = new THREE.Scene();
@@ -39,6 +40,7 @@ async function render({ dataset, file, minPixelRadius }) {
     minSortIntervalMs: 24,
     maxStdDev: Math.sqrt(6.8),
     minPixelRadius,
+    blurAmount: 0.17,
     maxPixelRadius: 110,
     minAlpha: 0.008,
     clipXY: 1.18,
@@ -53,6 +55,7 @@ async function render({ dataset, file, minPixelRadius }) {
     10
   );
   const results = {};
+  const sorted = () => spark.display?.mapping?.some((entry) => entry.node === mesh);
   for (const frame of dataset.frames) {
     const pose = new THREE.Matrix4().set(...frame.transform_matrix.flat());
     pose.decompose(camera.position, camera.quaternion, camera.scale);
@@ -60,13 +63,41 @@ async function render({ dataset, file, minPixelRadius }) {
     for (let i = 0; i < 120; i++) {
       renderer.render(scene, camera);
       await new Promise(requestAnimationFrame);
-      if (i > 12 && spark.display?.mapping?.some((entry) => entry.node === mesh)) break;
+      if (i > 12 && sorted()) break;
     }
-    if (!spark.display?.mapping?.some((entry) => entry.node === mesh))
-      throw new Error('Spark did not sort the subject');
+    if (!sorted()) throw new Error('Spark did not sort the subject');
     results[frame.file_path] = renderer.domElement.toDataURL();
   }
-  return { results, count: mesh.numSplats };
+  if (!relight) return { results, count: mesh.numSplats };
+  // A test with the same sky, intensity, pose and exposure. Turning the
+  // sun should make some green pixels lighter and others darker.
+  const { attachSplatTransport } = await import('/experimental/src/v2/splatTransport.js');
+  const light = await attachSplatTransport(mesh, '/light.bin');
+  const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  ctx.canvas.width = dataset.w;
+  ctx.canvas.height = dataset.h;
+  async function sample(hour, x) {
+    const direction = new THREE.Vector3(x, 2.1, -4.67).normalize();
+    light(camera, { direction, sun: 1, sky: 0.62, hour, lamp: 0 }, 0, 0, 0);
+    for (let i = 0; i < 22; i++) {
+      renderer.render(scene, camera);
+      await new Promise(requestAnimationFrame);
+    }
+    ctx.drawImage(renderer.domElement, 0, 0);
+    return ctx.getImageData(0, 0, dataset.w, dataset.h).data;
+  }
+  const east = await sample(6.5, -3.75);
+  const west = await sample(17.5, 4.89);
+  let brighter = 0,
+    darker = 0,
+    opaque = 0;
+  for (let i = 1; i < east.length; i += 4) {
+    if (east[i + 2] < 224 || west[i + 2] < 224) continue;
+    opaque++;
+    if (east[i] - west[i] > 5) brighter++;
+    if (west[i] - east[i] > 5) darker++;
+  }
+  return { results, count: mesh.numSplats, changes: { opaque, brighter, darker } };
 }
 
 // Composite on both black and white. A missing needle or extra halo costs
@@ -112,8 +143,18 @@ async function evaluate(browser, key, file) {
   page.on('pageerror', (err) => errors.push(err.message));
   await page.route('**/*', routeFile);
   await page.goto('https://test.invalid/');
-  const minPixelRadius = Number(process.env.MIN_RADIUS || 1.5);
-  const { results, count } = await page.evaluate(render, { dataset: meta, file, minPixelRadius });
+  const minPixelRadius = Number(process.env.MIN_RADIUS || 1);
+  const relight = !!sidecar && key === 'spz';
+  const { results, count, changes } = await page.evaluate(render, {
+    dataset: meta,
+    file,
+    minPixelRadius,
+    relight,
+  });
+  if (relight) {
+    console.log('Constant exposure, green channel change >5', changes);
+    assert.ok(Math.min(changes.brighter, changes.darker) > changes.opaque * 0.01, 'Local sun response');
+  }
   assert.deepEqual(errors, []);
   assert.ok(count > 0);
   console.log(key, count);

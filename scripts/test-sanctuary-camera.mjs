@@ -57,6 +57,15 @@ corner[0] = 255;
 centre[4 * (8 * 16 + 8)] = 255;
 assert(meterReadings(centre).ev < meterReadings(corner).ev, 'centre weighting');
 
+const backlit = reading(.29, 4);
+const patch = reading(.036, 1);
+for (let y = 4; y < 12; y++) {
+  const start = 4 * (16 * y + 4);
+  backlit.set(patch.subarray(0, 32), start);
+}
+assert(meterReadings(backlit, 1).ev > meterReadings(backlit).ev, 'protect a backlit subject');
+assert(meterReadings(backlit, 4).ev < meterReadings(backlit).ev, 'meter the view through the window');
+
 const camera = new THREE.PerspectiveCamera(44, 1.55, 0.05, 420);
 const scene = new THREE.Scene();
 const target = new THREE.WebGLRenderTarget(1240, 800, {

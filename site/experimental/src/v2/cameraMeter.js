@@ -22,7 +22,7 @@ const METER = /* glsl */ `
 `;
 
 const clamp = THREE.MathUtils.clamp;
-export function meterReadings(samples) {
+export function meterReadings(samples, focus = 0) {
   const distances = [];
   let weighted = 0,
     total = 0;
@@ -30,11 +30,14 @@ export function meterReadings(samples) {
     const dx = ((i % SIZE) + 0.5) / SIZE - 0.5;
     const dy = (Math.floor(i / SIZE) + 0.5) / SIZE - 0.5;
     const r2 = dx * dx + dy * dy;
-    const weight = 0.18 + Math.exp(-14 * r2);
+    const diopters = 4 * (samples[4 * i + 1] / 255) ** 2;
+    // In a locked inspection view, meter the subject more strongly than
+    // the visible window or wall. The wide field still protects highlights.
+    const error = focus > 0 ? diopters * focus - 1 : 0;
+    const weight = (0.18 + Math.exp(-14 * r2)) * (0.3 + 0.7 / (1 + 21 * error * error));
     weighted += (samples[4 * i] * (11 / 255) - 8) * weight;
     total += weight;
     if (r2 < 0.018) {
-      const diopters = 4 * (samples[4 * i + 1] / 255) ** 2;
       distances.push(1 / Math.max(diopters, 1 / 38));
     }
   }
@@ -67,7 +70,7 @@ function createReader(sceneTex, depthTex, postCam) {
     })
   );
   meter.frustumCulled = false;
-  return async (renderer, camera) => {
+  return async (renderer, camera, focus) => {
     const previous = renderer.getRenderTarget();
     clip.set(camera.near, camera.far);
     try {
@@ -77,7 +80,7 @@ function createReader(sceneTex, depthTex, postCam) {
       renderer.setRenderTarget(previous);
     }
     await renderer.readRenderTargetPixelsAsync(target, 0, 0, SIZE, SIZE, buffer);
-    return meterReadings(buffer);
+    return meterReadings(buffer, focus);
   };
 }
 
@@ -92,7 +95,7 @@ export function createMeter(sceneTex, depthTex, postCam, uniforms) {
     if (!pending && delay <= 0) {
       pending = true;
       delay = 0.15;
-      read(renderer, camera)
+      read(renderer, camera, inspect ? focus : 0)
         .then((next) => {
           target = next;
         })

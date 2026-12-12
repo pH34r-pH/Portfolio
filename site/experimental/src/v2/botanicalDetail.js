@@ -1,6 +1,6 @@
 import { createCanopyView } from './canopyView.js';
 import { canopyMaterial, loadGroveVisibility } from './canopyLight.js';
-import { unit, yaw, leader, tiers } from './domotoStudy.js';
+import { unit, yaw, leader, tiers, pendantForks, boleRing } from './domotoStudy.js';
 import { potDisplay, mossCover, soilHeight } from './domotoPot.js';
 import * as THREE from 'three';
 import { makeSprigs } from './redwoodFoliage3D.js';
@@ -64,15 +64,21 @@ function barkCleft(a, t, phase) {
   );
 }
 
+function joinBark(bark, last, row) {
+  if (!last) return;
+  for (let s = 1; s < row.length; s++) {
+    bark.tri(last[s - 1], last[s], row[s - 1]);
+    bark.tri(row[s - 1], last[s], row[s]);
+  }
+}
+
 function branchBuilder(bark) {
-  // Open tube bases terminate within another surface. Keep UVs unwrapped
-  // across the seam so the bark grain runs along each stem.
-  function* rings(points, radii, n, phase, lobes) {
+  // Parallel transport keeps a split from spinning around an upright twig.
+  function tube(points, radii, n, phase = 0) {
     let last,
       tangent,
       distance = 0;
-    const trunk = lobes > 0;
-    for (let i = 0; i < points.length; ++i) {
+    for (let i = 0; i < points.length; i++) {
       const p = points[i],
         t = i / (points.length - 1);
       if (i) distance += p.distanceTo(points[i - 1]);
@@ -80,7 +86,6 @@ function branchBuilder(bark) {
         .clone()
         .sub(points[max(0, i - 1)])
         .normalize();
-      // Parallel transport keeps a split from spinning around a vertical shoot.
       const u =
         tangent ?? new V().crossVectors(axis, Math.abs(axis.x) < 0.8 ? new V(1, 0, 0) : new V(0, 1, 0));
       u.addScaledVector(axis, -axis.dot(u)).normalize();
@@ -89,71 +94,39 @@ function branchBuilder(bark) {
       const row = [];
       for (let s = 0; s <= n; s++) {
         const a = (s * TAU) / n;
-        const fissure = trunk
-          ? 0.6 * sin(7 * (a + t * 1.65) + phase) + 0.4 * cos(13 * a + 17 * t + phase * 0.7)
-          : 0;
-        const flare = trunk
-          ? exp(-t * 11.5) * (0.39 * pow(0.5 + 0.5 * sin(-a * lobes + phase + t * 1.4), 1.75) - 0.14)
-          : 0;
-        // Deeper, narrow longitudinal clefts have darker exposed fibres.
-        // They twist slowly along the bole and split near the root crown.
-        const split = trunk ? barkCleft(a, t, phase) : 0.5 * barkCleft(a, t * 0.2, phase);
-        const r = radii[i] * (1 + 0.08 * fissure - 0.086 * split) * (1 + flare);
+        const split = 0.5 * barkCleft(a, t * 0.2, phase);
+        const r = radii[i] * (1 - 0.086 * split + 0.05 * cos(5 * a + 7 * t));
         const q = p
           .clone()
           .addScaledVector(u, r * cos(a))
           .addScaledVector(v, r * sin(a));
         const shade =
-          (trunk ? 0.83 + 0.25 * smooth(t, 0.02, 0.48) : 0.69) *
-          (0.9 + 0.35 * fissure + 0.12 * cos(19 * a + sin(5 * a + t * 14) * 2 + t * 4)) *
-          max(0.035, 1 - 0.74 * split);
+          0.69 * (0.9 + 0.12 * cos(19 * a + sin(5 * a + t * 14) * 2 + t * 4)) * (1 - 0.74 * split);
         row.push(
           bark.point(
             q.x,
             q.y,
             q.z,
             [shade, 0.81 * shade, 0.7 * shade],
-            s / n + phase + 0.014 * sin(6 * a + 34 * t + phase),
-            distance * 3.15 + phase * 0.3 + 0.023 * sin(a * 4 - 11 * t)
+            s / n + phase,
+            distance * 3.15 + phase * 0.3
           )
         );
-        if (last && s) {
-          bark.tri(last[s - 1], last[s], row[s - 1]);
-          bark.tri(row[s - 1], last[s], row[s]);
-        }
       }
+      joinBark(bark, last, row);
       last = row;
-      if (trunk && i % 40 === 39) yield;
     }
-  }
-  // Small stems fit one task. Only the deeply tessellated leader
-  // needs to hand control back to the animation loop between rings.
-  function tube(points, radii, n, phase = 0) {
-    rings(points, radii, n, phase, 0).next();
   }
   tube.leader = async (stem, widths) => {
-    const chunks = rings(stem, widths, 96, 5.8, 8);
-    while (!chunks.next().done) await yieldFrame();
+    let last;
+    for (let i = 0; i < stem.length; i++) {
+      const row = boleRing(bark, stem[i], widths[i], i / (stem.length - 1));
+      joinBark(bark, last, row);
+      last = row;
+      if (i % 32 === 31) await yieldFrame();
+    }
   };
   return tube;
-}
-
-function rootFlares(tube) {
-  for (let j = 0; j < 9; j++) {
-    const path = [],
-      widths = [];
-    for (let k = 0; k <= 14; k++) {
-      const t = k / 14,
-        a = 0.4 + (TAU * j) / 9 + 0.17 * sin(j * 4 + t * 3);
-      const r = 0.004 + t * (0.077 + 0.02 * sin(j * 5));
-      const x = r * cos(a),
-        z = r * sin(a);
-      const y = soilHeight(x, z) + (0.038 + 0.009 * cos(j * 2)) * (1 - t) ** 2.8 - 0.005 * t;
-      path.push(new V(X + x, y, Z + z));
-      widths.push(0.0004 + 0.014 * pow(1 - t, 1.35) * (1 + 0.26 * sin(8 * t + 4 * j)));
-    }
-    tube(path, widths, 14, j * 0.42);
-  }
 }
 
 const point = ([x, y, z]) => new V(X + (x - 424) * unit, 0.366 + (1045 - y) * unit, Z + z * unit);
@@ -161,17 +134,21 @@ const axis = new V(0, 0, 1);
 const up = new V(0, 1, 0);
 
 function shoot(data, at, outward, elev, hue, rnd) {
-  const a = outward + 3.65 * (rnd() - 0.5);
-  const inclination = elev + rnd() * 0.93;
+  const pendant = at.y < 0.55 && at.x < X - 0.026;
+  const a = outward + (pendant ? 2.04 : 2.87) * (rnd() - 0.5);
+  const inclination = elev + rnd() * (pendant ? 0.38 : 0.84);
   const dir = new V(sin(a) * cos(inclination), sin(inclination), cos(a) * cos(inclination));
   const side = new V().crossVectors(up, dir).normalize();
   const q = new THREE.Quaternion().setFromRotationMatrix(
     new THREE.Matrix4().makeBasis(side, new V().crossVectors(dir, side), dir)
   );
   q.multiply(new THREE.Quaternion().setFromAxisAngle(axis, (rnd() - 0.5) * 1.85));
-  const scale = unit * (22 + 21 * rnd()),
+  const scale = unit * (22 + 21 * rnd()) * (pendant ? 0.9 : 1),
     r = rnd();
-  const kind = Number(r >= 0.44) + Number(r >= 0.67) + Number(r >= 0.92);
+  // Flat combs on lateral growth. Reserve more sparse older tips in the shade.
+  const kind = pendant
+    ? Number(r >= 0.56) + Number(r >= 0.68) + Number(r >= 0.78)
+    : Number(r >= 0.44) + Number(r >= 0.67) + Number(r >= 0.92);
   data.push(
     at.x,
     at.y,
@@ -197,11 +174,12 @@ function fan(tube, data, path, pad, rnd) {
   const count = Math.round(3 + w * 0.1 + d * 0.041);
   const centre = point([x, y, z]);
   const heading = Math.atan2(x - 416, z);
+  const pendant = y > 770 && x < 395;
   for (let i = 0; i < count; i++) {
     const a = i * 2.4 + rnd() * 0.83;
     const r = Math.sqrt((i + rnd()) / count);
     const end = point([x + cos(a) * w * r, y + h * (0.7 + r * 0.5 - rnd() * 1.75), z + sin(a) * d * r]);
-    const origin = path.reduce((p, q) => (q.distanceToSquared(end) < p.distanceToSquared(end) ? q : p));
+    const origin = closest(path, end);
     const fork = origin.clone().lerp(end, 0.4 + 0.28 * rnd());
     fork.y += unit * (5 - 12 * rnd());
     fork.z += unit * 24 * (rnd() - 0.5);
@@ -212,12 +190,35 @@ function fan(tube, data, path, pad, rnd) {
     second.x += unit * (rnd() - 0.5) * 35;
     second.y += unit * (rnd() - 0.6) * 21;
     second.z += unit * (rnd() - 0.5) * 49;
-    tube([fork, second], [0.00086, 0.00027], 4, a);
+    const lateral = fork.clone().lerp(second, 0.49);
+    lateral.x += 0.002 * cos(a);
+    lateral.y -= 0.0016 * sin(a);
+    tube([fork, lateral, second], [0.00086, 0.00054, 0.00027], 4, a);
     const hue = 0.21 + 0.68 * rnd();
-    const lift = -0.11 + 0.29 * rnd() + (y < 180 ? 0.26 : 0);
-    for (let k = 0; k < 5; k++)
-      shoot(data, k < 3 ? end : k === 4 ? fork : second, heading + 0.55 * sin(a), lift, hue, rnd);
+    const lift = -0.11 + (pendant ? 0.15 : 0.29) * rnd() + (y < 180 ? 0.26 : 0);
+    const sockets = [end, end, second, lateral, fork];
+    for (const [k, socket] of sockets.entries()) {
+      const azimuth = heading + 0.56 * sin(a) + 0.46 * sin(k * 2.4);
+      shoot(data, socket, azimuth, lift, hue * (1.12 - 0.11 * k), rnd);
+    }
   }
+}
+
+function closest(path, target) {
+  return path.reduce((p, q) => (q.distanceToSquared(target) < p.distanceToSquared(target) ? q : p));
+}
+
+function earlyFork(tube, joints, fork, index) {
+  const controls = fork.map(point);
+  controls[0] = closest(joints, controls[0]);
+  const path = new THREE.CatmullRomCurve3(controls).getPoints(14);
+  const widths = path.map((p, i) => {
+    const t = i / 14;
+    p.y += 0.00135 * sin(19 * t + index) * sin(Math.PI * t);
+    return 0.00032 + 0.00258 * (1 - t) ** 1.18 * (0.93 + 0.12 * sin(t * 26));
+  });
+  tube(path, widths, 8, index);
+  return path;
 }
 
 function bough(tube, stem, data, tier, rnd) {
@@ -236,42 +237,22 @@ function bough(tube, stem, data, tier, rnd) {
     );
   });
   tube(joints, radii, 13, rnd() * 5);
-  for (const pad of pads) fan(tube, data, joints, pad, rnd);
+  for (const [i, pad] of pads.entries()) {
+    const parent = tier === tiers[0] ? earlyFork(tube, joints, pendantForks[i], i) : joints;
+    fan(tube, data, parent, pad, rnd);
+  }
 }
 
 async function woodyAxis(tube) {
   const line = new THREE.CatmullRomCurve3(leader.map(point));
-  const samples = 9 * (leader.length - 1);
+  const steps = 11;
+  const samples = steps * (leader.length - 1);
   const stem = line.getPoints(samples);
   const widths = stem.map((p, i) => {
-    const j = Math.min(leader.length - 2, Math.floor(i / 9));
-    return unit * THREE.MathUtils.lerp(leader[j][3], leader[j + 1][3], i / 9 - j);
+    const j = Math.min(leader.length - 2, Math.floor(i / steps));
+    return unit * THREE.MathUtils.lerp(leader[j][3], leader[j + 1][3], i / steps - j);
   });
   await tube.leader(stem, widths);
-  rootFlares(tube);
-  // Small burls and healed cuts on the otherwise bare stretch of bole.
-  for (const [x, y, z, r] of [
-    [461, 999, 18, 22],
-    [416, 1003, 36, 20],
-    [426, 939, 20, 14],
-    [445, 789, 12, 9],
-    [411, 688, 12, 8],
-    [409, 498, 14, 8],
-  ]) {
-    const path = [
-      [428, y + 9, 0],
-      [x, y, z],
-      [x - 1, y - 4, z + r * 0.5],
-      [x - 2, y - 5, z + r * 0.75],
-      [x - 2, y - 5, z + r * 0.54],
-    ];
-    tube(
-      path.map(point),
-      [0.38, 1, 0.81, 0.55, 0.01].map((f) => f * r * unit),
-      18,
-      y
-    );
-  }
   return stem;
 }
 
@@ -305,7 +286,8 @@ function ground(rnd) {
     if (rnd() > density || x * x + z * z < 0.0013) continue;
     const y = soilHeight(x, z);
     const normal = new V(y - soilHeight(x + 0.001, z), 0.001, y - soilHeight(x, z + 0.001)).normalize();
-    const scale = (0.0016 + 0.0033 * rnd()) * (0.65 + 0.55 * density);
+    const colony = 0.5 + 0.5 * sin(96 * x + 2 * cos(121 * z)) * cos(142 * z - 81 * x);
+    const scale = (0.00165 + 0.0039 * rnd()) * (0.64 + 0.42 * density + 0.39 * colony);
     data.push(X + x, y - 0.00032, Z + z, ...normal.toArray(), scale, rnd());
   }
   return new Float32Array(data);

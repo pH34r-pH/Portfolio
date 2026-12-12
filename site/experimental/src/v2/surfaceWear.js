@@ -7,6 +7,43 @@ function randomSource(seed) {
   };
 }
 
+// Trace two broken menisci around the 26 mm foot and a displaced older
+// ring. A little grit dragged by the cup leaves brighter hairline arcs.
+function teaTraces(stamp, random) {
+  for (const [x, z, phase] of [
+    [-0.64, -0.12, 0.25],
+    [-0.604, -0.085, 1.14],
+  ]) {
+    for (let i = 0; i < 252; i++) {
+      const a = phase + i * 0.023;
+      const c = Math.cos(a),
+        t = Math.sin(a);
+      const r = 0.0265 + 0.0009 * random();
+      const contact = Math.sin(3 * a + phase) ** 2;
+      stamp(x + r * c, z + r * t, -37 * contact);
+      if (contact > 0.42) stamp(x + (r + 0.0013) * c, z + (r + 0.0013) * t, 19 * random());
+    }
+  }
+}
+
+// Finger pads leave discontinuous bands around a smoother central
+// transfer. Vary the drag direction across the pencil and instruments.
+function transfer(stamp, random, x, z, angle) {
+  const c = Math.cos(angle),
+    t = Math.sin(angle);
+  for (let i = 1; i <= 9; i++) {
+    const r = 0.0011 * i;
+    const a0 = random() * 0.7;
+    for (let j = 0; j < 9 * i; j++) {
+      const a = a0 + (j * 0.61) / i;
+      const dx = Math.cos(a) * r * 0.84 + 0.13 * r;
+      const dz = Math.sin(a) * r * 1.2;
+      const pressure = (0.65 + 0.35 * Math.cos(a + 0.8)) * (1 - (i / 10) ** 2);
+      stamp(x + c * dx - t * dz, z + t * dx + c * dz, -38 * pressure * random());
+    }
+  }
+}
+
 // Paint in scan coordinates. Sparse one-channel data and mip filtering keep
 // fine scratches from turning into sparkling white lines as the camera moves.
 export function makeSlabWear() {
@@ -33,27 +70,16 @@ export function makeSlabWear() {
       stamp(x + d * Math.cos(angle), z + d * Math.sin(angle), strength * Math.sin((Math.PI * j) / count));
     }
   }
-  // A partly wiped ring by the cup and small transferred patches near
-  // the instruments, pencil and front edge. They only affect the finish.
-  for (let i = 0; i < 190; i++) {
-    const a = i * 0.028;
-    const r = 0.027 + 0.0006 * random();
-    stamp(-0.604 + r * Math.cos(a), -0.085 + r * Math.sin(a), -45 * Math.sin(a * 3) ** 2);
-  }
-  for (const [x, z] of [
-    [0.55, 0.096],
-    [0.566, 0.102],
-    [-0.47, -0.206],
-    [0.45, -0.22],
-    [0.32, 0.39],
-    [-0.51, 0.385],
-  ]) {
-    for (let i = 0; i < 650; i++) {
-      const a = random() * 2 * Math.PI,
-        r = random();
-      stamp(x + 0.008 * r * Math.cos(a), z + 0.012 * r * Math.sin(a), -26 * (1 - r * r));
-    }
-  }
+  teaTraces(stamp, random);
+  for (const [x, z, angle] of [
+    [0.55, 0.096, -0.7],
+    [0.566, 0.102, -0.63],
+    [-0.47, -0.206, 0.41],
+    [0.45, -0.22, -0.35],
+    [0.32, 0.39, -0.81],
+    [-0.51, 0.385, 0.5],
+  ])
+    transfer(stamp, random, x, z, angle);
   const texture = new THREE.DataTexture(data, w, h, THREE.RedFormat);
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
@@ -74,6 +100,15 @@ export function brushedFinish() {
     const level = Math.round(194 + 56 * random() + 5 * Math.sin(y * 0.31));
     ctx.fillStyle = `rgb(${level},${level},${level})`;
     ctx.fillRect(0, y, canvas.width, 1);
+  }
+  // Interrupted polished bands on the lips of the turned bezels.
+  for (const y of [87, 111, 352, 405]) {
+    const x = random() * 158;
+    const worn = ctx.createRadialGradient(x, y, 1, x, y, 28);
+    worn.addColorStop(0, 'rgba(76,76,76,.33)');
+    worn.addColorStop(1, 'rgba(76,76,76,0)');
+    ctx.fillStyle = worn;
+    ctx.fillRect(x - 28, y - 28, 56, 56);
   }
   ctx.strokeStyle = 'rgba(60,60,60,.49)';
   ctx.lineWidth = 1.45;

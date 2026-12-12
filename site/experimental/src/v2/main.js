@@ -158,7 +158,7 @@ async function bootstrap() {
   const city = buildDowntownCity(textures);
   scene.add(city.group);
   const windowProbe = createWindowProbe(city.sky);
-  office.indirect.attachDesk(desk.graniteMat, windowProbe.texture);
+  office.indirect.attachDesk(desk.graniteMat, windowProbe.texture, isMobileGPU);
   splatRoom.film.uWindowMap.value = windowProbe.texture;
 
   const weather = new WeatherSystem();
@@ -176,6 +176,7 @@ async function bootstrap() {
   const cloth=createHandkerchief(textures,weirSplash);
   scene.add(cloth.group);
   const props=addDeskProps(desk,weirSplash);
+  office.indirect.attachWorkspace(desk);
   cloth.setProps(desk,props.deskItems);
   const menu=document.getElementById('camera-menu');
   document.addEventListener('pointerdown', event=>{if(!menu.contains(event.target))menu.open=false;});
@@ -222,7 +223,7 @@ async function bootstrap() {
   scene.add(sunLight, sunLight.target);
 
   // 2. Warm Executive Architect Lamp (aligned 1:1 with the physical Poly Haven lampshade & Cycles bake!)
-  const deskLamp = new THREE.SpotLight(0xffb46e, 5.4, 6.2, Math.PI * 0.44, 0.72, 1.38);
+  const deskLamp = new THREE.SpotLight(0xffb46e, 5.4, 6.2, Math.PI * 0.34, 0.80, 1.60);
   deskLamp.position.set(-1.24, 1.18, -0.18);
   deskLamp.target.position.set(0.05, 0.36, DESK_Z);
   deskLamp.castShadow = !isMobileGPU;
@@ -230,14 +231,14 @@ async function bootstrap() {
   deskLamp.shadow.camera.near = 0.22;
   deskLamp.shadow.camera.far = 4.2;
   deskLamp.shadow.bias = -0.00018;
-  deskLamp.shadow.normalBias = 0.010;
+  deskLamp.shadow.normalBias = 0.0035;
   scene.add(deskLamp, deskLamp.target);
   office.hallwaySpot.shadow.normalBias = 0.016;
 
   // 4. Subtle Ambient Hemisphere Fill (dark charcoal carpet bounce + sky/office ceiling)
   const hemiLight = new THREE.HemisphereLight(0x6e85a8, 0x12141a, 0.42);
   scene.add(hemiLight);
-  const botanicalDetail = createBotanicalDetail(scene, textures, sunLight, deskLamp);
+  const botanicalDetail = createBotanicalDetail(scene, textures, sunLight, deskLamp, renderer, isMobileGPU);
   const mirror = createDeskMirror({desk, cloth, hero, scene, sources:[sunLight, hemiLight, deskLamp], isMobileGPU});
 
   // 5. Storm Lightning Flash Light outside window
@@ -507,7 +508,7 @@ async function bootstrap() {
   // supports FULL 360° orbit/free-look, two-finger pinch-to-zoom, and bottom-center Walk Joystick + WASD!
   const CAMERA_VIEWS = [
     { id: 'desk',   label: 'DESK',   yaw: 0.0,   pitch: 0.247, distD: 1.92, distP: 2.09, focus: 1.92, tgtD: [TRIPOD_LENS_POS.x, DESK_Y + 0.05, DESK_Z], tgtP: [0, DESK_Y + 0.05, DESK_Z] },
-    { id: 'bonsai', label: 'BONSAI', yaw: .51, pitch: .135, distD: 1.07, distP: .98, focus: .95, tgtD: [-1.32,.636,-.78], tgtP: [-1.32,.632,-.78] },
+    { id: 'bonsai', label: 'BONSAI', yaw: .84, pitch: .103, distD: 1.112, distP: 1.082, focus: 1.045, tgtD: [-1.32,.636,-.78], tgtP: [-1.32,.632,-.78] },
     { id: 'office', label: 'OFFICE', yaw: -0.94, pitch: 0.24,  distD: 2.38, distP: 2.48, focus: 2.42, tgtD: [0.62, 0.72, 0.36],                         tgtP: [0.48, 0.72, 0.36] },
     { id: 'garden', label: 'GARDEN', yaw: 1.04,  pitch: 0.38,  distD: 1.92, distP: 2.10, focus: 1.94, tgtD: [-1.08, 0.28, 0.88],                        tgtP: [-1.08, 0.28, 0.88] },
     { id: 'street', label: 'STREET', yaw: 0.0,   pitch: 0.21,  distD: 0.72, distP: 0.80, focus: 38.0, tgtD: [0.0, 0.56, -2.28],                         tgtP: [0.0, 0.56, -2.28] },
@@ -578,8 +579,8 @@ async function bootstrap() {
     if (walkMode) return;
     walkMode = true;
     // Release the inspection lens before navigating. Otherwise Walk
-    // inherits a different field of view for each selected drawer.
-    if (closeUp) {
+    // inherits the tighter framing of a drawer or the bonsai portrait.
+    if (closeUp || CAMERA_VIEWS[viewIdx]?.id === 'bonsai') {
       closeUp = false;
       weirView = false;
       camZoomSpring.target = 1;
@@ -611,7 +612,9 @@ async function bootstrap() {
     camYawSpring.target = v.yaw;
     camPitchSpring.target = v.pitch;
     camDistSpring.target = isPortrait ? v.distP : v.distD;
-    camZoomSpring.target = 1.0;
+    // Framing the tree against the plaster keeps the window mullion
+    // out of its silhouette. Approach with a longer inspection lens.
+    camZoomSpring.target = v.id === 'bonsai' ? (isPortrait ? .923 : .96) : 1.0;
     focusDistSpring.target = v.focus;
     const t = isPortrait ? v.tgtP : v.tgtD;
     camTgtX.target = t[0];
@@ -1614,7 +1617,7 @@ async function bootstrap() {
 
     weather.group.visible = city.group.visible;
     renderDetail = THREE.MathUtils.damp(renderDetail, sampleBudget.detail, 5, dt);
-    const groveCoverage = botanicalDetail(camera, dayFactor, twilight, wx.lightning, ringVal, renderDetail);
+    const groveCoverage = botanicalDetail(camera, dayFactor, twilight, wx.lightning, ringVal, renderDetail, { wind: wx.wind, time, sky });
     cloth.setDetail(renderDetail);
     hero.incense.setDetail(renderDetail);
     hero.optics.setDetail(renderDetail);
@@ -1712,7 +1715,7 @@ async function bootstrap() {
     if (!paused) {
       hero.ferroUniforms.uSky.value = sky;
       hero.optics.step(dt,camera,ringVal,officeIBL,deskLamp,sunLight);
-      hero.incense.update(dt, time, iVis, weirParam, dayFactor, twilight, camera.position);
+      hero.incense.update(dt, time, iVis, weirParam, dayFactor, wx.wind, camera.position);
       if (activeDemoIdx === 3) {
         const incSt = hero.incense.getStatus();
         glassUI.updateIncenseStatus(incSt.remainingSec, incSt.isLit, incSt.emberStoke);
@@ -1728,7 +1731,10 @@ async function bootstrap() {
     };
 
     splatRoom.overlay.visible = weirSplash.wet || heroShadowInfo.strength > .001;
-    splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, heroShadowInfo, camera, groveCoverage);
+    splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, heroShadowInfo, camera, {
+      coverage: groveCoverage,
+      weather: {direction: hero.waterUniforms.uSunDir.value, sun, sky, hour: solarHour, lamp: deskLamp.intensity}
+    });
     updateDeskCache(camera,sceneRT,splatReady && !cabinet.busy && !walkMode && viewIdx===0
       && Math.abs(activeYaw)<.05 && camera.position.z>.25 && activePitch>.1 && activePitch<.7);
     needsSnapshot=wx.film>.02 || (!paused && (!!pVis || !isMobileGPU || (weirView && weirSplash.intercepted > 0)));
