@@ -1,5 +1,7 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createBeveledBox } from './geoUtils.js';
+import { coating, grip } from './hardwareFinish.js';
+import { brushedFinish } from './surfaceWear.js';
 
 const vec = (x, y, z) => new THREE.Vector3(x, y, z);
 const up = vec(0, 1, 0);
@@ -29,20 +31,18 @@ function finishes({ wood }) {
       clearcoat: 0.19,
       clearcoatRoughness: 0.43,
     }),
+    // Black pigment below a colourless lacquer. The steel reflects
+    // through the coating only where the edge has been chipped away.
     graphite: new THREE.MeshPhysicalMaterial({
-      color: 0x414248,
-      roughness: 0.39,
-      metalness: 0.64,
-      clearcoat: 0.42,
-      clearcoatRoughness: 0.22,
+      color: 0x191b20,
+      roughness: 0.44,
+      specularIntensity: 0.32,
+      clearcoat: 0.86,
+      clearcoatRoughness: 0.205,
+      clearcoatRoughnessMap: coating,
     }),
-    brass: new THREE.MeshStandardMaterial({
-      color: 0xd2a25e,
-      roughness: 0.31,
-      metalness: 0.84,
-      envMapIntensity: 1.22,
-    }),
-    rubber: new THREE.MeshStandardMaterial({ color: 0x1b1b20, roughness: 0.81 }),
+    brass: brushedFinish('brass'),
+    rubber: grip(),
     diffuser: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
   };
 }
@@ -206,15 +206,24 @@ function chippedEnamel(shader) {
   const impact = vec(.051,-.009,.078).applyQuaternion(
     new THREE.Quaternion().setFromUnitVectors(up,axis)).add(light);
   shader.uniforms.chipPoint = { value:impact };
-  shader.fragmentShader = 'uniform vec3 chipPoint;\n' + shader.fragmentShader.replace(
-    '#include <roughnessmap_fragment>', `
-    #include <roughnessmap_fragment>
-    vec3 dp = cameraPosition - vViewPosition*mat3(viewMatrix) - chipPoint;
-    float scratch = length(dp*vec3(.47,1.,.82)) + .00067*sin(dp.x*3200.)*cos(dp.y*2350.);
-    float bare = 1.-smoothstep(.002,.0038+fwidth(scratch),scratch);
-    diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.42,.36,.28),bare);
-    roughnessFactor = mix(roughnessFactor,.57,bare);
-  `);
+  shader.fragmentShader = 'uniform vec3 chipPoint;\n' + shader.fragmentShader
+    .replace('#include <metalnessmap_fragment>', `
+      #include <metalnessmap_fragment>
+      vec3 dp = cameraPosition - vViewPosition*mat3(viewMatrix) - chipPoint;
+      float scratch = length(dp*vec3(.47,1.,.82)) + .00067*sin(dp.x*3200.)*cos(dp.y*2350.);
+      float blur = .00041 + .45*fwidth(scratch);
+      float bare = 1.-smoothstep(.0025-blur,.0025+blur,scratch);
+      float fracture = 1.-smoothstep(.0037-blur,.0037+blur,scratch);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.42,.36,.28),bare);
+      metalnessFactor = .95*bare;
+      roughnessFactor = mix(roughnessFactor,.64,fracture) - .24*bare;
+    `)
+    .replace('#include <lights_physical_fragment>', `
+      #include <lights_physical_fragment>
+      #ifdef USE_CLEARCOAT
+        material.clearcoat *= 1.-fracture;
+      #endif
+    `);
 }
 
 function shade(add) {

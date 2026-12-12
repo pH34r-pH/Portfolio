@@ -100,7 +100,8 @@ function crushedGranite() {
   }
   for (let k = 0; k < pixels.length; k += 4) {
     if (!pixels[k + 3]) pixels[k] = pixels[k + 1] = pixels[k + 2] = 134;
-    pixels[k + 3] = 255;
+    // Keep a fraction of the exposed crown in the otherwise unused byte.
+    pixels[k + 3] = Math.min(230, Math.max(0, pixels[k + 3] - 52) * 1.46);
   }
   const map = texture(new Uint8Array(pixels.buffer), size, size);
   map.colorSpace = THREE.SRGBColorSpace;
@@ -179,11 +180,7 @@ export function createSandRelief(sandBed, field) {
   sandBed.geometry = geometry;
   const material = sandBed.material;
   material.map = crushedGranite();
-  material.roughnessMap = null;
   material.normalMap = normals;
-  material.normalScale.set(1, 1);
-  material.color.setHex(0xf6f4ed);
-  material.vertexColors = true;
   material.needsUpdate = true;
   return () => sculpt(field, geometry, normals, ambient);
 }

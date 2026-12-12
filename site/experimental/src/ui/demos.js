@@ -54,7 +54,7 @@ export const DEMOS = [
     code: '04',
     title: 'Sandalwood',
     weirLabel: 'Airflow',
-    defaultParam: 0.06,
+    defaultParam: 0,
     subtitle: 'A fifteen-minute burn in carved wood.',
     summary:
       'Touch near the ember to blow toward it. Stroke the plume slowly to curl the smoke or swipe quickly to scatter it.',

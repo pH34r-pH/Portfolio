@@ -28,10 +28,13 @@ function createOverlay() {
       varying vec2 screen;
       void main() {
         vec4 c = texture2D(color,screen);
+        // Depth was captured at pixel centres. The temporal camera shifts
+        // the live backer by up to 3/8 px per axis. Cover that slope before
+        // discarding, and cap the bias at silhouettes to keep live occluders.
+        float z = min(roomLimit,texture2D(zBuffer,screen).r);
+        float margin = min(.000024, .4*fwidth(z)) + .0000006;
         if (c.a < .0001) discard;
-        // A splat over the drawer backer passes at its surface depth. A
-        // closer live object (such as the linen) can still obscure it.
-        gl_FragDepth = min(roomLimit,texture2D(zBuffer,screen).r) - .0000003;
+        gl_FragDepth = z - margin;
         gl_FragColor = c;
       }
     `,
@@ -100,6 +103,15 @@ function markReceivers(architecture,desk,cabinet) {
   }
 }
 
+// The meshes are registered before the first sort finishes. Don't cache
+// the temporary backers while the worker is still preparing the fronts.
+function panelsReady(spark, drawers) {
+  const { display } = spark;
+  if (spark.sorting || spark.sortDirty || !spark.activeSplats || display !== spark.current) return false;
+  return drawers.every(({ skin }) =>
+    skin?.numSplats && display.mapping.some(({ node }) => node === skin));
+}
+
 // Reuse only the premultiplied splat pass while the tripod, lighting and
 // drawer fronts are stationary. The window, water, cloth and every other
 // live object continue rendering with their own depth on every frame.
@@ -148,6 +160,9 @@ export function createDeskSplatCache(renderer, scene, room, desk, cabinet, archi
         .filter((m) => m.visible && m.numSplats)
         .map((m) => [m.id, m.recolor.r, m.recolor.g, m.recolor.b, m.opacity].join('/')),
       cabinet.drawers[0].skin?.numSplats,
+      cabinet.drawers[0].skin?.recolor.r,
+      desk.woodTrimMat.map.version,
+      desk.woodTrimMat.roughnessMap.version,
     ].join('|');
     const changed =
       key !== lastKey ||
@@ -160,11 +175,7 @@ export function createDeskSplatCache(renderer, scene, room, desk, cabinet, archi
       spark.visible = true;
       position.copy(camera.position);
       rotation.copy(camera.quaternion);
-    } else if (
-      !overlay.visible &&
-      ++stable >= 4 &&
-      spark.display?.mapping?.some(({ node }) => node === cabinet.drawers[0].skin)
-    ) {
+    } else if (!overlay.visible && ++stable >= 4 && panelsReady(spark, cabinet.drawers)) {
       capture(camera, rt.width, rt.height);
       spark.visible = false;
       overlay.visible = true;

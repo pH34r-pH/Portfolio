@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createBeveledBox } from './geoUtils.js';
+import { dielectric } from './surfaceOptics.js';
 
 // Follow arc length up the shaft and across the eaves. Undercuts and
 // the short fillets get the same mineral grain size as the broad faces.
@@ -35,6 +36,29 @@ export function carveGranite(profile) {
   return g;
 }
 
+// The coarse granite boulders and the finer plinth retain separate base
+// finishes. Mineral facets live in the scan, independent of vertex stains.
+export function mineralFinish(shader) {
+  const source = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+    #include <roughnessmap_fragment>
+    float quartz = smoothstep(.014,.043,sampledDiffuseColor.g);
+    roughnessFactor = clamp(roughnessFactor + .047 - .19*quartz,.34,.94);
+  `);
+  shader.fragmentShader = dielectric(source, 'mix(.019,.041,quartz)');
+}
+
+export function sandFinish(shader) {
+  // The alpha byte stores exposed facet area in the raked aggregate.
+  // Filtering it along with the diffuse texel prevents distant glitter.
+  const source = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+    #include <roughnessmap_fragment>
+    float facetArea = sampledDiffuseColor.a;
+    diffuseColor.a = opacity;
+    roughnessFactor -= .44*facetArea;
+  `);
+  shader.fragmentShader = dielectric(source, 'mix(.018,.041,facetArea)');
+}
+
 export function stoneFinish(shader) {
   shader.fragmentShader = shader.fragmentShader.replace(
     '#include <map_fragment>',
@@ -53,7 +77,11 @@ export function stoneFinish(shader) {
     float damp = 1.-smoothstep(.026,.077,localStone.y+mica.r);
     diffuseColor.rgb *= mix(vec3(1.),vec3(.54,.65,.49),damp);
   `
-  );
+  ).replace('#include <roughnessmap_fragment>', `
+    #include <roughnessmap_fragment>
+    roughnessFactor = clamp(roughnessFactor + .09 + .15*soot - .21*salt - .12*damp,.4,.98);
+  `);
+  shader.fragmentShader = dielectric(shader.fragmentShader, 'mix(.019,.044,salt)*(1.-.68*soot)');
 }
 
 // Two instanced batches instead of a draw for each drain slot. Trim all

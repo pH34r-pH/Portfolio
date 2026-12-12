@@ -1,4 +1,5 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { textileResponse } from './textileFinish.js';
 
 // Cross-section through the rolled edge. Radius, height, unwrapped cloth
 // distance, ambient visibility. Both recessed lips and the cord between
@@ -72,7 +73,17 @@ function edge(line, section) {
   return [r, y + flutter - pinch, uv, shade];
 }
 
-// Only the two position-dependent knot dimensions need a special shader.
+// Sitting flattens the nap around the centre. The gathered fabric, cord
+// recess and tuft share the geometric exposure sewn into the vertex colour.
+const seatFinish = /* glsl */ `
+  float compressed = exp2(-23.*dot(panelUv,panelUv));
+  float exposure = smoothstep(.35,1.,vColor.r);
+  float raised = clamp((.81 - roughnessFactor)*6.,-.5,.5);
+  float fibreReturn = (.42 + .19*raised + .12*compressed)*exposure + .21*stitch;
+  float napReturn = exposure * (1. - .39*compressed) * (1. + .39*raised);
+  roughnessFactor = mix(roughness,roughnessFactor,.69) - .08*compressed - .09*stitch;
+`;
+
 // Use fabric coordinates so the small crossed linen threads stay anchored
 // to the dimple. Fade the stitches out when they are smaller than a pixel.
 function tieStitch(shader) {
@@ -96,6 +107,7 @@ function tieStitch(shader) {
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.36, .31, .224), stitch);
     `
     );
+  shader.fragmentShader = textileResponse(shader.fragmentShader, seatFinish);
 }
 
 function dyedLinen(material) {

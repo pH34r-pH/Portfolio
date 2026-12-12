@@ -1,4 +1,5 @@
 import { pigmentResponse } from './microRelief.js';
+import { dielectric } from './surfaceOptics.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 // All cuts use the same coordinate system, including the separate sliding
@@ -66,6 +67,25 @@ export function softenStoneNormals(shader) {
   );
 }
 
+// Most values in the slate roughness scan lie between .92 and .98.
+// Retain the mineral boundaries at the same mip as the colour. Honing
+// polishes exposed flakes, fine scratches interrupt the polish and oils
+// fill the shallowest pits. The wet overlay has its own air/water interface.
+const hone = /* glsl */ `
+  #include <roughnessmap_fragment>
+  vec2 wearUV = vMapUv * vec2(1., 2.) - vec2(0., .5);
+  float wear = texture2D(uSlabWear, wearUV).r - 128./255.;
+  vec3 averageSlate = texture2D(map,vMapUv,3.7).rgb;
+  float micaReturn = sampledDiffuseColor.g / max(.007,averageSlate.g);
+  float flats = smoothstep(.53,1.59,micaReturn);
+  float honed = clamp(.51 + (.95-texelRoughness.g)*3.4 + .29*(flats-.5) - wear,0.,1.);
+  roughnessFactor = clamp(roughnessFactor + .105*(.5-honed) + wear*.31,.225,.57);
+  float wearTint = 1. + min(0., wear)*.26;
+  const vec3 ground = vec3(.020,.023,.027);
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuse*ground, .28)*wearTint;
+  vec3 broadPigment = diffuse * mix(averageSlate,ground,.28)*wearTint;
+`;
+
 export function polishedStone(slate, wear) {
   const material = new THREE.MeshPhysicalMaterial({
     ...slate,
@@ -78,21 +98,15 @@ export function polishedStone(slate, wear) {
   material.onBeforeCompile = (shader) => {
     softenStoneNormals(shader);
     shader.uniforms.uSlabWear = { value: wear };
-    shader.fragmentShader =
-      'uniform sampler2D uSlabWear;\n' +
-      shader.fragmentShader.replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-      vec2 wearUV = vMapUv * vec2(1., 2.) - vec2(0., .5);
-      float wear = texture2D(uSlabWear, wearUV).r - .5;
-      roughnessFactor = clamp(roughnessFactor + wear * .37, .23, .52);
-      diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * vec3(.020, .023, .027), .28);
-      float wearTint = 1. + min(0., wear) * .26;
-      diffuseColor.rgb *= wearTint;
-      vec3 broadPigment = diffuse * mix(texture2D(map,vMapUv,3.7).rgb,vec3(.020,.023,.027),.28)*wearTint;`
-      );
-    shader.fragmentShader = pigmentResponse(shader.fragmentShader);
+    const source = 'uniform sampler2D uSlabWear;\n' +
+      shader.fragmentShader.replace('#include <roughnessmap_fragment>', hone);
+    shader.fragmentShader = dielectric(pigmentResponse(source), 'mix(.029,.041,honed)', `
+      #ifdef USE_CLEARCOAT
+        material.clearcoat *= .24 + 1.22*honed;
+        material.clearcoatRoughness = clamp(material.clearcoatRoughness+.12*(.5-honed),.18,1.);
+      #endif
+    `);
   };
-  material.customProgramCacheKey = () => 'v18-honed-slate';
+  material.customProgramCacheKey = () => 'honed-slate-minerals';
   return material;
 }

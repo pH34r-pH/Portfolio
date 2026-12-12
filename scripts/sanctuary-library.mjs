@@ -1,5 +1,35 @@
 import assert from 'node:assert/strict';
 
+// Inspect the coverage channel after the mobile atlas reduction, including
+// pale unfoiled cloth, dark gilt cloth and the raised seal on a dust jacket.
+async function sampleDies() {
+  const { shelfLayout, atlasSize } = await import('/experimental/src/v2/bookLayout.js');
+  const { printRun } = await import('/experimental/src/v2/bookPrint.js');
+  const rows = shelfLayout();
+  const samples = {};
+  for (const row of [0, 4, 5]) {
+    const books = rows[row];
+    const { width, height } = atlasSize(books, row);
+    const atlas = printRun(books, width, height, 2048);
+    const ctx = atlas.getContext('2d');
+    const sx = atlas.width / width;
+    const sy = atlas.height / height;
+    function count({ left, right, top = 4, bottom }) {
+      const { data } = ctx.getImageData(left * sx, top * sy, (right - left) * sx, (bottom - top) * sy);
+      let foil = 0;
+      for (let i = 3; i < data.length; i += 4) if (data[i] < 235) foil++;
+      return foil;
+    }
+    for (const book of books) {
+      if (book.title === 'The Story of Art') samples.gilt = count(book);
+      if (book.title === 'The Art Book') samples.ivory = count(book);
+      if (book.title === 'The Art of Computer Programming') samples.ink = (samples.ink ?? 0) + count(book);
+      if (book.title === 'The Beginning of Infinity') samples.seal = count(book.jacket);
+    }
+  }
+  return samples;
+}
+
 // Test the local visibility term with the room shadow maps disabled. The
 // same receiver, case opening and domain are used in all three passes.
 // Looking straight down avoids mistaking the spines for their shadows.
@@ -63,6 +93,10 @@ async function sampleShelf() {
 
 export async function checkLibrary(page, shot) {
   await page.waitForFunction(() => window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy);
+  const dies = await page.evaluate(sampleDies);
+  assert.equal(dies.ivory, 0, 'light printed stock has no metal');
+  assert.equal(dies.ink, 0, 'ink on cloth has no metal');
+  assert.ok(dies.gilt > 100 && dies.seal > 50, 'foil survives on the spine and jacket');
   const { morning, reverse, ambient } = await page.evaluate(sampleShelf);
   console.log('Library light samples', { morning, reverse, ambient });
   assert.ok(morning.left > 30 && reverse.right > 30, 'exposed board receives direct light');

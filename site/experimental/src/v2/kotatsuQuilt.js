@@ -153,6 +153,19 @@ function quiltGeometry() {
   return geometry;
 }
 
+const quilting = /* glsl */ `
+  // Each stitch line compresses the batting. Its two shoulders catch
+  // opposing lights, while the recessed thread sits below the nap.
+  vec2 channel = exp2(-98. * valleys * valleys) * (1.-border) * contrast;
+  vec2 tilt = -1.85 * channel * pitch * cos(stitchAxis*19.);
+  normal = normalize(normal + tbn * vec3(tilt.x+tilt.y,tilt.x-tilt.y,0.));
+  float sink = max(channel.x,channel.y);
+  float piping = thread * needle * contrast;
+  float fibreReturn = (.41 + .14*crownReturn)*(1.-.51*sink) + .19*piping;
+  float napReturn = yarnSheen * (1.-.62*sink) * (1.-.16*border);
+  roughnessFactor = mix(roughness,roughnessFactor,.47) + .043*sink - .087*piping;
+`;
+
 function stitchedCover(shader) {
   shader.vertexShader =
     'attribute float margin; varying vec3 panel;\n' +
@@ -167,7 +180,8 @@ function stitchedCover(shader) {
       `
       #include <color_fragment>
       vec2 stitchAxis = vec2(panel.x + panel.y, panel.x - panel.y);
-      vec2 valleys = abs(sin(stitchAxis * 19.));
+      vec2 pitch = sin(stitchAxis * 19.);
+      vec2 valleys = abs(pitch);
       float band = min(valleys.x, valleys.y);
       float grain = max(fwidth(panel.x), fwidth(panel.y));
       float seam = 1. - smoothstep(.015, .055 + grain * 19., band);
@@ -180,7 +194,7 @@ function stitchedCover(shader) {
       diffuseColor.rgb += vec3(.122,.111,.089) * thread * needle * contrast;
     `
     );
-  shader.fragmentShader = withFibres(shader.fragmentShader, 'panel.xy');
+  shader.fragmentShader = withFibres(shader.fragmentShader, 'panel.xy', quilting);
 }
 
 function coverMaterial(textures, cushionMat) {

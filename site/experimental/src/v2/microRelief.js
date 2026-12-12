@@ -65,13 +65,13 @@ export function microRelief(shader) {
 // The broad pigment sample comes from the same scan. Only the fine part
 // of the diffuse signal loses contrast at low luminance. Leave glints,
 // surface boundaries, projected shadows and the mean colour intact.
-export function pigmentResponse(source) {
+export function pigmentResponse(source, ratio = 'broadPigment / max(diffuseColor.rgb,vec3(.0003))') {
   return source.replace('#include <transmission_fragment>', `
     const vec3 observer = vec3(.2126,.7152,.0722);
     float localSignal = dot(totalDiffuse+totalSpecular,observer);
     float glintSignal = dot(totalSpecular,observer);
     float reveal = max(smoothstep(.004,.068,localSignal),smoothstep(.0018,.021,glintSignal));
-    vec3 pigmentRatio = clamp(broadPigment / max(diffuseColor.rgb,vec3(.0003)),.46,1.88);
+    vec3 pigmentRatio = clamp(${ratio},.46,1.88);
     totalDiffuse *= mix(pigmentRatio,vec3(1.),.2+.8*reveal);
     #include <transmission_fragment>
   `);

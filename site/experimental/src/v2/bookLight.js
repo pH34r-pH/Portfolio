@@ -58,12 +58,12 @@ const trace = /* glsl */ `
 `;
 
 const aperture = /* glsl */ `
-  float libraryPass(vec4 p, vec3 ray) {
+  float libraryPass(vec4 p, vec3 ray, float spread) {
     if(ray.z<=.0001 || p.y<-.001 || p.y>openingHeight(p.w)+.001) return 0.;
     float t = (.15-p.z)/ray.z;
     vec2 exitXY = p.xy+ray.xy*t;
     float edge = min(.524-abs(exitXY.x),min(exitXY.y,openingHeight(p.w)-exitXY.y));
-    float penumbra = .0003+.00465*t;
+    float penumbra = .0003+spread*t;
     float pass = smoothstep(-penumbra,penumbra,edge);
     #ifdef LIBRARY_TIMBER
       if(pass>.001 && (p.y<.005 || p.z<-.126 || abs(p.x)>.523))
@@ -76,7 +76,16 @@ const aperture = /* glsl */ `
 const testLight = /* glsl */ `
   if (inLibrary && directLight.visible && dot(geometryNormal,directLight.direction)>0.) {
     vec3 beam = mat3(caseFrame)*(directLight.direction*mat3(viewMatrix));
-    directLight.color *= libraryPass(libraryPos,beam);
+    directLight.color *= libraryPass(libraryPos,beam,.00465);
+  }
+`;
+
+// In glassLight the reflected ray is in world space. Project it through
+// the same opening, widening the edge with the local specular lobe.
+const reflectedWindow = /* glsl */ `
+  vec4 bay = libraryPoint(P);
+  if (windowRefl > .0 && withinBay(bay)) {
+    windowRefl *= libraryPass(bay,mat3(caseFrame)*R,roughness*roughness);
   }
 `;
 
@@ -117,13 +126,14 @@ function apply(shader, frame, field) {
     wood +
     aperture +
     shader.fragmentShader
+      .replace('return windowRefl', reflectedWindow + '\n return windowRefl')
       .replace('#include <normal_fragment_begin>', point + '\n #include <normal_fragment_begin>')
       .replaceAll('RE_Direct( directLight,', testLight + '\n RE_Direct( directLight,')
       .replace('vec3 totalDiffuse =', ambient + '\nvec3 totalDiffuse =');
   if (field)
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
-      '#include <roughnessmap_fragment>\n roughnessFactor = max(.59, roughnessFactor);'
+      '#include <roughnessmap_fragment>\n roughnessFactor = .31 + .66*roughnessFactor;'
     );
 }
 

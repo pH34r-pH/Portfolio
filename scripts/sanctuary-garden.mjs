@@ -35,6 +35,11 @@ async function checkStrokes(page, saved) {
   return drawing;
 }
 
+function sandVariant() {
+  const mat = qa.office.sandBed.material;
+  return [mat.vertexColors, !!mat.map, !!mat.normalMap, !!mat.roughnessMap];
+}
+
 export async function checkGarden(page, shot) {
   const wait = (fn) => page.waitForFunction(fn);
   const settle = () => page.waitForTimeout(1750);
@@ -44,10 +49,12 @@ export async function checkGarden(page, shot) {
   await page.evaluate(() => qa.setSky(11, 0));
   await settle();
   await shot('desk');
+  const prepared = await page.evaluate(sandVariant);
   await page.keyboard.press('7');
   await wait(() => qa.cabinet.parked && qa.office.garden.visible);
   await settle();
   await shot('garden');
+  assert.deepEqual(await page.evaluate(sandVariant), prepared, 'live sand reuses the prepared shader');
   const drawing = await checkStrokes(page, saved);
   await shot('raked');
   await page.getByRole('button', { name: 'Clear', exact: true }).click();

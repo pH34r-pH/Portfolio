@@ -1,4 +1,5 @@
 import { pigmentResponse } from './microRelief.js';
+import { dielectric } from './surfaceOptics.js';
 // The finish has its own continuous coordinates in metres. The original UVs
 // remain available to the contact shadows and the baked visibility masks.
 // Walk +Z along the right wall, then -X across the rear, then -Z on the left.
@@ -120,15 +121,23 @@ const finish = /* glsl */ `
   vec3 broadPigment = diffuseColor.rgb*max(meanColor+(broad-meanColor)*contrast,.001)*tone*(1.-.22*pits.z);
   diffuseColor.rgb *= pigment;
   vec2 surfaceSlope = normalScale * (slope*contrast + pits.xy*1.58);
+  // Finer paste takes a broad satin reflection. The same trowel pass
+  // crosses light and dark curing patches, stopping at the bugholes.
+  float paste = .22;
+  #ifdef USE_ROUGHNESSMAP
+    paste += .78*(1.-smoothstep(.53,.91,.80+(matte-.80)*contrast));
+  #endif
+  paste *= 1.-saturate(pits.z);
 `;
 
 function shadeConcrete(shader) {
-  shader.fragmentShader = material + pigmentResponse(shader.fragmentShader)
+  const base = dielectric(shader.fragmentShader, 'mix(.019,.031,paste)*(1.-.51*saturate(pits.z))');
+  shader.fragmentShader = material + pigmentResponse(base)
     .replace('#include <map_fragment>', finish)
     .replace('#include <roughnessmap_fragment>', `
       float roughnessFactor = roughness;
       #ifdef USE_ROUGHNESSMAP
-        roughnessFactor *= clamp(.80 + (matte-.80)*contrast + .11*pits.z, .52, 1.);
+        roughnessFactor *= clamp(1.02-.43*paste+.11*pits.z, .56, 1.);
       #endif
     `)
     .replace('#include <normal_fragment_maps>', `

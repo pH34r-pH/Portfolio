@@ -1,6 +1,7 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { carveSampan } from './jadeSampan.js';
 import { carveBasalt } from './vesicularBasalt.js';
+import { dielectric } from './surfaceOptics.js';
 
 export { basaltRadius, boatWidth, boatDeck, boatKeel, boatCanopy } from './weirProfiles.js';
 
@@ -152,9 +153,11 @@ function finish(shape, texture) {
       .replace('#include <roughnessmap_fragment>',wetness + (isBasalt ? basalt : jade))
       .replace('#include <normal_fragment_maps>',`
         normal = stipple(normal,-vViewPosition,relief);
-      `)
-      .replace('#include <lights_physical_fragment>',`
-        #include <lights_physical_fragment>
+      `);
+    const response = isBasalt
+      ? 'mix((.023+.014*pit.a)*(1.-.8*pit.g),.005,coatCoverage)'
+      : 'mix(.049-.01*joins*deck,.011,film)';
+    shader.fragmentShader = dielectric(shader.fragmentShader, response, `
         material.clearcoat = coatCoverage;
         material.clearcoatRoughness = max(geometryRoughness,mix(.24,.105,film));
         material.clearcoatF0 = vec3(mix(.049,.0204,film));

@@ -128,7 +128,13 @@ try {
     console.log(name, await page.locator('#hud-fps').textContent());
     return png;
   };
-  if (process.argv.includes('--library')) {
+  if (process.argv.includes('--finishes')) {
+    const { checkFinishes } = await import('./sanctuary-finishes.mjs');
+    await checkFinishes(page, shot);
+  } else if (process.argv.includes('--plume')) {
+    const { checkPlume } = await import('./sanctuary-plume.mjs');
+    await checkPlume(page, shot);
+  } else if (process.argv.includes('--library')) {
     const { checkLibrary } = await import('./sanctuary-library.mjs');
     await checkLibrary(page, shot);
   } else if (process.argv.includes('--beam')) {

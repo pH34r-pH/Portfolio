@@ -22,7 +22,14 @@ function ashGrain() {
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
   map.needsUpdate = true;
-  return new THREE.MeshStandardMaterial({ map, roughness: .48 });
+  const ash = new THREE.MeshStandardMaterial({ map, roughness: .48 });
+  ash.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+      #include <roughnessmap_fragment>
+      roughnessFactor += .08-.14*smoothstep(.17,.33,sampledDiffuseColor.g);
+    `);
+  };
+  return ash;
 }
 
 function part(group, geometry, material, x, y, z = 0) {

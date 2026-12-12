@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SplatMesh } from '@sparkjsdev/spark';
 import { mapStone } from './stoneSlab.js';
+import { finishDrawer } from './drawerFinish.js';
 import { createBeveledBox } from './geoUtils.js';
 import { DESK_Y, DESK_Z } from './deskBuilder.js';
 
@@ -109,7 +110,7 @@ function buildDrawers(desk) {
 
   return { drawers, proxies };
 }
-function attachSkins(drawers) {
+function attachSkins(drawers, wood) {
   const skins = [];
   // One decoded source, four independent transforms. The raycaster never
   // traverses the splats. All movement is relative to the tray's local origin.
@@ -123,7 +124,7 @@ function attachSkins(drawers) {
         const panel = i === 0 ? first : new SplatMesh({ splats: first.splats, raycastable: false });
         group.add(panel);
         drawers[i].skin = panel;
-        skins.push(panel);
+        skins.push({ panel, light: finishDrawer(panel, wood) });
         fallback.visible = false;
       });
     })
@@ -308,7 +309,7 @@ function createPlacement(hero, state, skins) {
     obj.scale.setScalar(minScale + (1 - minScale) * ease((lift - 0.23) / 0.77));
   }
 
-  return function apply(day, ring) {
+  return function apply(day, ring, camera) {
     const { travel, active, lift } = state;
     if (!travel && active === 1) pose(hero.ferroMesh, magnetDock, 0.16);
     if (!travel && active === 2) {
@@ -317,7 +318,8 @@ function createPlacement(hero, state, skins) {
       hero.prismGroup.quaternion.slerp(sample.quaternion, 1 - lift);
     }
     if (!travel && active === 3) pose(hero.incense.group, dock, 0.18);
-    for (const skin of skins) {
+    for (const {panel: skin, light} of skins) {
+      light(camera, ring);
       const brightness =
         0.108 + 0.502 * day + 0.205 * ring + 0.073 * ease((skin.parent.position.z + 0.21) / 0.36);
       skin.recolor.setRGB(brightness, brightness * (0.9 + 0.1 * day), brightness * (0.82 + 0.18 * day));
@@ -327,7 +329,7 @@ function createPlacement(hero, state, skins) {
 
 export function createCabinet(desk, hero, cloth, onChange, click) {
   const { drawers, proxies } = buildDrawers(desk);
-  const skins = attachSkins(drawers);
+  const skins = attachSkins(drawers, desk.woodTrimMat);
   const cuts = cutSamples(drawers, hero);
   const state = {
     drawers,

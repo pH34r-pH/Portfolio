@@ -29,6 +29,7 @@ export const glassResponse =
     windowRefl *= mix(.36, 1., smoothstep(.01, .035+.33*sigma, abs(abs(q.x)-1.16)));
     vec3 f = mix(F0, vec3(1.), pow(1.-clamp(dot(N,eye),0.,1.),5.));
     float finish = max(0., 1.-1.29*roughness);
+    if (windowRefl*finish <= 0.) return vec3(0.);
     return windowRefl * f * finish * cityLight(R, 1.35 + 8.*roughness);
   }
 `;
@@ -98,7 +99,8 @@ export function createPropLighting({ power, dusk, uWindowMap }) {
   function attach(mat) {
     if (!mat.isMeshStandardMaterial || applied.has(mat)) return;
     applied.add(mat);
-    const polished = mat.metalness > 0.55 || mat.roughness < 0.13 || mat.clearcoat > 0.3;
+    const polished = mat.userData.reflectiveFinish || mat.map?.userData.reflectiveFinish ||
+      mat.metalness > 0.55 || mat.roughness < 0.13 || mat.clearcoat > 0.3;
     const prefix = polished ? '#define OFFICE_REFLECTION\n' + glassResponse : '';
     const key = mat.customProgramCacheKey();
     const previous = mat.onBeforeCompile;

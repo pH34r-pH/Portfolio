@@ -1,4 +1,5 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { wearTray, wornSocket } from './incenseWear.js';
 const HALF_LENGTH = 0.155;
 const SOCKET_X = -0.104;
 export const STICK_TILT = -Math.PI * 0.32;
@@ -13,13 +14,6 @@ export function trayHeight(x, z) {
   const t = x / HALF_LENGTH;
   const s = z / (0.036 * (1 - 0.64 * t * t));
   return 0.01 + 0.022 * t ** 4 + 0.012 * s ** 2;
-}
-
-function patinaAt(x, z, s, v) {
-  const rubbed = v === 0.67 ? -0.38 : v === 1 && Math.abs(s) > 0.9 ? 0.12 : 0;
-  const socket = Math.exp(-((x - SOCKET_X) ** 2 + z * z) / 0.00034);
-  const ash = Math.exp(-s * s * 13) * (1 - (x / HALF_LENGTH) ** 2);
-  return Math.max(0.13, 0.84 + rubbed - 0.41 * ash - 0.47 * socket);
 }
 
 function makeTrayGeometry() {
@@ -54,7 +48,9 @@ function makeTrayGeometry() {
       const [s, v, offset] = section[j];
       const z = s * width;
       const y = THREE.MathUtils.lerp(0.012 * t ** 4, trayHeight(x, z), v) + offset;
-      const patina = patinaAt(x, z, s, v);
+      // Stain settles into the recessed bead. Heat and handling are
+      // resolved independently at the surface, below the vertex spacing.
+      const patina = v === 0.67 ? 0.46 : 0.84;
       pos.push(endCurve(x, s), y, z);
       uv.push((t + 1) * 0.42, 0.45 + z * 2.48 + y * 0.73);
       colors.push(patina, patina * 0.87, patina * 0.74);
@@ -101,6 +97,7 @@ export function makeBoat(textures) {
     })
   );
   boat.name = 'Carved walnut incense boat';
+  wearTray(boat.material, SOCKET_X);
   boat.castShadow = boat.receiveShadow = true;
   const bronze = new THREE.MeshStandardMaterial({ color: 0xb89052, metalness: 0.83, roughness: 0.29 });
   for (const sign of [-1, 1]) {
@@ -134,13 +131,13 @@ export function makeBoat(textures) {
     }
   }
   boat.add(leaves);
-  boat.add(makeSocket(bronze));
+  boat.add(makeSocket());
   return boat;
 }
 
 // Tilt the bore along the actual incense axis. The intersection of the
 // slanting stick and the horizontal lip is an ellipse, widest along x.
-function makeSocket(bronze) {
+function makeSocket() {
   const profile = [
     [0.014, 0],
     [0.015, 0.0036],
@@ -171,7 +168,8 @@ function makeSocket(bronze) {
     pos.setX(i, pos.getX(i) / Math.cos(STICK_TILT) + shift);
   }
   geometry.computeVertexNormals();
-  const socket = new THREE.Mesh(geometry, bronze);
+  const boreStart = (profile.length - 3) / (profile.length - 1);
+  const socket = new THREE.Mesh(geometry, wornSocket(STICK_TILT, boreStart));
   socket.position.set(SOCKET_X, 0.012, 0);
   socket.castShadow = true;
   socket.receiveShadow = true;

@@ -8,6 +8,8 @@
  */
 
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { coating, grip, weave } from './hardwareFinish.js';
+import { createBeveledBox } from './geoUtils.js';
 
 export const TRIPOD_LENS_POS = new THREE.Vector3(0.08, 0.94, 1.28);
 
@@ -20,6 +22,18 @@ export const TRIPOD_FEET = [
 ];
 const columnX = -0.34 - TRIPOD_LENS_POS.x;
 const spiderY = 0.72;
+
+// The resin fixes the weave in place along each tube, including the
+// horizontal boom. Close an integral number of repeats around the seam.
+function compositeTube(top, base, length, sides) {
+  const tube = new THREE.CylinderGeometry(top, base, length, sides);
+  const uv = tube.attributes.uv;
+  const repeats = Math.round(Math.PI * (top + base) / 0.014);
+  for (let i = 0; i < (sides + 1) * 2; i++) {
+    uv.setXY(i, uv.getX(i) * repeats, uv.getY(i) * length / 0.014);
+  }
+  return tube;
+}
 
 function addBase(root, carbon, metal, rubber) {
   const spider = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.032, 24), metal);
@@ -34,7 +48,7 @@ function addBase(root, carbon, metal, rubber) {
     const radial = new THREE.Vector3(end.x - columnX, 0, end.z).normalize();
     const start = spider.position.clone().addScaledVector(radial, 0.032);
     start.y -= 0.008;
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.0075, start.distanceTo(end), 14), carbon);
+    const leg = new THREE.Mesh(compositeTube(0.01, 0.0075, start.distanceTo(end), 14), carbon);
     leg.position.lerpVectors(start, end, 0.5);
     leg.quaternion.setFromUnitVectors(down, end.clone().sub(start).normalize());
     leg.castShadow = leg.receiveShadow = true;
@@ -63,9 +77,9 @@ function addSlider(root, carbon, metal, rubber, chrome) {
     part.castShadow = part.receiveShadow = true;
     root.add(part);
   }
-  mount(new THREE.CylinderGeometry(0.014, 0.014, 0.09, 18), carbon, columnX, 0.776);
+  mount(compositeTube(0.014, 0.014, 0.09, 18), carbon, columnX, 0.776);
   mount(new THREE.CylinderGeometry(0.033, 0.035, 0.048, 24), metal, columnX, railY);
-  mount(new THREE.CylinderGeometry(0.015, 0.015, 0.724, 24), carbon, -0.344, railY, Math.PI / 2);
+  mount(compositeTube(0.015, 0.015, 0.724, 24), carbon, -0.344, railY, Math.PI / 2);
   mount(new THREE.BoxGeometry(0.054, 0.036, 0.042), metal, 0, railY);
   mount(new THREE.CylinderGeometry(0.046, 0.046, 0.063, 32), metal, -0.659, railY, Math.PI / 2);
   mount(new THREE.CylinderGeometry(0.047, 0.047, 0.009, 32), rubber, -0.689, railY, Math.PI / 2);
@@ -77,26 +91,26 @@ export function buildPhysicalCameraTripod(lookTarget) {
   root.name = 'physical-camera-tripod';
   root.position.set(TRIPOD_LENS_POS.x, 0, TRIPOD_LENS_POS.z);
 
-  const carbonMat = new THREE.MeshStandardMaterial({
-    color: 0x1b1f26,
-    roughness: 0.44,
-    metalness: 0.35,
+  const carbonMat = new THREE.MeshPhysicalMaterial({
+    color: 0x191c20,
+    roughness: 0.42,
+    normalMap: weave,
+    normalScale: new THREE.Vector2(0.26, 0.26),
+    clearcoat: 0.39,
+    clearcoatRoughness: 0.23,
   });
   const anodizedMat = new THREE.MeshStandardMaterial({
-    color: 0x2a303a,
-    roughness: 0.3,
-    metalness: 0.85,
+    color: 0x34373c,
+    roughness: 0.47,
+    roughnessMap: coating,
+    metalness: 0.71,
   });
   const chromeMat = new THREE.MeshStandardMaterial({
     color: 0xb6c0cc,
     roughness: 0.22,
     metalness: 0.92,
   });
-  const rubberMat = new THREE.MeshStandardMaterial({
-    color: 0x111317,
-    roughness: 0.92,
-    metalness: 0.02,
-  });
+  const rubberMat = grip();
   const glassLensMat = new THREE.MeshPhysicalMaterial({
     color: 0x0a1426,
     roughness: 0.04,
@@ -148,7 +162,8 @@ export function buildPhysicalCameraTripod(lookTarget) {
 
   // --- MODEL A: BROADCAST HD CAMCORDER (shapeId = 0) ---
   const camcorderHead = new THREE.Group();
-  const camBody = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.074, 0.148), carbonMat);
+  const shell = new THREE.MeshStandardMaterial({ color: 0x212327, roughness: 0.59, roughnessMap: coating });
+  const camBody = new THREE.Mesh(createBeveledBox(0.072, 0.074, 0.148, 0.004), shell);
   camBody.castShadow = true;
   camcorderHead.add(camBody);
 
@@ -205,10 +220,11 @@ export function buildPhysicalCameraTripod(lookTarget) {
     const phoneMat = new THREE.MeshPhysicalMaterial({
       color: bodyColorHex,
       roughness: 0.32,
-      metalness: 0.72,
-      clearcoat: 0.45,
+      clearcoat: 0.77,
+      clearcoatRoughness: 0.13,
+      clearcoatRoughnessMap: coating,
     });
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.162, 0.0086), phoneMat);
+    const slab = new THREE.Mesh(createBeveledBox(0.078, 0.162, 0.0086, 0.0016), phoneMat);
     slab.position.set(0, 0.042, 0);
     slab.castShadow = true;
     grp.add(slab);
@@ -282,7 +298,7 @@ export function buildPhysicalCameraTripod(lookTarget) {
   const ringDiffuserMat = new THREE.MeshStandardMaterial({
     color: 0xe6e8ec,
     roughness: 0.35,
-    metalness: 0.04,
+    roughnessMap: coating,
     emissive: new THREE.Color(0xfff5e8),
     emissiveIntensity: 0.0,
   });

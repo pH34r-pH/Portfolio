@@ -10,6 +10,7 @@ import { createClockDialCanvas, createBarometerDialCanvas, pressureAngle } from 
 import { brushedFinish, makeSlabWear } from './surfaceWear.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createBeveledBox } from './geoUtils.js';
+import { dielectric } from './surfaceOptics.js';
 
 export const DESK_Y = 0.42;
 export const DESK_Z = -0.58;
@@ -116,8 +117,12 @@ export function buildResoluteSittingDesk(textures) {
     normalScale: new THREE.Vector2(1.15, 1.15),
     roughnessMap: textures.resolutePanel.roughnessMap,
     roughness: 0.56,
-    metalness: 0.06,
+    metalness: 0,
   });
+  darkGraniteCarvedMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = dielectric(shader.fragmentShader,
+      'mix(.039,.021,smoothstep(.44,.61,texelRoughness.g))');
+  };
 
   const woodTrimMat = new THREE.MeshPhysicalMaterial({
     map: textures.wood.map,
@@ -131,20 +136,8 @@ export function buildResoluteSittingDesk(textures) {
     clearcoatRoughness: 0.42,
   });
 
-  const brushed = brushedFinish();
-  const brassMat = new THREE.MeshStandardMaterial({
-    roughnessMap: brushed,
-    color: 0xc39951,
-    metalness: 0.91,
-    roughness: 0.395,
-  });
-
-  const titaniumMat = new THREE.MeshStandardMaterial({
-    color: 0x666970,
-    roughnessMap: brushed,
-    metalness: 0.9,
-    roughness: 0.335,
-  });
+  const brassMat = brushedFinish('brass');
+  const titaniumMat = brushedFinish('titanium');
 
   // =========================================================================
   // 1. FULL 3D RESOLUTE-STYLED BASE (Japanese Sitting Height: 0.42m total!)
@@ -233,7 +226,7 @@ export function buildResoluteSittingDesk(textures) {
     normalScale: new THREE.Vector2(0.09, 0.09),
     color: 0x90959a,
     roughness: 0.22,
-    metalness: 0.06,
+    metalness: 0,
     clearcoat: 0.47,
     clearcoatRoughness: 0.155,
   });
@@ -265,11 +258,19 @@ export function buildResoluteSittingDesk(textures) {
        calcite += .38 * (1. - smoothstep(.00007,.00021 + width, abs(vein)))
                  * smoothstep(-.03,.02,p.x);
        calcite *= .56 + .41 * sin(p.z * 104. - p.x * 119.) + .16 * sin(p.y * 1140.);
-       roughnessFactor = mix(.34,.12,film) + min(.06, mottling * .32);
+       roughnessFactor = mix(.34-.072*calcite,.13,film) + min(.06, mottling * .32);
        diffuseColor.rgb *= mix(1.34, .65, film) * (.96 + mottling);
        diffuseColor.rgb += vec3(.19,.17,.14) * calcite * min(1., .0006/width);
       `
     );
+    // The rolling water is a separate interface. Once flooded the stone
+    // beneath it returns less light, including along the calcite seam.
+    shader.fragmentShader = dielectric(shader.fragmentShader,
+      'mix(.029+.014*saturate(calcite),.007,film)', `
+        material.clearcoat = mix(.08,1.,film);
+        material.clearcoatF0 = vec3(mix(.039,.0204,film));
+        material.clearcoatRoughness = max(geometryRoughness,mix(.31,.10,film));
+      `);
   };
   const weirStone = new THREE.Mesh(createOrganicStoneGeometry(), weirStoneMat);
   weirStone.position.set(0, DESK_Y + CENTRE, WEIR_Z);
@@ -298,9 +299,9 @@ export function buildResoluteSittingDesk(textures) {
       map: clockDial.texture,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: clockDial.texture,
-      emissiveIntensity: 0.26,
-      roughness: 0.46,
-      metalness: 0.08,
+      emissiveIntensity: 0.18,
+      roughness: 0.62,
+      metalness: 0,
     })
   );
   clockFace.position.z = 0.0163;
@@ -381,9 +382,9 @@ export function buildResoluteSittingDesk(textures) {
       map: baroDial.texture,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: baroDial.texture,
-      emissiveIntensity: 0.26,
-      roughness: 0.48,
-      metalness: 0.08,
+      emissiveIntensity: 0.18,
+      roughness: 0.62,
+      metalness: 0,
     })
   );
   baroFace.position.z = 0.0163;

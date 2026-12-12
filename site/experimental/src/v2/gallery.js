@@ -14,7 +14,7 @@ function print(parent, width, height, depth, map) {
   map.anisotropy = 4;
   const surface = new THREE.Mesh(
     new THREE.PlaneGeometry(width, height),
-    new THREE.MeshStandardMaterial({ map, roughness: 0.81, emissiveMap: map, emissive: 0x464138 })
+    new THREE.MeshStandardMaterial({ map, roughness: 0.87 })
   );
   surface.position.z = depth;
   parent.add(surface);
@@ -119,11 +119,19 @@ export function addGallery(room, textures) {
   const glass = new THREE.MeshPhysicalMaterial({
     color: 0xc0d6e6,
     roughness: 0.09,
-    metalness: 0.46,
+    metalness: 0,
+    ior: 1.51,
     transparent: true,
-    opacity: 0.065,
+    opacity: 0.085,
     depthWrite: false,
   });
+  glass.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      float viewFalloff = pow(1.-saturate(abs(dot(normal,normalize(vViewPosition)))),5.);
+      diffuseColor.a += .56*viewFalloff;
+      #include <opaque_fragment>
+    `);
+  };
   box(frame, [0.5, 0.64, 0.002], [0, 0, 0.018], glass, 0.0006);
   return frame;
 }

@@ -62,7 +62,7 @@ const stone = /* glsl */ `
     reflectedLight.indirectDiffuse += diffuseColor.rgb * indirectAt(uv, 4.);
     reflectedLight.indirectDiffuse *= ao;
     reflectedLight.indirectSpecular *= .64;
-    reflectedLight.indirectSpecular += glassLight(P, N, vec3(.028), roughnessFactor) * 1.42;
+    reflectedLight.indirectSpecular += glassLight(P, N, material.specularColorBlended, material.roughness) * 1.12;
     reflectedLight.indirectSpecular *= ao;
   }
 `;
