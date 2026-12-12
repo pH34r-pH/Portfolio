@@ -1,5 +1,6 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
-import { COUNT, N } from './handkerchiefDynamics.js';
+import { withFibres } from './textileFinish.js';
+import { COUNT, N, SIDE } from './handkerchiefDynamics.js';
 
 const R = 2 * N - 1;
 const finishes = [
@@ -68,7 +69,7 @@ function linenFragment(source) {
       '#include <roughnessmap_fragment>',
       `
       #include <roughnessmap_fragment>
-      roughnessFactor *= 1.0 - 0.38 * damp;
+      roughnessFactor = mix(roughnessFactor, min(.24, roughnessFactor * .63), damp);
     `
     )
     .replace(
@@ -105,9 +106,9 @@ function linenMaterial(hemp) {
   });
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = linenVertex(shader.vertexShader);
-    shader.fragmentShader = linenFragment(shader.fragmentShader);
+    shader.fragmentShader = withFibres(linenFragment(shader.fragmentShader), `vWeave.xy * ${SIDE}`, 'damp');
   };
-  material.customProgramCacheKey = () => 'v16-stitched-linen';
+  material.customProgramCacheKey = () => 'v18-stitched-linen';
   return material;
 }
 

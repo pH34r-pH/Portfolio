@@ -1,4 +1,5 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { withFibres } from './textileFinish.js';
 import { createZabutonMesh } from './zabuton.js';
 
 const { sin, cos, abs, exp, PI } = Math;
@@ -179,6 +180,7 @@ function stitchedCover(shader) {
       diffuseColor.rgb += vec3(.122,.111,.089) * thread * needle * contrast;
     `
     );
+  shader.fragmentShader = withFibres(shader.fragmentShader, 'panel.xy');
 }
 
 function coverMaterial(textures, cushionMat) {

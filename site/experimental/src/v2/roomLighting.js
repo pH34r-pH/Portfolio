@@ -1,3 +1,4 @@
+import { createIndirectLight } from './indirectLight.js';
 import { TRIPOD_FEET } from './cameraTripod.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
@@ -178,7 +179,7 @@ function lightShader(shader) {
     #ifdef USE_AOMAP
       vec3 fill = texture2D(aoMap, vAoMapUv).gba;
       vec3 bounce = fill.r * vec3(1., .64, .35) + fill.g * vec3(.65, .83, 1.);
-      reflectedLight.indirectDiffuse += diffuseColor.rgb * ambientOcclusion * bounce;
+      reflectedLight.indirectDiffuse += diffuseColor.rgb * ambientOcclusion * bounce * (1. - .71 * resolved);
       reflectedLight.directDiffuse *= fill.b;
       reflectedLight.directSpecular *= fill.b;
       #ifdef USE_SHEEN
@@ -224,4 +225,7 @@ export function applyRoomLighting({ floor, leftWall, rearWall, ceiling }) {
   attach(left, true, false);
   attach(rear, true, false);
   attach(top, false, false);
+  const indirect = createIndirectLight();
+  [floor, leftWall, rearWall, ceiling].forEach((mesh, row) => indirect.attachPlane(mesh.material, row));
+  return indirect;
 }

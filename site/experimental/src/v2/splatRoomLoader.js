@@ -73,6 +73,7 @@ export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, init
   return {
     group,
     spark,
+    film: overlay.material.uniforms,
     get daySplat() {
       return garden.get('day')?.mesh;
     },

@@ -35,6 +35,11 @@ export function createTextureLibrary(renderer, isMobile = false) {
       normalMap: loadTex(TEX_V3, 'carpet_normal.webp', { repeat: [5.5, 5.5] }),
       roughnessMap: loadTex(TEX_V3, 'carpet_roughness.webp', { repeat: [5.5, 5.5] }),
     },
+    slate: {
+      map: loadTex(V4_IBL_BASE, 'grey_slate_albedo.webp', { srgb: true }),
+      normalMap: loadTex(V4_IBL_BASE, 'grey_slate_normal.webp'),
+      roughnessMap: loadTex(V4_IBL_BASE, 'grey_slate_roughness.webp'),
+    },
     granite: {
       map: loadTex(TEX_V3, 'granite_albedo.webp', { srgb: true, repeat: [2.2, 2.2] }),
       normalMap: loadTex(TEX_V3, 'granite_normal.webp', { repeat: [2.2, 2.2] }),
@@ -278,7 +283,10 @@ export class DynamicOfficeIBL {
       this.renderer.setRenderTarget(this.iblRT);
       this.renderer.render(this.iblScene, this.iblCam);
       this.renderer.setRenderTarget(prevTarget);
-      nextRT = this.pmrem.fromEquirectangular(this.iblRT.texture);
+      // The procedural cube and the panorama can have different dimensions.
+      // Reuse the panorama target while turning the clock or changing weather.
+      nextRT = this.pmrem.fromEquirectangular(this.iblRT.texture, this.panoramaTarget || null);
+      this.panoramaTarget = nextRT;
     } else {
       const nightC = new THREE.Color(0.22, 0.28, 0.42);
       const dayC = new THREE.Color(2.5, 2.75, 3.25).lerp(new THREE.Color(1.4, 1.52, 1.72), cloudCover);
@@ -290,7 +298,7 @@ export class DynamicOfficeIBL {
       nextRT = this.pmrem.fromScene(this.envScene, 0.045);
     }
 
-    if (this.currentRT) this.currentRT.dispose();
+    if (this.currentRT && this.currentRT !== nextRT) this.currentRT.dispose();
     this.currentRT = nextRT;
     return this.currentRT.texture;
   }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SplatMesh } from '@sparkjsdev/spark';
+import { mapStone } from './stoneSlab.js';
 import { createBeveledBox } from './geoUtils.js';
 import { DESK_Y, DESK_Z } from './deskBuilder.js';
 
@@ -163,6 +164,7 @@ function createStowMotion(desk, hero, cloth, state) {
     [0, DESK_Y + 0.011, DESK_Z + 0.285],
     desk.graniteMat
   );
+  mapStone(cover.geometry, 0.0045, 0.285);
   cover.visible = false;
   return function park(away, elapsed) {
     const { active, cut } = state;

@@ -1,3 +1,4 @@
+import { windowView } from './windowProbe.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { DESK_Y, DESK_Z, WEIR_Z } from './deskBuilder.js';
 
@@ -11,6 +12,7 @@ const vertexShader = /* glsl */ `
 `;
 
 const fragmentShader = /* glsl */ `
+  ${windowView}
   uniform sampler2D uWetTex;
   uniform float uDayFactor;
   uniform float uRingLight;
@@ -62,6 +64,7 @@ const fragmentShader = /* glsl */ `
     float border = max(abs(hall.x - .19) - .58, abs(hall.y - 1.475) - 1.35);
     float frosted = (1. - smoothstep(-.16, .16, border)) * step(.001, ray.x);
     vec3 sky = mix(vec3(.061, .082, .135), vec3(.72, .84, .96), uDayFactor);
+    sky = .38 * sky + 1.35 * cityLight(ray, 1.2);
     return vec3(.018, .017, .016) + sky * window + vec3(.31, .36, .42) * frosted;
   }
 
@@ -115,6 +118,7 @@ function dryTexture() {
 export function createDeskFilm(deskWetTex) {
   const material = new THREE.ShaderMaterial({
     uniforms: {
+      uWindowMap: { value: null },
       uWetTex: { value: deskWetTex || dryTexture() },
       uDayFactor: { value: 0 },
       uRingLight: { value: 0 },

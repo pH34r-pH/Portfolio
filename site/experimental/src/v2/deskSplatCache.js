@@ -102,9 +102,28 @@ export function createDeskSplatCache(renderer, scene, room, desk, cabinet, archi
   const capture = createCapture(renderer, scene, spark, texture, overlay);
   const position = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
+  const frustum = new THREE.Frustum();
+  const projection = new THREE.Matrix4();
+  // Closed panels share one tight hull. If both plants and the front of the
+  // desk are behind the viewer, skip the otherwise continuous GPU sort.
+  const faces = new THREE.Box3(new THREE.Vector3(-.77,.015,-.26),new THREE.Vector3(.77,.39,-.14));
+  function inView(camera) {
+    if (!cabinet.parked || !room.isReady()) return true;
+    if (room.group.children.some(m => m.visible && m.numSplats)) return true;
+    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(projection);
+    return frustum.intersectsBox(faces);
+  }
   let lastKey = '',
     stable = 0;
   return function update(camera, rt, enabled) {
+    if (!enabled) {
+      stable = 0;
+      overlay.visible = false;
+      spark.visible = inView(camera);
+      lastKey = '';
+      return false;
+    }
     const key = [
       rt.width,
       rt.height,
@@ -116,7 +135,6 @@ export function createDeskSplatCache(renderer, scene, room, desk, cabinet, archi
       cabinet.drawers[0].skin?.numSplats,
     ].join('|');
     const changed =
-      !enabled ||
       key !== lastKey ||
       camera.position.distanceToSquared(position) > 1e-10 ||
       1 - Math.abs(rotation.dot(camera.quaternion)) > 1e-11;

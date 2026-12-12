@@ -3,7 +3,33 @@ import { chromium } from '@playwright/test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { compareWeather } from './sanctuary-weather.mjs';
 import { measurePans } from './sanctuary-pans.mjs';
+
+function verifyCrystalFrame() {
+  const crystal = qa.hero.prismGroup.children[0];
+  const positions = crystal.geometry.attributes.position;
+  const point = crystal.position.clone();
+  for (let i = 0; i < positions.count; i++) {
+    point.fromBufferAttribute(positions, i).applyMatrix4(crystal.matrixWorld);
+    const pixel = qa.project(point);
+    if (!pixel || pixel.y < 48 || pixel.y > innerHeight - 150 || pixel.x < 0 || pixel.x > innerWidth)
+      return false;
+  }
+  return true;
+}
+
+async function measureStillDesk() {
+  const frame = () => new Promise(requestAnimationFrame);
+  let redraws = 0;
+  const start = await frame();
+  for (let i = 0; i < 60; i++) {
+    await frame();
+    if (qa.renderer.shadowMap.autoUpdate) redraws++;
+  }
+  return { fps: Math.round(60000 / (performance.now() - start)), redraws, scale: qa.renderer.getPixelRatio() };
+}
+
 const out = process.argv[2] || 'target/sanctuary';
 await fs.mkdir(out, { recursive: true });
 const browser = await chromium.launch({
@@ -13,14 +39,15 @@ const browser = await chromium.launch({
 });
 const errors = [];
 try {
-  const page = await browser.newPage({
+  const desktop = process.argv.includes('--desktop');
+  const page = await browser.newPage(desktop ? {viewport: {width: 1440, height: 900}} : {
     userAgent: 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36',
     viewport: { width: 430, height: 932 },
     hasTouch: true,
     deviceScaleFactor: 1,
     isMobile: true,
   });
-  page.setDefaultTimeout(32000);
+  page.setDefaultTimeout(desktop ? 60000 : 32000);
   page.on('console', (m) => {
     if (m.type() === 'warning') console.warn(m.text().slice(0, 160));
   });
@@ -48,7 +75,17 @@ try {
         .replace(
           '  selectDemo(0, false);',
           `
-       window.qa={scene,sceneRT,renderer,cabinet,cloth,splatRoom,hero,desk,weirSplash,camera,raycastScene,props,
+       window.qa={scene,office,officeIBL,post,weather,sunLight,
+         setSky:(h,preset)=>{
+           clockMode='manual'; manualHour=h;
+           clockHourSpring.target=clockHourSpring.value=h;
+           const solar=computeSolarFactors(h);
+           daySpring.target=daySpring.value=solar.dayFactor;
+           twilightSpring.target=twilightSpring.value=solar.twilight;
+           const sky=weather.setPreset(preset);
+           Object.assign(weather.state,sky,{film:sky.rain,lightning:0});
+         },
+         sceneRT,renderer,cabinet,cloth,splatRoom,hero,desk,weirSplash,camera,raycastScene,props,
          plant:(x,z,yaw,height=.76,pitch=-.29)=>{
            enterWalkModeFromCurrentCamera();
            walkPosTarget.set(x,height,z);
@@ -78,7 +115,25 @@ try {
     await page.screenshot({ path: path.join(out, name + '.png') });
     console.log(name, await page.locator('#hud-fps').textContent());
   };
-  if (process.argv.includes('--pan')) {
+  if (desktop) {
+    await wait(() => window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy && qa.cloth.progress===1);
+    await page.waitForTimeout(3700);
+    await shot('office');
+    await page.keyboard.press('3');
+    await wait(() => qa.cabinet.active===2 && !qa.cabinet.busy);
+    await page.locator('#btn-focus').click();
+    await page.waitForTimeout(3800);
+    await shot('gem');
+    assert.ok(await page.evaluate(verifyCrystalFrame), 'Inspect keeps the whole crystal above the controls');
+    console.log('still desk', await page.evaluate(measureStillDesk));
+    await page.locator('#btn-walk').click();
+    await wait(() => qa.cabinet.parked);
+    await page.evaluate(()=>{qa.plant(.08,-1.52,0,1.36,-.47);qa.setSky(18.6,3);});
+    await page.waitForTimeout(1500);
+    await shot('evening');
+  } else if (process.argv.includes('--weather')) {
+    await compareWeather(page, shot, out);
+  } else if (process.argv.includes('--pan')) {
     await measurePans(page, shot, out);
   } else {
     await page.waitForTimeout(3800);
@@ -147,8 +202,23 @@ try {
     await shot('linen');
     assert.ok(await page.evaluate(() => qa.splatRoom.spark.display.numSplats < 250000), 'portrait culling');
     const tapDrawer = async (i) => {
+      await page.evaluate(() => {
+        const times = (window.framesQA = []);
+        function tick(t) {
+          times.push(t);
+          if (window.framesQA === times) requestAnimationFrame(tick);
+        }
+        requestAnimationFrame(tick);
+      });
       await page.locator('.drawer-label').nth(i).click({ force: true });
       await page.waitForFunction((i) => qa.cabinet.active === i && !qa.cabinet.busy, i);
+      const timing = await page.evaluate(() => {
+        const times = window.framesQA;
+        window.framesQA = null;
+        const ms = times.slice(1).map((t,j)=>t-times[j]).sort((a,b)=>a-b);
+        return { frames: ms.length, p95: Math.round(ms[Math.floor(.95*ms.length)]), max: Math.round(ms.at(-1)) };
+      });
+      console.log('drawer timings',i,timing);
     };
     const click = async (id) => page.locator(id).click();
     const checkPark = async (demo) => {
@@ -238,7 +308,18 @@ try {
     await checkPark(1);
     await click('#btn-focus');
     await wait(() => qa.camera.position.z < 0.54);
+    await page.waitForTimeout(700);
+    const rail = page.locator('#weir-control');
+    const badge = await rail.boundingBox();
+    const marker = await stone();
+    assert.ok(marker.y < badge.y - 40, 'Inspect leaves room above the controls');
     await shot('field');
+    await rail.press('End');
+    await wait(() => qa.desk.weirStone.position.x > .42);
+    await rail.press('Home');
+    await wait(() => qa.desk.weirStone.position.x < -.42);
+    await page.touchscreen.tap(badge.x + badge.width / 2, badge.y + badge.height / 2);
+    await wait(() => Math.abs(qa.desk.weirStone.position.x) < .025);
     const ferro = await page.evaluate(() => qa.project(qa.hero.ferroMesh.position));
     await drag(ferro, { x: ferro.x + 72, y: ferro.y - 25 }, 'hero');
     await shot('attraction');
