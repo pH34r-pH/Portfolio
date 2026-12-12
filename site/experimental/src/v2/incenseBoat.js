@@ -1,11 +1,25 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 const HALF_LENGTH = 0.155;
+const SOCKET_X = -0.104;
+export const STICK_TILT = -Math.PI * 0.32;
+export const STICK_X = SOCKET_X + 0.003 * Math.tan(STICK_TILT);
+
+function endCurve(x, s) {
+  return x - 0.008 * (x / HALF_LENGTH) ** 5 * s * s;
+}
 
 // The same carved channel supports the resting ash and the moving flakes.
 export function trayHeight(x, z) {
   const t = x / HALF_LENGTH;
   const s = z / (0.036 * (1 - 0.64 * t * t));
   return 0.01 + 0.022 * t ** 4 + 0.012 * s ** 2;
+}
+
+function patinaAt(x, z, s, v) {
+  const rubbed = v === 0.67 ? -0.38 : v === 1 && Math.abs(s) > 0.9 ? 0.12 : 0;
+  const socket = Math.exp(-((x - SOCKET_X) ** 2 + z * z) / 0.00034);
+  const ash = Math.exp(-s * s * 13) * (1 - (x / HALF_LENGTH) ** 2);
+  return Math.max(0.13, 0.84 + rubbed - 0.41 * ash - 0.47 * socket);
 }
 
 function makeTrayGeometry() {
@@ -40,9 +54,9 @@ function makeTrayGeometry() {
       const [s, v, offset] = section[j];
       const z = s * width;
       const y = THREE.MathUtils.lerp(0.012 * t ** 4, trayHeight(x, z), v) + offset;
-      const patina = 0.79 - (v === 0.67 ? 0.38 : 0.0) - 0.445 * Math.exp(-s * s * 13) * (1.0 - t * t);
-      pos.push(x - 0.008 * t ** 5 * s * s, y, z);
-      uv.push((t + 1) * 0.42, 0.45 + z * 1.25 + y * .45);
+      const patina = patinaAt(x, z, s, v);
+      pos.push(endCurve(x, s), y, z);
+      uv.push((t + 1) * 0.42, 0.45 + z * 2.48 + y * 0.73);
       colors.push(patina, patina * 0.87, patina * 0.74);
       if (i === 0) continue;
       const a = (i - 1) * n + j,
@@ -95,7 +109,7 @@ export function makeBoat(textures) {
       const t = (0.94 * i) / 16;
       const x = t * HALF_LENGTH,
         z = sign * 0.034 * (1 - 0.64 * t * t);
-      curve.push(new THREE.Vector3(x, trayHeight(x, z), z));
+      curve.push(new THREE.Vector3(endCurve(x, 0.034 / 0.036), trayHeight(x, z), z));
     }
     boat.add(
       new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curve), 48, 0.00068, 6), bronze)
@@ -111,7 +125,7 @@ export function makeBoat(textures) {
       for (const hand of [-1, 1]) {
         const x = (j - 5.5) * 0.02 + hand * 0.0041;
         const t = x / HALF_LENGTH;
-        leaf.position.set(x, 0.0187 + 0.022 * t ** 4, side * 0.0369 * (1 - 0.64 * t * t));
+        leaf.position.set(endCurve(x, 1.03), 0.0187 + 0.0205 * t ** 4, side * 0.037 * (1 - 0.64 * t * t));
         leaf.scale.set(0.00435, 0.00081, 0.00062);
         leaf.rotation.set(0, side * 0.3 * t, hand * 0.35, 'YXZ');
         leaf.updateMatrix();
@@ -120,25 +134,46 @@ export function makeBoat(textures) {
     }
   }
   boat.add(leaves);
-  const socket = new THREE.Mesh(
-    new THREE.LatheGeometry(
-      [
-        [0.014, 0],
-        [0.015, 0.004],
-        [0.014, 0.006],
-        [0.009, 0.009],
-        [0.008, 0.013],
-        [0.01, 0.014],
-        [0.01, 0.016],
-        [0.0035, 0.017],
-        [0.003, 0.009],
-      ].map(([x, y]) => new THREE.Vector2(x, y)),
-      36
-    ),
-    bronze
-  );
-  socket.position.set(-0.104, 0.012, 0);
-  socket.castShadow = true;
-  boat.add(socket);
+  boat.add(makeSocket(bronze));
   return boat;
+}
+
+// Tilt the bore along the actual incense axis. The intersection of the
+// slanting stick and the horizontal lip is an ellipse, widest along x.
+function makeSocket(bronze) {
+  const profile = [
+    [0.014, 0],
+    [0.015, 0.0036],
+    [0.015, 0.0046],
+    [0.0146, 0.005],
+    [0.0129, 0.0055],
+    [0.0138, 0.0062],
+    [0.0137, 0.0069],
+    [0.0097, 0.0091],
+    [0.0089, 0.0114],
+    [0.0095, 0.0121],
+    [0.0095, 0.0125],
+    [0.0089, 0.0128],
+    [0.0101, 0.0148],
+    [0.0101, 0.0156],
+    [0.0097, 0.0161],
+    [0.0078, 0.0167],
+    [0.0072, 0.017],
+    [0.00271, 0.017],
+    [0.00258, 0.0166],
+    [0.00258, 0.015],
+  ].map(([r, h]) => new THREE.Vector2(r, h));
+  const geometry = new THREE.LatheGeometry(profile, 40);
+  const pos = geometry.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    if (i % profile.length < profile.length - 3) continue;
+    const shift = (0.017 - pos.getY(i)) * Math.tan(STICK_TILT);
+    pos.setX(i, pos.getX(i) / Math.cos(STICK_TILT) + shift);
+  }
+  geometry.computeVertexNormals();
+  const socket = new THREE.Mesh(geometry, bronze);
+  socket.position.set(SOCKET_X, 0.012, 0);
+  socket.castShadow = true;
+  socket.receiveShadow = true;
+  return socket;
 }

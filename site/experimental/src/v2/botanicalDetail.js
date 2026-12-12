@@ -1,3 +1,6 @@
+import { edgeBedding } from './groveBedding.js';
+import { staggerShoots, leader, addCrown } from './groveGrowth.js';
+import { createCanopyView } from './canopyView.js';
 import { canopyMaterial } from './canopyLight.js';
 // Close-up surfaces for build_v4_cycles_room.py's Domoto redwood grove.
 // All geometry is in Three.js metres. The binaries already use (X,Z,-Y)
@@ -93,7 +96,7 @@ function batch() {
 function moundBoundary() {
   // Both elliptical lobes include the origin, so sampling their union
   // radially produces a continuous skirt, with no grid stair-stepping.
-  const sides = 112,
+  const sides = 144,
     radii = [];
   for (let k = 0; k < sides; ++k) {
     const a = (TAU * k) / sides;
@@ -109,7 +112,7 @@ function moundBoundary() {
   return radii;
 }
 
-function ground(textures) {
+async function ground(textures) {
   const soil = batch(),
     slate = batch();
   const radii = moundBoundary(),
@@ -139,7 +142,10 @@ function ground(textures) {
     });
     connect(soil, prev, ring);
     prev = ring;
+    if (i % 12 === 0) await yieldFrame();
   }
+  edgeBedding(soil, radii, bed, X, Z);
+  await yieldFrame();
   // Only the exposed cleft edge is needed, tucked under the organic
   // perimeter. The stand and bronze plaque have separate geometry.
   prev = [];
@@ -159,12 +165,15 @@ function ground(textures) {
       const a = (TAU * k) / sides;
       const ridge =
         0.0042 * cos(7 * a + 0.4) + 0.0021 * sin(19 * a + j * 0.19) + 0.0016 * cos(39 * a - j * 0.35);
-      const width = r + margin + ridge,
+      const chip = (0.5 + 0.5 * sin(71 * a + 0.3 * j)) ** 4 * 0.0041;
+      const width = r + margin + ridge - chip,
         x = width * cos(a),
         z = width * sin(a);
       const y = max(0.282, bed(x, z) + dy + 0.0009 * sin(18 * a + 0.25 * j));
       const shade =
-        (j % 2 ? 0.28 : 0.47) * (0.83 + 0.14 * cos(9 * a) + 0.11 * sin(39 * a + j)) * (j === 0 ? 0.33 : 1);
+        (j % 2 ? 0.28 : 0.47) *
+        (0.83 + 0.14 * cos(9 * a) + 0.11 * sin(39 * a + j) - 82 * chip) *
+        (j === 0 ? 0.33 : 1);
       return slate.point(X + x, y, Z + z, [0.86 * shade, 0.94 * shade, shade], 2 * x, 2 * z + 1.2 * y);
     });
     if (j) connect(slate, prev, ring);
@@ -179,6 +188,11 @@ function ground(textures) {
       roughness: 0.79,
     }),
   ];
+}
+
+function barkCleft(a, t, phase) {
+  const grain = 13 * a + phase + 1.2 * sin(13 * t + 4 * a) + 0.5 * sin(28 * t + 3 * a);
+  return pow(0.5 + 0.5 * sin(grain), 5);
 }
 
 function branchBuilder(bark) {
@@ -207,12 +221,16 @@ function branchBuilder(bark) {
         const flare = trunk
           ? exp(-t * 11.5) * (0.86 * pow(0.5 + 0.5 * sin(-a * lobes + phase + t * 1.4), 1.75) - 0.14)
           : 0;
-        const r = radii[i] * (1 + 0.17 * fissure) * (1 + flare);
+        // Deeper, narrow longitudinal clefts have darker exposed fibres.
+        // They twist slowly along the bole and split near the root crown.
+        const split = trunk ? barkCleft(a, t, phase) : 0.5 * barkCleft(a, t * 0.2, phase);
+        const r = radii[i] * (1 + 0.17 * fissure - 0.072 * split) * (1 + flare);
         const q = p
           .clone()
           .addScaledVector(u, r * cos(a))
           .addScaledVector(v, r * sin(a));
-        const shade = (trunk ? 0.64 + 0.26 * smooth(t, 0.02, 0.48) : 0.68) * (0.94 + 0.31 * fissure);
+        const shade =
+          (trunk ? 0.64 + 0.26 * smooth(t, 0.02, 0.48) : 0.68) * (0.94 + 0.31 * fissure) * (1 - 0.48 * split);
         row.push(
           bark.point(
             q.x,
@@ -250,62 +268,80 @@ function rootFlares(tube, x, z, r0, phase, roots) {
       path.push(new V(X + px, py, Z + pz));
       widths.push(0.0006 + r0 * 0.37 * pow(1 - t, 0.85));
     }
-    tube(path, widths, 6, phase);
+    tube(path, widths, 9, phase);
   }
 }
 
-function wood(textures, layout) {
+async function wood(textures, layout) {
   const bark = batch();
   const tube = branchBuilder(bark);
   let offset = 0;
-  const anchor = (i) => new V().fromArray(layout, (offset + i) * 14);
-  for (const [x, z, h, r0, r1, dx, dz, roots, phase, sway] of trees) {
-    const count = h > 0.36 ? 34 : 24;
+  for (const tree of trees) {
+    const [x, z, h, r0, , , , roots, phase] = tree;
     const base = bed(x, z) + 0.042 * pow(weight(x, z), 0.72) - 0.008;
-    const stem = [],
-      radii = [];
-    for (let j = 0; j < count; j++) {
-      const t = j / (count - 1);
-      const px = x + dx * pow(t, 1.15) + sin(t * Math.PI * 1.4 + sway) * 0.006 * (1 - 0.3 * t);
-      const pz = z + dz * pow(t, 1.15) + cos(t * Math.PI * 1.2 + sway) * 0.005 * (1 - 0.3 * t);
-      stem.push(new V(X + px, base + h * t, Z + pz));
-      radii.push((r0 * pow(1 - t, 0.76) + r1 * t) * (1 + 0.62 * max(0, 1 - t / 0.18) ** 2));
-    }
-    tube(stem, radii, h > 0.36 ? 24 : 16, phase, roots);
+    const trunk = leader(tree, new V(X + x, base, Z + z));
+    tube(trunk.stem, trunk.radii, h > 0.36 ? 56 : 34, phase, roots);
+    if (h > 0.4) await yieldFrame();
     if (h > 0.33) rootFlares(tube, x, z, r0, phase, roots);
-    // Each bough in the exporter is stored as two groups of four lateral
-    // shoots followed by five terminal shoots. Follow the actual anchor
-    // positions instead of independently randomising the branch angles.
-    const tiers = h > 0.45 ? 8 : h > 0.33 ? 7 : 5;
-    for (let i = 0; i < tiers; i++) {
-      const j = Math.floor((0.32 + (0.66 * i) / (tiers - 1)) * (count - 1));
-      const boughs = h > 0.36 && i < tiers - 1 ? 4 : 3;
-      for (let b = 0; b < boughs; b++, offset += 13) {
-        const first = anchor(8),
-          tip = anchor(12);
-        const mid = stem[j].clone().lerp(first, 0.68);
-        mid.y -= 0.06 * stem[j].distanceTo(first);
-        const r = max(0.0014, radii[j] * 0.38);
-        tube([stem[j], mid, first, tip], [r, r * 0.62, r * 0.39, 0.00055], 5);
-        for (const side of [0, 4]) {
-          tube(
-            [mid, anchor(side), anchor(side + 1), anchor(side + 2), anchor(side + 3)],
-            [r * 0.48, r * 0.35, r * 0.28, r * 0.22, 0.00055],
-            4
-          );
-        }
-      }
-    }
-    const apex = anchor(0);
-    apex.y += 0.014;
-    if (apex.distanceTo(stem[count - 1]) > 0.001) throw new Error('Changed redwood sprig layout');
-    offset += 8;
+    offset = addCrown(tube, tree, trunk, layout, offset);
+    await yieldFrame();
   }
   return bark.finish('Redwood | trunks, roots and boughs', {
     ...textures.bark,
-    normalScale: new THREE.Vector2(0.68, 0.68),
+    normalScale: new THREE.Vector2(0.87, 0.87),
     roughness: 0.92,
   });
+}
+
+// Sporophytes stand just above small patches of moss. Sample real tuft
+// anchors so angled stalks remain rooted even on the flanks of the mound.
+function sporeStalks(moss) {
+  const fruit = batch();
+  const src = moss.instanceMatrix.array;
+  for (let i = 13; i < moss.count; i += 41) {
+    const pivot = i * 16 + 12;
+    const x = src[pivot],
+      y = src[pivot + 1],
+      z = src[pivot + 2];
+    if (rootShade(x - X, z - Z) < 0.54 || sin(60 * x) + cos(88 * z) < 0.13) continue;
+    const length = 0.012 + 0.005 * (1 + cos(i * 10.3));
+    const phase = i * 2.39996;
+    const shade = 0.64 + 0.25 * cos(i);
+    const rows = [
+      [0, 0.00021, [0.023, 0.015, 0.004]],
+      [0.75, 0.00014, [0.17, 0.072, 0.014]],
+      [0.86, 0.0005, [0.26, 0.11, 0.021]],
+      [0.97, 0.00055, [0.39, 0.19, 0.046]],
+      [1, 0.00003, [0.096, 0.049, 0.012]],
+    ];
+    let last;
+    for (const [t, r, rgb] of rows) {
+      const ring = [];
+      for (let j = 0; j < 5; j++) {
+        const bend = length * (0.17 * t + 0.13 * t ** 4);
+        const px = x + bend * cos(phase) + r * cos((j * TAU) / 5);
+        const pz = z + bend * sin(phase) + r * sin((j * TAU) / 5);
+        ring.push(
+          fruit.point(
+            px,
+            y + length * t,
+            pz,
+            rgb.map((c) => c * shade),
+            0,
+            0
+          )
+        );
+      }
+      if (last)
+        for (let j = 0; j < 5; j++) {
+          const k = (j + 1) % 5;
+          fruit.tri(last[j], ring[j], last[k]);
+          fruit.tri(last[k], ring[j], ring[k]);
+        }
+      last = ring;
+    }
+  }
+  return fruit.finish('Redwood | moss sporophytes', { roughness: 0.62 });
 }
 
 // Estimate skylight shelter once at load, sampling local canopy columns.
@@ -384,26 +420,29 @@ function yieldFrame() {
 export async function loadGrove(textures, uniforms) {
   let layout;
   const [moss, needles] = await Promise.all([
-    loadTrue3DKyotoMoss(uniforms, canopyMaterial(uniforms, true)),
+    loadTrue3DKyotoMoss(uniforms, canopyMaterial(uniforms, true), yieldFrame),
     loadTrue3DRedwoodFoliage(
       uniforms,
       (data) => {
+        staggerShoots(data, trees);
         layout = data;
       },
-      canopyMaterial(uniforms)
+      canopyMaterial(uniforms),
+      yieldFrame
     ),
   ]);
   await yieldFrame();
   const group = new THREE.Group();
   group.name = 'Redwood | near field';
-  group.add(moss, needles, ...ground(textures));
+  group.add(moss, needles, ...(await ground(textures)));
   await yieldFrame();
   // Let the caller keep the full splat if any part of this assembly fails.
   if (layout?.length !== 2633 * 14) throw new Error('Unexpected redwood sprig layout');
-  const trunks = wood(textures, layout);
-  group.add(trunks);
+  const trunks = await wood(textures, layout);
+  group.add(trunks, sporeStalks(moss));
   await yieldFrame();
   shadeGrove(moss, needles, trunks);
+  await yieldFrame();
   const materials = new Set();
   group.traverse((m) => {
     if (!m.isMesh) return;
@@ -413,5 +452,6 @@ export async function loadGrove(textures, uniforms) {
     if (!m.material.isShaderMaterial) materials.add(m.material);
   });
   for (const mat of materials) fadeMaterial(mat, uniforms.uGroveCoverage);
+  group.userData.updateView = createCanopyView(needles, moss);
   return group;
 }

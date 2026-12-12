@@ -15,12 +15,21 @@ const vertexKey = (p) =>
 // the packed GPU planes as well as the mesh, including the checkerboard's rim.
 for (const [index, name] of CUT_NAMES.entries()) {
   const { geometry, packed, batches } = createCut(index);
-  const { position, normal } = geometry.attributes;
+  const { position, normal, aPolish } = geometry.attributes;
+  const seams = new Map();
   const edges = new Map();
   for (let j = 0; j < position.count; j += 3) {
     const [a, b, c] = [0, 1, 2].map((k) => vectorAt(position, j + k));
     const geometric = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
     assert(geometric.dot(vectorAt(normal, j)) > 0.9999, name + ' winding');
+    // Every physical junction has exactly two faces and one shared bevel.
+    const edge = [vertexKey(b), vertexKey(c)].sort().join('|');
+    const bevel = vectorAt(aPolish, j);
+    assert(aPolish.getW(j) > 0 && !aPolish.getW(j + 1) && !aPolish.getW(j + 2));
+    if (seams.has(edge)) {
+      assert(seams.get(edge).distanceTo(bevel) < 1e-6, name + ' bevel mismatch');
+      seams.delete(edge);
+    } else seams.set(edge, bevel);
     for (const [p, q] of [
       [a, b],
       [b, c],
@@ -37,6 +46,7 @@ for (const [index, name] of CUT_NAMES.entries()) {
       assert(Math.abs(boundary) < 1e-6, name + ' optical boundary');
     }
   }
+  assert.equal(seams.size, 0, name + ' incomplete seam');
   assert(
     [...edges.values()].every((n) => n === 2),
     name + ' unclosed surface'
@@ -76,4 +86,27 @@ assert.equal(hero.optics.gemNames.length, 10);
 hero.prismGroup.scale.setScalar(0.13);
 hero.optics.step(1 / 60, camera, 1);
 assert.equal(crystal.uProjectionGain.value, 0, 'stowed gem must not project through the cabinet');
-console.log('Three watertight gemstone cuts, 900 magnetic and optical steps passed.');
+// Keep simulation state continuous as the projected size and performance
+// budget change. A distant object cannot force the macro geometry to load.
+hero.prismGroup.scale.setScalar(1);
+hero.optics.setDetail(1);
+hero.optics.step(0, camera, 1);
+const coarse = hero.ferroMesh.geometry;
+const poses = ink.uMotion.value.map((v) => v.clone());
+camera.position.set(0, 0.82, -0.13);
+camera.lookAt(center);
+hero.optics.step(0, camera, 1);
+const dense = hero.ferroMesh.geometry;
+assert(dense.index.count > coarse.index.count * 2);
+assert(dense.index.array.every((i) => i < dense.attributes.position.count));
+assert(dense.attributes.aSites.array.every((i) => i < ink.uSite.value.length));
+assert.equal(hero.prismGroup.children[1].geometry.instanceCount, 3, 'spectral caustics');
+hero.optics.setDetail(0);
+hero.optics.step(0, camera, 1);
+assert.equal(hero.ferroMesh.geometry, coarse, 'reuse the low-cost shell');
+assert.equal(hero.prismGroup.children[1].geometry.instanceCount, 1);
+assert(
+  poses.every((v, i) => v.equals(ink.uMotion.value[i])),
+  'resizing disturbed the pool'
+);
+console.log('Three watertight cuts, 900 magnetic and optical steps, adaptive detail and seams passed.');

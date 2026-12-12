@@ -114,21 +114,34 @@ export function createGroveTransition() {
   };
 }
 
-export function createBotanicalDetail(scene, textures) {
+export function createBotanicalDetail(scene, textures, sun, lamp) {
   const uniforms = {
     uCyclesDay: { value: 0 },
     uCyclesTwilight: { value: 0 },
     uCyclesLightning: { value: 0 },
     uGroveRing: { value: 0 },
     uGroveCoverage: { value: 0 },
+    uGroveSun: { value: new THREE.Vector3(0.28, 0.53, -1).normalize() },
+    uGroveEnergy: { value: new THREE.Vector2(1, 0.52) },
+    uGroveDetail: { value: 1 },
   };
   const fade = createGroveTransition();
   let loading = false,
     group;
   const center = new THREE.Vector3(-1.32, 0.57, -0.78);
-  return (camera, day, twilight, lightning, ring) => {
+  // The guard band starts the fetch just before the first branch enters
+  // the image. Keep the splat until every replacement mesh is ready.
+  const approach = new THREE.Box3(
+    new THREE.Vector3(-1.84, 0.11, -1.23),
+    new THREE.Vector3(-0.82, 1.23, -0.38)
+  );
+  const frustum = new THREE.Frustum();
+  const vp = new THREE.Matrix4();
+  return (camera, day, twilight, lightning, ring, detail = 1) => {
     const distance = camera.position.distanceTo(center);
-    if (!loading && distance < 1.52) {
+    if (!group && (loading || distance >= 1.52)) return 0;
+    frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    if (!loading && frustum.intersectsBox(approach)) {
       loading = true;
       import('./botanicalDetail.js')
         .then(({ loadGrove }) => loadGrove(textures, uniforms))
@@ -140,13 +153,21 @@ export function createBotanicalDetail(scene, textures) {
         .catch((err) => console.warn('Keeping the baked bonsai', err));
     }
     if (!group) return 0;
+    const coverage = fade(distance, performance.now());
+    group.visible = coverage > 0 && frustum.intersectsBox(approach);
+    if (!group.visible) return coverage;
+    if (sun) {
+      uniforms.uGroveSun.value.subVectors(sun.position, sun.target.position).normalize();
+      uniforms.uGroveEnergy.value.x = sun.intensity / 5.655;
+    }
+    if (lamp) uniforms.uGroveEnergy.value.y = lamp.intensity / 5.32;
+    uniforms.uGroveDetail.value = detail;
     uniforms.uGroveRing.value = ring;
     uniforms.uCyclesDay.value = day;
     uniforms.uCyclesTwilight.value = twilight;
     uniforms.uCyclesLightning.value = lightning;
-    const coverage = fade(distance, performance.now());
     uniforms.uGroveCoverage.value = coverage;
-    group.visible = coverage > 0;
+    group.userData.updateView(camera, frustum, detail);
     return coverage;
   };
 }

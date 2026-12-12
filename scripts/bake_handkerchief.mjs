@@ -28,7 +28,8 @@ function pulse(t, start, end) {
 function gust(t) {
   const swell = pulse(t, 0.015, 0.45),
     swing = pulse(t, 0.27, 0.83),
-    flip = pulse(t, 0.29, 0.695);
+    flip = 1.08 * pulse(t, 0.29, 0.695),
+    collapse = 12 * pulse(t, 0.48, 0.87);
   for (let i = 0; i < COUNT; i++) {
     const x = ((i % N) / (N - 1)) * 2 - 1,
       z = (Math.floor(i / N) / (N - 1)) * 2 - 1;
@@ -38,7 +39,9 @@ function gust(t) {
       az = p[k + 2] - p[MID * 3 + 2];
     const mag = Math.hypot(ax, az) + 0.005,
       a = Math.atan2(z, x);
-    const flare = 11.8 * swell * rim;
+    // After the pocket vents, the trailing corners curl inward. The
+    // cross-draft makes the two transverse edges fold over the centre.
+    const flare = 11.8 * swell * rim - collapse * rim * (1 - 0.3 * Math.cos(a * 2 + 0.3));
     prev[k] -= H * H * ((flare * ax) / mag + 1.65 * swing);
     prev[k + 1] -=
       H *

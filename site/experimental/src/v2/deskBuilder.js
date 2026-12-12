@@ -33,7 +33,7 @@ function addInstrumentFoot(group, finish, trim) {
 }
 
 function createOrganicStoneGeometry(seed, rx, ry, rz) {
-  const geo = new THREE.SphereGeometry(1, 36, 24);
+  const geo = new THREE.SphereGeometry(1, 80, 52);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i);
@@ -45,8 +45,9 @@ function createOrganicStoneGeometry(seed, rx, ry, rz) {
     x *= rx * scale;
     y *= ry * scale;
     z *= rz * scale;
-    // Gently flatten underside so stone rests naturally on the granite desktop
-    if (y < -ry * 0.42) y = -ry * 0.42 + (y + ry * 0.42) * 0.22;
+    // The centre is 36 mm above the gravel. Flatten the foot at that
+    // depth without changing the contour where it pierces the surface.
+    y = Math.max(-.036, y);
     pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
@@ -93,15 +94,6 @@ export function buildResoluteSittingDesk(textures) {
     roughnessMap: brushed,
     metalness: 0.9,
     roughness: 0.335,
-  });
-
-  // Subtle recessed titanium hairline inlay with restrained electric-blue micro-edge glow (realistic in daylight & night!)
-  const electricBlueEmissive = new THREE.MeshStandardMaterial({
-    color: 0x3d556e,
-    metalness: 0.72,
-    roughness: 0.34,
-    emissive: new THREE.Color(0x0d7ce8),
-    emissiveIntensity: 0.78,
   });
 
   // Soft radial ambient-occlusion contact-shadow texture grounding every desk object onto the basalt slab!
@@ -226,12 +218,14 @@ export function buildResoluteSittingDesk(textures) {
   deskGroup.add(rimBack, rimFront, rimL, rimR);
 
   // Inset the graduations in the front lip in a single draw call.
-  const weirTicks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.004, 0.002, 1), electricBlueEmissive, 11);
+  const weirTicks = new THREE.InstancedMesh(new THREE.BoxGeometry(.0015, .001, 1), brassMat, 51);
   const tick = new THREE.Matrix4();
-  for (let i = 0; i <= 10; i++) {
-    const x = THREE.MathUtils.lerp(WEIR_MIN_X, WEIR_MAX_X, i / 10);
-    tick.makeScale(1, 1, i % 5 === 0 ? 0.016 : 0.010);
-    weirTicks.setMatrixAt(i, tick.setPosition(x, DESK_Y + 0.0008, DESK_Z + 0.382));
+  for (let i = 0; i <= 50; i++) {
+    const x = THREE.MathUtils.lerp(WEIR_MIN_X, WEIR_MAX_X, i / 50);
+    const major = i % 5 === 0;
+    const length = i % 25 === 0 ? .016 : major ? .011 : .005;
+    tick.makeScale(major ? 1.4 : .67, 1, length);
+    weirTicks.setMatrixAt(i, tick.setPosition(x, DESK_Y + .00024, DESK_Z + .374 + length * .5));
   }
   group.add(weirTicks);
 
@@ -241,13 +235,41 @@ export function buildResoluteSittingDesk(textures) {
     map: textures.slate.map,
     normalMap: textures.slate.normalMap,
     normalScale: new THREE.Vector2(0.09, 0.09),
-    color: 0x72788a,
+    color: 0x90959a,
     roughness: 0.22,
     metalness: 0.06,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.14,
+    clearcoat: 0.47,
+    clearcoatRoughness: 0.155,
   });
-  weirStoneMat.onBeforeCompile = softenStoneNormals;
+  weirStoneMat.onBeforeCompile = (shader) => {
+    softenStoneNormals(shader);
+    const local = 'varying vec3 vRiverLocal;\n';
+    shader.vertexShader = local + shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\n vRiverLocal = position;');
+    shader.fragmentShader = local + shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>
+       vec3 riverPoint = cameraPosition - vec3(vec4(vViewPosition,0.) * viewMatrix);
+       vec2 wetUV = vMapUv * vec2(11., 7.);
+       float mottling = texture2D(map, wetUV).g;
+       float film = 1. - smoothstep(.408, .432, riverPoint.y + .006 * mottling);
+       vec3 p = vRiverLocal;
+       float chip = sin(614. * p.x + 5. * sin(p.z * 90.)) * .00048 +
+                    sin(1222. * p.z - 1513. * p.x) * .00016;
+       float seam = chip + p.y + .36 * p.x - .26 * p.z + .0018 * sin(p.x * 106.)
+                    + .0007 * sin(p.z * 157. + p.x * 44.) + mottling * .005;
+       float width = max(fwidth(seam), .00014);
+       float calcite = 1. - smoothstep(.00018,.00056 + width, abs(seam - .022));
+       float vein = seam - .023 + .0022 * sin(p.x * 61. + p.z * 35.);
+       calcite += .38 * (1. - smoothstep(.00007,.00021 + width, abs(vein)))
+                 * smoothstep(-.03,.02,p.x);
+       calcite *= .56 + .41 * sin(p.z * 104. - p.x * 119.) + .16 * sin(p.y * 1140.);
+       roughnessFactor = mix(.34,.12,film) + min(.06, mottling * .32);
+       diffuseColor.rgb *= mix(1.34, .65, film) * (.96 + mottling);
+       diffuseColor.rgb += vec3(.19,.17,.14) * calcite * min(1., .0006/width);
+      `
+    );
+  };
   const weirStone = new THREE.Mesh(createOrganicStoneGeometry(9.4, 0.056, 0.042, 0.046), weirStoneMat);
   weirStone.position.set(0, DESK_Y - 0.004, WEIR_Z);
   weirStone.castShadow = true;

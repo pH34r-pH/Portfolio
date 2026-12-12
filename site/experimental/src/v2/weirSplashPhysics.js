@@ -442,6 +442,9 @@ export function createWeirSplashSystem(random = Math.random) {
     group: channel.group,
     waveTex: channel.waves.waveTex,
     wetTex: surface.wetTex,
+    get wet() {
+      return surface.wetActive;
+    },
     injectImpulse: channel.injectImpulse.bind(channel),
     addSplash: surface.addSplash.bind(surface),
     sampleWetness: surface.sampleWetness.bind(surface),

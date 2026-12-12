@@ -95,31 +95,45 @@ function polygon(plane, bounds) {
   return poly;
 }
 
+// Split around the polygon centre so the shader gets a distance to a real
+// junction, never to a triangulation line. Both sides use the same bisector.
+// The underlying solid remains exactly coincident with the optical planes.
+function polishFace(face, bounds, { vertices, normals, polish }) {
+  const poly = polygon(face, bounds);
+  if (poly.length < 3) return false;
+  const center = poly.reduce((c, p) => c.add(p), v()).divideScalar(poly.length);
+  let added = false;
+  for (let j = 0; j < poly.length; j++) {
+    const a = poly[j];
+    const b = poly[(j + 1) % poly.length];
+    const edge = b.clone().sub(a);
+    if (edge.lengthSq() < 1e-14) continue;
+    const height = edge.normalize().cross(center.clone().sub(a)).length();
+    if (height < 1e-7) continue;
+    const mid = a.clone().lerp(b, 0.5);
+    const neighbor = bounds.find(
+      (other) => other !== face && Math.abs(other.normal.dot(mid) - other.distance) < 1e-8
+    );
+    if (!neighbor) throw new Error('Missing facet neighbor');
+    const seam = face.normal.clone().add(neighbor.normal).normalize();
+    for (const p of [center, a, b]) {
+      vertices.push(p.x, p.y, p.z);
+      normals.push(face.normal.x, face.normal.y, face.normal.z);
+      polish.push(seam.x, seam.y, seam.z, p === center ? height : 0);
+    }
+    added = true;
+  }
+  return added;
+}
+
 export function createCut(index) {
   const bounds = design(index);
-  const vertices = [],
-    normals = [],
-    planes = [];
-  const u = v(),
-    w = v();
-  for (const plane of bounds) {
-    const poly = polygon(plane, bounds);
-    const count = vertices.length;
-    for (let j = 2; j < poly.length; j++) {
-      u.subVectors(poly[j - 1], poly[0]);
-      w.subVectors(poly[j], poly[0]);
-      if (u.cross(w).lengthSq() < 1e-18) continue;
-      for (const p of [poly[0], poly[j - 1], poly[j]]) {
-        vertices.push(p.x, p.y, p.z);
-        const n = plane.normal;
-        normals.push(n.x, n.y, n.z);
-      }
-    }
-    if (vertices.length !== count) planes.push(plane);
-  }
+  const data = { vertices: [], normals: [], polish: [] };
+  const planes = bounds.filter((face) => polishFace(face, bounds, data));
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(data.vertices, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(data.normals, 3));
+  geometry.setAttribute('aPolish', new THREE.Float32BufferAttribute(data.polish, 4));
   geometry.computeBoundingSphere();
 
   // Transposed blocks let the fragment shader intersect four planes at once.

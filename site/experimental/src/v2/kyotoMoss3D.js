@@ -1,27 +1,14 @@
-/**
- * V11 True 3D Velvet Kyoto Cushion-Moss (Leucobryum glaucum) GPU-Instanced Tuft Engine.
- *
- * Eliminates smooth polygonal moss-mound silhouettes under macro walk-up zoom!
- * Loads `moss_tufts.bin` (exported from Blender directly along the undulating moss hillocks
- * and root-flare crevices) and renders ~12,000 organic 3D miniature star-tuft moss clusters
- * in ONE GPU InstancedMesh draw call (~384 KB binary) with velvety Oren-Nayar diffusion,
- * warm sunlit golden-moss spore tips, and deep humus base shadows!
- */
-
+// The exported moss bed gives the position and growth plane of each
+// rosette. Close leaves gain a raised midrib and a whorl of younger growth.
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 const V4_BASE = new URL('../../assets/v4/', import.meta.url).href;
 
-/**
- * Builds ONE tiny botanical Kyoto cushion-moss rosette tuft (6 radiating curved 3D micro-fronds = 18 tris).
- * Vertex colors encode:
- *   R = base-to-tip height (0.0 dark damp soil humus base -> 1.0 sunlit velvety moss tip)
- *   G = frond variation
- */
 function createMossTuftGeometry() {
   const positions = [];
   const colors = [];
-  const indices = [];
+  const indices = [],
+    folded = [];
 
   function pushV(x, y, z, r, g, b) {
     const idx = positions.length / 3;
@@ -36,12 +23,14 @@ function createMossTuftGeometry() {
     return seed / 4294967296;
   }
 
-  // 6 tiny tapered radiating moss gametophyte shoots forming a dense fuzzy rosette!
+  // Outer leaves form a padded cushion and overlap the humus underneath.
   const fronds = 6;
   for (let i = 0; i < fronds; i++) {
     const a = (i / fronds) * Math.PI * 2 + (rand() - 0.5) * 0.45;
-    const ca = Math.cos(a), sa = Math.sin(a);
-    const px = -sa, pz = ca;
+    const ca = Math.cos(a),
+      sa = Math.sin(a);
+    const px = -sa,
+      pz = ca;
     const h = 0.72 + rand() * 0.52;
     const lean = 0.42 + rand() * 0.48;
     const w = 0.24 + rand() * 0.14;
@@ -50,17 +39,29 @@ function createMossTuftGeometry() {
     // 3-tri curved tapered tiny moss blade (base-left, base-right, mid-left, mid-right, sharp tip)
     const bL = pushV(px * w * 0.45, 0.0, pz * w * 0.45, 0.06, gv, 0.0);
     const bR = pushV(-px * w * 0.45, 0.0, -pz * w * 0.45, 0.06, gv, 0.0);
-    const mX = ca * lean * 0.48, mY = h * 0.58, mZ = sa * lean * 0.48;
+    const mX = ca * lean * 0.48,
+      mY = h * 0.58,
+      mZ = sa * lean * 0.48;
     const mL = pushV(mX + px * w * 0.52, mY, mZ + pz * w * 0.52, 0.58, gv, 0.0);
     const mR = pushV(mX - px * w * 0.52, mY, mZ - pz * w * 0.52, 0.58, gv, 0.0);
     const tip = pushV(ca * lean, h, sa * lean, 1.0, gv, 0.0);
 
-    indices.push(bL, bR, mR, bL, mR, mL, mL, mR, tip);
+    folded.push(bL, bR, mR, bL, mR, mL, mL, mR, tip);
+    const rib = pushV(mX - 0.078 * ca, mY + 0.025, mZ - 0.078 * sa, 0.62, 1, 0);
+    indices.push(bL, bR, rib, bL, rib, mL, bR, mR, rib, mL, rib, tip, rib, mR, tip);
+    if (i % 2 === 0) {
+      const root = pushV(0, 0.3, 0, 0.24, gv, 0);
+      const left = pushV(px * w * 0.39, h * 0.76, pz * w * 0.39, 0.67, gv, 0);
+      const right = pushV(-px * w * 0.39, h * 0.76, -pz * w * 0.39, 0.67, gv, 0);
+      const heart = pushV(-ca * 0.22, h + 0.07, -sa * 0.22, 1, gv, 0);
+      indices.push(root, right, left, left, right, heart);
+    }
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.userData.folded = new Uint16Array(folded);
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -145,7 +146,7 @@ function createMossTuftMaterial(sharedUniforms) {
  * Loads `moss_tufts.bin` (8 floats per tuft: px, py, pz, nx, ny, nz, scale, hue)
  * and builds the single-draw-call GPU-instanced 3D velvety Kyoto cushion moss!
  */
-export async function loadTrue3DKyotoMoss(sharedUniforms, material) {
+export async function loadTrue3DKyotoMoss(sharedUniforms, material, pause) {
   const res = await fetch(V4_BASE + 'moss_tufts.bin');
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} loading moss_tufts.bin`);
@@ -178,6 +179,7 @@ export async function loadTrue3DKyotoMoss(sharedUniforms, material) {
   const m4 = new THREE.Matrix4();
 
   for (let i = 0; i < count; i++) {
+    if (i > 0 && i % 2048 === 0) await pause?.();
     const o = i * STRIDE;
     pos.set(data[o], data[o + 1], data[o + 2]);
     norm.set(data[o + 3], data[o + 4], data[o + 5]).normalize();

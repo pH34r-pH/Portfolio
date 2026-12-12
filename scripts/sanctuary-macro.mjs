@@ -1,0 +1,90 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+
+async function sample() {
+  const ticks = [];
+  for (let i = 0; i <= 60; ++i) ticks.push(await new Promise(requestAnimationFrame));
+  const intervals = ticks
+    .slice(1)
+    .map((n, i) => n - ticks[i])
+    .sort((a, b) => a - b);
+  return {
+    fps: Math.round(600000 / (ticks.at(-1) - ticks[0])) / 10,
+    p95: Math.round(intervals[56]),
+    longest: Math.round(intervals.at(-1)),
+    fov: qa.camera.fov,
+    width: qa.sceneRT.width,
+    height: qa.sceneRT.height,
+    detail: qa.getDetail?.(),
+    textures: qa.renderer.info.memory.textures,
+    splats: qa.splatRoom.spark.visible ? qa.splatRoom.spark.display.numSplats : 0,
+  };
+}
+
+export async function inspectDetails(page, shot, out, files) {
+  const result = {};
+  const wait = (fn) => page.waitForFunction(fn);
+  async function capture(name, settle = 1550) {
+    await page.waitForTimeout(settle);
+    const data = await page.evaluate(sample);
+    const sizes = await Promise.all(
+      Array.from(files, async ([url, file]) => [url, (await fs.stat(file)).size])
+    );
+    data.fileCount = sizes.length;
+    data.bytes = sizes.reduce((sum, entry) => sum + entry[1], 0);
+    if (name === 'desk')
+      await fs.writeFile(path.join(out, 'requests.json'), JSON.stringify(Object.fromEntries(sizes), null, 2));
+    result[name] = data;
+    console.log(name, JSON.stringify(data));
+    await fs.writeFile(path.join(out, 'macro.json'), JSON.stringify(result, null, 2));
+    await shot(name);
+  }
+  await wait(() => window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy && qa.cloth.progress === 1);
+  await capture('desk');
+  await page.locator('#btn-focus').click();
+  await capture('linen');
+  await page.locator('#btn-ring').click();
+  for (const [i, name] of ['linen', 'fluid', 'gem', 'incense'].entries()) {
+    if (!i) continue;
+    await page.keyboard.press(String(i + 1));
+    await page.waitForFunction((index) => qa.cabinet.active === index && !qa.cabinet.busy, i);
+    await capture(name);
+  }
+  await page.locator('#btn-ring').click();
+  if (await page.locator('#btn-bonsai').count()) {
+    assert.equal(
+      [...files.keys()].some((url) => url.includes('/garden_')),
+      false,
+      'defer hidden garden'
+    );
+    await page.locator('#camera-menu summary').click();
+    await page.locator('#btn-weir').click();
+    await page.locator('#weir-control').press('Home');
+    await capture('inlet', 2500);
+    await page.locator('#weir-control').press('End');
+    await capture('drain');
+    await page.locator('#weir-control').blur();
+    await page.locator('#camera-menu summary').click();
+    await page.locator('#btn-bonsai').click();
+    await wait(() => qa.cabinet.parked && qa.scene.getObjectByName('Redwood | near field')?.visible);
+    await capture('portrait', 3200);
+  } else {
+    // On V18, leave Inspect first so Walk does not inherit the 0.70 zoom.
+    await page.locator('#btn-focus').click();
+    await page.waitForTimeout(1800);
+  }
+  await page.evaluate(() => qa.plant(-1.22, -0.08, 0.06, 0.76, -0.29));
+  await wait(() => qa.cabinet.parked);
+  await wait(() => qa.scene.getObjectByName('Redwood | near field')?.visible);
+  await capture('bonsai', 2800);
+  assert.ok(Math.abs(result.bonsai.fov - 62) < 0.1, 'same lens for both grove runs');
+  await page.evaluate(() => qa.plant(-1.11, -0.3, 0.58, 0.74, -0.25));
+  await capture('needles');
+  await page.evaluate(() => qa.plant(-1.17, -0.29, 0.51, 0.55, -0.46));
+  await capture('moss');
+  await page.evaluate(() => qa.plant(-0.47, 0.22, 2.46, 0.77, -0.52));
+  await wait(() => qa.splatRoom.daySplat?.numSplats && qa.splatRoom.daySplat.visible);
+  await capture('garden');
+  assert.ok(result.garden.bytes >= result.desk.bytes);
+}

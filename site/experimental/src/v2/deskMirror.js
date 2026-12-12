@@ -90,6 +90,42 @@ function draw(renderer, scene, camera, target, pass) {
   }
 }
 
+// The reflection depends on the eye position, not its orientation. Reuse
+// only the settled linen pass, invalidating even on a moisture-only change.
+function settledReflection(cloth, scene, sources) {
+  const eye = new THREE.Vector3();
+  const transform = new THREE.Matrix4();
+  let previous = '';
+  return (camera, enabled, detail) => {
+    if (!enabled) {
+      previous = '';
+      return false;
+    }
+    const { geometry, material, matrixWorld } = cloth.mesh;
+    const { position, moistureFold } = geometry.attributes;
+    const key = [
+      position.version,
+      moistureFold.version,
+      material.color.getHex(),
+      material.map?.version,
+      material.normalMap?.version,
+      material.roughnessMap?.version,
+      scene.environment?.id,
+      scene.environmentRotation.y,
+      Math.round(detail * 16),
+      ...sources.map((light) => Math.round(light.intensity * 512)),
+      Math.round(sources[0].position.x * 1024),
+      Math.round(sources[0].position.y * 1024),
+    ].join('/');
+    if (previous === key && transform.equals(matrixWorld) && eye.distanceToSquared(camera.position) < 1e-10)
+      return true;
+    previous = key;
+    transform.copy(matrixWorld);
+    eye.copy(camera.position);
+    return false;
+  };
+}
+
 export function createDeskMirror({ desk, cloth, hero, scene, sources, isMobileGPU }) {
   const size = isMobileGPU ? 224 : 320;
   const rt = new THREE.WebGLRenderTarget(size, size, {
@@ -111,11 +147,17 @@ export function createDeskMirror({ desk, cloth, hero, scene, sources, isMobileGP
   }
   const center = new THREE.Vector3();
   const radius = [0.47, 0.235, 0.228, 0.26];
-  function render(renderer, camera, demo, lift) {
+  const reuse = settledReflection(cloth, scene, sources);
+  function render(renderer, camera, demo, lift, detail) {
     mats.mirrorOn.value = 0;
     if (demo < 0 || lift < 0.55 || camera.position.y <= DESK_Y + 0.02) return;
     const object = subjects[demo];
     if (!object.visible) return;
+    if (demo === 0) object.updateWorldMatrix(true, false);
+    if (reuse(camera, demo === 0 && lift === 1, detail)) {
+      mats.mirrorOn.value = 1;
+      return;
+    }
     for (let i = 0; i < setSubject.length; i++) setSubject[i](i === demo);
     if (demo === 0) center.copy(cloth.center).applyMatrix4(object.matrixWorld);
     else object.getWorldPosition(center);
@@ -130,6 +172,8 @@ export function createDeskMirror({ desk, cloth, hero, scene, sources, isMobileGP
     view.environmentIntensity = scene.environmentIntensity;
     view.environmentRotation.copy(scene.environmentRotation);
     lights.forEach((light, i) => {
+      light.position.copy(sources[i].position);
+      if (light.target) light.target.position.copy(sources[i].target.position);
       light.intensity = sources[i].intensity;
       light.color.copy(sources[i].color);
     });

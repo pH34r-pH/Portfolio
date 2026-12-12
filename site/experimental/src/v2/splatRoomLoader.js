@@ -22,23 +22,30 @@ function createRenderer(scene, renderer, isMobile) {
   return spark;
 }
 
-export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, initialDay) {
+export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, showFallback) {
   const group = new THREE.Group();
   group.name = 'v17-3dgs-sanctuary';
   const spark = createRenderer(scene, renderer, isMobile);
   const overlay = createDeskFilm(deskWetTex);
   group.add(overlay);
   const garden = new Map();
-  const tree = subject(group, 'redwood');
-  const initial = loadGarden(group, garden, initialDay >= 0.5 ? 'day' : 'night');
+  let tree;
   let ready = false;
-  let displayed = false;
-  const loadPromise = Promise.all([tree.initialized, initial]).then(() => {
-    ready = true;
-  });
   const cull = regionVisibility();
   const light = new THREE.Color();
   const shade = new THREE.Color(0.48, 0.62, 0.43);
+
+  function lightTree(inView, coverage, day) {
+    const drawTree = !!tree?.ready && inView && coverage < 1;
+    if (tree) tree.mesh.visible = drawTree;
+    if (drawTree) {
+      tree.mesh.opacity = 1 - coverage;
+      tree.mesh.recolor
+        .copy(light)
+        .multiply(shade)
+        .multiplyScalar(0.46 + 0.54 * day);
+    }
+  }
 
   function update(
     dayFactor,
@@ -50,29 +57,27 @@ export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, init
     coverage = 0
   ) {
     updateFilm(overlay.material.uniforms, dayFactor, ringVal, heroShadow);
-    if (!ready) return;
-    // Decoder completion can precede the first GPU sort. Until Spark has
-    // mapped a region, retain the complete solid fallback, even offscreen.
-    displayed ||= spark.display?.mapping?.some(({ node }) => node === tree) ?? false;
-    const visible = cull(displayed ? camera : null);
-    // Quantize changes below the visible threshold to avoid needless sorts.
+    const visible = cull(camera);
+    if (visible.tree && !tree) tree = stream(group, 'redwood');
     const day = Math.round(dayFactor * 512) / 512;
-    const mix = twilightBlend(group, garden, day);
+    const mix = visible.garden ? twilightBlend(group, garden, day) : 0;
     colorLight(light, day, Math.round(twilight * 512) / 512, lightning, Math.round(ringVal * 512) / 512);
     lightGarden(garden, visible.garden, mix, day, light);
-    tree.visible = !displayed || (visible.tree && coverage < 1);
-    if (tree.visible) {
-      tree.opacity = displayed ? 1 - coverage : 1;
-      tree.recolor
-        .copy(light)
-        .multiply(shade)
-        .multiplyScalar(0.46 + 0.54 * day);
-    }
+    lightTree(visible.tree, coverage, day);
+    // Sorting is asynchronous. A newly in-view subject may need another
+    // frame after decoding, or a network failure may leave only its mesh.
+    const mapped = spark.display?.mapping;
+    const needTree = visible.tree && coverage < 1 && !inBuffer(tree, mapped);
+    const needSand = visible.garden && !gardenMapped(garden, mapped);
+    showFallback(needTree, needSand);
+    // An offscreen region is never a loading barrier for the desk.
+    if (!ready) ready = settled(needTree, tree, needSand, garden);
   }
 
   return {
     group,
     spark,
+    overlay,
     film: overlay.material.uniforms,
     get daySplat() {
       return garden.get('day')?.mesh;
@@ -80,42 +85,55 @@ export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, init
     get nightSplat() {
       return garden.get('night')?.mesh;
     },
-    loadPromise,
-    isReady: () => displayed,
+    isReady: () => ready,
     update,
   };
 }
 
+function inBuffer(record, mapped) {
+  return record?.ready && record.mesh.visible && mapped?.some(({ node }) => node === record.mesh);
+}
+
+function gardenMapped(garden, mapped) {
+  return inBuffer(garden.get('day'), mapped) || inBuffer(garden.get('night'), mapped);
+}
+
+function settled(needTree, tree, needSand, garden) {
+  if (needTree && !tree?.failed) return false;
+  if (needSand) return [...garden.values()].every(({ failed }) => failed);
+  return true;
+}
+
 function twilightBlend(group, garden, day) {
   const mix = THREE.MathUtils.smoothstep(day, 0.44, 0.56);
-  if (mix < 1 && !garden.has('night')) loadGarden(group, garden, 'night').catch(console.warn);
-  if (mix > 0 && !garden.has('day')) loadGarden(group, garden, 'day').catch(console.warn);
+  if (mix < 1 && !garden.has('night')) garden.set('night', stream(group, 'garden_night'));
+  if (mix > 0 && !garden.has('day')) garden.set('day', stream(group, 'garden_day'));
   return mix;
 }
 
-function subject(group, name) {
+function stream(group, name) {
   const mesh = new SplatMesh({ url: SPLAT_BASE + name + '.spz', raycastable: false });
   mesh.name = name;
   mesh.visible = false;
   group.add(mesh);
-  return mesh;
-}
-
-async function loadGarden(group, garden, state) {
-  const variant = { mesh: subject(group, 'garden_' + state), ready: false };
-  garden.set(state, variant);
-  await variant.mesh.initialized;
-  variant.ready = true;
+  const record = { mesh, ready: false, failed: false };
+  mesh.initialized
+    .then(() => {
+      record.ready = true;
+    })
+    .catch((error) => {
+      record.failed = true;
+      console.warn('Using solid fallback for ' + name, error);
+    });
+  return record;
 }
 
 function regionVisibility() {
   const frustum = new THREE.Frustum();
   const matrix = new THREE.Matrix4();
-  const tree = new THREE.Box3(
-    new THREE.Vector3(-1.76, 0.223, -1.155),
-    new THREE.Vector3(-0.905, 1.31, -0.44)
-  );
-  const garden = new THREE.Box3(new THREE.Vector3(-1.89, -0.16, 0.2), new THREE.Vector3(-0.47, 0.77, 1.88));
+  // Capture extents plus a 5 cm border. The solid floor hides buried splats.
+  const tree = new THREE.Box3(new THREE.Vector3(-1.7, 0.215, -1.06), new THREE.Vector3(-0.89, 1.045, -0.48));
+  const garden = new THREE.Box3(new THREE.Vector3(-1.77, -0.02, 0.32), new THREE.Vector3(-0.59, 0.64, 1.76));
   const visible = {};
   return (camera) => {
     if (camera) {

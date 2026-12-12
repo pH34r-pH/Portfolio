@@ -91,7 +91,12 @@ function createCapture(renderer, scene, spark, texture, overlay) {
 export function createDeskSplatCache(renderer, scene, room, desk, cabinet, architecture) {
   const { spark } = room;
   spark.layers.enable(SPLATS);
-  for (const root of [...architecture, desk.deskGroup, desk.zabuton, ...cabinet.drawers.map((d) => d.group)]) {
+  for (const root of [
+    ...architecture,
+    desk.deskGroup,
+    desk.zabuton,
+    ...cabinet.drawers.map((d) => d.group),
+  ]) {
     root.traverse((m) => {
       if (m.isMesh && m.material.visible && !m.material.alphaTest) m.layers.enable(DEPTH);
     });
@@ -104,15 +109,19 @@ export function createDeskSplatCache(renderer, scene, room, desk, cabinet, archi
   const rotation = new THREE.Quaternion();
   const frustum = new THREE.Frustum();
   const projection = new THREE.Matrix4();
-  // Closed panels share one tight hull. If both plants and the front of the
-  // desk are behind the viewer, skip the otherwise continuous GPU sort.
-  const faces = new THREE.Box3(new THREE.Vector3(-.77,.015,-.26),new THREE.Vector3(.77,.39,-.14));
+  // Test the individual fronts, including travel. In portrait Inspect
+  // the frustum can pass between drawers without touching either side.
+  const faces = new THREE.Box3();
+  const size = new THREE.Vector3(0.408, 0.166, 0.13);
   function inView(camera) {
-    if (!cabinet.parked || !room.isReady()) return true;
-    if (room.group.children.some(m => m.visible && m.numSplats)) return true;
+    if (!room.isReady()) return true;
+    if (room.group.children.some((m) => m.visible && m.numSplats)) return true;
     projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(projection);
-    return frustum.intersectsBox(faces);
+    return cabinet.drawers.some(({ group }) => {
+      faces.setFromCenterAndSize(group.position, size);
+      return frustum.intersectsBox(faces);
+    });
   }
   let lastKey = '',
     stable = 0;
@@ -145,7 +154,11 @@ export function createDeskSplatCache(renderer, scene, room, desk, cabinet, archi
       spark.visible = true;
       position.copy(camera.position);
       rotation.copy(camera.quaternion);
-    } else if (!overlay.visible && ++stable >= 4) {
+    } else if (
+      !overlay.visible &&
+      ++stable >= 4 &&
+      spark.display?.mapping?.some(({ node }) => node === cabinet.drawers[0].skin)
+    ) {
       capture(camera, rt.width, rt.height);
       spark.visible = false;
       overlay.visible = true;

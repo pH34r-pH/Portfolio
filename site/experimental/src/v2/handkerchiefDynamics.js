@@ -23,8 +23,8 @@ function drape(p) {
     const a = Math.atan2(v, u),
       r = Math.hypot(u, v);
     const b = a * 7 + 0.6 * Math.sin(a * 3 + 1.7) + 2.8 * r;
-    const radial = 0.455 + 0.196 * Math.cos(b) + 0.035 * Math.cos(3 * a);
-    const phi = a + 0.05 * Math.sin(b) + 1.05 * r + 0.3;
+    const radial = 0.51 + 0.151 * Math.cos(b) + 0.023 * Math.cos(3 * a);
+    const phi = a + 0.016 * Math.sin(b) + 1.05 * r + 0.3;
     p[3 * i] = r * radial * Math.cos(phi);
     p[3 * i + 1] = PIN_Y - r * Math.sqrt(1 - radial * radial);
     p[3 * i + 2] = CENTER_Z + r * radial * Math.sin(phi);
@@ -89,7 +89,11 @@ function createSelfContact(p, massInv) {
   function processBucket(a, first, distance) {
     const i = a * 3;
     for (let b = first; b !== -1; b = links[b]) {
+      // Immediate cloth neighbours already share an inextensible seam.
+      // Allow the larger contact radius to protect diagonal gaps without
+      // stretching every edge. Only earlier indices are in the buckets.
       const j = b * 3;
+      if (a - b === N || (a - b === 1 && a % N !== 0)) continue;
       const dx = p[j] - p[i],
         dy = p[j + 1] - p[i + 1],
         dz = p[j + 2] - p[i + 2];
@@ -109,7 +113,7 @@ function createSelfContact(p, massInv) {
 
   function separate() {
     heads.fill(-1);
-    const distance = DS * 0.76,
+    const distance = DS * 1.05,
       scale = 0.5 / distance;
     for (let a = 0; a < COUNT; a++) {
       const i = a * 3;
@@ -350,7 +354,12 @@ export function createClothSolver(floor) {
     for (let iter = 0; iter < iterations; iter++) {
       if (pinned) grip.restrict();
       solve(iter & 1);
-      if (iter === iterations - 2) separate();
+      if (
+        iter === 0 ||
+        iter === iterations - 1 ||
+        (iterations > 6 && (iter === 4 || iter === iterations - 2))
+      )
+        separate();
       constrainToDesk(p, prev, water, floor, iter === iterations - 1);
     }
     contacts();

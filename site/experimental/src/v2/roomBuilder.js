@@ -1183,14 +1183,10 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
 
   architecture.push(addKotatsuQuilt(room, textures, cushionMat));
 
-  // Only the two botanical regions stream. Keep solid surfaces, seating
-  // and glazing in the live scene, including during fallback.
-  function setStaticVisible(visible) {
-    bonsai.visible = garden.visible = visible;
-  }
-
-  function setDepthOnlyProxy() {
-    setStaticVisible(false);
+  // Keep each solid proxy until its own region reaches the sorted buffer.
+  function showFallback(tree, sand) {
+    bonsai.visible = tree;
+    garden.visible = sand;
   }
 
   return {
@@ -1202,7 +1198,6 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     lanternLight,
     hallwaySpot,
     spillLight,
-    setStaticVisible,
-    setDepthOnlyProxy,
+    showFallback,
   };
 }
