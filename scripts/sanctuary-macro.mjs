@@ -159,19 +159,23 @@ export async function inspectSpecimen(page, shot) {
   await page.waitForTimeout(2800);
   await shot('tree');
   await page.setViewportSize({ width: 840, height: 840 });
-  for (const [name, height, pitch, zoom, hour] of [
+  for (const [name, height, pitch, zoom, hour, yaw = 0.388] of [
     ['walk', 0.71, -0.235, 0.42, 13],
     ['union', 0.636, -0.095, 0.19, 9],
+    ['rind', 0.576, -0.144, 0.117, 10.25],
+    ['comb', 0.572, -0.147, 0.115, 12, 0.629],
+    ['backlit', 0.572, -0.147, 0.115, 7.75, 0.629],
+    ['fern', 0.526, -0.232, 0.125, 8.25, 0.414],
     ['roots', 0.571, -0.296, 0.28, 9],
     ['soil', 0.551, -0.37, 0.235, 13],
   ]) {
     await page.evaluate(
-      ([y, angle, lens, h]) => {
-        qa.plant(-1.085, -0.205, 0.388, y, angle);
+      ([y, angle, lens, h, heading]) => {
+        qa.plant(-1.085, -0.205, heading, y, angle);
         qa.setSky(h, 0);
         qa.camZoomSpring.value = qa.camZoomSpring.target = lens;
       },
-      [height, pitch, zoom, hour]
+      [height, pitch, zoom, hour, yaw]
     );
     await page.waitForTimeout(1900);
     for (let i = 0; i < 3; i++) console.log(name, JSON.stringify(await page.evaluate(sample)));

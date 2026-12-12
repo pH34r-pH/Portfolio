@@ -76,7 +76,9 @@ function compactPlants(source, moss) {
       // Conservative allowance for bent shoots and sub-threshold lens movement.
       bounds.radius = 1.75 * scale[i] + 0.047;
       if (!frustum.intersectsSphere(bounds)) continue;
-      const estimate = focal * scale[i] * (moss ? 5.25 : 1);
+      // The solid cross-section uses four times the triangles of the
+      // folded outline. Wait until the edge thickness can be resolved.
+      const estimate = focal * scale[i] * (moss ? 5.25 : 0.74);
       const limit = estimate * (solid[i] ? 1.09 : 1);
       solid[i] = bounds.center.distanceToSquared(position) < limit * limit ? 1 : 0;
       (solid[i] ? high : low).add(i);

@@ -161,6 +161,9 @@ try {
     await page.waitForTimeout(1450);
     await shot('return');
     await wait(() => qa.weirSplash.impacts.w - qa.weirSplash.impacts.y > .056);
+  } else if (process.argv.includes('--tissue')) {
+    const { checkTissue } = await import('./qa_redwood_optics.mjs');
+    await checkTissue(page);
   } else if (process.argv.includes('--specimen')) {
     const { inspectSpecimen } = await import('./sanctuary-macro.mjs');
     await inspectSpecimen(page, shot);

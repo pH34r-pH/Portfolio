@@ -1,7 +1,7 @@
 // The stem and primary boughs have one cut surface. Lay out the openings
 // in developed cylindrical coordinates before drawing any of the bark.
 import * as THREE from 'three';
-import { unit, leader, tiers, boleSection, plate } from './domotoStudy.js';
+import { unit, leader, tiers, boleSection, plate, rind } from './domotoStudy.js';
 
 const { sin, cos, exp, PI, max, min } = Math;
 const TAU = PI * 2,
@@ -117,20 +117,12 @@ function woodRing(bark, p, basis, r, n, seed, d) {
       .addScaledVector(u, r * cos(a) * (1 + split))
       .addScaledVector(v, r * sin(a) * (1 + split));
     const grey = 0.63 + 0.22 * skin.fleck + 0.07 * cos(a * 3 + seed + d * 54);
-    const tone = grey * (1 - 0.64 * skin.crack);
+    const face = r > 0.0016 ? plate(t + 0.21 * seed, d * 91 + seed, 15) : skin;
+    const pigment = rind(skin, face, grey * 1.15, 0, 0.31 + Math.min(0.58, r * 94));
     // Use arc length in both directions. A millimetre twig only
     // samples a narrow strip of the scan, with a seam on its underside.
     const grain = ((t - 0.5) * r * TAU) / 0.043 + 0.018 * sin(d * 102 + seed);
-    row.push(
-      bark.point(
-        q.x,
-        q.y,
-        q.z,
-        [tone, 0.88 * tone, 0.76 * tone],
-        0.5 * (seed + grain),
-        0.25 * (d / 0.054 + 0.79 * seed)
-      )
-    );
+    row.push(bark.point(q.x, q.y, q.z, pigment, 0.5 * (seed + grain), 0.25 * (d / 0.054 + 0.79 * seed)));
   }
   bark.smooth(row[0], row[n]);
   return row;
@@ -281,6 +273,52 @@ function trunkRow(bark, grid, j, section, holes) {
   }
 }
 
+// Slivers lift away from the outsides of the older flutes. Sample the
+// actual triangles under each chip so its base dips into the wood, even
+// on a scar. Avoid collars, where the fibres run in another direction.
+function liftedBark(bark, grid) {
+  let state = 60139;
+  const rand = () => (state = (Math.imul(1664525, state) + 1013904223) >>> 0) / 4294967296;
+  for (let k = 0; k < 460; k++) {
+    const i = Math.floor(rand() * sides);
+    const j = 94 + Math.floor(rand() ** 1.46 * 333);
+    const span = 3 + Math.floor(15 * rand() ** 2);
+    const rows = grid.slice(j, j + span + 1);
+    if (rows.some((row) => [-1, 0, 1].some((x) => row[wrap(i + x)] < 0))) continue;
+    const side = rand() > 0.5 ? 1 : -1;
+    const width = 0.29 + 0.65 * rand();
+    const lift = 0.00021 + 0.00071 * rand() ** 2;
+    const stagger = rand() - 0.5;
+    const tone = 0.51 + 0.62 * rand();
+    const base = bark.uv(rows[0][i]);
+    const axis = new V(sin(i * step), 0, cos(i * step));
+    let prev;
+    for (const [m, row] of rows.entries()) {
+      const t = m / span;
+      const centre = bark.vertex(row[i]);
+      const tear = t * t * (0.84 + 0.16 * sin(6 * t + k));
+      const strip = [-1, 0, 1].map((u) => {
+        const reach = u * width * (0.65 + 0.35 * rand()) * (1 - 0.68 * t ** 5);
+        const p = centre.clone().lerp(bark.vertex(row[wrap(i + u)]), Math.abs(reach));
+        const curl = 0.82 + 0.33 * side * u - 0.17 * u * u;
+        p.addScaledVector(axis, lift * (tear * curl + 0.44 * sin(PI * t) - 0.33 * (1 - t) ** 4));
+        p.y += heightStep * (0.18 * (rand() - 0.5) + stagger * u * t);
+        const value = tone * (0.42 + 0.63 * t + 0.29 * tear) * (1 + 0.21 * u * side);
+        return bark.point(
+          p.x,
+          p.y,
+          p.z,
+          [value, value * (0.73 + t * 0.31), value * (0.5 + t * 0.54)],
+          base[0] + reach / sides,
+          base[1] + m * heightStep * 4.4
+        );
+      });
+      bridge(bark, prev, strip);
+      prev = strip;
+    }
+  }
+}
+
 export async function buildLeader(bark, pause) {
   const { get, rows } = trunk();
   const joints = layout(get);
@@ -296,6 +334,7 @@ export async function buildLeader(bark, pause) {
     );
     if (j % 30 === 0) await pause();
   }
+  liftedBark(bark, grid);
   return (index, seed) => {
     const b = joints[index];
     const { path, widths } = branchPath(b, tiers[index][2]);

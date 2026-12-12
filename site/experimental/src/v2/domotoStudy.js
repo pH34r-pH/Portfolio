@@ -217,7 +217,7 @@ export function plate(turn, height, count) {
   const gap = Math.sqrt(second) - Math.sqrt(first);
   const crack = exp(-gap * 10);
   const lip = exp(-(((gap - 0.15) / 0.087) ** 2));
-  return { crack, fleck, lift: (0.48 + fleck) * (0.26 * lip - crack) };
+  return { crack, fleck, lip, lift: (0.48 + fleck) * (0.34 * lip - crack) };
 }
 
 // Older bark opens into long uneven rents. The pale lifted edge has
@@ -268,6 +268,26 @@ function attachment(a, y, radius, joins, mark) {
 
 // Sample one horizontal cut of the bole. UVs below account for the
 // (2,4) repeat on the existing scan shared by Three and Cycles.
+// The shaded split, newly exposed inner fibres and worn, grey outer
+// face belong to one relief field. Keep the narrow walls warm even
+// where the opposing lips have bleached almost to the colour of ash.
+export function rind(long, fine, tone, patina, age) {
+  const split = Math.max(long.crack, 0.64 * fine.crack);
+  const worn = Math.min(1, age * (0.26 + 0.8 * long.fleck + 0.39 * fine.fleck + 0.3 * fine.lip));
+  const face = worn * (1 - Math.sqrt(split));
+  const edge = long.lip * 0.25 + fine.lip * 0.17;
+  const light =
+    tone *
+    (0.64 + 0.44 * long.fleck + 0.2 * fine.fleck + edge) *
+    (1 - 0.84 * long.crack) *
+    (1 - 0.55 * fine.crack);
+  return [
+    light * (1.21 - 0.25 * face) * (1 - 0.48 * patina),
+    light * (0.63 + 0.45 * face + 0.09 * edge) * (1 - 0.16 * patina),
+    light * (0.37 + 0.81 * face) * (1 - 0.34 * patina),
+  ];
+}
+
 export function boleSection(p, radius, joints) {
   const h = p.y - 0.366;
   const y = 1045 - h / unit;
@@ -275,7 +295,7 @@ export function boleSection(p, radius, joints) {
   const local = joints.filter((j) => Math.abs(p.y - j.origin.y) < 5.5 * j.size);
   const strips = rents.filter((r) => Math.abs(h - r.mid) < r.half);
   const foot = exp(-(((h - 0.013) / 0.037) ** 2));
-  const drift = 0.19 * sin(h * 26) + 0.062 * sin(h * 83 + 1) + 0.37 * sin(h * 12.3);
+  const drift = 0.076 * sin(h * 26) + 0.018 * sin(h * 83 + 1) + 0.165 * sin(h * 12.3);
   return (a) => {
     const mark = { width: 1 + rootField(a, y), tone: 1, warp: 0 };
     wound(a, mark);
@@ -291,21 +311,12 @@ export function boleSection(p, radius, joints) {
     const long = plate(u, h * 15.6 + 0.14 * sin(6 * a + 13 * h), 19);
     const fine = plate(u + 0.003 * sin(11 * a + h * 253), h * 41.3 + 0.19 * cos(3 * a), 33);
     const fluting = 0.042 * sin(7 * turn + 13 * h) + 0.026 * cos(11 * turn - 7 * h);
-    const lamina = 0.039 * (long.fleck - 0.5) + 0.106 * long.lift + 0.047 * fine.lift;
+    const lamina = 0.039 * (long.fleck - 0.5) + 0.131 * long.lift + 0.067 * fine.lift;
     const r =
       radius * (mark.width + fluting + 0.011 * sin(a * 41 + h * 105)) + Math.min(radius, 0.02) * lamina;
     const patina = foot * (0.54 + 0.27 * sin(4 * a + 82 * h) + 0.17 * cos(8 * a - h * 255));
-    const grey = 0.25 + 0.36 * long.fleck + 0.24 * fine.fleck + 0.15 * sin(3 * a + 40 * h);
-    const tone =
-      mark.tone *
-      (0.65 + 0.52 * long.fleck + 0.24 * fine.fleck + fluting) *
-      (1 - 0.78 * long.crack) *
-      (1 - 0.49 * fine.crack);
-    const rgb = [
-      tone * (1 - 0.46 * patina),
-      (0.77 + 0.24 * grey - 0.16 * patina) * tone,
-      (0.58 + 0.41 * grey - 0.32 * patina) * tone,
-    ];
+    const weather = 0.52 + Math.min(0.48, radius * 28) + 0.14 * sin(3 * a + h * 40);
+    const rgb = rind(long, fine, mark.tone * (1 + fluting), patina, weather);
     const warp = 0.016 * sin(4 * a + h * 41) + 0.004 * sin(9 * a - h * 123) - 0.092 * mark.warp;
     // Weight the skirt by its larger circumference and steeper slope.
     // Retain integer wrap at the seam, redistributing width around the flutes.

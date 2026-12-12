@@ -32,18 +32,35 @@ def centers(path):
     return np.ascontiguousarray(xyz / (1 << bits), dtype='<f4')
 
 
+def optical_codes(kind, uv, rgb, indices):
+    # RGS1 stores the diffuse transmission fraction in units of 1/60.
+    # The shoot wood shares a draw with the needles, as do fern stems
+    # with pinnae. Keep their shadowing opaque in the packed model.
+    _, _, rough, transmit = SURFACE[kind]
+    code = round(rough * 15) | (round(transmit * 60) << 4)
+    result = np.full(len(indices), code, np.uint8)
+    if kind in ("needles", "fern"):
+        blade = uv[:, 1] >= 0 if kind == "needles" else uv[:, 0] > .5
+        living = rgb[:, 1] > rgb[:, 0]
+        tissue = (blade & living)[indices].any(axis=1)
+        result[~tissue] = round(.76 * 15)
+    if kind == "bark":
+        # Outer grey cork scatters more broadly than recently split fibre.
+        worn = (rgb[:, 2] / np.maximum(rgb[:, 0], 1.e-6))[indices].mean(axis=1)
+        result[:] = np.rint(12 + 3 * np.clip(worn, 0, 1)).astype(np.uint8)
+    return result
+
+
 def geometry(folder):
     xyz, faces, materials, values = [], [], [], []
     offset = 0
     for entry in json.loads((folder / 'manifest.json').read_text()):
-        pos, rgb, _, indices = read_batch(folder, entry)
+        pos, rgb, uv, indices = read_batch(folder, entry)
         indices = indices.reshape(-1, 3)
         xyz.append(pos)
         faces.append(indices + offset)
         offset += len(pos)
-        _, _, rough, transmit = SURFACE[entry['kind']]
-        code = round(rough * 15) | (round(transmit * 60) << 4)
-        materials.append(np.full(len(indices), code, np.uint8))
+        materials.append(optical_codes(entry['kind'], uv, rgb, indices))
         # Encode a diffuse luminance prior in addition to fitted RGB and SH.
         luma = rgb @ np.array([.2126, .7152, .0722], np.float32)
         values.append(np.sqrt(luma[indices].mean(axis=1).clip(0, 1)) * 255)

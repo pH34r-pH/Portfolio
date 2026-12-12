@@ -60,7 +60,7 @@ function createSprigArchetypeGeometry(archId) {
     return [x, y, z];
   }
 
-  const sprig = { pushVert, pushTri, folded, anatomy, spinePoint, rand, rRange };
+  const sprig = { pushVert, pushTri, folded, anatomy, spinePoint, rand, rRange, sockets: new Map() };
   if (archId === 1) {
     addStemBranch(sprig, 0.0, 0.46, 0.0, 0.023);
     addStemBranch(sprig, 0.42, 0.94, -0.45, 0.015);
@@ -81,7 +81,7 @@ function createSprigArchetypeGeometry(archId) {
 }
 
 function populateSprig(sprig, archId) {
-  const { spinePoint, rRange } = sprig;
+  const { sockets, rRange } = sprig;
   // Two ranks with occasional missing or copper-coloured needles.
   const pairs = [12, 10, 11, 8][archId];
   for (let i = 0; i < pairs; i++) {
@@ -90,11 +90,11 @@ function populateSprig(sprig, archId) {
     const forks = archId === 1 && t > 0.45 ? [-0.45, 0.45] : [0.0];
     for (const fb of forks) {
       const env = Math.pow(Math.sin(Math.min(0.95, Math.max(0.08, t)) * Math.PI), 0.46);
-      addNeedlePair(sprig, archId, i, t, fb, env, spinePoint(t, fb));
+      addNeedlePair(sprig, archId, i, t, fb, env, sockets.get(fb)(t));
     }
   }
   for (const fb of archId === 1 ? [-0.45, 0.45] : [0]) {
-    const tip = spinePoint(0.93, fb);
+    const tip = sockets.get(fb)(0.93);
     for (const side of [-1, 1]) {
       const d = [side * 0.22 + fb * 0.35 + rRange(-0.1, 0.1), rRange(0.0, 0.22), 0.96];
       const length = side < 0 ? rRange(0.16, 0.28) : rRange(0.15, 0.26);
@@ -108,11 +108,20 @@ function populateSprig(sprig, archId) {
 function addStemBranch(sprig, tStart, tEnd, forkSide, rBase) {
   const { pushVert, pushTri, folded, spinePoint } = sprig;
   const segs = 5;
+  // Register the actual polygonal axis. An analytic curve misses the
+  // slender distal segments between stem rings, leaving floating blades.
+  const centre = [];
+  sprig.sockets.set(forkSide, (t) => {
+    const u = Math.min(segs, (segs * (t - tStart)) / (tEnd - tStart));
+    const j = Math.min(segs - 1, Math.floor(u));
+    return centre[j].map((v, k) => v + (centre[j + 1][k] - v) * (u - j));
+  });
   const rings = [];
   for (let i = 0; i <= segs; i++) {
     const f = i / segs;
     const t = tStart + (tEnd - tStart) * f;
     const [sx, sy, sz] = spinePoint(t, forkSide);
+    centre.push([sx, sy, sz]);
     const rad = rBase * (1.0 - f * 0.68);
     const r = 0.22 + t * 0.48;
     rings.push([
@@ -167,62 +176,71 @@ function rolledFrame(axis, rollRad) {
   return [fx, fy, fz, rx2, ry2, rz2, ux2, uy2, uz2];
 }
 
-// Two four-sided sections taper from the stem to a single pointed apex.
+// Flat lateral blades of S. sempervirens have a long, nearly parallel
+// margin and a sharp apex. The raised upper ridge turns over at each
+// shoulder and rounds into the paler underside. Units are half-width,
+// half-depth and the cuticle signal consumed by canopyLight.js.
+const profile = [
+  [0, 1, 1],
+  [0.84, 0.53, 0.93],
+  [1, -0.29, 0.8],
+  [0, -0.95, 0.55],
+  [-1, -0.29, 0.8],
+  [-0.84, 0.53, 0.93],
+];
+
 function addNeedle(sprig, origin, axis, dimensions, freshness, curve) {
-  const [ox, oy, oz] = origin;
   const [len, halfW, halfThick] = dimensions;
-  const [rollRad, curveBow, curveLat] = curve;
+  const [roll, bow, lateral] = curve;
   const { pushVert, pushTri, anatomy, folded, rRange } = sprig;
-  const [fx, fy, fz, rx2, ry2, rz2, ux2, uy2, uz2] = rolledFrame(axis, rollRad);
-  const midFrac = 0.55 + rRange(-0.08, 0.08);
-  const bX = ox,
-    bY = oy,
-    bZ = oz;
-  const mX = ox + fx * (len * midFrac) + ux2 * (len * curveBow) + rx2 * (len * curveLat * 0.45);
-  const mY = oy + fy * (len * midFrac) + uy2 * (len * curveBow) + ry2 * (len * curveLat * 0.45);
-  const mZ = oz + fz * (len * midFrac) + uz2 * (len * curveBow) + rz2 * (len * curveLat * 0.45);
-  const tX = ox + fx * len + ux2 * (len * curveBow * 0.25) + rx2 * (len * curveLat);
-  const tY = oy + fy * len + uy2 * (len * curveBow * 0.25) + ry2 * (len * curveLat);
-  const tZ = oz + fz * len + uz2 * (len * curveBow * 0.25) + rz2 * (len * curveLat);
+  const [fx, fy, fz, rx, ry, rz, ux, uy, uz] = rolledFrame(axis, roll);
+  const variation = rRange(-1, 1);
+  // Short new growth is more nearly cylindrical. Keep mature needles
+  // broad and flattened even on a narrow, twisted shoot.
+  const width = Math.min(halfW * 1.04, len * 0.107);
+  const depth = Math.max(0.21 * width, Math.min(halfThick, width * (len < 0.3 ? 0.51 : 0.35)));
 
-  const isCopper = freshness > 1.05;
-  const fBase = isCopper ? 1.25 : Math.max(0.05, freshness * 0.62);
-  const fMid = isCopper ? 1.25 : Math.min(1.0, freshness * 0.9 + 0.06);
-  const fTip = isCopper ? 1.25 : Math.min(1.0, freshness * 1.05 + 0.14);
+  function sample(t, w, h, pigment) {
+    const d = len * t;
+    const arc = 4 * t * (1 - t);
+    const twist = (t - 0.23) * (0.28 * variation + 0.42 * roll);
+    const x = d * lateral * t + w * Math.cos(twist) - h * Math.sin(twist);
+    const y = len * bow * (arc + 0.25 * t) + h * Math.cos(twist) + w * Math.sin(twist);
+    const fresh = freshness > 1.05 ? 1.25 : Math.min(1, freshness * (0.62 + 0.43 * t) + 0.14 * t);
+    return pushVert(
+      origin[0] + fx * d + rx * x + ux * y,
+      origin[1] + fy * d + ry * x + uy * y,
+      origin[2] + fz * d + rz * x + uz * y,
+      fresh,
+      pigment,
+      0
+    );
+  }
 
-  const bw = halfW * 0.57;
-  const bt = halfThick * 0.85;
-  const bRing = [
-    pushVert(bX + ux2 * bt, bY + uy2 * bt, bZ + uz2 * bt, fBase, 0.94, 0.0),
-    pushVert(bX + rx2 * bw, bY + ry2 * bw, bZ + rz2 * bw, fBase, 0.78, 0.0),
-    pushVert(bX - ux2 * bt * 0.7, bY - uy2 * bt * 0.7, bZ - uz2 * bt * 0.7, fBase, 0.56, 0.0),
-    pushVert(bX - rx2 * bw, bY - ry2 * bw, bZ - rz2 * bw, fBase, 0.78, 0.0),
-  ];
-  const mRing = [
-    pushVert(mX + ux2 * halfThick, mY + uy2 * halfThick, mZ + uz2 * halfThick, fMid, 1.0, 0.0),
-    pushVert(mX + rx2 * halfW, mY + ry2 * halfW, mZ + rz2 * halfW, fMid, 0.84, 0.0),
-    pushVert(
-      mX - ux2 * halfThick * 0.75,
-      mY - uy2 * halfThick * 0.75,
-      mZ - uz2 * halfThick * 0.75,
-      fMid,
-      0.58,
-      0.0
-    ),
-    pushVert(mX - rx2 * halfW, mY - ry2 * halfW, mZ - rz2 * halfW, fMid, 0.84, 0.0),
-  ];
-  const vTip = pushVert(tX, tY, tZ, fTip, 0.96, 0.0);
-  // Signed distance from the midrib, followed by distance along the blade.
-  anatomy.push(0, 0, 1, 0, 0, 0, -1, 0, 0, midFrac, 1, midFrac, 0, midFrac, -1, midFrac, 0, 1);
-
-  for (let s = 0; s < 4; s++) {
-    const sn = (s + 1) % 4;
-    pushTri(bRing[s], mRing[s], mRing[sn]);
-    pushTri(bRing[s], mRing[sn], bRing[sn]);
-    pushTri(mRing[s], vTip, mRing[sn]);
-    if (s === 0 || s === 3) {
-      folded.push(bRing[s], mRing[s], mRing[sn], bRing[s], mRing[sn], bRing[sn], mRing[s], vTip, mRing[sn]);
-    }
+  function section(t, span, rise) {
+    return profile.map(([u, v, pigment]) => {
+      anatomy.push(u, t);
+      return sample(t, width * span * u, depth * rise * v, pigment);
+    });
+  }
+  anatomy.push(0, 0);
+  const foot = sample(0, 0, 0, 0.81);
+  const a = section(0.21 + variation * 0.036, 0.93 + 0.04 * variation, 1);
+  const b = section(0.74 + variation * 0.06, 0.88 - 0.06 * variation, 0.75);
+  anatomy.push(0, 1);
+  const tip = sample(1, 0, 0, 0.93);
+  for (let i = 0; i < a.length; i++) {
+    const j = (i + 1) % a.length;
+    pushTri(foot, a[i], a[j]);
+    pushTri(a[i], b[i], b[j]);
+    pushTri(a[i], b[j], a[j]);
+    pushTri(b[i], tip, b[j]);
+  }
+  // The folded budget keeps all four margin vertices and a raised
+  // central rib. The same socket, tip and six triangles serve both faces.
+  const outline = [foot, a[4], b[4], tip, b[2], a[2]];
+  for (let i = 0; i < outline.length; i++) {
+    folded.push(a[0], outline[i], outline[(i + 1) % outline.length]);
   }
 }
 
@@ -242,7 +260,7 @@ function addNeedlePair(sprig, archId, i, t, fb, env, base) {
     const lenVar = rRange(0.58, 1.44) * (archId === 2 ? 0.84 : 1.0);
     const widVar = rRange(0.72, 1.36);
     const nLen = (0.22 + 0.26 * env) * lenVar;
-    const nHalfW = (0.016 + 0.010 * env) * widVar;
+    const nHalfW = (0.016 + 0.01 * env) * widVar;
     const nHalfT = (0.006 + 0.003 * env) * rRange(0.78, 1.28);
 
     // Occasional weathered dry copper-brown winter needle near base of gnarled spurs!
@@ -251,7 +269,7 @@ function addNeedlePair(sprig, archId, i, t, fb, env, base) {
     const roll = side * rRange(-0.24, 0.54);
     const bow = rRange(-0.035, 0.085);
     const lat = rRange(-0.065, 0.065);
-    addNeedle(sprig, [sx + side * 0.008, sy, sz], [dx, pitchY, dz], [nLen, nHalfW, nHalfT], fresh, [
+    addNeedle(sprig, [sx + side * 0.0015, sy, sz], [dx, pitchY, dz], [nLen, nHalfW, nHalfT], fresh, [
       roll,
       bow,
       lat,

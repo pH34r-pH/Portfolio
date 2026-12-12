@@ -52,12 +52,12 @@ def add_mesh(entry, arrays, material):
 # metres, so a fleck on the slate keeps its size across different batches.
 # Each entry specifies frequency, relief in metres, roughness, thin transmission.
 SURFACE = {
-    "bark": ((155, 29, 1), .00084, .79, 0),
+    "bark": ((155, 29, 1), .00114, .90, 0),
     "slate": ((125, 125, 780), .00041, .66, 0),
     "soil": ((570, 570, 570), .00118, .9, 0),
     "stoneware": ((520, 520, 520), .000052, .51, 0),
-    "fern": ((240, 240, 240), .000025, .43, .17),
-    "needles": ((360, 360, 360), .000035, .48, .18),
+    "fern": ((240, 240, 240), .000025, .50, .22),
+    "needles": ((360, 360, 360), .000026, .42, .17),
     "moss": ((105, 105, 105), .000085, .64, .14),
     "spores": ((220, 220, 220), .00003, .55, .06),
 }
@@ -144,7 +144,46 @@ def microrelief(tree, coord, grain, kind):
         blend.inputs[0].default_value = amount
     link(grain, blend.inputs[1])
     link(fine.outputs[0], blend.inputs[2])
+    if kind == "bark":
+        return broken_edges(tree, coord, blend.outputs[0])
     return blend.outputs[0]
+
+
+def broken_edges(tree, coord, grain):
+    # Narrow, torn secondary seams over the much longer modeled flutes.
+    node, link = tree.nodes.new, tree.links.new
+    scale = node("ShaderNodeVectorMath")
+    scale.operation = "MULTIPLY"
+    scale.inputs[1].default_value = (96, 14, 1)
+    link(coord.outputs["UV"], scale.inputs[0])
+    # A slight deflection keeps parallel splits from closing into a
+    # regular polygon mesh, especially on the softer branch collars.
+    drift = node("ShaderNodeTexNoise")
+    drift.inputs["Scale"].default_value = .81
+    drift.inputs["Detail"].default_value = 3.0
+    link(scale.outputs[0], drift.inputs["Vector"])
+    warp = node("ShaderNodeVectorMath")
+    warp.operation = "MULTIPLY_ADD"
+    link(drift.outputs["Color"], warp.inputs[0])
+    warp.inputs[1].default_value = (.74, .22, 0)
+    link(scale.outputs[0], warp.inputs[2])
+    edge = node("ShaderNodeTexVoronoi")
+    edge.voronoi_dimensions = "2D"
+    edge.feature = "DISTANCE_TO_EDGE"
+    edge.inputs["Scale"].default_value = 1
+    link(warp.outputs[0], edge.inputs["Vector"])
+    lip = node("ShaderNodeValToRGB")
+    ramp = lip.color_ramp
+    ramp.elements[0].color = (.02, .02, .02, 1)
+    ramp.elements[1].position = .17
+    ramp.elements[1].color = (.47, .47, .47, 1)
+    ramp.elements.new(.086).color = (.72, .72, .72, 1)
+    link(edge.outputs[0], lip.inputs[0])
+    skin = node("ShaderNodeMixRGB")
+    skin.inputs[0].default_value = .32
+    link(grain, skin.inputs[1])
+    link(lip.outputs[0], skin.inputs[2])
+    return skin.outputs[0]
 
 
 def relief(tree, kind, bsdf):
@@ -183,6 +222,48 @@ def relief(tree, kind, bsdf):
     return ramp.outputs[0]
 
 
+def leaf_light(tree, kind, pigment, bsdf, transmission):
+    """Diffuse leaf transmission, with opaque stems and no second interior cuticle."""
+    node, link = tree.nodes.new, tree.links.new
+    thin = node("ShaderNodeBsdfTranslucent")
+    tint = node("ShaderNodeMixRGB")
+    tint.blend_type = "MULTIPLY"
+    tint.inputs[0].default_value = 1
+    tint.inputs[2].default_value = (.62, 1, .40, 1)
+    link(pigment.outputs[0], tint.inputs[1])
+    link(tint.outputs[0], thin.inputs["Color"])
+    mix = node("ShaderNodeMixShader")
+    mix.inputs[0].default_value = transmission
+    link(bsdf.outputs[0], mix.inputs[1])
+    link(thin.outputs[0], mix.inputs[2])
+    if kind in ("needles", "fern"):
+        needle = kind == "needles"
+        uv = node("ShaderNodeSeparateXYZ")
+        link(node("ShaderNodeTexCoord").outputs["UV"], uv.inputs[0])
+        mask = node("ShaderNodeMath")
+        mask.operation = "GREATER_THAN"
+        mask.inputs[1].default_value = -.5 if needle else .5
+        link(uv.outputs[int(needle)], mask.inputs[0])
+        weight = node("ShaderNodeMath")
+        weight.operation = "MULTIPLY"
+        weight.inputs[1].default_value = transmission
+        link(mask.outputs[0], weight.inputs[0])
+        link(weight.outputs[0], mix.inputs[0])
+        if needle:
+            # A solid needle is a closed volume. A ray transmitted through
+            # the near wall must leave the far wall without a second tint.
+            inside = node("ShaderNodeMath")
+            inside.operation = "MULTIPLY"
+            link(mask.outputs[0], inside.inputs[0])
+            link(node("ShaderNodeNewGeometry").outputs["Backfacing"], inside.inputs[1])
+            exit_surface = node("ShaderNodeMixShader")
+            link(inside.outputs[0], exit_surface.inputs[0])
+            link(mix.outputs[0], exit_surface.inputs[1])
+            link(node("ShaderNodeBsdfTransparent").outputs[0], exit_surface.inputs[2])
+            mix = exit_surface
+    link(mix.outputs[0], tree.nodes["Material Output"].inputs["Surface"])
+
+
 def surface(kind):
     mat = bpy.data.materials.new(kind)
     mat.use_nodes = True
@@ -192,6 +273,8 @@ def surface(kind):
     _, _, roughness, transmission = SURFACE[kind]
     bsdf.inputs["Roughness"].default_value = roughness
     bsdf.inputs["IOR"].default_value = 1.42
+    if kind == "bark":
+        bsdf.inputs["Specular IOR Level"].default_value = .24
     attr = node("ShaderNodeAttribute")
     attr.attribute_name = "albedo"
     pigment = node("ShaderNodeMixRGB")
@@ -201,15 +284,7 @@ def surface(kind):
     link(relief(tree, kind, bsdf), pigment.inputs[2])
     link(pigment.outputs[0], bsdf.inputs["Base Color"])
     if transmission:
-        # A small diffuse lobe on the shaded side approximates light through
-        # the interior of each chlorophyll-bearing blade.
-        thin = node("ShaderNodeBsdfTranslucent")
-        link(pigment.outputs[0], thin.inputs["Color"])
-        mix = node("ShaderNodeMixShader")
-        mix.inputs[0].default_value = transmission
-        link(bsdf.outputs[0], mix.inputs[1])
-        link(thin.outputs[0], mix.inputs[2])
-        link(mix.outputs[0], tree.nodes["Material Output"].inputs["Surface"])
+        leaf_light(tree, kind, pigment, bsdf, transmission)
     return mat
 
 

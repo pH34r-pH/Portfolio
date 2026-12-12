@@ -1,3 +1,4 @@
+import { weatherBark } from './redwoodBark.js';
 import { createCanopyView } from './canopyView.js';
 import { canopyMaterial, loadGroveVisibility } from './canopyLight.js';
 import { unit, yaw, tiers, pendantForks } from './domotoStudy.js';
@@ -318,74 +319,22 @@ function shadeGrove(moss, needles) {
 function surfaceGrain(mesh) {
   const mat = mesh.material;
   if (!mat.normalMap) return;
-  const clay = mesh.name === 'Domoto | stoneware';
-  if (!clay && !mesh.name.includes('trunks')) return;
-  const variation = clay
-    ? `
+  if (mesh.name.includes('trunks')) return weatherBark(mat);
+  if (mesh.name !== 'Domoto | stoneware') return;
+  const variation = `
     vec2 st = vNormalMapUv;
     float grain = texture2D(normalMap,st*vec2(1.3,2.7)).g-.5;
     float wheel = st.y*730. + sin(13.*st.x) + 1.4*grain;
     float line = sin(wheel)*(1.-smoothstep(.65,2.3,fwidth(wheel)));
     diffuseColor.rgb *= 1.+grain*.88 + .042*line;
-  `
-    : `
-    vec2 st = vMapUv;
-    // The scan follows the fibre direction. A second, metric projection
-    // covers the splayed foot where the bark crosses several steep faces.
-    vec3 root = (barkPoint - vec3(-1.32,.366,-.78))*vec3(36.,21.,36.);
-    vec3 w = abs(inverseTransformDirection(normalize(vNormal),viewMatrix));
-    w *= w;
-    w /= max(.001,w.x+w.y+w.z);
-    float foot = 1.-smoothstep(.403,.446,barkPoint.y);
-    vec3 crust = w.x*texture2D(map,root.zy).rgb + w.y*texture2D(map,root.xz).rgb
-      + w.z*texture2D(map,root.xy).rgb;
-    vec3 flakes = texture2D(map,st*vec2(1.63,.78)).rgb;
-    vec2 thread = st*vec2(4.43,1.09) + .16*flakes.rg;
-    vec3 threads = texture2D(map, thread).rgb;
-    float grey = dot(diffuseColor.rgb,vec3(.28,.6,.12));
-    float patina = smoothstep(.053,.165,.62*flakes.g+.38*threads.g);
-    vec3 wood = mix(diffuseColor.rgb,vec3(1.31,.98,.78)*grey,.33);
-    wood *= clamp(.42+flakes.r*2.9+threads.r*2.3,.5,1.60);
-    vec3 heel = vColor.rgb * crust * vec3(1.26,1.12,.99);
-    wood = mix(wood,vec3(.24,.201,.155)*vColor.rgb,.43*patina);
-    diffuseColor.rgb = mix(wood,heel,foot);
   `;
   mat.onBeforeCompile = (shader) => {
-    if (!clay) {
-      shader.vertexShader =
-        'varying vec3 barkPoint;\n' +
-        shader.vertexShader.replace(
-          '#include <begin_vertex>',
-          '#include <begin_vertex>\nbarkPoint=position;'
-        );
-      shader.fragmentShader =
-        'varying vec3 barkPoint;\n' +
-        shader.fragmentShader.replace(
-          '#include <normal_fragment_maps>',
-          `vec3 footNormal=normal;
-         #include <normal_fragment_maps>
-         // Tangent-space microfibrils. Cap their contrast when the
-         // footprint of one pixel spans several strands.
-         vec2 fibre = texture2D(normalMap,thread).rg*2.-1.;
-         float resolved = 1.-smoothstep(.022,.11,length(fwidth(thread)));
-         normal=normalize(normal+tbn*vec3(fibre*vec2(.42,.11)*resolved,0.));
-         // Use the slope in surface space on the root buttresses.
-         // UV-space normal maps also stretch there, even with flat colour.
-         vec3 dx=dFdx(-vViewPosition), dy=dFdy(-vViewPosition);
-         vec3 ax=cross(dy,footNormal), ay=cross(footNormal,dx);
-         float area=dot(dx,ax);
-         vec3 grad=ax*dFdx(crust.r)+ay*dFdy(crust.r);
-         footNormal=normalize(footNormal-.0017*grad*sign(area)/max(1.e-10,abs(area)));
-         normal=normalize(mix(normal,footNormal,foot));
-         roughnessFactor=mix(clamp(roughnessFactor+.07*patina,.48,.99),.72+.63*crust.g,foot);`
-        );
-    }
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
       '#include <map_fragment>\n' + variation
     );
   };
-  mat.customProgramCacheKey = () => (clay ? 'domoto-clay' : 'domoto-wood');
+  mat.customProgramCacheKey = () => 'domoto-clay';
 }
 
 // Ordered coverage keeps the original opaque depth test. Premultiplied

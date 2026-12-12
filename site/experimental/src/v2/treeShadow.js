@@ -128,7 +128,7 @@ const illuminate = THREE.ShaderChunk.lights_fragment_begin
     getDirectionalLightInfo( directionalLight, directLight );
     if (uTreeMapWeight.x>0. && dot(directLight.direction,mat3(viewMatrix)*uGroveSun)>.99998) {
       float visibility = treeFilter(uTreeSunDepth,uTreeSunBlocker,
-        uTreeSunMatrix * vec4(treePosition + treeNormal * .00055,1.),true);
+        uTreeSunMatrix * vec4(treePosition + treeNormal * sign(dot(normal,directLight.direction)) * .00055,1.),true);
       directLight.color *= mix(1.,visibility,.94*uTreeMapWeight.x);
     }`
   )
@@ -139,7 +139,7 @@ const illuminate = THREE.ShaderChunk.lights_fragment_begin
     if (uTreeMapWeight.y>0. && directLight.visible &&
         distance(spotLight.position,(viewMatrix * vec4(uTreeLampPosition,1.)).xyz)<.001) {
       float visibility = treeFilter(uTreeLampDepth,uTreeLampBlocker,
-        uTreeLampMatrix * vec4(treePosition + treeNormal * .00082,1.),false);
+        uTreeLampMatrix * vec4(treePosition + treeNormal * sign(dot(normal,directLight.direction)) * .00082,1.),false);
       directLight.color *= mix(1.,visibility,.91*uTreeMapWeight.y);
     }`
   );

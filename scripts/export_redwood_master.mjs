@@ -13,11 +13,20 @@ assert(folder && endianness() === 'LE', 'Specify an output folder on a little-en
 const { smoothstep, lerp } = MathUtils;
 const mix = (a, b, t) => a.map((v, i) => lerp(v, b[i], t));
 
+// Match the two surfaces of a needle in canopyLight.js. The pale
+// underside is a wax bloom on living tissue, absent on a dry tip.
 function leaf(r, g, b, h) {
-  let color = mix([0.01, 0.028, 0.006], [0.132, 0.235, 0.031], smoothstep(r, 0.14, 1));
-  const tint = mix([0.73, 0.77, 1], [1.36, 1.18, 0.81], h);
-  color = r >= 1.05 ? [0.14, 0.055, 0.015] : color.map((v, i) => v * tint[i]);
-  return mix(color, [0.096, 0.055, 0.024], b).map((v) => v * lerp(0.54, 1.06, g));
+  const fresh = smoothstep(r, 0.14, 1);
+  const base = mix([0.009, 0.032, 0.012], [0.123, 0.243, 0.034], fresh);
+  const tint = mix([0.7, 0.79, 1], [1.22, 1.12, 0.8], h);
+  const bloom = 1 - smoothstep(g, 0.55, 0.83);
+  const color = mix(
+    base.map((v, i) => v * tint[i]),
+    [0.147, 0.213, 0.134],
+    0.39 * bloom
+  );
+  const live = r >= 1.05 ? [0.142, 0.056, 0.015] : color;
+  return mix(live, [0.096, 0.055, 0.024], b).map((v) => v * lerp(0.76, 1.02, g));
 }
 
 function cushion(r, g, h) {
@@ -34,7 +43,7 @@ function pigment(kind, attr, j, i) {
   if (kind === 'moss') return cushion(r, g, attr.aTuftHue.getX(i));
   if (kind === 'needles') return leaf(r, g, b, attr.aSprigHue.getX(i));
   // Representative linear base colours for the scanned bark and stone.
-  if (kind === 'bark') return [0.154 * r, 0.101 * g, 0.068 * b];
+  if (kind === 'bark') return [0.148 * r, 0.112 * g, 0.092 * b];
   if (kind === 'slate') return [0.104 * r, 0.098 * g, 0.089 * b];
   return [r, g, b];
 }

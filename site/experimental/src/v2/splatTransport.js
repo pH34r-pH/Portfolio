@@ -53,16 +53,19 @@ vec3 domotoShade(vec3 rgb, vec3 center, int id, sampler2D data, vec4 key, vec4 e
   indirect+=spill*mix(.061,.235,leaf)*(.65+.68*skyAccess);
   // At night the unglazed crock and bole pick up the warm worktop.
   indirect+=vec3(.185,.151,.122)*(1.-leaf)*max(0.,1.-energy.y);
-  float back=pow(max(0.,-dot(V,S)),3.);
-  float transmitted=thin*(.26+.57*back)*max(-ns,0.);
-  vec3 direct=sun*visibility.x*(max(0.,ns)*1.34+transmitted*vec3(.81,1.,.36));
-  direct+=lamp*visibility.y*(max(nl,0.)+.19*thin*max(-nl,0.));
+  // The high nibble spans 0..0.25 transmission. Keep a neutral surface
+  // lobe and colour the light passing through leaf tissue independently.
+  float back=max(0.,-dot(V,S));
+  float pass=thin*.25;
+  vec3 tint=vec3(.62,1.,.40)*pass;
+  vec3 direct=sun*visibility.x*1.34*(max(0.,ns)*(1.-pass)+tint*(.86+1.52*back*back)*max(-ns,0.));
+  direct+=lamp*visibility.y*(max(nl,0.)*(1.-pass)+tint*max(-nl,0.));
   direct+=eye.w*(.08+.48*max(dot(N,V),0.))/max(.9,dot(toView,toView));
   // Tame grazing highlights on the narrow needle keel, while retaining
   // the broader response of unglazed ceramic and rough bark.
-  float exponent=mix(56.,7.,rough);
-  vec3 lobe=sun*visibility.x*pow(max(0.,dot(N,normalize(S+V))),exponent);
-  lobe+=lamp*visibility.y*pow(max(0.,dot(N,normalize(L+V))),exponent);
+  float exponent=mix(68.,7.,rough);
+  vec3 lobe=sun*visibility.x*max(0.,ns)*pow(max(0.,dot(N,normalize(S+V))),exponent);
+  lobe+=lamp*visibility.y*max(0.,nl)*pow(max(0.,dot(N,normalize(L+V))),exponent);
   float fitted=max(.045,dot(rgb,vec3(.213,.715,.072)));
   float correction=clamp(transport.w/fitted,.68,1.38);
   vec3 rho=rgb*mix(1.,correction,.28);
@@ -70,7 +73,11 @@ vec3 domotoShade(vec3 rgb, vec3 center, int id, sampler2D data, vec4 key, vec4 e
   // white balance as the inspection materials, preserving needle colour.
   float grey=dot(rho,vec3(.213,.715,.072));
   rho=mix(mix(vec3(grey),rho,.64)*vec3(.97,1.,1.04),rho,leaf);
-  rho*=mix(.91,.99,leaf);
+  // Fitted foliage includes a fraction of the softbox used in capture.
+  // Match the inspection crown at the daylight and desk-lamp endpoints
+  // before applying the visibility-dependent response above.
+  vec3 balance=mix(vec3(1.126,1.055,1.04),vec3(.903,.892,.946),smoothstep(.038,.46,energy.y));
+  rho*=mix(vec3(.91),balance,leaf);
   float slate=1.-smoothstep(.287,.302,center.y);
   rho*=1.-.16*slate*energy.y;
   return sqrt(max(vec3(0.),rho*rho*(indirect+direct)+.029*(1.-rough)*lobe));

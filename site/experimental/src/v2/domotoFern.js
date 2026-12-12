@@ -95,8 +95,29 @@ const fronds = [
 
 const tint = (color, value) => color.map((c) => c * value);
 
-// A five-vertex section gives each pinna a pale rib and two cupped
-// laminae. Staggering the teeth breaks the silhouette at oblique angles.
+// Keep a single transmitting lamina. Turn its edges down in a narrow
+// arc so the silhouette has substance even when seen nearly edge-on.
+// The ~0.13 mm margin thins at the pointed ends and on new growth.
+function margin(geo, point, basis, pigment, u, s) {
+  const { normal, axis, across, twist, broad, age } = basis;
+  const depth = Math.min(broad * 0.33, (0.0001 + 0.000055 * age) * (1.07 - 0.16 * u));
+  const rim = point
+    .clone()
+    .addScaledVector(normal, -depth)
+    .addScaledVector(across, depth * (0.22 * s + twist * u))
+    .addScaledVector(axis, depth * (0.22 * cos(PI * u) - 0.22 * u));
+  return geo.point(rim.x, rim.y, rim.z, tint(pigment, 0.79), 1 + u, s);
+}
+
+function appendSection(geo, row, p, basis, pigment, u, s) {
+  const top = geo.point(p.x, p.y, p.z, pigment, 1 + u, s * 0.958);
+  if (abs(s) < 1) return void row.push(top);
+  const rim = margin(geo, p, basis, pigment, u, s);
+  if (s < 0) row.push(rim, top);
+  else row.push(top, rim);
+}
+
+// Stagger the teeth, keeping the midrib more rigid than the lobes.
 function pinna(geo, node, leaf, random) {
   const { base, tangent, normal, side } = node;
   const { sign, length, width, age, hue, lead } = leaf;
@@ -119,7 +140,9 @@ function pinna(geo, node, leaf, random) {
       .addScaledVector(across, length * warp * u * (1 - u));
     const broad = width * (0.043 + 0.974 * arch ** 0.61) * (1.14 - 0.38 * u);
     const tinting = hue.map((c, i) => lerp(c, browning[i], burn ? smoothstep(u, 0.72, 0.92) : 0));
-    const row = [-1, -0.48, 0, 0.48, 1].map((s) => {
+    const row = [];
+    const basis = { normal, axis, across, twist, broad, age };
+    for (const s of [-1, -0.48, 0, 0.48, 1]) {
       const edge = abs(s);
       const toothed = s < 0 ? j % 2 === 0 : j % 2 === 1;
       const bite = damage && s < 0 && j === 7 ? 0.79 : 1;
@@ -128,10 +151,12 @@ function pinna(geo, node, leaf, random) {
         .clone()
         .addScaledVector(across, w)
         .addScaledVector(axis, toothed ? edge * 0.16 * broad : 0)
-        .addScaledVector(normal, w * twist * u + broad * (0.14 * (1 - edge) + 0.085 * edge ** 2));
-      const vein = s === 0 ? 1.24 : 0.93 + 0.11 * random();
-      return geo.point(p.x, p.y, p.z, tint(tinting, vein * (0.66 + 0.33 * u + 0.14 * arch)), 1 + u, s);
-    });
+        .addScaledVector(normal, w * twist * u + broad * (0.15 * (1 - edge) + 0.085 * edge ** 2))
+        .addScaledVector(normal, arch * edge * broad * (0.084 * sin(20 * u + 3 * sign + s) - 0.038));
+      const vein = s === 0 ? 1.12 : 0.91 + 0.16 * random();
+      const pigment = tint(tinting, vein * (0.66 + 0.33 * u + 0.14 * arch));
+      appendSection(geo, row, p, basis, pigment, u, s);
+    }
     if (prev) geo.join(prev, row, false);
     prev = row;
   }
@@ -217,8 +242,59 @@ export function growFern(geo, soilHeight) {
   for (const frond of fronds) grow(geo, frond, random, soilHeight);
 }
 
-// The narrow rib and curved secondaries belong to the individual blade.
-// Fade them out before a vein becomes smaller than the pixel footprint.
+// The green band survives passage through the blade more readily than
+// red or blue. These RGB weights approximate the trend in measurements of
+// different fern species (https://pmc.ncbi.nlm.nih.gov/articles/PMC10072100/).
+// RE_Direct receives the irradiance after both room and tree shadow tests.
+const throughBlade = /* glsl */ `
+  float fernPass;
+  void fernLight(const in IncidentLight light, const in vec3 p, const in vec3 n,
+      const in vec3 v, const in vec3 coat, const in PhysicalMaterial surface,
+      inout ReflectedLight result) {
+    vec3 prior = result.directDiffuse;
+    RE_Direct_Physical(light,p,n,v,coat,surface,result);
+    float rear = max(-dot(n,light.direction),0.);
+    float forward = max(-dot(v,light.direction),0.);
+    vec3 pigment = surface.diffuseContribution * vec3(.62,1.,.40);
+    vec3 transmitted = BRDF_Lambert(pigment) * light.color * rear * (.84+.44*pow4(forward));
+    result.directDiffuse = mix(result.directDiffuse,prior+transmitted,fernPass);
+  }
+  #undef RE_Direct
+  #define RE_Direct fernLight
+`;
+
+// A fan of secondary veins divides partway to each tooth. Suppress
+// relief below the pixel footprint but retain the sheet's optical depth.
+const bladeGrain = /* glsl */ `
+  float blade = step(.5,bladeUV.x);
+  float span = abs(bladeUV.y), axis = bladeUV.x-1.;
+  float phase = (axis-.087*span-.064*span*span)*5.6+.08*bladeUV.y;
+  float fork = smoothstep(.36,.92,span);
+  float split = abs(fract(phase)-.5);
+  float veins = 1.-smoothstep(.012,.09,abs(split-.17*fork));
+  float midrib = 1.-smoothstep(.01,.095,span);
+  float ribHeight = smoothstep(.0,.07,axis)*(1.-smoothstep(.74,.98,axis))*(midrib+.57*veins);
+  float resolved = 1.-smoothstep(.27,.74,fwidth(phase)+.32*fwidth(span));
+  float rib = resolved * ribHeight;
+  float rim = blade * smoothstep(.77,1.,span);
+  float underside = blade * (gl_FrontFacing ? 0. : 1.);
+  diffuseColor.rgb *= 1.+vec3(.39,.21,-.04)*rib + vec3(.09,.03,.18)*underside;
+  diffuseColor.rgb *= 1.-.13*rim;
+  // Denser veins shield the far side. The thinner outer membrane and
+  // young pale pinnae transmit more, with no alpha blending or depth loss.
+  float youth = smoothstep(.06,.27,diffuseColor.g);
+  fernPass = blade * (.17+.095*youth+.05*rim) * max(.21,1.-.71*rib);
+`;
+
+const bladeRelief = /* glsl */ `
+  vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
+  vec3 sx = cross(dy,normal), sy = cross(normal,dx);
+  float jac = dot(dx,sx);
+  vec3 slope = resolved * (sx*dFdx(ribHeight)+sy*dFdy(ribHeight));
+  normal = normalize(normal-sign(jac)*slope*.000029/max(1.e-12,abs(jac)));
+  roughnessFactor = mix(roughnessFactor,.47+.11*underside+.08*rim+.047*rib,blade);
+`;
+
 export function fernMaterial(mesh) {
   mesh.material.onBeforeCompile = (shader) => {
     shader.vertexShader =
@@ -226,20 +302,21 @@ export function fernMaterial(mesh) {
       shader.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nbladeUV=uv;');
     shader.fragmentShader =
       'varying vec2 bladeUV;\n' +
-      shader.fragmentShader.replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-      float span=abs(bladeUV.y);
-      float axis=bladeUV.x-1.;
-      float phase=(axis-.089*span-.053*span*span)*5.6+.08*bladeUV.y;
-      float ribs=1.-smoothstep(.025,.11,abs(fract(phase)-.5));
-      float midrib=1.-smoothstep(.016,.094,span);
-      float mask=smoothstep(.0,.07,axis)*(1.-smoothstep(.74,.98,axis));
-      mask*=1.-smoothstep(.27,.74,fwidth(phase));
-      diffuseColor.rgb*=mix(vec3(1.),vec3(1.34,1.21,.92),mask*(midrib+.59*ribs));
-      diffuseColor.rgb*=1.-.17*step(.5,bladeUV.x)*smoothstep(.73,.99,span);`
-      );
+      shader.fragmentShader
+        .replace(
+          '#include <lights_physical_pars_fragment>',
+          '#include <lights_physical_pars_fragment>\n' + throughBlade
+        )
+        .replace('#include <color_fragment>', '#include <color_fragment>\n' + bladeGrain)
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + bladeRelief)
+        .replace(
+          '#include <lights_physical_fragment>',
+          `#include <lights_physical_fragment>
+          // Neutral dielectric specular reflectance, F0 for a cuticle at IOR 1.42.
+          material.specularColor = vec3(.0301);
+          material.specularColorBlended = material.specularColor;`
+        );
   };
-  mesh.material.customProgramCacheKey = () => 'domoto-fern';
+  mesh.material.customProgramCacheKey = () => 'domoto-fern-sheet';
   return mesh;
 }

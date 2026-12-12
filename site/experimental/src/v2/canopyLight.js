@@ -1,22 +1,22 @@
 import * as THREE from 'three';
 import { createTreeShadowPass, treeProjectors } from './treeShadow.js';
 
-// Resolve the principal lights, wax and transmitted colour at vertex
-// frequency. Only resolved close-ups need fragment-level midrib detail.
+// Bend the geometry and sample both visibility maps at vertex frequency.
+// Resolve the changing normal and cuticle reflection across the blade per pixel.
 const needle = /* glsl */ `
   attribute float aSprigAO, aSprigHue, aSprigSeed;
   attribute vec2 aBlade;
-  varying vec3 vBlade;
+  varying vec4 vBlade;
   vec3 plant(inout vec3 p, inout vec3 n, out float ao, out float wax) {
     // Flex individual blades from the socket. Preserve the stem and
     // vary the fan on each instance, including the folded geometry.
-    float curl = sin(aSprigSeed * 131.7 + p.z * 17. + p.x * 5.);
-    p.xyz += vec3(.029, .061, -.027) * curl * aBlade.y;
+    float curl = sin(aSprigSeed * 131.7 + p.z * 5.3 + p.x * 2.1);
+    p.xyz += vec3(.01, .027, -.009) * curl * max(0.,aBlade.y);
     float z = clamp(p.z, 0., 1.2);
     vec2 arc = vec2(sin(aSprigSeed*62.8318), cos(aSprigSeed*43.173));
     float offset = sin(aSprigSeed*91.412 + p.z*7.5 + p.x*9.);
     vec2 bend = arc*vec2(.14,.12);
-    p.xy += z*z*bend + vec2(.018*z*offset, -.06*arc.x*abs(p.x));
+    p.xy += z*z*bend + vec2(.011*z*offset, -.06*arc.x*abs(p.x));
     // Inverse transpose of the local bend, then the sprig roll.
     n.z -= dot(n.xy,2.*z*bend);
     float twist = z*arc.y*.34, c=cos(twist), s=sin(twist);
@@ -25,13 +25,18 @@ const needle = /* glsl */ `
     n.xy = turn*n.xy;
     ao = clamp(aSprigAO, .11, 1.);
     float newGrowth = smoothstep(.14, 1., color.r);
-    vec3 leaf = mix(vec3(.010,.028,.006), vec3(.132,.235,.031),newGrowth);
-    leaf *= mix(vec3(.73,.77,1.),vec3(1.36,1.18,.81),aSprigHue);
+    vec3 leaf = mix(vec3(.009,.032,.012),vec3(.123,.243,.034),newGrowth);
+    leaf *= mix(vec3(.70,.79,1.),vec3(1.22,1.12,.8),aSprigHue);
+    float bloom = 1.-smoothstep(.55,.83,color.g);
+    leaf = mix(leaf,vec3(.147,.213,.134),.39*bloom);
     float dry = step(1.05,color.r);
-    leaf = mix(leaf,vec3(.14,.055,.015),dry);
+    leaf = mix(leaf,vec3(.142,.056,.015),dry);
     wax = (1.-dry)*(1.-color.b)*(.45+.55*newGrowth);
-    vBlade = vec3(aBlade, color.g);
-    return mix(leaf,vec3(.096,.055,.024),color.b)*mix(.54,1.06,color.g);
+    // Both terminal vertices collapse to a point. Carry the surviving
+    // span so each stomatal band can taper into that point with the blade.
+    float span = step(.001,aBlade.y)*(1.-step(.999,aBlade.y));
+    vBlade = vec4(aBlade, color.g*span, span);
+    return mix(leaf,vec3(.096,.055,.024),color.b)*mix(.76,1.02,color.g);
   }
 `;
 
@@ -86,6 +91,12 @@ export async function loadGroveVisibility() {
   };
 }
 
+const tissue = /* glsl */ `
+  varying vec3 vPlantNormal, vPlantPosition, vPlantFill;
+  varying vec4 vPigment, vSun;
+  varying vec3 vLamp;
+`;
+
 const lighting = /* glsl */ `
   ${treeProjectors}
   uniform vec3 uTreeLampAxis;
@@ -107,7 +118,7 @@ const lighting = /* glsl */ `
   uniform float uCyclesDay, uCyclesTwilight, uCyclesLightning, uGroveRing;
   uniform vec3 uGroveSun;
   uniform vec2 uGroveEnergy;
-  varying vec3 radiance;
+  ${tissue}
   void main() {
     vec3 p = position, localN = normal;
     float ao, wax;
@@ -124,7 +135,6 @@ const lighting = /* glsl */ `
     mat3 basis = mat3(instanceMatrix);
     vec3 scale2 = vec3(dot(basis[0],basis[0]),dot(basis[1],basis[1]),dot(basis[2],basis[2]));
     vec3 n = normalize(mat3(modelMatrix)*basis*(localN/scale2));
-    vec3 V = normalize(cameraPosition-world.xyz);
     vec3 W = uGroveSun;
     vec3 toLamp = uTreeLampPosition-world.xyz;
     vec3 L = normalize(toLamp);
@@ -152,48 +162,92 @@ const lighting = /* glsl */ `
       float lampTap = texture(uTreeLampDepth,clip.xyz/clip.w*.5+.5);
       visibility.y = mix(visibility.y,lampTap,.48*uTreeMapWeight.y);
     }
-    // The broad ambient terms survive under the canopy. Only directional
-    // highlights and transmission track the silhouette of the occluders.
-    float sun = max(dot(n,W),0.), lamp = max(dot(n,L),0.);
-    vec3 fill = sky*(.35+.18*n.y)+warm*.21;
-    beam *= .13 + .96*visibility.x;
-    warm *= cone * (.12 + .92*visibility.y);
-    vec3 direct = beam*sun*1.67 + warm*lamp;
-    float rim = pow(max(dot(V,-W),0.),3.)*(1.-sun);
-    vec3 transmission = (beam*(rim+.16) + .31*warm*max(-dot(n,L),0.))*vec3(.61,.96,.23)*wax;
-    float gloss = pow(max(dot(n,normalize(W+V)),0.),31.);
-    float amber = pow(max(dot(n,normalize(L+V)),0.),20.);
-    float ring = max(dot(n,V),0.) * uGroveRing;
-    // Local depth comparison resolves direct occlusion. Retain the
-    // single base-to-tip pigment gradient and the broad skylight shelter.
     float socket = mix(ao,1.,uTreeMapWeight.x);
-    radiance = pigment*ao*(fill + direct*socket + transmission + .27*ring);
-    radiance += wax*ao*socket*(.044*beam*gloss + .031*warm*amber + .019*pow(ring,5.));
+    vPlantNormal = n;
+    vPlantPosition = world.xyz;
+    vPlantFill = sky*(.35+.16*n.y)+warm*.21;
+    vPigment = vec4(pigment, wax);
+    vSun = vec4(beam*(.1+.99*visibility.x)*socket,ao);
+    vLamp = warm*cone*(.12+.92*visibility.y)*socket;
     gl_Position = projectionMatrix * viewMatrix * world;
   }
 `;
 
+// Camera-facing backs on folded blades use the same absorption model as
+// solid ones. Blade material remains opaque to the depth buffer.
 const anatomy = /* glsl */ `
-  varying vec3 vBlade;
-  uniform float uGroveDetail;
-  vec3 cuticle(vec3 lit) {
-    float across = abs(vBlade.x);
-    float pixel = fwidth(vBlade.x);
-    float mask = (1.-smoothstep(.14,.58,pixel))*smoothstep(.0,.14,vBlade.y);
-    // Pale paired wax bands underneath and a thin raised midrib on top.
-    float underside = 1.-smoothstep(.57,.83,vBlade.z);
-    float band = 1.-smoothstep(.065,.21,abs(across-.42));
-    float vein = 1.-smoothstep(.025,.135,across);
-    vec3 glaze = vec3(.24,.31,.27)*band*underside + vec3(.14,.12,.046)*vein;
-    return lit*(1.+glaze*mask*uGroveDetail);
+  ${tissue}
+  #ifndef MOSS
+    varying vec4 vBlade;
+  #endif
+  uniform float uGroveDetail, uGroveRing;
+  uniform vec3 uGroveSun, uTreeLampPosition;
+
+  vec3 cuticle(inout float transmittance, inout float polish) {
+    vec3 pigment = vPigment.rgb;
+    #ifndef MOSS
+      float span=max(.015,vBlade.w);
+      float widthCoord=vBlade.x/span;
+      float across = abs(widthCoord);
+      float pixel = fwidth(widthCoord);
+      float mask = (1.-smoothstep(.14,.66,pixel))*smoothstep(.0,.16,vBlade.y)*uGroveDetail;
+      float underside = gl_FrontFacing ? 1.-smoothstep(.65,.84,vBlade.z/span) : 1.;
+      float band = (1.-smoothstep(.095,.237,abs(across-.45)))*underside;
+      float vein = 1.-smoothstep(.025,.14,across);
+      float margin = smoothstep(.58,.97,across);
+      float stria = sin(51.*widthCoord+sin(vBlade.y*16.))*(1.-smoothstep(.015,.09,pixel));
+      float live = mask*step(.1,vPigment.a)*(1.-smoothstep(.88,1.,vBlade.y));
+      float bloom = .79+.16*stria+.12*sin(31.*vBlade.y+widthCoord*4.);
+      // The lower central vein stays green between the two pale bands.
+      pigment *= 1.+live*(.057*stria+.08*margin+vein*(vec3(.20,.11,.018)-.29*underside));
+      pigment += vec3(.098,.127,.135)*band*live*bloom;
+      transmittance *= 1.+mask*(.5*margin-.62*vein);
+      polish *= 1.-live*(.46*band+.29*margin);
+    #endif
+    return pigment;
+  }
+
+  // Integrate a broad dielectric reflection of the light separately
+  // from pigment. Shorter optical paths along a margin favour green
+  // transmission. Suppress unresolved highlights on the fine tips.
+  vec3 leafLight(vec3 n, vec3 v, vec3 l, vec3 albedo, float pass, float polish) {
+    float nl=dot(n,l);
+    float front=max(0.,nl);
+    float forward=max(0.,-dot(v,l));
+    vec3 through=vec3(.62,1.,.40)*pass*max(0.,-nl)*(.86+1.52*forward*forward);
+    vec3 h=normalize(l+v);
+    float vh=max(dot(v,h),0.);
+    float fresnel=.0301+.9699*pow(1.-min(vh,1.),5.);
+    float shine=pow(max(dot(n,h),0.),mix(12.,47.,polish));
+    float lobe=polish*min(.16,fresnel)*shine*front*2.65;
+    return albedo*(front*(1.-pass)+through)+lobe;
   }
 `;
 
 const surface = /* glsl */ `
   uniform float uGroveCoverage;
-  varying vec3 radiance;
   void main() {
-    vec3 rgb = cuticle(radiance);
+    vec3 n=normalize(vPlantNormal)*(gl_FrontFacing?1.:-1.);
+    vec3 v=normalize(cameraPosition-vPlantPosition);
+    vec3 l=normalize(uTreeLampPosition-vPlantPosition);
+    float tissue=vPigment.a;
+    float pass=.23*tissue, polish=tissue;
+    vec3 albedo=cuticle(pass,polish);
+    float unresolved=smoothstep(.15,.94,length(fwidth(n)));
+    polish*=1.-.78*unresolved;
+    float ring=max(dot(n,v),0.)*uGroveRing;
+    vec3 rgb=albedo*(vPlantFill+.27*ring);
+    // The broad office window is visible as a cool moving line along
+    // a rolled margin even when the sun is behind the crown.
+    vec3 windowDir=normalize(vec3(0.,1.46,-1.83)-vPlantPosition);
+    vec3 r=reflect(-v,n);
+    float window=smoothstep(.46,.98,dot(r,windowDir));
+    float pane=smoothstep(.79,.985,dot(r,windowDir));
+    float grazing=pow(clamp(1.-dot(n,v),0.,1.),4.);
+    rgb+=vPlantFill*polish*(.012+window*(.069+.17*grazing)+pane*(.31+.25*grazing));
+    rgb+=vSun.rgb*leafLight(n,v,uGroveSun,albedo,pass,polish)*1.65;
+    rgb+=vLamp*leafLight(n,v,l,albedo,pass,polish);
+    rgb=(rgb+.016*polish*pow(ring,5.))*vSun.a;
     if (uGroveCoverage < 1.) {
       float t = fract(52.9829189*fract(dot(floor(gl_FragCoord.xy), vec2(.06711056,.00583715))));
       if(t >= uGroveCoverage) discard;
@@ -208,7 +262,7 @@ export function canopyMaterial(uniforms, ground = false) {
     defines: ground ? { MOSS: 1 } : {},
     vertexColors: true,
     vertexShader: (ground ? mossShape : needle) + lighting,
-    fragmentShader: (ground ? 'vec3 cuticle(vec3 lit){ return lit; }' : anatomy) + surface,
+    fragmentShader: anatomy + surface,
     side: THREE.DoubleSide,
   });
 }

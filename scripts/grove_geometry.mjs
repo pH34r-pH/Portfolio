@@ -23,15 +23,15 @@ function deform(p, attr, i, j) {
     return;
   }
   const seed = attr.aSprigSeed.getX(i);
-  const curl = Math.sin(seed * 131.7 + p.z * 17 + p.x * 5) * attr.aBlade.getY(j);
-  p.x += 0.029 * curl;
-  p.y += 0.061 * curl;
-  p.z -= 0.027 * curl;
+  const curl = Math.sin(seed * 131.7 + p.z * 5.3 + p.x * 2.1) * Math.max(0, attr.aBlade.getY(j));
+  p.x += 0.01 * curl;
+  p.y += 0.027 * curl;
+  p.z -= 0.009 * curl;
   const ax = Math.sin(seed * 62.8318);
   const ay = Math.cos(seed * 43.173);
   const z = Math.min(1.2, Math.max(0, p.z));
   const offset = Math.sin(seed * 91.412 + p.z * 7.5 + p.x * 9);
-  const x = p.x + z * z * ax * 0.14 + 0.018 * z * offset;
+  const x = p.x + z * z * ax * 0.14 + 0.011 * z * offset;
   const y = p.y + z * z * ay * 0.12 - 0.06 * ax * Math.abs(p.x);
   const angle = z * ay * 0.34;
   p.x = Math.cos(angle) * x - Math.sin(angle) * y;
