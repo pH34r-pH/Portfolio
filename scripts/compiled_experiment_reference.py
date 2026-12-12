@@ -81,8 +81,8 @@ def _article_binding(record, article_url, article_commit):
                 or not _matches(r'[0-9a-f]{40}', backlink.get('sourceCommit'))):
             raise ValueError('Invalid Compiler article relationship')
         safe_article_url(backlink.get('url'))
-    if not any(link.get('url') == article_url and link.get('sourceCommit') == article_commit
-               for link in backlinks):
+    if sum(link['url'] == article_url and link['sourceCommit'] == article_commit
+           for link in backlinks) != 1:
         raise ValueError('Compiler does not declare this exact article relationship')
 
 
