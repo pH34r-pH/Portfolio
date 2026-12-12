@@ -1,6 +1,7 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { DESK_Y, DESK_Z } from './deskBuilder.js';
-import { makeBoat, trayHeight } from './incenseBoat.js';
+import { makeBoat, trayHeight, STICK_X, STICK_TILT } from './incenseBoat.js';
+import { finishIncense } from './incenseFinish.js';
 import { makeSmoke } from './incenseSmoke.js';
 
 const FULL_LENGTH = 0.195,
@@ -37,8 +38,8 @@ function incenseGrain() {
 
 function makeStick(group, grain) {
   const stick = new THREE.Group();
-  stick.position.set(-0.104, 0.026, 0);
-  stick.rotation.z = -Math.PI * 0.32;
+  stick.position.set(STICK_X, 0.026, 0);
+  stick.rotation.z = STICK_TILT;
   group.add(stick);
   const wood = new THREE.MeshStandardMaterial({
     color: 0x825332,
@@ -47,16 +48,29 @@ function makeStick(group, grain) {
     bumpScale: 0.00012,
     roughness: 0.93,
   });
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.002, 0.0023, 1, 24), wood);
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.002, 0.00225, 1, 22, 32), wood);
+  const grainPos = shaft.geometry.attributes.position;
+  for (let i = 0; i < grainPos.count; i++) {
+    const x = grainPos.getX(i),
+      y = grainPos.getY(i),
+      z = grainPos.getZ(i);
+    const variation = 1 + 0.018 * Math.sin(x * 3810 + y * 162 + z * 1430);
+    grainPos.setXYZ(i, x * variation, y, z * variation);
+  }
+  shaft.geometry.computeVertexNormals();
   shaft.castShadow = true;
   stick.add(shaft);
   const coal = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.0019, 0.00212, 0.0069, 20, 4),
+    new THREE.CylinderGeometry(0.00189, 0.00215, 0.0069, 27, 8),
     new THREE.MeshBasicMaterial({ map: grain })
   );
   const coalPos = coal.geometry.attributes.position;
   for (let i = 0; i < coalPos.count; i++) {
-    coalPos.setY(i, coalPos.getY(i) + 0.00055 * Math.sin(coalPos.getX(i) * 3300 + coalPos.getZ(i) * 4800));
+    const x = coalPos.getX(i),
+      y = coalPos.getY(i),
+      z = coalPos.getZ(i);
+    const r = 1 + 0.071 * Math.sin(x * 4610 - y * 2430 + z * 1690);
+    coalPos.setXYZ(i, r * x, y + 0.00041 * Math.sin(x * 3300 + z * 4800), r * z);
   }
   stick.add(coal);
   const halo = new THREE.Sprite(
@@ -120,6 +134,8 @@ class Incense {
     const grain = incenseGrain();
     const parts = makeStick(group, grain);
     const ash = makeAsh(group, parts.stick, grain);
+    this.burn = new THREE.Vector3();
+    finishIncense(parts, ash.tip, this.burn);
     Object.assign(this, { group, smoke, ...parts, ...ash });
     this.flakes = [];
     this.piece = new THREE.Object3D();
@@ -142,6 +158,7 @@ class Incense {
   updateGeometry(t) {
     const { group, shaft, coal, halo, light, stick, tip, emitter, emberWorld } = this;
     const len = FULL_LENGTH - (this.seconds / BURN_SECONDS) * (FULL_LENGTH - STUB_LENGTH);
+    this.burn.set(len, t % 628.31853, this.stoke);
     shaft.position.y = len / 2;
     shaft.scale.y = len;
     coal.position.y = len + 0.003;
@@ -158,8 +175,8 @@ class Incense {
     );
     light.intensity = 0.0023 * fire;
     halo.visible = hot;
-    halo.scale.setScalar(0.036 + 0.035 * this.stoke);
-    halo.material.opacity = 0.45 * fire;
+    halo.scale.setScalar(0.032 + 0.023 * this.stoke);
+    halo.material.opacity = 0.36 * fire;
     const sag = 0.014 + 0.21 * (this.ashLength / this.fracture) ** 2;
     tip.rotation.z = -sag;
     tip.scale.y = Math.max(0.0001, this.ashLength);
@@ -176,12 +193,15 @@ class Incense {
   releaseAsh() {
     const { position, tip, stick, flakes, localCamera, deposits } = this;
     position.copy(tip.position).applyQuaternion(stick.quaternion).add(stick.position);
-    const count = 2 + Math.floor(Math.random() * 4);
+    const count = 3 + Math.floor(Math.random() * 4);
+    const angle = stick.rotation.z + tip.rotation.z;
+    const axis = this.push.set(-Math.sin(angle), Math.cos(angle), 0);
     for (let j = 0; j < count; j++) {
-      const part = j / count - 0.5;
+      const part = (j + 0.5) / count - 0.5;
+      const radius = j === 0 ? 1 : 0.29 + Math.random() * 0.59;
       flakes.push({
         index: this.nextPiece,
-        pos: position.clone().addScaledVector(new THREE.Vector3(0.84, 0.54, 0), part * this.ashLength),
+        pos: position.clone().addScaledVector(axis, part * this.ashLength),
         velocity: new THREE.Vector3(
           0.05 * (Math.random() - 0.5),
           0,
@@ -190,7 +210,8 @@ class Incense {
         spin: (Math.random() - 0.5) * 20,
         length: this.ashLength / count,
         yaw: 0,
-        angle: stick.rotation.z + tip.rotation.z,
+        angle,
+        radius,
       });
       this.nextPiece = (this.nextPiece + 1) % deposits.instanceMatrix.count;
       deposits.count = Math.min(deposits.instanceMatrix.count, deposits.count + 1);
@@ -209,7 +230,7 @@ class Incense {
       p.pos.addScaledVector(p.velocity, dt);
       p.angle += p.spin * dt;
       p.yaw += p.spin * dt * 0.45;
-      const floor = trayHeight(p.pos.x, p.pos.z) + 0.00155;
+      const floor = trayHeight(p.pos.x, p.pos.z) + 0.00157 * p.radius;
       if (p.pos.y <= floor) {
         p.pos.y = floor;
         p.angle = -Math.PI / 2;
@@ -217,7 +238,7 @@ class Incense {
       }
       piece.position.copy(p.pos);
       piece.rotation.set(0, p.yaw, p.angle);
-      piece.scale.set(0.95, p.length, 0.87);
+      piece.scale.set(0.95 * p.radius, p.length, 0.87 * p.radius);
       piece.updateMatrix();
       deposits.setMatrixAt(p.index, piece.matrix);
     }
@@ -245,7 +266,7 @@ class Incense {
     if (puff || push.lengthSq() > 1e-8) smoke.disturb(localRay, push, puff);
   }
 
-  update(dt, time, visible, airflow, day, twilight, cameraPos) {
+  update(dt, time, visible, airflow, day, wind, cameraPos) {
     const { group, light, smoke, localCamera, inverse, emitter, tip } = this;
     group.visible = visible > 0.012;
     if (!group.visible) {
@@ -257,6 +278,12 @@ class Incense {
     dt = Math.min(dt, 0.1);
     localCamera.copy(cameraPos).applyMatrix4(inverse.copy(group.matrixWorld).invert());
     localCamera.subVectors(emitter, localCamera).normalize();
+    // Use the same filtered window draught as the terminal shoots. Only
+    // the plume drifts. The user's breath still arrives from the lens.
+    smoke.draft
+      .set(1, 0, 0.34)
+      .transformDirection(inverse)
+      .multiplyScalar(THREE.MathUtils.clamp(wind || 0, -7, 7) * 0.008);
     this.stoke *= Math.exp(-dt * 2.5);
     const elapsed = Math.min(BURN_SECONDS - this.seconds, dt * (1 + this.stoke * 5.5));
     this.seconds += elapsed;
@@ -288,6 +315,7 @@ export function createIncenseDemo(textures) {
     group: incense.group,
     light: incense.light,
     emberWorld: incense.emberWorld,
+    setDetail: incense.smoke.setDetail.bind(incense.smoke),
     injectRay: incense.injectRay.bind(incense),
     relight: incense.relight.bind(incense),
     update: incense.update.bind(incense),

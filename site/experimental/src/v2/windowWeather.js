@@ -50,8 +50,17 @@ void wetGlass(vec2 pane, float size, inout vec3 col, inout float alpha) {
   vec3 small = bead(pane+.24,68.,size);
   if (small.z > drops.z) drops = small;
   vec4 run = runoff(pane,size);
+  // Coalesce the two menisci as a runner touches a pinned bead.
+  // Blend slopes in the neck, then clear small drops along its wake.
+  float dry = smoothstep(.02,.32,uFilm)*max(0.,uFilm-uRainAmt);
+  float edge = smoothstep(.65,1.,length(drops.xy))*drops.z*dry;
+  col += vec3(.064,.059,.053)*edge;
+  alpha = max(alpha,.13*edge);
   drops.z *= 1.-run.w;
-  if (run.z > drops.z) drops = run.xyz;
+  float neck = min(run.z,drops.z);
+  float join = run.z/max(.001,run.z+drops.z);
+  drops.xy = mix(drops.xy,run.xy,join);
+  drops.z = min(1.,max(run.z,drops.z)+.52*neck);
   float cover = drops.z*smoothstep(.02,.21,uFilm);
   if (cover < .005) return;
   vec2 uv = gl_FragCoord.xy / max(uResolution,vec2(1.));

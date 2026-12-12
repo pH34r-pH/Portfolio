@@ -7,7 +7,7 @@ import { bookBinding, shadeBooks } from './bookBinding.js';
  *  - Panoramic floor-to-ceiling front window with refractive exterior raindrop + nighttime tripod reflection shader
  *  - Right wall: Real-title executive bookcase + full-height 1/3-width frosted hallway glass with
  *    permanent bright 4800K hallway illumination & light spill + solid wood door (no door window)
- *  - Left side: Sculpted Japanese Black Pine bonsai on a low honed granite display table
+ *  - Left side: Domoto coast redwood bonsai on a low honed slate display table
  *  - Rear-left corner: Zen sand garden with stainless steel perimeter grate, raked sand, two rocks & glowing stone lantern
  *  - Rear lounge: Low dark-wood kotatsu with quilted futon blanket & sitting cushions
  */
@@ -17,6 +17,7 @@ import { WINDOW_WEATHER } from './windowWeather.js';
 import { TRIPOD_LENS_POS } from './cameraTripod.js';
 import { addKotatsuTop } from './kotatsu.js';
 import { addArchitectLamp } from './architectLamp.js';
+import { interimRedwood } from './domotoProxy.js';
 import { addGallery, addNameplate } from './gallery.js';
 import { applyRoomLighting } from './roomLighting.js';
 import { addKotatsuQuilt } from './kotatsuQuilt.js';
@@ -294,19 +295,20 @@ void main() {
 `;
 
 /**
- * Builds a sculptural multi-branch Japanese Black Pine bonsai tree in a stoneware tray on a low granite plinth.
+ * Builds a coast redwood study in a stoneware tray on a low slate plinth.
  */
 function buildBonsaiDisplay(textures) {
   const stand = new THREE.Group();
   stand.position.set(-1.32, 0, -0.78);
+  stand.rotation.y = 0.33;
 
-  // Low honed granite display table (H = 0.28m) with beveled architectural edges
+  // Low honed slate display table (H = 0.28m) with beveled architectural edges
   const stoneMat = new THREE.MeshPhysicalMaterial({
-    map: textures.granite.map,
-    normalMap: textures.granite.normalMap,
-    normalScale: new THREE.Vector2(0.38, 0.38),
-    roughnessMap: textures.granite.roughnessMap,
-    color: 0x8a8f98,
+    map: textures.slate.map,
+    normalMap: textures.slate.normalMap,
+    normalScale: new THREE.Vector2(0.11, 0.11),
+    roughnessMap: textures.slate.roughnessMap,
+    color: 0x818687,
     roughness: 0.56,
     metalness: 0.04,
   });
@@ -327,179 +329,8 @@ function buildBonsaiDisplay(textures) {
     }
   }
 
-  // Both stone supports meet the inclined underside of the slate.
-  for (const [x,z,w,h,d] of [[-.18,0,.11,.033,.13],[.17,.02,.09,.010,.11]]) {
-    const foot = new THREE.Mesh(createBeveledBox(w,h,d,.003,2),stoneMat);
-    foot.position.set(x,.282+h/2,z);
-    foot.castShadow = foot.receiveShadow = true;
-    stand.add(foot);
-  }
-  const bonsaiGroup = new THREE.Group();
   stand.name = 'Redwood display stand';
-  bonsaiGroup.position.copy(stand.position);
-
-  // Shallow dark glazed Tokoname stoneware bonsai pot with beveled rim & corner feet
-  const potMat = new THREE.MeshPhysicalMaterial({
-    color: 0x1d2128,
-    roughness: 0.34,
-    metalness: 0.06,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.24,
-  });
-  const pot = new THREE.Mesh(createBeveledBox(0.32, 0.064, 0.24, 0.007, 2), potMat);
-  pot.position.y = 0.320;
-  pot.castShadow = true;
-  pot.receiveShadow = true;
-  bonsaiGroup.add(pot);
-
-  const potRim = new THREE.Mesh(createBeveledBox(0.338, 0.014, 0.258, 0.004, 2), potMat);
-  potRim.position.y = 0.352;
-  potRim.castShadow = true;
-  bonsaiGroup.add(potRim);
-
-  // Velvety dark green Kyoto moss soil mound
-  const mossMat = new THREE.MeshStandardMaterial({ color: 0x22361c, roughness: 0.95, metalness: 0.0 });
-  const soil = new THREE.Mesh(new THREE.SphereGeometry(0.145, 22, 12), mossMat);
-  soil.scale.set(1.02, 0.18, 0.76);
-  soil.position.y = 0.355;
-  soil.receiveShadow = true;
-  bonsaiGroup.add(soil);
-
-  // Sinuous gnarled Japanese Black Pine trunk & primary + secondary branches (real CC0 pine_bark!)
-  const barkMat = new THREE.MeshStandardMaterial({
-    map: textures.bark.map,
-    normalMap: textures.bark.normalMap,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    roughnessMap: textures.bark.roughnessMap,
-    color: 0xb5a694,
-    roughness: 0.90,
-  });
-
-  const branches = [
-    {
-      pts: [[0, 0.35, 0], [0.03, 0.44, 0.02], [-0.04, 0.55, -0.02], [0.02, 0.66, 0.01], [0.05, 0.75, -0.02]],
-      r: 0.023,
-    },
-    {
-      pts: [[-0.02, 0.50, 0.0], [-0.11, 0.53, 0.04], [-0.20, 0.57, 0.05]],
-      r: 0.013,
-    },
-    {
-      pts: [[0.01, 0.59, -0.01], [0.11, 0.62, -0.04], [0.19, 0.65, -0.02]],
-      r: 0.011,
-    },
-    {
-      pts: [[0.02, 0.67, 0.01], [-0.06, 0.72, -0.05], [-0.13, 0.76, -0.04]],
-      r: 0.009,
-    },
-    // Secondary fine twigs supporting the needle clouds
-    {
-      pts: [[-0.12, 0.54, 0.04], [-0.17, 0.58, -0.02], [-0.22, 0.59, -0.01]],
-      r: 0.006,
-    },
-    {
-      pts: [[0.11, 0.62, -0.03], [0.15, 0.67, 0.03], [0.20, 0.67, 0.04]],
-      r: 0.0055,
-    },
-    {
-      pts: [[0.04, 0.73, -0.01], [0.02, 0.80, 0.01], [0.01, 0.84, -0.01]],
-      r: 0.0065,
-    },
-  ];
-
-  for (const b of branches) {
-    const curve = new THREE.CatmullRomCurve3(b.pts.map((p) => new THREE.Vector3(...p)));
-    const geo = new THREE.TubeGeometry(curve, 20, b.r, 10, false);
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const ringIdx = Math.floor(i / 11);
-      const t = ringIdx / 20;
-      const center = curve.getPoint(Math.min(1, t));
-      const taper = 1.0 - t * 0.62;
-      pos.setXYZ(
-        i,
-        center.x + (pos.getX(i) - center.x) * taper,
-        center.y + (pos.getY(i) - center.y) * taper,
-        center.z + (pos.getZ(i) - center.z) * taper
-      );
-    }
-    geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, barkMat);
-    mesh.castShadow = true;
-    bonsaiGroup.add(mesh);
-  }
-
-  // V3 Alpha-Cutout Crossed Pine Needle Spray Cards (genuine feathery Japanese Black Pine silhouettes!)
-  const pads = [
-    { pos: [-0.20, 0.585, 0.04], rx: 0.125, ry: 0.034, rz: 0.095 },
-    { pos: [ 0.19, 0.665,-0.01], rx: 0.118, ry: 0.032, rz: 0.088 },
-    { pos: [-0.12, 0.775,-0.04], rx: 0.100, ry: 0.030, rz: 0.082 },
-    { pos: [ 0.06, 0.785,-0.02], rx: 0.128, ry: 0.038, rz: 0.100 },
-    { pos: [ 0.02, 0.845,-0.01], rx: 0.086, ry: 0.028, rz: 0.072 },
-  ];
-
-  // Build an organic slightly-cupped alpha card geometry for pine spray fans
-  const cardGeo = new THREE.PlaneGeometry(0.082, 0.082, 2, 2);
-  const cPos = cardGeo.attributes.position;
-  for (let i = 0; i < cPos.count; i++) {
-    const px = cPos.getX(i), py = cPos.getY(i);
-    cPos.setZ(i, -(px * px + py * py) * 2.8);
-  }
-  cardGeo.computeVertexNormals();
-
-  const needleMat = new THREE.MeshStandardMaterial({
-    map: textures.bonsaiNeedles,
-    alphaTest: 0.28,
-    side: THREE.DoubleSide,
-    roughness: 0.82,
-    metalness: 0.0,
-  });
-
-  const perPad = 48; // 240 richly layered multi-angle needle spray cards!
-  const needleInst = new THREE.InstancedMesh(cardGeo, needleMat, pads.length * perPad);
-  needleInst.castShadow = true;
-  needleInst.receiveShadow = true;
-  const dummyB = new THREE.Object3D();
-  const cBase = new THREE.Color();
-  let bSeed = 8821;
-  const bRand = () => {
-    bSeed = (bSeed * 16807) % 2147483647;
-    return (bSeed - 1) / 2147483646;
-  };
-  let bIdx = 0;
-  for (const pad of pads) {
-    for (let k = 0; k < perPad; k++) {
-      const ang = bRand() * Math.PI * 2;
-      const rad = Math.sqrt(bRand());
-      const ox = Math.cos(ang) * pad.rx * rad;
-      const oz = Math.sin(ang) * pad.rz * rad;
-      const oy = (1.0 - rad * rad) * pad.ry * (0.25 + 0.90 * bRand());
-      dummyB.position.set(pad.pos[0] + ox, pad.pos[1] + oy, pad.pos[2] + oz);
-      // Fan cards naturally upward & outward like clipped Kyoto pine clouds
-      dummyB.rotation.set(
-        -0.55 + (bRand() - 0.5) * 1.15,
-        bRand() * Math.PI * 2,
-        (bRand() - 0.5) * 0.95
-      );
-      const sc = 0.72 + bRand() * 0.62;
-      dummyB.scale.set(sc, sc, sc);
-      dummyB.updateMatrix();
-      needleInst.setMatrixAt(bIdx, dummyB.matrix);
-      const sunTip = Math.max(0, Math.min(1, oy / Math.max(pad.ry, 0.01)));
-      cBase.setRGB(
-        0.58 + sunTip * 0.36 + bRand() * 0.08,
-        0.72 + sunTip * 0.34 + bRand() * 0.08,
-        0.54 + sunTip * 0.24 + bRand() * 0.06
-      );
-      needleInst.setColorAt(bIdx, cBase);
-      bIdx++;
-    }
-  }
-  needleInst.instanceMatrix.needsUpdate = true;
-  if (needleInst.instanceColor) needleInst.instanceColor.needsUpdate = true;
-  bonsaiGroup.add(needleInst);
-
-  return { bonsai: bonsaiGroup, stand };
+  return { bonsai: interimRedwood(stand.position), stand };
 }
 
 /**
@@ -981,8 +812,11 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
 
   // Clean structural beveled vertical mullions framing the wide center glass pane (never bisecting center!)
   const mullionGeo = createBeveledBox(0.062, ROOM_H, 0.11, 0.004, 2);
-  for (const mx of [-HALF_W + 0.04, -1.16, 1.16, HALF_W - 0.04]) {
-    const mullion = new THREE.Mesh(mullionGeo, frameMetalMat);
+  // Recess the end jambs into the plaster, otherwise a strip of unobstructed
+  // sky shows through at grazing angles between the bevel and the wall.
+  const jambGeo = createBeveledBox(0.078, ROOM_H, 0.11, 0.004, 2);
+  for (const mx of [-HALF_W + 0.032, -1.16, 1.16, HALF_W - 0.032]) {
+    const mullion = new THREE.Mesh(Math.abs(mx) > 1.7 ? jambGeo : mullionGeo, frameMetalMat);
     mullion.position.set(mx, ROOM_H * 0.5, -HALF_D + 0.02);
     mullion.castShadow = true;
     room.add(mullion);
@@ -1166,12 +1000,13 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   jamb.position.set(HALF_W-.02, doorH*.5, HALF_D-.034);
   room.add(jamb);
   const indirect = applyRoomLighting({ floor, leftWall, rearWall, ceiling });
-  addArchitectLamp(room, textures);
-  addGallery(room, textures);
-  addKotatsuTop(room, textures);
+  indirect.attachProp(addArchitectLamp(room, textures));
+  indirect.attachProp(addGallery(room, textures));
+  indirect.attachProp(addKotatsuTop(room, textures));
   const architecture = room.children.filter(m => m.isMesh && !m.material.transparent && !m.material.alphaTest);
   const bookcase = buildRealBookcase(textures);
   room.add(bookcase);
+  indirect.attachProp(bookcase);
 
   const { bonsai, stand } = buildBonsaiDisplay(textures);
   room.add(bonsai, stand);
@@ -1181,16 +1016,14 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   const { garden, lanternLight } = buildZenSandGarden(textures);
   room.add(garden, lanternLight);
 
-  architecture.push(addKotatsuQuilt(room, textures, cushionMat));
+  const quilt = addKotatsuQuilt(room, textures, cushionMat);
+  indirect.attachProp(quilt);
+  architecture.push(quilt);
 
-  // Only the two botanical regions stream. Keep solid surfaces, seating
-  // and glazing in the live scene, including during fallback.
-  function setStaticVisible(visible) {
-    bonsai.visible = garden.visible = visible;
-  }
-
-  function setDepthOnlyProxy() {
-    setStaticVisible(false);
+  // Keep each solid proxy until its own region reaches the sorted buffer.
+  function showFallback(tree, sand) {
+    bonsai.visible = tree;
+    garden.visible = sand;
   }
 
   return {
@@ -1202,7 +1035,6 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     lanternLight,
     hallwaySpot,
     spillLight,
-    setStaticVisible,
-    setDepthOnlyProxy,
+    showFallback,
   };
 }

@@ -1,6 +1,7 @@
+import { createStream } from './weirStream.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { DESK_Y, DESK_Z, WEIR_Z } from './deskBuilder.js';
-import { addWeirCircuit, INLET_X, INLET_Z, DRAIN_X, DRAIN_Z } from './weirCircuit.js';
+import { addWeirCircuit, DRAIN_X, DRAIN_Z } from './weirCircuit.js';
 import { SurfaceFilm, createDroplets } from './weirSurface.js';
 
 const NX = 96;
@@ -42,11 +43,15 @@ function createWaves() {
 }
 
 class Channel {
-  constructor(random) {
+  constructor(random, finish) {
     this.random = random;
     this.group = new THREE.Group();
     this.group.name = 'Recirculating water weir';
-    this.updateFall = addWeirCircuit(this.group);
+    this.stream = createStream();
+    this.fall = addWeirCircuit(this.group, this.stream, finish);
+    this.land = this.deposit.bind(this);
+    this.depth = nominal;
+    this.allowSpray = false;
     this.h = new Float64Array(cells);
     this.change = new Float64Array(cells);
     this.u = new Float32Array(cells);
@@ -66,7 +71,6 @@ class Channel {
     this.waves = createWaves();
     this.surface = new SurfaceFilm();
     this.spray = createDroplets(this.group);
-    this.inlet = this.closestWater(INLET_X, INLET_Z);
     this.drain = this.closestWater(DRAIN_X, DRAIN_Z);
   }
 
@@ -197,19 +201,55 @@ class Channel {
     }
   }
 
-  exchange(dt) {
-    const { h, u, energy, inlet, drain } = this;
+  // Divert a small part of an intercepted lane into a free bead. It
+  // rejoins the channel (or the desk) through the normal flight solver.
+  bead({ strike, direction }, volume) {
+    const { drops } = this.spray;
+    const drop = drops[this.dropCursor];
+    if (drop.active || this.random() > 0.006) return 0;
+    const amount = volume * (.12 + .59 * this.random());
+    drop.active = true;
+    drop.x = strike.x;
+    drop.y = DESK_Y + strike.y + .001;
+    drop.z = WEIR_Z + strike.z;
+    drop.vx = direction.x * .59 + .07 * (this.random() - .5);
+    drop.vy = .072 + this.random() * .17;
+    drop.vz = direction.z * .76 + Math.sign(strike.z) * .07;
+    drop.r = Math.cbrt(amount * .75 / Math.PI) / .0046;
+    drop.volume = amount;
+    drop.age = 0;
+    this.dropCursor = (this.dropCursor + 1) % drops.length;
+    return amount;
+  }
+
+  deposit(p, v, share, contact) {
+    const k = this.closestWater(p.x, WEIR_Z + p.z);
+    const volume = this.feed * share;
+    const free = contact && this.allowSpray ? this.bead(contact, volume) : 0;
+    const depth = (volume - free) / area;
+    this.landingDepth += this.h[k] * share;
+    this.h[k] += depth;
+    const mix = depth / Math.max(0.01, this.h[k]);
+    this.u[k] += mix * (v.x - this.u[k]);
+    this.w[k] += mix * (v.z - this.w[k]);
+    if (contact) this.fall.uIntercepted.value += share;
+    this.energy[k] = Math.max(this.energy[k], contact ? 0.43 : 0.58);
+  }
+
+  exchange(dt, velocity, draw) {
+    const { h, drain } = this;
     // A 52 mL/s feed and a head-dependent drain.
     const feed = 0.000052 * dt * (1 + 0.036 * Math.sin(12 * this.clock));
     this.incoming += feed;
+    this.feed = feed;
+    this.landingDepth = 0;
+    this.fall.uIntercepted.value = 0;
+    this.stream.solve(this.stone, velocity, this.clock, this.depth - 0.046, this.land, draw);
+    this.depth += (this.landingDepth - this.depth) * 0.2;
     const mean = (h[drain] + h[drain - 1] + h[drain - NX] + h[drain - NX - 1]) * 0.25;
     const out = 0.000052 * dt * Math.pow(Math.max(0, (mean - 0.015) / 0.0094), 1.5);
     for (let n = 0; n < 4; n++) {
-      const a = inlet + (n - 1) * NX;
       const b = drain - (n & 1) - (n >> 1) * NX;
-      h[a] += (feed * 0.25) / area;
-      u[a] += dt * 0.35;
-      energy[a] = 0.25 + 0.09 * Math.sin(this.clock * 31 + n);
       const flux = Math.min(h[b] * area * 0.3, out * 0.25);
       h[b] -= flux / area;
       this.drained += flux;
@@ -335,6 +375,7 @@ class Channel {
       d.x += d.vx * dt;
       d.y += d.vy * dt;
       d.z += d.vz * dt;
+      this.stream.collide(d, DESK_Y, WEIR_Z);
       if (d.vy > 0) continue;
       const inside = Math.abs(d.x) < TROUGH_HALF_W && Math.abs(d.z - WEIR_Z) < TROUGH_HALF_D;
       if (inside) {
@@ -376,8 +417,9 @@ class Channel {
     waveTex.needsUpdate = true;
   }
 
-  step(dt, weirX, weirVel, tiltX = 0, tiltZ = 0, day = 0, quiet = false) {
+  step(dt, weirX, weirVel = 0, tiltX = 0, tiltZ = 0, day = 0, quiet = false) {
     const target = clamp(weirX, -0.44, 0.44);
+    this.allowSpray = !quiet;
     if (this.stone === null) this.moveStone(target);
     const start = this.stone;
     this.elapsed += clamp(dt, 0, 0.1);
@@ -395,14 +437,16 @@ class Channel {
       this.splashCooldown -= fixedDt;
       this.totalSplashEnergy *= Math.exp(-fixedDt * 4.5);
       this.moveStone(start + ((target - start) * n) / count, velocity);
-      this.exchange(fixedDt);
+      this.exchange(fixedDt, weirVel, n === count);
       this.transport(fixedDt, tiltX, tiltZ);
       this.breakCrests(fixedDt, velocity);
       this.sprayFromStone(velocity);
       this.fly(fixedDt);
     }
     this.surface.evaporate(count * fixedDt);
-    this.updateFall(count * fixedDt, this.h[this.inlet], day);
+    this.stream.film.update(count * fixedDt);
+    this.fall.uTime.value = this.clock % 1000;
+    this.fall.uDay.value = day;
     this.uploadWaves();
     this.spray.upload(day);
   }
@@ -435,13 +479,26 @@ class Channel {
   }
 }
 
-export function createWeirSplashSystem(random = Math.random) {
-  const channel = new Channel(random);
+export function createWeirSplashSystem(random = Math.random, finish) {
+  const channel = new Channel(random, finish);
   const { surface } = channel;
   return {
     group: channel.group,
     waveTex: channel.waves.waveTex,
+    runoff: channel.stream.film.texture,
+    impacts: channel.stream.impacts,
+    get intercepted() {
+      return channel.fall.uIntercepted.value;
+    },
+    shareOptics(uniforms) {
+      for (const key of ['uWindowMap', 'uResolution', 'uHasRefract', 'uRefractTex']) {
+        channel.fall[key] = uniforms[key];
+      }
+    },
     wetTex: surface.wetTex,
+    get wet() {
+      return surface.wetActive;
+    },
     injectImpulse: channel.injectImpulse.bind(channel),
     addSplash: surface.addSplash.bind(surface),
     sampleWetness: surface.sampleWetness.bind(surface),

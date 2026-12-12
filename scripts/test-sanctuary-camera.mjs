@@ -2,9 +2,10 @@
 // a WebGL context. Run qa_sanctuary.mjs separately for the actual shaders.
 import assert from 'node:assert/strict';
 import * as THREE from '../site/assets/vendor/three@0.186.1/three.module.js';
+import { createDeskMirror } from '../site/experimental/src/v2/deskMirror.js';
 import { createCameraPostPass } from '../site/experimental/src/v2/cameraPost.js';
 import { meterReadings } from '../site/experimental/src/v2/cameraMeter.js';
-import { createRenderBudget } from '../site/experimental/src/v2/renderBudget.js';
+import { createRenderBudget, renderRatio } from '../site/experimental/src/v2/renderBudget.js';
 
 const budget = createRenderBudget(1440, 900, 1);
 for (let i = 0; i < 3; i++) assert.equal(budget(20, true), null);
@@ -16,6 +17,22 @@ for (let i = 0; i < 23; i++) assert.equal(budget(60, true), null);
 assert.equal(budget(60, true), 1, 'recover native resolution after sustained headroom');
 const small = createRenderBudget(430, 932, 1);
 for (let i = 0; i < 20; i++) assert.equal(small(20, true), null, 'protect small displays');
+
+assert.equal(small.detail, 0.34);
+for (let i = 0; i < 24; ++i) small(60, true);
+assert.equal(small.detail, 1, 'recover fine sampling on a faster view');
+for (const mobile of [true, false]) {
+  const ceiling = mobile ? 2097152 : 4194304;
+  for (const [w, h, dpr] of [
+    [430, 932, 3],
+    [3440, 1440, 2],
+    [1920, 1080, 1],
+    [7680, 4320, 1],
+  ]) {
+    const ratio = renderRatio(w, h, dpr, mobile);
+    assert.ok(ratio <= dpr && Math.floor(w * ratio) * Math.floor(h * ratio) <= ceiling);
+  }
+}
 
 function reading(luminance, distance) {
   const rgba = new Uint8ClampedArray(16 * 16 * 4);
@@ -39,6 +56,15 @@ const corner = reading(0.055, 2),
 corner[0] = 255;
 centre[4 * (8 * 16 + 8)] = 255;
 assert(meterReadings(centre).ev < meterReadings(corner).ev, 'centre weighting');
+
+const backlit = reading(.29, 4);
+const patch = reading(.036, 1);
+for (let y = 4; y < 12; y++) {
+  const start = 4 * (16 * y + 4);
+  backlit.set(patch.subarray(0, 32), start);
+}
+assert(meterReadings(backlit, 1).ev > meterReadings(backlit).ev, 'protect a backlit subject');
+assert(meterReadings(backlit, 4).ev < meterReadings(backlit).ev, 'meter the view through the window');
 
 const camera = new THREE.PerspectiveCamera(44, 1.55, 0.05, 420);
 const scene = new THREE.Scene();
@@ -135,3 +161,56 @@ console.log(
   samples.length,
   'frames.'
 );
+
+function testReflectionCache() {
+  const geometry = new THREE.PlaneGeometry();
+  geometry.setAttribute('moistureFold', new THREE.BufferAttribute(new Float32Array(16), 4));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+  const sun = new THREE.DirectionalLight();
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh());
+  const mirror = createDeskMirror({
+    desk: { graniteMat: new THREE.MeshPhysicalMaterial() },
+    cloth: { mesh, center: new THREE.Vector3() },
+    hero: {
+      ferroMesh: new THREE.Mesh(),
+      prismGroup: group,
+      incense: { group },
+      prismUniforms: { uMirror: { value: 0 } },
+    },
+    scene: new THREE.Scene(),
+    sources: [sun],
+    isMobileGPU: true,
+  });
+  const eye = new THREE.PerspectiveCamera();
+  eye.position.set(0, 1, 0.8);
+  let draws = 0;
+  const gpu = {
+    getRenderTarget: () => null,
+    getClearColor: (color) => color,
+    getClearAlpha: () => 1,
+    setRenderTarget() {},
+    setClearColor() {},
+    shadowMap: { autoUpdate: true },
+    render() {
+      draws++;
+    },
+  };
+  const draw = (demo = 0) => mirror.render(gpu, eye, demo, 1, 1);
+  draw();
+  draw();
+  assert.equal(draws, 1);
+  geometry.attributes.moistureFold.needsUpdate = true;
+  draw();
+  sun.position.x += 0.2;
+  draw();
+  assert.equal(mirror.view.children.find((light) => light.isDirectionalLight).position.x, sun.position.x);
+  eye.position.x += 0.1;
+  draw();
+  draw(1);
+  draw(1);
+  draw();
+  draw();
+  assert.equal(draws, 7, 'wetting, sun, eye and drawer changes invalidate the reflection');
+}
+testReflectionCache();

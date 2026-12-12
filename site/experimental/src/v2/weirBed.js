@@ -54,8 +54,8 @@ export function weirBed() {
       z = Math.floor(random() * depth);
     mineral(data, random, x, z, 2 + Math.floor(15 * random() ** 2));
   }
-  // The temporary alpha channel held the winning relief height.
-  for (let k = 3; k < data.length; k += 4) data[k] = 255;
+  // Preserve relief in alpha. The opaque floor ignores it, while the
+  // refracted view uses it to follow the actual top of each pebble.
   bed = new THREE.DataTexture(new Uint8Array(data.buffer), width, depth);
   bed.colorSpace = THREE.SRGBColorSpace;
   bed.generateMipmaps = true;

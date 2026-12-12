@@ -1,12 +1,35 @@
 import assert from 'node:assert/strict';
-import { Vector3 } from 'three';
+import { PerspectiveCamera, Vector3 } from 'three';
 import {
   createGroveTransition,
   furniture,
   tripodHulls,
   constrainCamera,
 } from '../site/experimental/src/v2/roomNavigation.js';
-import { AV_SPECS, flightX, routeLimit } from '../site/experimental/src/v2/cityBuilder.js';
+import {
+  AV_SPECS,
+  createStreetVisibility,
+  flightX,
+  routeLimit,
+} from '../site/experimental/src/v2/cityBuilder.js';
+
+const camera = new PerspectiveCamera(44, 1, 0.05, 420);
+const below = { x0: 0.46, y0: 0.86, x1: 0.54, y1: 0.91 };
+const seesWindow = createStreetVisibility([below]);
+camera.position.set(0, 1.4, -1.5);
+function gaze(x, y, z) {
+  camera.lookAt(x, y, z);
+  camera.updateMatrixWorld();
+  return seesWindow(camera);
+}
+assert.equal(gaze(0, 1.4, 1), false);
+assert.equal(below.visible, false, 'the room blocks traffic behind the camera');
+assert.equal(gaze(0, 1.4, -4), true);
+assert.equal(below.visible, false, 'skyline is visible with street below frame');
+assert.equal(gaze(0, 0, -2.5), true);
+assert.equal(below.visible, true, 'street returns on looking down');
+assert.equal(gaze(0, 1.4, 1), false);
+assert.equal(below.visible, false);
 
 const fade = createGroveTransition();
 assert.equal(fade(1.5, 0), 0);

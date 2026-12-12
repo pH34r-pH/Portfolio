@@ -127,6 +127,35 @@ function createPedestrianSpriteTexture() {
   return tex;
 }
 
+// Keep the clocks running for hidden paths, but do not rebuild GPU
+// transforms or draw sprites outside the window and the current frustum.
+export function createStreetVisibility(paths) {
+  const window = new THREE.Box3(
+    new THREE.Vector3(-1.87, -.04, -1.88),
+    new THREE.Vector3(1.87, 3.0, -1.78)
+  );
+  const frustum = new THREE.Frustum();
+  const projection = new THREE.Matrix4();
+  const point = new THREE.Vector3();
+  for (const path of paths) {
+    path.bounds = new THREE.Box3();
+    for (let i = 0; i <= 24; i++) {
+      const { x, y, z } = plateToWorld(
+        THREE.MathUtils.lerp(path.x0, path.x1, i / 24),
+        THREE.MathUtils.lerp(path.y0, path.y1, i / 24)
+      );
+      path.bounds.expandByPoint(point.set(x, y, z));
+    }
+    path.bounds.expandByScalar(5);
+  }
+  return (camera) => {
+    if (camera) frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const visible = !camera || frustum.intersectsBox(window);
+    for (const path of paths) path.visible = visible && (!camera || frustum.intersectsBox(path.bounds));
+    return visible;
+  };
+}
+
 export function buildDowntownCity(textures) {
   const cityGroup = new THREE.Group();
   cityGroup.name = 'Shinjuku';
@@ -648,7 +677,12 @@ export function buildDowntownCity(textures) {
   const tmpCol = new THREE.Color();
   const fogColTmp = new THREE.Color();
 
-  function update(dt, time, dayFactor, twilight, weatherState, elapsed = dt) {
+  const visibility = createStreetVisibility([...ROAD_LANES, ...WALK_PATHS]);
+  const traffic = [carBodyInst, carHeadInst, carTailInst];
+  // Three's automatic bound would describe only the first visible subset.
+  for (const batch of [...traffic, pedInst]) batch.frustumCulled = false;
+  function update(dt, time, dayFactor, twilight, weatherState, elapsed = dt, camera = null) {
+    cityGroup.visible = visibility(camera);
     updateLedge(weatherState);
     updateSky(time, dayFactor, twilight, weatherState);
     const nightVis = Math.max(0.08, 1.0 - dayFactor * 0.88 + twilight * 0.45);
@@ -675,12 +709,14 @@ export function buildDowntownCity(textures) {
   }
 
   function animateCars(dt, dayFactor, weatherState, sigma) {
+    let active = 0;
     const shadeMul = THREE.MathUtils.lerp(0.32, 1.05 - weatherState.cloudCover * 0.22, dayFactor);
     for (let i = 0; i < CAR_COUNT; i++) {
       const car = cars[i];
       car.t = (car.t + car.speed * dt) % 1.0;
       const t = car.t;
       const lane = car.lane;
+      if (!lane.visible) continue;
       const xImg = THREE.MathUtils.lerp(lane.x0, lane.x1, t);
       const yImg = THREE.MathUtils.lerp(lane.y0, lane.y1, t);
       const xImg2 = THREE.MathUtils.lerp(lane.x0, lane.x1, Math.min(1.0, t + 0.02));
@@ -706,23 +742,25 @@ export function buildDowntownCity(textures) {
       dummy.quaternion.setFromRotationMatrix(rotMat);
       dummy.scale.set(sc * car.lenMul, sc, 1);
       dummy.updateMatrix();
-      carBodyInst.setMatrixAt(i, dummy.matrix);
+      carBodyInst.setMatrixAt(active, dummy.matrix);
 
       tmpCol.copy(car.baseCol).multiplyScalar(shadeMul).lerp(fogColTmp, fogF * 0.85);
-      carBodyInst.setColorAt(i, tmpCol);
+      carBodyInst.setColorAt(active, tmpCol);
 
       // Front headlights + rear crimson taillights offset along travel tangent
       const lightScale = sc * (1.0 - fogF * 0.65);
       dummy.position.copy(pCur).addScaledVector(tangent, sc * 0.42 * car.lenMul).addScaledVector(normal, 0.05);
       dummy.scale.set(lightScale, lightScale, 1);
       dummy.updateMatrix();
-      carHeadInst.setMatrixAt(i, dummy.matrix);
+      carHeadInst.setMatrixAt(active, dummy.matrix);
 
       dummy.position.copy(pCur).addScaledVector(tangent, -sc * 0.42 * car.lenMul).addScaledVector(normal, 0.05);
       dummy.scale.set(lightScale, lightScale, 1);
       dummy.updateMatrix();
-      carTailInst.setMatrixAt(i, dummy.matrix);
+      carTailInst.setMatrixAt(active++, dummy.matrix);
     }
+    for (const batch of traffic) batch.count = active;
+    if (!active) return;
     carBodyInst.instanceMatrix.needsUpdate = true;
     if (carBodyInst.instanceColor) carBodyInst.instanceColor.needsUpdate = true;
     carHeadInst.instanceMatrix.needsUpdate = true;
@@ -731,6 +769,7 @@ export function buildDowntownCity(textures) {
   }
 
   function animatePedestrians(dt, time, weatherState) {
+    let active = 0;
     pedMat.opacity = Math.max(0.18, 0.88 * (1.0 - Math.min(0.75, weatherState.fogDensity * 0.65)));
     for (let i = 0; i < PED_COUNT; i++) {
       const ped = peds[i];
@@ -738,6 +777,7 @@ export function buildDowntownCity(textures) {
       if (ped.t > 1.0) { ped.t = 1.0; ped.dir = -1; }
       if (ped.t < 0.0) { ped.t = 0.0; ped.dir = 1; }
       const path = ped.path;
+      if (!path.visible) continue;
       const xImg = THREE.MathUtils.lerp(path.x0, path.x1, ped.t);
       const yImg = THREE.MathUtils.lerp(path.y0, path.y1, ped.t);
       const w0 = plateToWorld(xImg, yImg);
@@ -749,9 +789,10 @@ export function buildDowntownCity(textures) {
       dummy.rotation.set(0, w0.theta + Math.PI, 0);
       dummy.scale.set(sc * 0.72, sc, 1);
       dummy.updateMatrix();
-      pedInst.setMatrixAt(i, dummy.matrix);
+      pedInst.setMatrixAt(active++, dummy.matrix);
     }
-    pedInst.instanceMatrix.needsUpdate = true;
+    pedInst.count = active;
+    if (active) pedInst.instanceMatrix.needsUpdate = true;
 
   }
 

@@ -1,11 +1,12 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { createBinding, createFoldOcclusion } from './handkerchiefRelief.js';
 import { withFibres } from './textileFinish.js';
 import { COUNT, N, SIDE } from './handkerchiefDynamics.js';
 
 const R = 2 * N - 1;
 const finishes = [
   // Base dye, grazing filament colour, roughness, sheen and metallic fraction.
-  [0xedc89c, 0xd2b994, 0.94, 0.58, 0],
+  [0xf4dfc3, 0xe1ceb4, 0.9, 0.65, 0],
   [0x3c4050, 0x6a86a1, 0.42, 0.78, 0],
   [0x36609d, 0x628acd, 0.85, 0.54, 0],
   [0xb6c1d2, 0xbfcbd3, 0.36, 0.18, 0.78],
@@ -17,18 +18,33 @@ function linenVertex(source) {
       '#include <common>',
       `
       #include <common>
-      attribute vec2 moistureFold;
+      attribute vec4 moistureFold;
       varying vec4 vWeave;
+      varying vec2 vShelter;
+      uniform float uLinenDetail;
     `
     )
     .replace(
       '#include <begin_vertex>',
       `
       #include <begin_vertex>
-      vWeave = vec4(uv, moistureFold);
+      vWeave = vec4(uv, moistureFold.xy);
+      vShelter = moistureFold.zw;
     `
     );
 }
+
+const seamNormals = /* glsl */ `#include <normal_fragment_maps>
+      #ifdef USE_NORMALMAP_TANGENTSPACE
+        // Screen-filtered puckering and the ridge of each turned seam.
+        vec2 inward = (hem.x < hem.y ? vec2(1.,0.) : vec2(0.,1.)) * sign(.5 - vWeave.xy);
+        float hemFade = 1. - smoothstep(.002, .009, aa);
+        float slope = clamp(stitchLine * 510., -1., 1.) * stripe(stitchLine, .0028, aa);
+        float turn = stripe(edge, .004, aa) + .45 * stripe(edge-.019, .002, aa);
+        float buckle = sin(285. * ticks + 2. * sin(ticks*33.)) * stripe(edge-.021, .015, aa);
+        float relief = -.15 * turn + .27 * slope + .072 * buckle;
+        normal = normalize(normal + tbn * vec3(inward * relief * hemFade * (.45+.55*uLinenDetail), 0.));
+      #endif`;
 
 function linenFragment(source) {
   return source
@@ -37,6 +53,8 @@ function linenFragment(source) {
       `
       #include <common>
       varying vec4 vWeave;
+      varying vec2 vShelter;
+      uniform float uLinenDetail;
       float stripe(float d, float width, float aa) {
         return 1.0 - smoothstep(width - aa, width + aa, abs(d));
       }
@@ -52,17 +70,24 @@ function linenFragment(source) {
       float ticks = hem.x < hem.y ? vWeave.y : vWeave.x;
       float stitches = smoothstep(0.12, 0.35, abs(fract(ticks * 126.0) - 0.5))
         * (1.0 - smoothstep(0.003, 0.007, fwidth(ticks)));
-      float seam = stripe(edge - 0.015, 0.0016, aa);
+      float stitchLine = edge - .015 + .00048 * sin(ticks * 76.);
+      float seam = stripe(stitchLine, .00155, aa);
       float border = max(stripe(edge - 0.043, 0.0045, aa), stripe(edge - 0.058, 0.0017, aa));
       // Indigo woven border, turned edge and a narrow line of raised thread.
       float visibility = 1.0 - smoothstep(0.007, 0.026, aa);
       diffuseColor.rgb *= mix(vec3(1.0), vec3(0.15, 0.26, 0.43), border * visibility);
       diffuseColor.rgb *= 1.0 - visibility * (0.29 * seam + 0.19 * stripe(edge, 0.009, aa));
       diffuseColor.rgb += vec3(0.18, 0.15, 0.095) * stitches * seam;
-      float damp = smoothstep(0.014, 0.72, vWeave.z);
+      // Dyed yarn carries moisture farther along the warp. Vary the wet
+      // front in the material coordinates so it sticks during a lift.
+      float slub = sin(212. * vWeave.x + 8. * vWeave.y) * sin(183. * vWeave.y);
+      float damp = smoothstep(.014, .63, vWeave.z * (1. + .24 * slub * visibility));
+      float cavity = gl_FrontFacing ? vShelter.x : vShelter.y;
+      float occluded = 1. - exp2(-1.72 * cavity);
+      diffuseColor.rgb *= 1. - .71 * occluded;
       diffuseColor.rgb *= 1.0 - 0.48 * damp;
       float fold = vWeave.w * (gl_FrontFacing ? 1.0 : -1.0);
-      diffuseColor.rgb *= clamp(1.0 - fold, 0.42, 1.1);
+      diffuseColor.rgb *= clamp(1.0 - .68 * fold, 0.53, 1.08);
     `
     )
     .replace(
@@ -72,6 +97,7 @@ function linenFragment(source) {
       roughnessFactor = mix(roughnessFactor, min(.24, roughnessFactor * .63), damp);
     `
     )
+    .replace('#include <normal_fragment_maps>', seamNormals)
     .replace(
       '#include <opaque_fragment>',
       `
@@ -88,13 +114,13 @@ function linenFragment(source) {
         }
       #endif
       outgoingLight += scattered * diffuseColor.rgb * 0.094 * (1.0 - metalnessFactor)
-         * smoothstep(0.002, 0.025, edge);
+         * smoothstep(0.002, 0.025, edge) * (1. - .65 * occluded);
       #include <opaque_fragment>
     `
     );
 }
 
-function linenMaterial(hemp) {
+function linenMaterial(hemp, detail) {
   const material = new THREE.MeshPhysicalMaterial({
     map: hemp.map,
     roughnessMap: hemp.roughnessMap,
@@ -105,10 +131,16 @@ function linenMaterial(hemp) {
     sheen: 0.58,
   });
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uLinenDetail = detail;
     shader.vertexShader = linenVertex(shader.vertexShader);
-    shader.fragmentShader = withFibres(linenFragment(shader.fragmentShader), `vWeave.xy * ${SIDE}`, 'damp');
+    shader.fragmentShader = withFibres(
+      linenFragment(shader.fragmentShader),
+      `vWeave.xy * ${SIDE}`,
+      'damp',
+      true
+    );
   };
-  material.customProgramCacheKey = () => 'v18-stitched-linen';
+  material.customProgramCacheKey = () => 'v19-bound-linen';
   return material;
 }
 
@@ -147,8 +179,8 @@ function subdivide(source, dest, components, vertical) {
 // on phones where secondary light shadow maps are disabled. A higher patch
 // casts a softer, broader, fainter footprint. The trough is outside this plane.
 function contactShadow(floor) {
-  const w = 144,
-    h = 84;
+  const w = 192,
+    h = 108;
   const pixels = new Uint8Array(w * h);
   const tex = new THREE.DataTexture(pixels, w, h, THREE.RedFormat);
   tex.minFilter = tex.magFilter = THREE.LinearFilter;
@@ -169,7 +201,7 @@ function contactShadow(floor) {
   );
   shadow.renderOrder = 4;
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.set(0, floor - 0.001, -0.6825);
+  shadow.position.set(0, floor - 0.0032, -0.6825);
   function refresh(p) {
     pixels.fill(0);
     for (let i = 0; i < p.length; i += 3) {
@@ -177,8 +209,8 @@ function contactShadow(floor) {
       if (height > 0.34 || height < -0.001) continue;
       const u = (0.5 + p[i] / 1.1) * w;
       const v = (0.5 - (p[i + 2] - shadow.position.z) / 0.615) * h;
-      const r = 3.8 + height * 28;
-      const strength = (83 / (1 + height * 44)) * (1 - height / 0.34);
+      const r = 3.5 + height * 28;
+      const strength = (115 / (1 + height * 56)) * (1 - height / 0.34);
       const y1 = Math.min(h - 1, Math.floor(v + r)),
         x1 = Math.min(w - 1, Math.floor(u + r));
       for (let y = Math.max(0, Math.ceil(v - r)); y <= y1; y++) {
@@ -186,7 +218,7 @@ function contactShadow(floor) {
           const d = 1 - ((x - u) ** 2 + (y - v) ** 2) / (r * r);
           if (d > 0) {
             const idx = y * w + x;
-            pixels[idx] = Math.min(145, pixels[idx] + strength * d * d + 0.5);
+            pixels[idx] = Math.min(128, pixels[idx] + strength * d * d + 0.5);
           }
         }
       }
@@ -198,7 +230,8 @@ function contactShadow(floor) {
 
 export function createLinenSurface(hemp, floor) {
   const geometry = new THREE.PlaneGeometry(1, 1, R - 1, R - 1);
-  const material = linenMaterial(hemp);
+  const detail = { value: 1 };
+  const material = linenMaterial(hemp, detail);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'Stitched handkerchief';
   mesh.userData.kind = 'handkerchief';
@@ -206,10 +239,12 @@ export function createLinenSurface(hemp, floor) {
   const { shadow, refresh } = contactShadow(floor);
   const pos = geometry.attributes.position.setUsage(THREE.DynamicDrawUsage);
   geometry.attributes.normal.setUsage(THREE.DynamicDrawUsage);
-  const aux = new THREE.BufferAttribute(new Float32Array(R * R * 2), 2).setUsage(THREE.DynamicDrawUsage);
+  const aux = new THREE.BufferAttribute(new Float32Array(R * R * 4), 4).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('moistureFold', aux);
-  const tmp = new Float32Array(N * R * 3);
-  const info = new Float32Array(COUNT * 2);
+  const binding = createBinding(mesh);
+  const occlusion = createFoldOcclusion();
+  const tmp = new Float32Array(N * R * 4);
+  const info = new Float32Array(COUNT * 4);
   const center = new THREE.Vector3();
   let dye = -1;
   function finish(idx) {
@@ -217,6 +252,7 @@ export function createLinenSurface(hemp, floor) {
     dye = idx;
     const [color, sheen, roughness, luster, metalness] = finishes[idx] || finishes[0];
     material.color.setHex(color).multiplyScalar(2.6);
+    binding.material.color.copy(material.color);
     material.sheenColor.setHex(sheen);
     material.roughness = roughness;
     material.sheen = luster;
@@ -225,6 +261,13 @@ export function createLinenSurface(hemp, floor) {
   function update(p, water, shapeChanged) {
     if (shapeChanged) {
       smoothGrid(p, tmp, pos.array, 3);
+      // Close the solver clearance to the actual binding thickness on
+      // the stone. Keep the clearance intact while travelling in the tray.
+      for (let i = 1; i < pos.array.length; i += 3) {
+        const gap = pos.array[i] - floor;
+        if (gap >= -1e-6 && gap < 0.025 && pos.array[i + 1] < -0.38)
+          pos.array[i] -= 0.0027 * (1 - THREE.MathUtils.smoothstep(gap, 0, 0.025));
+      }
       pos.needsUpdate = true;
       geometry.computeVertexNormals();
       geometry.computeBoundingSphere();
@@ -239,13 +282,18 @@ export function createLinenSurface(hemp, floor) {
           const m = k + j;
           crease += (p[m + 3] + p[m - 3] + p[m + 3 * N] + p[m - 3 * N] - 4 * p[m]) * n[v + j];
         }
-        info[i * 2 + 1] = THREE.MathUtils.clamp(crease * 16, -0.62, 0.62);
+        info[i * 4 + 1] = THREE.MathUtils.clamp(crease * 16, -0.62, 0.62);
       }
+      occlusion(p, n, info);
       refresh(p);
     }
-    for (let i = 0; i < COUNT; i++) info[2 * i] = water[i];
-    smoothGrid(info, tmp, aux.array, 2);
+    for (let i = 0; i < COUNT; i++) info[4 * i] = water[i];
+    smoothGrid(info, tmp, aux.array, 4);
+    binding.sew();
     aux.needsUpdate = true;
   }
-  return { mesh, shadow, center, update, finish };
+  function setDetail(level) {
+    detail.value = THREE.MathUtils.clamp(level, 0, 1);
+  }
+  return { mesh, shadow, center, update, finish, setDetail };
 }

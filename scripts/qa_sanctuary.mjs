@@ -38,18 +38,22 @@ const browser = await chromium.launch({
   args: ['--enable-webgl', '--ignore-gpu-blocklist', '--use-angle=d3d11', '--enable-unsafe-swiftshader'],
 });
 const errors = [];
+const files = new Map();
 try {
   const desktop = process.argv.includes('--desktop');
   const page = await browser.newPage(desktop ? {viewport: {width: 1440, height: 900}} : {
     userAgent: 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36',
     viewport: { width: 430, height: 932 },
     hasTouch: true,
-    deviceScaleFactor: 1,
+    deviceScaleFactor: process.argv.includes('--dense') ? 1.5 : 1,
     isMobile: true,
   });
   page.setDefaultTimeout(desktop ? 60000 : 32000);
   page.on('console', (m) => {
-    if (m.type() === 'warning') console.warn(m.text().slice(0, 160));
+    if (m.type() === 'warning') {
+      if (/GL_(INVALID|OUT_OF_MEMORY|CONTEXT_LOST)/.test(m.text())) errors.push(m.text());
+      console.warn(m.text().slice(0, 160));
+    }
   });
   page.on('pageerror', (e) => {
     errors.push(e.message);
@@ -67,15 +71,20 @@ try {
     if (u.hostname !== 'test.invalid') return route.abort();
     const filename = path.resolve(site, '.' + u.pathname + (u.pathname.endsWith('/') ? 'index.html' : ''));
     if (!filename.startsWith(site + path.sep)) return route.abort();
+    files.set(u.pathname, filename);
+    if (process.argv.includes('--flat') && u.pathname.endsWith('domoto-light.bin')) {
+      return route.fulfill({ body: Buffer.alloc(56) });
+    }
     if (u.pathname.endsWith('v2/main.js')) {
       // Expose closures in the intercepted copy only, never in the site.
       // Pin the solar hour without changing the real RAF or performance clock.
-      const body = (await fs.readFile(filename, 'utf8'))
+      let body = (await fs.readFile(filename, 'utf8'))
         .replace(/function getLocalHour\(\) \{[^}]*\}/, 'function getLocalHour(){return 13;}')
         .replace(
           '  selectDemo(0, false);',
           `
-       window.qa={scene,office,officeIBL,post,weather,sunLight,
+       window.qa={scene,camZoomSpring,office,officeIBL,post,weather,sunLight,
+         getDetail:()=>typeof renderDetail === 'number' ? Math.round(renderDetail * 100) : undefined,
          setSky:(h,preset)=>{
            clockMode='manual'; manualHour=h;
            clockHourSpring.target=clockHourSpring.value=h;
@@ -100,7 +109,21 @@ try {
        };
        selectDemo(0,false);`
         );
-      return route.fulfill({ body, contentType: 'text/javascript' });
+      if (process.argv.includes('--tree')) {
+        // Keep pose, lens and depth of field fixed while comparing the two representations.
+        body = body.replace('const groveCoverage = botanicalDetail(', 'let groveCoverage = botanicalDetail(')
+          .replace('splatRoom.update(dayFactor,', `
+            if (window.qa?.splatOnly) {
+              scene.getObjectByName('Redwood | near field').visible = false;
+              groveCoverage = 0;
+            }
+            splatRoom.update(dayFactor,`);
+      }
+      // For matched GPU tests lock only the dimensions, leaving detail selection and clocks live.
+      const script = process.argv.includes('--fixed')
+        ? body.replace('if (ratio !== null) resizeTargets(ratio);', 'void ratio;')
+        : body;
+      return route.fulfill({ body: script, contentType: 'text/javascript' });
     }
     try {
       return await route.fulfill({ path: filename });
@@ -115,7 +138,42 @@ try {
     await page.screenshot({ path: path.join(out, name + '.png') });
     console.log(name, await page.locator('#hud-fps').textContent());
   };
-  if (desktop) {
+  if (process.argv.includes('--contact')) {
+    await wait(() => window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy);
+    await page.keyboard.press('4');
+    await wait(() => qa.cabinet.active === 3 && !qa.cabinet.busy);
+    await page.keyboard.press('6');
+    const slider = page.locator('#weir-control');
+    await slider.press('Home');
+    await wait(() => qa.desk.weirStone.position.x < -.4399);
+    await page.waitForTimeout(2350);
+    await shot('impact');
+    await wait(() => qa.weirSplash.intercepted > .99);
+    await wait(() => qa.weirSplash.impacts.w - qa.weirSplash.impacts.y > .056);
+    await slider.press('PageUp');
+    await wait(() => qa.desk.weirStone.position.x > -.353);
+    await page.waitForTimeout(1450);
+    await shot('clear');
+    await wait(() => qa.weirSplash.intercepted === 0);
+    await wait(() => qa.weirSplash.impacts.w - qa.weirSplash.impacts.y < .024);
+    await slider.press('Home');
+    await wait(() => qa.desk.weirStone.position.x < -.4399);
+    await page.waitForTimeout(1450);
+    await shot('return');
+    await wait(() => qa.weirSplash.impacts.w - qa.weirSplash.impacts.y > .056);
+  } else if (process.argv.includes('--tissue')) {
+    const { checkTissue } = await import('./qa_redwood_optics.mjs');
+    await checkTissue(page);
+  } else if (process.argv.includes('--specimen')) {
+    const { inspectSpecimen } = await import('./sanctuary-macro.mjs');
+    await inspectSpecimen(page, shot);
+  } else if (process.argv.includes('--tree')) {
+    const { inspectRedwood } = await import('./sanctuary-macro.mjs');
+    await inspectRedwood(page, shot);
+  } else if (process.argv.includes('--macro')) {
+    const { inspectDetails } = await import('./sanctuary-macro.mjs');
+    await inspectDetails(page, shot, out, files);
+  } else if (desktop) {
     await wait(() => window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy && qa.cloth.progress===1);
     await page.waitForTimeout(3700);
     await shot('office');
@@ -354,7 +412,8 @@ try {
     await page.waitForTimeout(700);
     await shot('desk');
     await page.evaluate(() => qa.setTime(14));
-    await wait(() => qa.splatRoom.daySplat?.numSplats && !qa.splatRoom.nightSplat?.visible);
+    // The rear garden can still be completely outside the desk view.
+    await wait(() => qa.sunLight.intensity > 0.25 && !qa.splatRoom.nightSplat?.visible);
     await shot('day');
     // Pass between the desk and the lounge before approaching the shelf.
     const approach = async (x, z, yaw = 0) => {

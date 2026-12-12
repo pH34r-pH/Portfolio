@@ -1,0 +1,175 @@
+import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { deflect, stoneRoll } from './weirStone.js';
+
+export const LIP = -0.485,
+  HEIGHT = 0.062,
+  WIDTH = 0.039;
+const count = 24,
+  rows = 72,
+  dt = 0.0055;
+const gravity = 9.81,
+  flight = Math.sqrt((2 * (HEIGHT + 0.015)) / gravity);
+const clamp = THREE.MathUtils.clamp;
+
+// Store the history of the splash in local coordinates so it stays on the
+// stone when dragged. Each texel covers about 2.7 mm.
+function wetStone() {
+  const size = 48;
+  const water = new Uint8Array(size * size);
+  const texture = new THREE.DataTexture(water, size, size, THREE.RedFormat);
+  texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  let remaining = 0,
+    elapsed = 0;
+  return {
+    texture,
+    mark(x, z) {
+      const index = Math.floor(size * (0.5 + z / 0.132)) * size + Math.floor(size * (0.5 + x / 0.132));
+      water[index] = remaining = 255;
+    },
+    update(seconds) {
+      if (!remaining) return;
+      elapsed += seconds * 23;
+      const loss = Math.floor(elapsed);
+      elapsed -= loss;
+      remaining = Math.max(0, remaining - loss);
+      for (let i = 0; i < water.length; i++) water[i] = Math.max(0, water[i] - loss);
+      texture.needsUpdate = true;
+    },
+  };
+}
+
+function ribbonMesh() {
+  const geometry = new THREE.BufferGeometry();
+  const positions = new THREE.BufferAttribute(new Float32Array(count * rows * 6), 3);
+  positions.setUsage(THREE.DynamicDrawUsage);
+  const uv = new THREE.BufferAttribute(new Float32Array(count * rows * 4), 2);
+  const indices = [];
+  for (let i = 0; i < count; i++) {
+    for (let j = 0; j < rows; j++) {
+      const k = (i * rows + j) * 2;
+      uv.setXY(k, i / count, j * dt);
+      uv.setXY(k + 1, (i + 1) / count, j * dt);
+      if (j) indices.push(k - 2, k - 1, k, k, k - 1, k + 1);
+    }
+  }
+  geometry.setIndex(indices);
+  geometry.setAttribute('position', positions);
+  geometry.setAttribute('uv', uv);
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(-0.43, 0, 0), 0.19);
+  return geometry;
+}
+
+// Share the edge with the adjacent streamline while the film is continuous.
+// Limit the bridge width when the flow splits over opposite sides of the rock.
+function edges(path, positions) {
+  for (let k = 0; k < path.length; k++) {
+    const p = path[k];
+    for (let side = -1; side <= 1; side += 2) {
+      const other = path[k + side * rows] || p;
+      const scale = Math.min(0.5, 0.000034 / Math.max(1e-8, p.distanceToSquared(other)));
+      positions.setXYZ(
+        k * 2 + (side + 1) / 2,
+        p.x + (other.x - p.x) * scale,
+        p.y + (other.y - p.y) * scale,
+        p.z + (other.z - p.z) * scale
+      );
+    }
+  }
+  positions.needsUpdate = true;
+}
+
+function guide(p, v, across) {
+  // Neighbouring lanes push a stalled crest sideways. Stop at the
+  // inside of the channel lip, allowing the film to run down its face.
+  if (Math.abs(v.z) < 0.115 && Math.abs(v.x) < 0.27) v.z = Math.sign(across) * 0.115;
+  if (Math.abs(p.z) > 0.073) {
+    p.z = Math.sign(p.z) * 0.073;
+    v.z *= -0.22;
+  }
+}
+
+function trace(path, i, body, time, level, film, draw) {
+  const { p, v } = body;
+  const across = i / (count - 1) - 0.5;
+  const wave = Math.sin(time * 22 + 3.6 * across);
+  const speed = 0.55 + 0.009 * wave;
+  const z = WIDTH * across;
+  p.set(LIP, HEIGHT, z);
+  v.set(speed, 0, 0);
+  if (draw) path[i * rows].copy(p);
+  let touched = false;
+  for (let j = 1; j < rows; j++) {
+    if (p.y > level) {
+      const age = j * dt;
+      p.addScaledVector(v, dt);
+      p.y -= 0.5 * gravity * dt * dt;
+      v.y -= gravity * dt;
+      if (!touched) {
+        p.z = z * (1 - 0.26 * (age / flight) ** 2);
+        v.z = (-0.52 * z * age) / (flight * flight);
+      }
+      if (body.x < -0.33 && deflect(p, v, body, film) && !touched) {
+        // The incident sheet fans sideways as the normal velocity is lost.
+        const fan = Math.min(0.3, age * 3.6);
+        v.z += fan * Math.tanh(4 * across + 0.09 * wave);
+        // Keep the dividing streamline attached to the crown. Tiny
+        // inlet fluctuations must not send a whole lane across the crest.
+        const side = Math.sign(across);
+        v.z = side * Math.max(0.09, side * v.z);
+        body.strike.copy(p);
+        body.direction.copy(v);
+        touched = true;
+      }
+      if (touched) guide(p, v, across);
+    }
+    if (draw) path[i * rows + j].copy(p);
+    else if (p.y <= level) break;
+  }
+  return touched;
+}
+
+export function createStream() {
+  const path = Array.from({ length: count * rows }, () => new THREE.Vector3());
+  const body = {
+    p: new THREE.Vector3(),
+    v: new THREE.Vector3(),
+    strike: new THREE.Vector3(),
+    direction: new THREE.Vector3(),
+  };
+  const film = wetStone();
+  const mesh = ribbonMesh();
+  const impacts = new THREE.Vector4();
+  function solve(x, velocity, time, level, land, draw) {
+    const roll = stoneRoll(velocity);
+    body.x = x;
+    body.c = Math.cos(roll);
+    body.s = Math.sin(roll);
+    body.speed = clamp(velocity, -0.34, 0.34);
+    impacts.set(0, 0, 0, 0);
+    for (let i = 0; i < count; i++) {
+      const hit = trace(path, i, body, time, level, film, draw);
+      const { p, v } = body;
+      land(p, v, 1 / count, hit ? body : null);
+      const j = i < count / 2 ? 0 : 2;
+      impacts.setComponent(j, impacts.getComponent(j) + (p.x * 2) / count);
+      impacts.setComponent(j + 1, impacts.getComponent(j + 1) + (p.z * 2) / count);
+    }
+    if (draw) edges(path, mesh.attributes.position);
+  }
+  // Reuse the same transform and contact normal for the free beads.
+  function collide(d, y, z) {
+    const { p, v } = body;
+    if (Math.abs(d.x - body.x) > 0.065 || d.y - y > 0.048) return;
+    p.set(d.x, d.y - y, d.z - z);
+    v.set(d.vx, d.vy, d.vz);
+    if (!deflect(p, v, body, film)) return;
+    d.x = p.x;
+    d.y = p.y + y;
+    d.z = p.z + z;
+    d.vx = v.x;
+    d.vy = v.y;
+    d.vz = v.z;
+  }
+  return { mesh, impacts, film, solve, collide };
+}

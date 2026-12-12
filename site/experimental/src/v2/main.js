@@ -3,8 +3,9 @@
  * scene with the streamed botanical captures and rigid drawer panels.
  * The camera runs after water, glass, splat updates and the selective mirror.
  */
-import { createRenderBudget } from './renderBudget.js';
+import { createRenderBudget, renderRatio } from './renderBudget.js';
 import { prepareMaterials } from './prepareMaterials.js';
+import { stoneRoll } from './weirStone.js';
 import { connectWeir } from './weirControl.js';
 import { createWindowProbe } from './windowProbe.js';
 import { createHandkerchief } from './handkerchief.js';
@@ -146,20 +147,18 @@ async function bootstrap() {
   scene.add(office.room);
 
   // V14 High-Density 96x20 Shallow-Water Slosh, 280 Glass-Clear 3D Splash Droplets & Dynamic Drying Wetness Map!
-  const weirSplash = createWeirSplashSystem();
+  const weirSplash = createWeirSplashSystem(Math.random, desk.brassMat.roughnessMap);
+  desk.weirStone.material.userData.runoff.value = weirSplash.runoff;
   scene.add(weirSplash.group);
 
-  // Stream the garden and the distant bonsai at the initial lighting state.
-  const splatRoom = createSplatSanctuary(scene, renderer, weirSplash.wetTex, isMobileGPU,
-    computeSolarFactors(getLocalHour()).dayFactor);
+  const splatRoom = createSplatSanctuary(scene, renderer, weirSplash.wetTex, isMobileGPU, office.showFallback);
   scene.add(splatRoom.group);
   let usingSplatRoom = false;
-  splatRoom.loadPromise.catch(err => console.warn('Using the mesh room', err));
 
   const city = buildDowntownCity(textures);
   scene.add(city.group);
   const windowProbe = createWindowProbe(city.sky);
-  office.indirect.attachDesk(desk.graniteMat, windowProbe.texture);
+  office.indirect.attachDesk(desk.graniteMat, windowProbe.texture, isMobileGPU);
   splatRoom.film.uWindowMap.value = windowProbe.texture;
 
   const weather = new WeatherSystem();
@@ -168,6 +167,8 @@ async function bootstrap() {
   const hero = createHeroShowcase(textures, refraction, initRes);
   hero.ferroUniforms.uWindowMap.value = windowProbe.texture;
   hero.waterUniforms.uWaveTex.value = weirSplash.waveTex;
+  hero.waterUniforms.uLandings.value = weirSplash.impacts;
+  weirSplash.shareOptics(hero.waterUniforms);
   scene.add(hero.group,hero.incense.light);
   hero.waterMesh.onBeforeRender=captureBackground;
   hero.prismGroup.children[0].onBeforeRender=captureBackground;
@@ -175,12 +176,12 @@ async function bootstrap() {
   const cloth=createHandkerchief(textures,weirSplash);
   scene.add(cloth.group);
   const props=addDeskProps(desk,weirSplash);
+  office.indirect.attachWorkspace(desk);
   cloth.setProps(desk,props.deskItems);
   const menu=document.getElementById('camera-menu');
   document.addEventListener('pointerdown', event=>{if(!menu.contains(event.target))menu.open=false;});
   document.addEventListener('keydown', event=>{if(event.key==='Escape'){menu.open=false;glassUI.setMobileExpanded(false);}});
 
-  const botanicalDetail=createBotanicalDetail(scene, textures);
   const lastSafePosition=TRIPOD_LENS_POS.clone();
   const cameraCandidate=new THREE.Vector3();
 
@@ -222,7 +223,7 @@ async function bootstrap() {
   scene.add(sunLight, sunLight.target);
 
   // 2. Warm Executive Architect Lamp (aligned 1:1 with the physical Poly Haven lampshade & Cycles bake!)
-  const deskLamp = new THREE.SpotLight(0xffb46e, 5.4, 6.2, Math.PI * 0.44, 0.72, 1.38);
+  const deskLamp = new THREE.SpotLight(0xffb46e, 5.4, 6.2, Math.PI * 0.34, 0.80, 1.60);
   deskLamp.position.set(-1.24, 1.18, -0.18);
   deskLamp.target.position.set(0.05, 0.36, DESK_Z);
   deskLamp.castShadow = !isMobileGPU;
@@ -230,13 +231,14 @@ async function bootstrap() {
   deskLamp.shadow.camera.near = 0.22;
   deskLamp.shadow.camera.far = 4.2;
   deskLamp.shadow.bias = -0.00018;
-  deskLamp.shadow.normalBias = 0.010;
+  deskLamp.shadow.normalBias = 0.0035;
   scene.add(deskLamp, deskLamp.target);
   office.hallwaySpot.shadow.normalBias = 0.016;
 
   // 4. Subtle Ambient Hemisphere Fill (dark charcoal carpet bounce + sky/office ceiling)
   const hemiLight = new THREE.HemisphereLight(0x6e85a8, 0x12141a, 0.42);
   scene.add(hemiLight);
+  const botanicalDetail = createBotanicalDetail(scene, textures, sunLight, deskLamp, renderer, isMobileGPU);
   const mirror = createDeskMirror({desk, cloth, hero, scene, sources:[sunLight, hemiLight, deskLamp], isMobileGPU});
 
   // 5. Storm Lightning Flash Light outside window
@@ -506,6 +508,7 @@ async function bootstrap() {
   // supports FULL 360° orbit/free-look, two-finger pinch-to-zoom, and bottom-center Walk Joystick + WASD!
   const CAMERA_VIEWS = [
     { id: 'desk',   label: 'DESK',   yaw: 0.0,   pitch: 0.247, distD: 1.92, distP: 2.09, focus: 1.92, tgtD: [TRIPOD_LENS_POS.x, DESK_Y + 0.05, DESK_Z], tgtP: [0, DESK_Y + 0.05, DESK_Z] },
+    { id: 'bonsai', label: 'BONSAI', yaw: .84, pitch: .103, distD: 1.112, distP: 1.082, focus: 1.045, tgtD: [-1.32,.636,-.78], tgtP: [-1.32,.632,-.78] },
     { id: 'office', label: 'OFFICE', yaw: -0.94, pitch: 0.24,  distD: 2.38, distP: 2.48, focus: 2.42, tgtD: [0.62, 0.72, 0.36],                         tgtP: [0.48, 0.72, 0.36] },
     { id: 'garden', label: 'GARDEN', yaw: 1.04,  pitch: 0.38,  distD: 1.92, distP: 2.10, focus: 1.94, tgtD: [-1.08, 0.28, 0.88],                        tgtP: [-1.08, 0.28, 0.88] },
     { id: 'street', label: 'STREET', yaw: 0.0,   pitch: 0.21,  distD: 0.72, distP: 0.80, focus: 38.0, tgtD: [0.0, 0.56, -2.28],                         tgtP: [0.0, 0.56, -2.28] },
@@ -514,6 +517,7 @@ async function bootstrap() {
   let walkMode = false;
   const awayFromDesk = () => walkMode || viewIdx !== 0;
   let closeUp=false;
+  let weirView = false;
   const trayView = new Spring1D(0,53,14);
   const drawerView = new Spring1D(0,82,18);
   const focusButton=document.getElementById('btn-focus');
@@ -527,7 +531,23 @@ async function bootstrap() {
     closeUp=true;
     frameInspection(activeDemoIdx);
   });
+  function inspectWeir() {
+    menu.open = false;
+    if (awayFromDesk()) applyCameraView(0);
+    closeUp = true;
+    weirView = true;
+    camTgtX.target = desk.weirStone.position.x;
+    camTgtY.target = DESK_Y - .012;
+    camTgtZ.target = WEIR_Z;
+    camYawSpring.target = -.18;
+    camPitchSpring.target = .92;
+    camDistSpring.target = isPortrait ? .49 : .56;
+    camZoomSpring.target = isPortrait ? .69 : .78;
+    focusDistSpring.target = camDistSpring.target;
+  }
+  document.getElementById('btn-weir').addEventListener('click', inspectWeir);
   function frameInspection(idx){
+    weirView = false;
     // Centre on the actual parcel once, leaving the view steady during a wipe.
     const linen = idx === 0;
     camTgtX.target=linen ? THREE.MathUtils.clamp(cloth.center.x,-.34,.34) : 0;
@@ -558,6 +578,13 @@ async function bootstrap() {
   function enterWalkModeFromCurrentCamera() {
     if (walkMode) return;
     walkMode = true;
+    // Release the inspection lens before navigating. Otherwise Walk
+    // inherits the tighter framing of a drawer or the bonsai portrait.
+    if (closeUp || CAMERA_VIEWS[viewIdx]?.id === 'bonsai') {
+      closeUp = false;
+      weirView = false;
+      camZoomSpring.target = 1;
+    }
     walkPos.copy(camera.position);
     walkPosTarget.copy(camera.position);
     const fwd = new THREE.Vector3();
@@ -574,6 +601,7 @@ async function bootstrap() {
 
   function applyCameraView(idx) {
     closeUp=false;
+    weirView = false;
     walkMode = false;
     viewIdx = ((idx % CAMERA_VIEWS.length) + CAMERA_VIEWS.length) % CAMERA_VIEWS.length;
     const v = CAMERA_VIEWS[viewIdx];
@@ -584,7 +612,9 @@ async function bootstrap() {
     camYawSpring.target = v.yaw;
     camPitchSpring.target = v.pitch;
     camDistSpring.target = isPortrait ? v.distP : v.distD;
-    camZoomSpring.target = 1.0;
+    // Framing the tree against the plaster keeps the window mullion
+    // out of its silhouette. Approach with a longer inspection lens.
+    camZoomSpring.target = v.id === 'bonsai' ? (isPortrait ? .923 : .96) : 1.0;
     focusDistSpring.target = v.focus;
     const t = isPortrait ? v.tgtP : v.tgtD;
     camTgtX.target = t[0];
@@ -595,6 +625,11 @@ async function bootstrap() {
       viewBtn.classList.toggle('is-active', viewIdx !== 0);
     }
   }
+  function inspectBonsai() {
+    menu.open = false;
+    applyCameraView(CAMERA_VIEWS.findIndex(v => v.id === 'bonsai'));
+  }
+  document.getElementById('btn-bonsai').addEventListener('click', inspectBonsai);
   if (viewBtn) {
     viewBtn.addEventListener('click', () => {
       audio.init();
@@ -607,6 +642,7 @@ async function bootstrap() {
   let vpHeight = window.innerHeight;
   let isPortrait = vpHeight > vpWidth * 1.05;
   let sampleBudget;
+  let renderDetail = 1;
   function resizeTargets(dpr) {
     renderer.setPixelRatio(dpr);
     renderer.setSize(vpWidth, vpHeight, false);
@@ -630,7 +666,7 @@ async function bootstrap() {
     vpWidth = window.innerWidth;
     vpHeight = window.innerHeight;
     isPortrait = vpHeight > vpWidth * 1.05;
-    const dpr = Math.min(window.devicePixelRatio || 1, isMobileGPU ? 1.5 : 2.0);
+    const dpr = renderRatio(vpWidth, vpHeight, window.devicePixelRatio || 1, isMobileGPU);
     sampleBudget = createRenderBudget(vpWidth, vpHeight, dpr);
     resizeTargets(dpr);
 
@@ -640,7 +676,10 @@ async function bootstrap() {
     camera.updateProjectionMatrix();
 
     // Frame full 3D Resolute desk front, bonsai left, bookcase+frosted hallway right, and city+street!
-    if (closeUp && !walkMode) frameInspection(activeDemoIdx);
+    if (closeUp && !walkMode) {
+      if (weirView) inspectWeir();
+      else frameInspection(activeDemoIdx);
+    }
     if (!walkMode && !closeUp) {
       const v = CAMERA_VIEWS[viewIdx];
       camDistSpring.target = isPortrait ? v.distP : v.distD;
@@ -653,6 +692,10 @@ async function bootstrap() {
   window.addEventListener('resize', applyLayout);
   applyLayout();
   applyCameraView(0);
+  // Start on the chosen lens axis. Tweening in from the desktop origin
+  // briefly exposed the rear garden while opening the app on a phone.
+  camTgtX.value = camTgtX.target;
+  camDistSpring.value = camDistSpring.target;
 
   // =========================================================================
   // DIEGETIC 3D-PROJECTED LABELS (Hover-only by default for clean photographic look!)
@@ -892,6 +935,8 @@ async function bootstrap() {
     else if (k === 'f') toggleFeedMode();
     else if (k === 'r') toggleRingLight();
     else if (k === 'l') toggleLabelsMode();
+    else if (e.key === '5') inspectBonsai();
+    else if (e.key === '6') inspectWeir();
     else if (k === 'v') applyCameraView(walkMode ? 0 : viewIdx + 1);
     else if (!awayFromDesk() && !cabinet.paused && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault();
@@ -1313,6 +1358,10 @@ async function bootstrap() {
   // MAIN RENDER LOOP (120–240Hz Ready!)
   // =========================================================================
   let lastTime = performance.now();
+  const fogNight = new THREE.Color(0x0a0f1c);
+  const fogDay = new THREE.Color(0x9cb4cc);
+  const fogCloud = new THREE.Color(0x7c8a98);
+  const fogTwi = new THREE.Color(0x8a5238);
   let shadowPose = null;
   function shadowKey(hour, weirX) {
     const roomKey = [activeCamId, tripod.group.visible, Math.round(hour * 120), props.shadowRevision];
@@ -1384,7 +1433,6 @@ async function bootstrap() {
     scene.environment = officeIBL.update(dayFactor, twilight, wx.cloudCover, wx.lightning);
     const splatReady = splatRoom.isReady();
     if (splatReady && !usingSplatRoom) {
-      office.setDepthOnlyProxy();
       office.hallwaySpot.castShadow = false;
       usingSplatRoom = true;
     }
@@ -1410,10 +1458,8 @@ async function bootstrap() {
     lightningLight.intensity = wx.lightning * 6.5;
 
     // Update exterior atmospheric fog color & density to match time of day + weather
-    const fogNight = new THREE.Color(0x0a0f1c);
-    const fogDay = new THREE.Color(0x9cb4cc).lerp(new THREE.Color(0x7c8a98), wx.cloudCover);
-    const fogTwi = new THREE.Color(0x8a5238);
-    scene.fog.color.copy(fogNight).lerp(fogDay, dayFactor).lerp(fogTwi, twilight * 0.55);
+    scene.fog.color.copy(fogNight).lerp(fogDay, dayFactor)
+      .lerp(fogCloud, wx.cloudCover * dayFactor).lerp(fogTwi, twilight * 0.55);
     scene.fog.density = 0.0032 + wx.fogDensity * 0.0155;
 
     // 4. Update Calm Time-Integrated Water & Consistent Weir Slider
@@ -1450,7 +1496,13 @@ async function bootstrap() {
       const weirVel = (WEIR_MAX_X-WEIR_MIN_X)*(weirParam - prevWeir) / Math.max(dt, 0.001);
       weirX = WEIR_MIN_X + weirParam * (WEIR_MAX_X - WEIR_MIN_X);
       desk.weirStone.position.x = weirX;
-      desk.weirStone.rotation.z = Math.max(-0.14, Math.min(0.14, -weirVel * 0.04));
+      // Hold the camera while a pointer owns the 3D stone. Tracking the
+      // pointer and the camera simultaneously would feed back into picking.
+      if (weirView && dragMode !== 'weir') {
+        camTgtX.target = weirX * 1.067;
+        camYawSpring.target = weirX < 0 ? 1.04 * weirX : .48 * weirX;
+      }
+      desk.weirStone.rotation.z = stoneRoll(weirVel);
 
       // Properly time-integrated water phase + V14 high-density 96x20 shallow-water sloshing & crystal droplets!
       waterPhase += dt * (0.14 + 0.07 * weirParam);
@@ -1465,13 +1517,6 @@ async function bootstrap() {
         Math.abs(weirVel) * 0.40 + weirSplash.getSplashEnergy() * 0.55,
         { x: weirX, y: DESK_Y, z: WEIR_Z }
       );
-    }
-
-    // 5. Update City Canyon (Cars, Pedestrians, 3 High-Detail AVs, Sky) + Spatialized AV Sub-Bass Flyby Rumble!
-    const avInfo = city.update(dt, time, dayFactor, twilight, wx, elapsed);
-    windowProbe.update(renderer, time, wx.lightning > .1, paused);
-    if (avInfo) {
-      audio.updateAvRumble(avInfo.closestAvPos, avInfo.closestAvVelX, avInfo.avProximity);
     }
 
     trayView.target = (isPortrait && !walkMode && !closeUp && viewIdx===0 && activeDemoIdx===2) ? 1 : 0;
@@ -1564,8 +1609,22 @@ async function bootstrap() {
     lastSafePosition.copy(camera.position);
     camera.lookAt(target);
     camera.updateMatrixWorld();
-    const groveCoverage = splatReady ? botanicalDetail(camera,dayFactor,twilight,wx.lightning,ringVal) : 0;
+    const avInfo = city.update(dt, time, dayFactor, twilight, wx, elapsed, camera);
+    windowProbe.update(renderer, time, wx.lightning > .1, paused);
+    if (avInfo) {
+      audio.updateAvRumble(avInfo.closestAvPos, avInfo.closestAvVelX, avInfo.avProximity);
+    }
+
+    weather.group.visible = city.group.visible;
+    renderDetail = THREE.MathUtils.damp(renderDetail, sampleBudget.detail, 5, dt);
+    const groveCoverage = botanicalDetail(camera, dayFactor, twilight, wx.lightning, ringVal, renderDetail, { wind: wx.wind, time, sky });
+    cloth.setDetail(renderDetail);
+    hero.incense.setDetail(renderDetail);
+    hero.optics.setDetail(renderDetail);
     hero.waterUniforms.uRing.value=ringVal;
+    hero.waterUniforms.uDetail.value = renderDetail;
+    hero.waterUniforms.uSunDir.value.subVectors(sunLight.position, sunLight.target.position).normalize();
+    hero.waterUniforms.uSunPower.value = sun;
     camera.getWorldDirection(camFwdVec);
 
     // V13 True 3D HRTF Spatial Audio Listener synced to camera + Bass-Reactive Speaker Woofer!
@@ -1656,7 +1715,7 @@ async function bootstrap() {
     if (!paused) {
       hero.ferroUniforms.uSky.value = sky;
       hero.optics.step(dt,camera,ringVal,officeIBL,deskLamp,sunLight);
-      hero.incense.update(dt, time, iVis, weirParam, dayFactor, twilight, camera.position);
+      hero.incense.update(dt, time, iVis, weirParam, dayFactor, wx.wind, camera.position);
       if (activeDemoIdx === 3) {
         const incSt = hero.incense.getStatus();
         glassUI.updateIncenseStatus(incSt.remainingSec, incSt.isLit, incSt.emberStoke);
@@ -1671,10 +1730,14 @@ async function bootstrap() {
       radius: fVis?.22:pVis?.155:.13
     };
 
-    splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, heroShadowInfo, camera, groveCoverage);
+    splatRoom.overlay.visible = weirSplash.wet || heroShadowInfo.strength > .001;
+    splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, heroShadowInfo, camera, {
+      coverage: groveCoverage,
+      weather: {direction: hero.waterUniforms.uSunDir.value, sun, sky, hour: solarHour, lamp: deskLamp.intensity}
+    });
     updateDeskCache(camera,sceneRT,splatReady && !cabinet.busy && !walkMode && viewIdx===0
       && Math.abs(activeYaw)<.05 && camera.position.z>.25 && activePitch>.1 && activePitch<.7);
-    needsSnapshot=wx.film>.02 || (!paused && (!!pVis || !isMobileGPU));
+    needsSnapshot=wx.film>.02 || (!paused && (!!pVis || !isMobileGPU || (weirView && weirSplash.intercepted > 0)));
     hero.waterUniforms.uHasRefract.value=needsSnapshot?1:0;
     // The crystal casts an analytic shadow. Its animation and the ring
     // light do not invalidate the sun or lamp maps. Keep every sample
@@ -1684,8 +1747,8 @@ async function bootstrap() {
     shadowPose = nextPose;
     renderer.setRenderTarget(sceneRT);
     if (splatReady && !away && dragMode==='none' && (activeDemoIdx===0 || !cabinet.busy)) prepareDrawer();
-    mirror.render(renderer, camera, paused ? -1 : activeDemoIdx, cabinet.lift);
-    const aeVal = post.capture(renderer, scene, camera, dt, walkMode ? 0 : focusDistSpring.step(dt) + .94*reveal, closeUp);
+    mirror.render(renderer, camera, paused || weirView ? -1 : activeDemoIdx, cabinet.lift, renderDetail);
+    const aeVal = post.capture(renderer, scene, camera, dt, walkMode ? 0 : focusDistSpring.step(dt) + .94*reveal, closeUp || CAMERA_VIEWS[viewIdx]?.id === 'bonsai');
 
     const L = camProf.lens;
     post.uniforms.uTime.value = time;

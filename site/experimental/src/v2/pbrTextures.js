@@ -15,10 +15,33 @@ export function createTextureLibrary(renderer, isMobile = false) {
   const maxAniso = Math.min(isMobile ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
   const cache = new Map();
 
+  // These maps belong to side views or solid streaming fallbacks. The
+  // renderer uploads the neutral texel only on first use, after culling.
+  function deferred(url, filename) {
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = 1;
+    const ctx = tile.getContext('2d');
+    ctx.fillStyle = filename.includes('normal') ? '#8080ff' : '#a59a91';
+    ctx.fillRect(0, 0, 1, 1);
+    const texture = new THREE.CanvasTexture(tile);
+    texture.onUpdate = () => {
+      texture.onUpdate = null;
+      new THREE.ImageLoader().load(url, (image) => {
+        // WebGL allocates immutable storage on the first upload. Release
+        // the one-pixel allocation before installing the full dimensions.
+        texture.dispose();
+        texture.image = image;
+        texture.needsUpdate = true;
+      });
+    };
+    return texture;
+  }
+
   function loadTex(base, filename, { srgb = false, repeat = [1, 1], clamp = false } = {}) {
     const key = `${base}${filename}:${srgb}:${repeat[0]}x${repeat[1]}:${clamp}`;
     if (cache.has(key)) return cache.get(key);
-    const tex = loader.load(base + filename);
+    const onDemand = /^(books_|bark_|frosted_|sand_(albedo|roughness))/.test(filename);
+    const tex = onDemand ? deferred(base + filename, filename) : loader.load(base + filename);
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
     tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
@@ -75,20 +98,6 @@ export function createTextureLibrary(renderer, isMobile = false) {
       normalMap: loadTex(TEX_V3, 'cushion_normal.webp', { repeat: [2.4, 2.4] }),
       roughnessMap: loadTex(TEX_V3, 'cushion_roughness.webp', { repeat: [2.4, 2.4] }),
     },
-    streetAsphalt: {
-      map: loadTex(TEX_V3, 'asphalt_albedo.webp', { srgb: true, repeat: [14, 14] }),
-      normalMap: loadTex(TEX_V3, 'asphalt_normal.webp', { repeat: [14, 14] }),
-      roughnessMap: loadTex(TEX_V3, 'asphalt_roughness.webp', { repeat: [14, 14] }),
-    },
-    bonsaiNeedles: loadTex(TEX_V3, 'bonsai_needles.webp', { srgb: true, clamp: true }),
-
-    // --- REAL 4K/2K CC0 PHOTOGRAPHED CITY & SKY PANORAMAS ---
-    panos: {
-      cityNight: loadTex(TEX_V3, 'pano_city_night.webp', { srgb: true, clamp: false }),
-      dusk: loadTex(TEX_V3, 'pano_dusk.webp', { srgb: true, clamp: false }),
-      dayClear: loadTex(TEX_V3, 'pano_day_clear.webp', { srgb: true, clamp: false }),
-      dayOvercast: loadTex(TEX_V3, 'pano_day_overcast.webp', { srgb: true, clamp: false }),
-    },
 
     // --- CUSTOM-BAKED ARCHITECTURAL ASSETS (textures/) ---
     resolutePanel: {
@@ -104,27 +113,6 @@ export function createTextureLibrary(renderer, isMobile = false) {
     frosted: {
       normalMap: loadTex(TEX_V2, 'frosted_normal.webp', { repeat: [3, 6] }),
       roughnessMap: loadTex(TEX_V2, 'frosted_roughness.webp', { repeat: [3, 6] }),
-    },
-    cityGlass: {
-      map: loadTex(TEX_V2, 'city_glass_albedo.webp', { srgb: true, repeat: [2.2, 4.5] }),
-      normalMap: loadTex(TEX_V2, 'city_glass_normal.webp', { repeat: [2.2, 4.5] }),
-      roughnessMap: loadTex(TEX_V2, 'city_glass_roughness.webp', { repeat: [2.2, 4.5] }),
-      emissiveMap: loadTex(TEX_V2, 'city_glass_emissive.webp', { srgb: true, repeat: [2.2, 4.5] }),
-    },
-    cityDeco: {
-      map: loadTex(TEX_V2, 'city_deco_albedo.webp', { srgb: true, repeat: [2.0, 4.0] }),
-      normalMap: loadTex(TEX_V2, 'city_deco_normal.webp', { repeat: [2.0, 4.0] }),
-      emissiveMap: loadTex(TEX_V2, 'city_deco_emissive.webp', { srgb: true, repeat: [2.0, 4.0] }),
-    },
-    cityBrutalist: {
-      map: loadTex(TEX_V2, 'city_brutalist_albedo.webp', { srgb: true, repeat: [2.0, 4.2] }),
-      normalMap: loadTex(TEX_V2, 'city_brutalist_normal.webp', { repeat: [2.0, 4.2] }),
-      emissiveMap: loadTex(TEX_V2, 'city_brutalist_emissive.webp', { srgb: true, repeat: [2.0, 4.2] }),
-    },
-    cityBrick: {
-      map: loadTex(TEX_V2, 'city_brick_albedo.webp', { srgb: true, repeat: [1.8, 2.2] }),
-      normalMap: loadTex(TEX_V2, 'city_brick_normal.webp', { repeat: [1.8, 2.2] }),
-      emissiveMap: loadTex(TEX_V2, 'city_brick_emissive.webp', { srgb: true, repeat: [1.8, 2.2] }),
     },
   };
 }

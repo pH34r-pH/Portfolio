@@ -1,3 +1,4 @@
+import { windowView } from './windowProbe.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { DESK_Y, DESK_Z, WEIR_Z } from './deskBuilder.js';
 import { weirBed } from './weirBed.js';
@@ -58,6 +59,7 @@ varying vec2 vProjection;
 uniform sampler2D uRefractTex;
 uniform sampler2D uWaveTex;
 uniform vec2 uResolution;
+uniform vec4 uLandings;
 uniform float uWaterPhase;
 uniform float uWeirX;
 uniform float uDayFactor;
@@ -67,6 +69,27 @@ uniform vec3 uLamp;
 uniform sampler2D uProbe;
 uniform float uHasProbe;
 uniform sampler2D uBedTex;
+uniform float uDetail;
+uniform vec3 uSunDir;
+uniform float uSunPower;
+${windowView}
+
+// Tiny entrained air pockets drift with the current. Edge highlights
+// fade before the bubble diameter drops below a pixel.
+float bubbles(vec2 flow, float phase, float energy, float px) {
+  vec2 q = flow * 151. - vec2(phase * 32., 0.);
+  vec2 cell = floor(q);
+  vec3 n = fract(vec3(cell.xyx) * vec3(.1031, .11369, .13787));
+  n += dot(n, n.yzx + 19.19);
+  vec3 rnd = fract((n.xxy + n.yzz) * n.zyx);
+  vec2 d = fract(q) - .5 + (rnd.xy - .5) * .51;
+  float radius = .065 + .145 * rnd.z * rnd.z;
+  float aa = max(.013, px * 95.);
+  float shell = 1. - smoothstep(.014, .042 + aa, abs(length(d) - radius));
+  float density = smoothstep(.04, .62, energy - .22 * rnd.x);
+  return shell * density * (.17 + .83 * smoothstep(-.07,.12,d.x-d.y))
+         * min(1., .11/aa);
+}
 
 // Exact organic waterline contour matching deskBuilder.js weirStone
 float weirStoneRadiusFS(vec2 dir) {
@@ -83,16 +106,30 @@ float area(vec2 p) {
 }
 
 float bedFlux(vec2 p, vec3 normal, float depth) {
-  vec3 lightRay = refract(normalize(vec3(-.32, -.82, .6)), normal, .7502);
+  vec3 lightRay = refract(-uSunDir, normal, .7502);
   vec2 onFloor = p + lightRay.xz * (depth / max(.25, -lightRay.y));
   float flux = area(p) / max(area(onFloor), 1e-10);
-  return mix(1., clamp(flux, .56, 1.74), .22 + .47 * uDayFactor);
+  return mix(1., clamp(flux, .56, 1.74), .11 + .65 * uSunPower);
 }
 
 vec3 riverbed(vec3 waterRay, vec2 p, float rim, float wall, float depth) {
   vec3 offset = waterRay * (depth / max(.2, -waterRay.y));
   vec2 floorUV = (p + offset.xz - vec2(0., ${weirCenter})) / vec2(1.06, -.17) + .5;
-  vec3 floorCol = texture2D(uBedTex, floorUV).rgb;
+  vec4 sampleBed = texture2D(uBedTex, floorUV);
+  vec2 dxUV = dFdx(floorUV), dyUV = dFdy(floorUV);
+  if (uDetail > .44) {
+    // Two intersections with the 12 mm relief field. Keep the refracted
+    // height continuous as the adaptive filter changes.
+    vec2 walkUV = offset.xz / vec2(1.06, -.17) * (.012 / depth);
+    float h = sampleBed.a;
+    float weight = smoothstep(.44,.72,uDetail);
+    for (int i = 0; i < 2; i++) {
+      vec4 hit = textureGrad(uBedTex, floorUV - walkUV * h, dxUV, dyUV);
+      h = mix(h, hit.a, .63);
+      sampleBed = mix(sampleBed, hit, weight);
+    }
+  }
+  vec3 floorCol = sampleBed.rgb * (.86 + .32 * sampleBed.a);
   floorCol *= mix(vec3(.38, .35, .31), vec3(.94, .95, .98), uDayFactor);
   if (uHasRefract > .5) {
     // Use the real lit bed, grate and submerged stone when the camera
@@ -158,10 +195,13 @@ void main() {
   ));
 
   // Disturbance at the inlet and the much smaller curl at the drain.
-  vec2 inlet = p - vec2(-0.491, ${(WEIR_Z - 0.047).toFixed(3)});
+  vec2 localWater = p - vec2(0., ${weirCenter});
+  vec2 inlet = localWater - uLandings.xy;
+  vec2 fork = localWater - uLandings.zw;
   vec2 drain = p - vec2(0.491, ${(WEIR_Z + 0.047).toFixed(3)});
-  float ripple = sin(length(inlet) * 380.0 - uWaterPhase * 100.0) * exp(-length(inlet) * 28.0);
-  N.xz += 0.11 * ripple * inlet / max(0.001, length(inlet));
+  vec2 dist = vec2(length(inlet),length(fork));
+  vec2 ripple = sin(dist * 380.0 - uWaterPhase * 100.0) * exp(-dist * 28.0);
+  N.xz += .065 * (ripple.x * inlet / max(.001, dist.x) + ripple.y * fork / max(.001, dist.y));
   N.xz += vec2(drain.y - drain.x, -drain.x - drain.y) * exp(-length(drain) * 57.0) * 9.0;
   // The capillary slope curls the reflection up the sides of the channel
   // and around the stone. A flat surface has no luminous painted rim.
@@ -195,11 +235,18 @@ void main() {
     vec3 room = texture2D(uProbe, probeUv).rgb;
     refl = mix(refl, room, .91);
   }
+  // The desk probe sees the current windows, clouds, and city lighting.
+  vec2 pane = vWorldPos.xy + R.xy * ((1.825 + vWorldPos.z) / max(.001, -R.z));
+  float edgeDist = max(abs(pane.x) - 1.76, abs(pane.y - 1.475) - 1.35);
+  float openPane = (1. - smoothstep(-.034,.034,edgeDist)) * step(.01,-R.z);
+  openPane *= smoothstep(.01,.042,abs(abs(pane.x) - 1.16));
+  vec3 exterior = cityLight(R, .65 + min(2., length(fwidth(R)) * 18.));
+  refl = mix(refl, exterior * 1.46, openPane * .88);
   vec3 lampDir = normalize(uLamp - vWorldPos);
-  vec3 winDir  = normalize(vec3(0.10, 0.55, -0.82));
+  vec3 winDir = uSunDir;
   vec3 hallDir = normalize(vec3(1.80, 1.45, 0.20) - vWorldPos);
   float sLamp = pow(max(dot(N, normalize(V + lampDir)), 0.0), 340.0) * mix(3.4, 0.85, uDayFactor);
-  float sWin  = pow(max(dot(N, normalize(V + winDir)), 0.0), 380.0) * (0.55 + 2.8 * uDayFactor);
+  float sWin  = pow(max(dot(N, normalize(V + winDir)), 0.0), 380.0) * (.08 + 4.2 * uSunPower);
   float sHall = pow(max(dot(N, normalize(V + hallDir)), 0.0), 260.0) * 1.15;
   vec3 specGlints = vec3(1.0, 0.82, 0.56) * sLamp + vec3(1.0, 0.99, 0.97) * sWin + vec3(0.88, 0.95, 1.0) * sHall;
 
@@ -216,7 +263,10 @@ void main() {
 
   float foam = smoothstep(.46, .98, max(wSample.a,vWaveFoam));
   vec3 col = mix(bed, refl, min(F,.94)) + specGlints;
-  col = mix(col, vec3(.58,.62,.65), foam * .21);
+  float aeration = max(wSample.a, exp(-min(dist.x,dist.y) * 56.) * .81);
+  float sparkle = bubbles(pStream, uWaterPhase, aeration, length(fwidth(p)));
+  col = mix(col, vec3(.58,.62,.65), foam * .13);
+  col += (.23 + .72 * uDayFactor) * vec3(.85,.94,1.) * sparkle * uDetail;
   float feather = smoothstep(-.015,.024,rimDist);
   float edge = smoothstep(.0,.0015,wall);
   float grate = 1. - smoothstep(.018,.022,length(drain));
@@ -242,6 +292,7 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
   const waterUniforms = {
     uRefractTex: { value: refractTex },
     uWaveTex: { value: dummyWaveTex },
+    uLandings: { value: new THREE.Vector4() },
     uResolution: { value: initialResolution.clone() },
     uWaterPhase: { value: 0.0 },
     uWeirX: { value: 0.0 },
@@ -251,6 +302,10 @@ export function createHeroShowcase(textures, refractTex, initialResolution) {
     uProbe: ferroUniforms.uProbe,
     uHasProbe: ferroUniforms.uHasProbe,
     uBedTex: { value: weirBed() },
+    uWindowMap: ferroUniforms.uWindowMap,
+    uDetail: { value: 1 },
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+    uSunPower: { value: 1 },
     uRing: { value: 0.0 },
   };
   const waterGeo = new THREE.PlaneGeometry(1.04, 0.16, 96, 20);

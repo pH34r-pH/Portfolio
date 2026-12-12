@@ -30,7 +30,10 @@ export function photonSeeds(geometry) {
       normals.push(n.getX(i), n.getY(i), n.getZ(i));
     }
   }
-  const seeds = new THREE.BufferGeometry();
+  // Three instances reuse precisely the same launch sites. Coincident
+  // colours stay neutral until the cut itself separates the rays.
+  const seeds = new THREE.InstancedBufferGeometry();
+  seeds.instanceCount = 1;
   seeds.setAttribute('position', new THREE.Float32BufferAttribute(xyz, 3));
   seeds.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   return seeds;
@@ -48,12 +51,14 @@ function projectPhotons(boundary) {
     uniform float uProjectionGain;
     out vec3 vEnergy;
     out vec2 vSpot;
+    flat out float vRadius;
 
     void main() {
       gl_Position = vec4(3., 3., 3., 1.);
       gl_PointSize = 1.;
       vEnergy = vec3(0.);
       vSpot = vec2(0.);
+      vRadius = uDetail > .65 ? .026 : .04;
       vec3 origin = (uToWorld * vec4(position, 1.)).xyz;
       int source = gl_VertexID % 5;
       vec3 ray = uSun;
@@ -68,9 +73,12 @@ function projectPhotons(boundary) {
       vec3 incoming = transpose(uRotation) * ray;
       float cosI = -dot(incoming,normal);
       if (cosI <= 0.0 || dot(light,light) < .0001) return;
-      float eta = uIndex.g;
+      int band = uDetail > .65 ? gl_InstanceID : 1;
+      if (uDetail > .65) light *= vec3(equal(ivec3(0,1,2), ivec3(band)));
+      float eta = uIndex[band] + .5 * uBirefringence * (1. - incoming.y * incoming.y);
       vec3 d = refract(incoming, normal, 1.0 / eta);
       vec3 p = position;
+      float entry = 1. - dielectric(cosI, -dot(d,normal), eta);
       float lengthInside = 0.;
       for (int i = 0; i < 4; i++) {
         vec3 outward;
@@ -86,10 +94,11 @@ function projectPhotons(boundary) {
           vec3 hit = exitPoint + outgoing * ((.422 - exitPoint.y) / outgoing.y);
           vSpot = hit.xz;
           gl_Position = uViewProjection * vec4(hit, 1.);
-          gl_PointSize = clamp(.047 * uResolution.y * projectionMatrix[1][1] / max(.05, gl_Position.w), 1., 96.);
-          float loss = (eta - 1.) / (eta + 1.);
+          gl_PointSize = clamp(1.14 * vRadius * uResolution.y * projectionMatrix[1][1] / max(.05, gl_Position.w), 1., 96.);
+          float transmission = 1. - dielectric(dot(e, outward), dot(d, outward), eta);
+          float scale = .04 / vRadius;
           vEnergy = light * exp(-uOpticalDepth * 4. * lengthInside) * cosI
-            * (1.-loss*loss) * (1.-loss*loss) * uProjectionGain;
+            * entry * transmission * scale * scale * uProjectionGain;
           return;
         }
         d = reflect(d, outward);
@@ -104,6 +113,7 @@ const fragmentShader = /* glsl */ `
     uniform vec2 uResolution;
     in vec3 vEnergy;
     in vec2 vSpot;
+    flat in float vRadius;
     out vec4 fragColor;
     void main() {
       vec2 ndc = gl_FragCoord.xy / uResolution * 2. - 1.;
@@ -113,7 +123,7 @@ const fragmentShader = /* glsl */ `
       vec3 hit = cameraPosition + d * ((.422 - cameraPosition.y) / d.y);
       if (abs(hit.x) > .773 || abs(hit.z+.58) > .404) discard;
       if (abs(hit.x) < .522 && abs(hit.z+.295) < .085) discard;
-      float r = length(hit.xz - vSpot) / .040;
+      float r = length(hit.xz - vSpot) / vRadius;
       if (r > 1.) discard;
       vec4 depth = uViewProjection * vec4(hit, 1.);
       gl_FragDepth = depth.z / depth.w * .5 + .5;
@@ -135,7 +145,7 @@ export function createCaustics(uniforms, boundary, seeds) {
       glslVersion: THREE.GLSL3,
     })
   );
-  points.name = 'Refracted light on basalt';
+  points.name = 'Dispersed light on stone';
   points.frustumCulled = false;
   points.renderOrder = 4;
   points.raycast = () => {};

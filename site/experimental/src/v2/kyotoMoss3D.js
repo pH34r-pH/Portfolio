@@ -1,31 +1,22 @@
-/**
- * V11 True 3D Velvet Kyoto Cushion-Moss (Leucobryum glaucum) GPU-Instanced Tuft Engine.
- *
- * Eliminates smooth polygonal moss-mound silhouettes under macro walk-up zoom!
- * Loads `moss_tufts.bin` (exported from Blender directly along the undulating moss hillocks
- * and root-flare crevices) and renders ~12,000 organic 3D miniature star-tuft moss clusters
- * in ONE GPU InstancedMesh draw call (~384 KB binary) with velvety Oren-Nayar diffusion,
- * warm sunlit golden-moss spore tips, and deep humus base shadows!
- */
-
+// The exported moss bed gives the position and growth plane of each
+// rosette. Close leaves gain a raised midrib and a whorl of younger growth.
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 const V4_BASE = new URL('../../assets/v4/', import.meta.url).href;
 
-/**
- * Builds ONE tiny botanical Kyoto cushion-moss rosette tuft (6 radiating curved 3D micro-fronds = 18 tris).
- * Vertex colors encode:
- *   R = base-to-tip height (0.0 dark damp soil humus base -> 1.0 sunlit velvety moss tip)
- *   G = frond variation
- */
+// The compact-geometry selector uses the instance scale as the blade
+// length. Encode spread in the tuft itself to keep that estimate stable.
+const spread = 1.57;
+
 function createMossTuftGeometry() {
   const positions = [];
   const colors = [];
-  const indices = [];
+  const indices = [],
+    folded = [];
 
   function pushV(x, y, z, r, g, b) {
     const idx = positions.length / 3;
-    positions.push(x, y, z);
+    positions.push(x * spread, y, z * spread);
     colors.push(r, g, b);
     return idx;
   }
@@ -36,31 +27,42 @@ function createMossTuftGeometry() {
     return seed / 4294967296;
   }
 
-  // 6 tiny tapered radiating moss gametophyte shoots forming a dense fuzzy rosette!
-  const fronds = 6;
-  for (let i = 0; i < fronds; i++) {
-    const a = (i / fronds) * Math.PI * 2 + (rand() - 0.5) * 0.45;
+  // Alternate squat, spreading skirts with fine inward-curled shoots.
+  // In both models each blade turns away from its shoulder. The solid
+  // model splits its faces around a central ridge and adds three buds.
+  for (let i = 0; i < 6; i++) {
+    const a = i * 2.399963 + 0.42 * (rand() - 0.5);
     const ca = Math.cos(a), sa = Math.sin(a);
-    const px = -sa, pz = ca;
-    const h = 0.72 + rand() * 0.52;
-    const lean = 0.42 + rand() * 0.48;
-    const w = 0.24 + rand() * 0.14;
-    const gv = 0.55 + rand() * 0.45;
-
-    // 3-tri curved tapered tiny moss blade (base-left, base-right, mid-left, mid-right, sharp tip)
-    const bL = pushV(px * w * 0.45, 0.0, pz * w * 0.45, 0.06, gv, 0.0);
-    const bR = pushV(-px * w * 0.45, 0.0, -pz * w * 0.45, 0.06, gv, 0.0);
-    const mX = ca * lean * 0.48, mY = h * 0.58, mZ = sa * lean * 0.48;
-    const mL = pushV(mX + px * w * 0.52, mY, mZ + pz * w * 0.52, 0.58, gv, 0.0);
-    const mR = pushV(mX - px * w * 0.52, mY, mZ - pz * w * 0.52, 0.58, gv, 0.0);
-    const tip = pushV(ca * lean, h, sa * lean, 1.0, gv, 0.0);
-
-    indices.push(bL, bR, mR, bL, mR, mL, mL, mR, tip);
+    const outer = i < 4;
+    const reach = outer ? 0.72 + 0.32 * rand() : 0.36 + 0.28 * rand();
+    const h = outer ? 0.57 + 0.29 * rand() : 0.92 + 0.23 * rand();
+    const width = (outer ? 0.25 : 0.17) * (0.85 + 0.28 * rand());
+    const hook = (rand() - 0.5) * 0.44;
+    const green = 0.44 + 0.52 * rand();
+    function point(u, v, y, age, light = green) {
+      return pushV(u * ca - v * sa, y * h, u * sa + v * ca, age, light, 0);
+    }
+    const base = point(0.02, 0, 0, 0.025);
+    const left = point(0.43 * reach, width, 0.53, 0.43);
+    const right = point(0.59 * reach, -width * 0.92, 0.68, 0.59);
+    const shoulder = point(0.78 * reach, width * 0.72 + 0.25 * hook, 0.88, 0.83);
+    const tip = point(reach, hook, 1, 1, green + 0.04);
+    folded.push(base, left, right, left, shoulder, right, shoulder, tip, right);
+    const rib = point(0.47 * reach, 0, 0.73, 0.65, 1);
+    indices.push(base, left, rib, base, rib, right, left, shoulder, rib, rib, shoulder, right, shoulder, tip, right);
+    if (i % 2 === 0) {
+      const root = point(0, 0, 0.23, 0.22);
+      const l = point(-0.12, -0.115, 0.85, 0.72);
+      const r = point(-0.17, 0.095, 0.93, 0.77);
+      const heart = point(-0.22 - 0.16 * rand(), hook, 1.28, 1, 0.91);
+      indices.push(root, l, r, l, heart, r);
+    }
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.userData.folded = new Uint16Array(folded);
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -145,13 +147,17 @@ function createMossTuftMaterial(sharedUniforms) {
  * Loads `moss_tufts.bin` (8 floats per tuft: px, py, pz, nx, ny, nz, scale, hue)
  * and builds the single-draw-call GPU-instanced 3D velvety Kyoto cushion moss!
  */
-export async function loadTrue3DKyotoMoss(sharedUniforms, material) {
+export async function loadTrue3DKyotoMoss(sharedUniforms, material, pause) {
   const res = await fetch(V4_BASE + 'moss_tufts.bin');
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} loading moss_tufts.bin`);
   }
   const buf = await res.arrayBuffer();
   const data = new Float32Array(buf);
+  return makeTufts(data, material ?? createMossTuftMaterial(sharedUniforms), pause);
+}
+
+export async function makeTufts(data, mat, pause) {
   const STRIDE = 8; // px, py, pz, nx, ny, nz, scale, hue
   const count = Math.floor(data.length / STRIDE);
   if (count <= 0) return null;
@@ -162,7 +168,6 @@ export async function loadTrue3DKyotoMoss(sharedUniforms, material) {
   geo.setAttribute('aTuftHue', new THREE.InstancedBufferAttribute(hueArr, 1));
   geo.setAttribute('aTuftAO', new THREE.InstancedBufferAttribute(aoArr, 1));
 
-  const mat = material ?? createMossTuftMaterial(sharedUniforms);
   const inst = new THREE.InstancedMesh(geo, mat, count);
   inst.name = 'Bonsai_KyotoMoss3D_Instanced';
   inst.castShadow = false;
@@ -178,16 +183,26 @@ export async function loadTrue3DKyotoMoss(sharedUniforms, material) {
   const m4 = new THREE.Matrix4();
 
   for (let i = 0; i < count; i++) {
+    if (i > 0 && i % 2048 === 0) await pause?.();
     const o = i * STRIDE;
     pos.set(data[o], data[o + 1], data[o + 2]);
     norm.set(data[o + 3], data[o + 4], data[o + 5]).normalize();
     const sc = data[o + 6];
-    const hue = data[o + 7];
+    // Neighbours share pockets of moisture and growth. Keep finer
+    // variation within each colony so no two rosettes turn as a unit.
+    const x = pos.x, z = pos.z;
+    const wave = Math.sin(51 * x + 4 * Math.cos(28 * z)) * Math.cos(83 * z - 22 * x);
+    const fleck = Math.sin(187 * x - 106 * z) * Math.cos(71 * x + 224 * z);
+    const dry = 0.5 + 0.34 * wave + 0.16 * fleck;
+    const hue = Math.min(1, Math.max(0, 1.28 * dry + 0.45 * data[o + 7] - 0.38));
+    const height = 1.25 - 0.51 * dry + 0.14 * fleck;
+    const width = (1.42 - 0.16 * wave) / spread;
+    const skew = 0.8 + 0.42 * ((i * 0.417) % 1);
 
     quat.setFromUnitVectors(up, norm);
     spinQ.setFromAxisAngle(up, (i * 2.399963) % (Math.PI * 2));
     quat.multiply(spinQ);
-    scl.set(sc, sc * (0.85 + 0.35 * ((i * 0.618) % 1.0)), sc);
+    scl.set(sc * width * skew, sc * height * (0.8 + 0.49 * ((i * 0.618) % 1)), sc * width / skew);
     m4.compose(pos, quat, scl);
     inst.setMatrixAt(i, m4);
 
