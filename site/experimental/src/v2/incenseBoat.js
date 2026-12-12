@@ -40,9 +40,9 @@ function makeTrayGeometry() {
       const [s, v, offset] = section[j];
       const z = s * width;
       const y = THREE.MathUtils.lerp(0.012 * t ** 4, trayHeight(x, z), v) + offset;
-      const patina = 0.76 - (v === 0.67 ? 0.33 : 0.0) - 0.27 * Math.exp(-s * s * 13) * (1.0 - t * t);
+      const patina = 0.79 - (v === 0.67 ? 0.38 : 0.0) - 0.445 * Math.exp(-s * s * 13) * (1.0 - t * t);
       pos.push(x - 0.008 * t ** 5 * s * s, y, z);
-      uv.push((t + 1) * 0.42, 0.45 + z * 5 + y * 2);
+      uv.push((t + 1) * 0.42, 0.45 + z * 1.25 + y * .45);
       colors.push(patina, patina * 0.87, patina * 0.74);
       if (i === 0) continue;
       const a = (i - 1) * n + j,
@@ -82,7 +82,7 @@ export function makeBoat(textures) {
       normalScale: new THREE.Vector2(0.44, 0.44),
       roughnessMap: textures.wood.roughnessMap,
       roughness: 0.83,
-      color: 0xc29470,
+      color: 0x855737,
       vertexColors: true,
     })
   );

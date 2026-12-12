@@ -88,10 +88,10 @@ function createCapture(renderer, scene, spark, texture, overlay) {
 // Reuse only the premultiplied splat pass while the tripod, lighting and
 // drawer fronts are stationary. The window, water, cloth and every other
 // live object continue rendering with their own depth on every frame.
-export function createDeskSplatCache(renderer, scene, room, desk, cabinet) {
+export function createDeskSplatCache(renderer, scene, room, desk, cabinet, architecture) {
   const { spark } = room;
   spark.layers.enable(SPLATS);
-  for (const root of [desk.deskGroup, ...cabinet.drawers.map((d) => d.group)]) {
+  for (const root of [...architecture, desk.deskGroup, desk.zabuton, ...cabinet.drawers.map((d) => d.group)]) {
     root.traverse((m) => {
       if (m.isMesh && m.material.visible && !m.material.alphaTest) m.layers.enable(DEPTH);
     });
@@ -102,9 +102,28 @@ export function createDeskSplatCache(renderer, scene, room, desk, cabinet) {
   const capture = createCapture(renderer, scene, spark, texture, overlay);
   const position = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
+  const frustum = new THREE.Frustum();
+  const projection = new THREE.Matrix4();
+  // Closed panels share one tight hull. If both plants and the front of the
+  // desk are behind the viewer, skip the otherwise continuous GPU sort.
+  const faces = new THREE.Box3(new THREE.Vector3(-.77,.015,-.26),new THREE.Vector3(.77,.39,-.14));
+  function inView(camera) {
+    if (!cabinet.parked || !room.isReady()) return true;
+    if (room.group.children.some(m => m.visible && m.numSplats)) return true;
+    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(projection);
+    return frustum.intersectsBox(faces);
+  }
   let lastKey = '',
     stable = 0;
   return function update(camera, rt, enabled) {
+    if (!enabled) {
+      stable = 0;
+      overlay.visible = false;
+      spark.visible = inView(camera);
+      lastKey = '';
+      return false;
+    }
     const key = [
       rt.width,
       rt.height,
@@ -116,7 +135,6 @@ export function createDeskSplatCache(renderer, scene, room, desk, cabinet) {
       cabinet.drawers[0].skin?.numSplats,
     ].join('|');
     const changed =
-      !enabled ||
       key !== lastKey ||
       camera.position.distanceToSquared(position) > 1e-10 ||
       1 - Math.abs(rotation.dot(camera.quaternion)) > 1e-11;

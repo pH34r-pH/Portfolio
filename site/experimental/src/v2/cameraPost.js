@@ -1,16 +1,7 @@
-/**
- * V12 Cinema-Grade Optical & Live Remote Camera Post-Processing Pipeline:
- *  - True WebGL2 Depth-Buffer Screen-Space Ambient Occlusion (12-tap GTAO / Contact Shadows)
- *  - True Depth-Buffer Physical Circular Bokeh Depth-of-Field (auto-racks focus + AF micro-hunt)
- *  - Dual-Radius Isotropic HDR Optical Halation Bloom + Wide-Radius Veiling Glare + Anamorphic Streak
- *  - Dynamic Auto-Exposure (AE) Iris Breathing responding to window, frosted hallway & Ring Light!
- *  - Blender 4 AgX Filmic Tone Mapping (creamy highlight rolloff on frosted glass & city lights)
- *  - FEED: LIVE TOKYO mode (default): Radial Optical MTF Softening, H.264/WebRTC 4:2:0 YCbCr Chroma
- *    Subsampling, 2.0s I-Frame Pulse, Luminance-Dependent CMOS ISO Shadow Noise + High-ISO Night
- *    Vertical Banding (FPN), Micro Front-Element Dust Speck & Night Sensor Hot Pixels, 50Hz AC Mains Beat!
- *  - FEED: HD HYPERREAL mode: AgX tone mapping with physical exposure.
- */
-
+// Resolve stationary HDR samples before applying lens, exposure and display response.
+// The meter reads the ungraded scene independently of the selected camera profile.
+import { createMeter } from './cameraMeter.js';
+import { createTemporal } from './cameraTemporal.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 const POST_VS = /* glsl */ `
@@ -33,6 +24,7 @@ uniform float uTime;
 uniform float uNear;
 uniform float uFar;
 uniform float uFocusDist;
+uniform float uAperture;
 uniform float uLensCA;
 uniform float uLensBloom;
 uniform float uAnamorphic;
@@ -42,12 +34,11 @@ uniform float uLensDof;
 uniform float uLensVig;
 uniform float uLensExposure;
 uniform float uLensWarmth;
-// V12 Live Tokyo Remote Feed & Auto-Exposure uniforms
-uniform float uLiveFeed;      // 1.0 = FEED: LIVE TOKYO (default), 0.0 = FEED: HD HYPERREAL
-uniform float uAutoExposure;  // Real-time AE iris multiplier (responds to Ring Light + scene brightness!)
-uniform float uIsoNoise;      // 0.15 (day / ring light ON) .. 1.0 (dark Tokyo night, ring light OFF)
-uniform float uRingGlare;     // 0.0 .. 1.0 subtle front-lens veiling glare from active camera Ring Light
-uniform float uMobile;        // 1.0 on mobile GPUs (6-tap GTAO + 8-tap bloom), 0.0 on desktop (12/16-tap)
+uniform float uLiveFeed;
+uniform float uAutoExposure;
+uniform float uIsoNoise;
+uniform float uRingGlare;
+uniform float uMobile;
 
 out vec4 fragColor;
 
@@ -98,21 +89,7 @@ float hashGrain(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-vec3 rgbToYCbCr(vec3 c) {
-  float y  =  0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
-  float cb = -0.168736 * c.r - 0.331264 * c.g + 0.5 * c.b;
-  float cr =  0.5 * c.r - 0.418688 * c.g - 0.081312 * c.b;
-  return vec3(y, cb, cr);
-}
-
-vec3 yCbCrToRgb(vec3 ycc) {
-  float r = ycc.x + 1.402 * ycc.z;
-  float g = ycc.x - 0.344136 * ycc.y - 0.714136 * ycc.z;
-  float b = ycc.x + 1.772 * ycc.y;
-  return vec3(r, g, b);
-}
-
-// V9/V14 Dual-ring Ground-Truth Contact Ambient Occlusion (12-tap desktop / 6-tap mobile for silky 120Hz!)
+// Contact occlusion in the room only.
 float computeContactAO(vec2 uv, float centerZ, vec2 texel) {
   if (centerZ > 5.2) return 1.0; // Skip distant city sky/towers
   float occ = 0.0;
@@ -131,7 +108,7 @@ float computeContactAO(vec2 uv, float centerZ, vec2 texel) {
     vec2 suv = clamp(uv + dir * texel * radiusPx * stepScale, 0.002, 0.998);
     float sz = linearizeDepth(texture(uDepthTex, suv).r);
     float dz = centerZ - sz;
-    float rangeW = smoothstep(0.24, 0.02, abs(dz));
+    float rangeW = 1.0 - smoothstep(0.02, 0.24, abs(dz));
     occ += smoothstep(0.004, 0.052, dz) * rangeW;
   }
   return 1.0 - clamp((occ / float(tapCount)) * 0.64, 0.0, 0.54);
@@ -145,66 +122,54 @@ void main() {
   float rawDepth = texture(uDepthTex, vUv).r;
   float z = linearizeDepth(rawDepth);
 
-  // 1. Optical corner chromatic aberration (slightly stronger in LIVE TOKYO remote-cam lens!)
-  vec2 caOff = centered * r2 * (uLensCA * (1.0 + uLiveFeed * 0.45));
+  // Keep lateral colour below half a pixel even on dense portrait displays.
+  vec2 caOff = centered * r2 * min(vec2(uLensCA * .36), 1.6 * texel);
   vec3 col;
-  col.r = texture(uSceneTex, clamp(vUv + caOff, 0.001, 0.999)).r;
+  col.r = texture(uSceneTex, vUv + caOff).r;
   col.g = texture(uSceneTex, vUv).g;
-  col.b = texture(uSceneTex, clamp(vUv - caOff, 0.001, 0.999)).b;
+  col.b = texture(uSceneTex, vUv - caOff).b;
 
-  // 1b. LIVE TOKYO Optical MTF Micro-Softening (real glass lenses are softer in corners than center!)
-  if (uLiveFeed > 0.01) {
-    float mtfRad = (0.42 + r2 * 1.45) * uLiveFeed;
-    vec3 mtfTap = (
-      texture(uSceneTex, clamp(vUv + texel * vec2( mtfRad,  mtfRad * 0.6), 0.001, 0.999)).rgb +
-      texture(uSceneTex, clamp(vUv + texel * vec2(-mtfRad,  mtfRad * 0.6), 0.001, 0.999)).rgb +
-      texture(uSceneTex, clamp(vUv + texel * vec2( mtfRad, -mtfRad * 0.6), 0.001, 0.999)).rgb +
-      texture(uSceneTex, clamp(vUv + texel * vec2(-mtfRad, -mtfRad * 0.6), 0.001, 0.999)).rgb
-    ) * 0.25;
-    float mtfMix = clamp((0.20 + r2 * 0.34) * uLiveFeed, 0.0, 0.48);
-    col = mix(col, mtfTap, mtfMix);
-  }
-
-  // 2. True Depth-Buffer Physical Circular Bokeh Depth-of-Field!
-  float coc = clamp(abs(z - uFocusDist) / max(z, 0.5) * uLensDof * 1.65, 0.0, 1.0);
-  if (uFocusDist < 3.5 && z < 3.4) coc *= 0.22;
-
-  if (coc > 0.03) {
-    vec3 bokehAcc = col;
-    float wSum = 1.0;
-    float bRad = coc * 5.2;
-    for (int i = 0; i < 8; i++) {
-      float ang = float(i) * 0.785398 + 0.35;
-      vec2 bUv = clamp(vUv + vec2(cos(ang), sin(ang)) * texel * bRad, 0.002, 0.998);
-      float bz = linearizeDepth(texture(uDepthTex, bUv).r);
-      float fgGuard = (bz + 0.35 < z) ? 0.15 : 1.0;
-      vec3 bs = texture(uSceneTex, bUv).rgb;
-      float lumW = 1.0 + smoothstep(0.8, 2.5, dot(bs, vec3(0.21, 0.72, 0.07))) * 0.65;
-      bokehAcc += bs * fgGuard * lumW;
-      wSum += fgGuard * lumW;
+  // Defocus is proportional to the error in diopters. Hold an in-focus
+  // interval across the subject and stop down during room navigation.
+  float powerError = abs(1. / max(z,.2) - 1. / uFocusDist);
+  float radius = max(0., powerError - .095) * uLensDof * uAperture * min(10.,.012*uResolution.y);
+  radius = min(radius, 3.8 * uAperture);
+  if (radius > .44) {
+    vec3 sum = col;
+    float weight = 1.;
+    int taps = uMobile > .5 ? 6 : 9;
+    for (int i=0; i<9; i++) {
+      if (i >= taps) break;
+      float phase = float(i)*2.399963 + .21;
+      float r = radius * sqrt((float(i)+.5) / float(taps));
+      vec2 uv = vUv + vec2(cos(phase),sin(phase))*texel*r;
+      float neighbor = linearizeDepth(texture(uDepthTex,uv).r);
+      // Don't drag the skyline over foreground edges or leave dark halos.
+      float w = 1.-smoothstep(.065,.24,abs(neighbor-z)/max(z,.3));
+      sum += texture(uSceneTex,uv).rgb * w;
+      weight += w;
     }
-    col = mix(col, bokehAcc / wSum, clamp(coc * 0.82, 0.0, 0.85));
-  } else if (uLensSharpen > 0.01) {
-    // Flagship computational micro-sharpening (slightly dialed back in LIVE TOKYO so H.264 stays natural)
-    vec3 nAvg = (
-      texture(uSceneTex, vUv + texel * vec2(1.1, 0.0)).rgb +
-      texture(uSceneTex, vUv + texel * vec2(-1.1, 0.0)).rgb +
-      texture(uSceneTex, vUv + texel * vec2(0.0, 1.1)).rgb +
-      texture(uSceneTex, vUv + texel * vec2(0.0, -1.1)).rgb
-    ) * 0.25;
-    col += (col - nAvg) * uLensSharpen * mix(1.0, 0.55, uLiveFeed);
+    col = mix(col,sum / weight,smoothstep(.44,1.2,radius));
+  } else if (uLensSharpen > .01) {
+    vec3 avg = (
+      texture(uSceneTex, vUv + texel * vec2(1., 0.)).rgb +
+      texture(uSceneTex, vUv - texel * vec2(1., 0.)).rgb +
+      texture(uSceneTex, vUv + texel * vec2(0., 1.)).rgb +
+      texture(uSceneTex, vUv - texel * vec2(0., 1.)).rgb
+    ) * .25;
+    col += clamp(col - avg, -.25 * col, .25 * col) * uLensSharpen * .45;
   }
 
-  // 3. Apply velvety Ground-Truth Screen-Space Contact Ambient Occlusion inside the 12x12 room!
+  // Contact occlusion precedes optical glare.
   float ao = computeContactAO(vUv, z, texel);
   col *= ao;
 
-  // 4. Smooth Golden-Angle Vogel-Disk Optical Halation Bloom (16-tap desktop / 8-tap mobile!)
+  // A bounded highlight response avoids displaced replicas of the ring.
   vec3 bloom = vec3(0.0);
   float bWeightSum = 0.0;
-  int bloomTaps = (uMobile > 0.5) ? 8 : 16;
+  int bloomTaps = (uMobile > 0.5) ? 6 : 12;
   float invBloomN = 1.0 / float(bloomTaps);
-  for (int i = 0; i < 16; i++) {
+  for (int i = 0; i < 12; i++) {
     if (i >= bloomTaps) break;
     float fi = float(i) + 0.5;
     float rN = sqrt(fi * invBloomN);
@@ -213,10 +178,10 @@ void main() {
     vec3 s = texture(uSceneTex, clamp(vUv + off, 0.001, 0.999)).rgb;
     float l = dot(s, vec3(0.2126, 0.7152, 0.0722));
     float w = exp(-rN * rN * 2.8);
-    bloom += s * smoothstep(0.95, 2.5, l) * w;
+    bloom += min(s, vec3(6.)) * smoothstep(1., 2.5, l) * w;
     bWeightSum += w;
   }
-  col += (bloom / max(bWeightSum, 0.001)) * uLensBloom * (1.15 + uLiveFeed * 0.25);
+  col += (bloom / max(bWeightSum, 0.001)) * uLensBloom * (.51 + uLiveFeed * .08);
 
   // Film veiling glare shares the filtered bloom samples. Sparse
   // long-range taps produced several displaced copies of the ring.
@@ -235,26 +200,10 @@ void main() {
     vec3 sR = texture(uSceneTex, clamp(vUv + vec2(7.5 * texel.x, 0.0), 0.001, 0.999)).rgb;
     vec3 streak = sL * smoothstep(1.1, 2.2, dot(sL, vec3(0.21, 0.72, 0.07)))
                 + sR * smoothstep(1.1, 2.2, dot(sR, vec3(0.21, 0.72, 0.07)));
-    col += streak * vec3(0.76, 0.88, 1.10) * uAnamorphic * 0.14;
+    col += streak * vec3(0.76, 0.88, 1.10) * uAnamorphic * 0.045;
   }
 
-  // 4c. Subtle Eastern Japan 50Hz AC Mains Flicker Beat on artificial bright highlights in LIVE TOKYO!
-  if (uLiveFeed > 0.01) {
-    float lumPre = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    // Rolling-shutter 50Hz vs 60Hz shutter interference beat (very subtle, ~1.2% peak)
-    float acWave = sin(uTime * 12.566 + vUv.y * 5.2) * 0.012 * uLiveFeed;
-    col *= 1.0 + acWave * smoothstep(0.65, 2.2, lumPre);
-  }
-
-  // 4d. Barely-perceptible front-element optical dust speck (visible only against bright daylight sky!)
-  if (uLiveFeed > 0.01) {
-    float dustD = length((vUv - vec2(0.76, 0.24)) * vec2(uResolution.x / max(uResolution.y, 1.0), 1.0));
-    float dustMask = smoothstep(0.011, 0.003, dustD) * uLiveFeed;
-    float skyBright = smoothstep(0.85, 2.1, dot(col, vec3(0.2126, 0.7152, 0.0722)));
-    col *= 1.0 - dustMask * skyBright * 0.055;
-  }
-
-  // 5. White balance + optical vignette + Real-Time Auto-Exposure (AE) + Blender 4 AgX Filmic tone mapping
+  // Optical vignetting and white balance precede filmic compression.
   col *= vec3(1.0 + uLensWarmth, 1.0, 1.0 - uLensWarmth * 0.88);
   col *= clamp(1.0 - r2 * (uLensVig + uLiveFeed * 0.10), 0.52, 1.0);
   col = agxToneMap(col * uLensExposure * uAutoExposure);
@@ -263,51 +212,13 @@ void main() {
   col = mix(vec3(lumaOut), col, mix(1.12, 1.05, uLiveFeed));
   col = clamp(pow(max(col, vec3(0.0)), vec3(mix(1.08, 1.05, uLiveFeed))), 0.0, 1.0);
 
-  // 6. LIVE TOKYO H.264 / WebRTC 4:2:0 Chroma Subsampling + Faint 8x8 Dark Macroblock Quantization
-  if (uLiveFeed > 0.01) {
-    // 2x2 pixel chroma block subsampling (keeps Y luma razor-sharp, gently softens Cb/Cr chroma!)
-    vec2 cBlockUv = (floor(gl_FragCoord.xy * 0.5) * 2.0 + 1.0) * texel;
-    vec3 cTap = texture(uSceneTex, clamp(cBlockUv, 0.001, 0.999)).rgb;
-    cTap = agxToneMap(cTap * uLensExposure * uAutoExposure);
-    vec3 yccCur = rgbToYCbCr(col);
-    vec3 yccSub = rgbToYCbCr(cTap);
-    vec3 col420 = clamp(yCbCrToRgb(vec3(yccCur.x, mix(yccCur.y, yccSub.y, 0.58), mix(yccCur.z, yccSub.z, 0.58))), 0.0, 1.0);
-    col = mix(col, col420, uLiveFeed * 0.72);
-
-    // Subtle 2.0s WebRTC I-frame keyframe refresh micro-pulse in deep shadows
-    float gopPhase = fract(uTime * 0.5); // 2.0s GOP interval
-    float iFrameSnap = smoothstep(0.06, 0.0, gopPhase);
-    vec2 mbCoord = floor(gl_FragCoord.xy / 8.0);
-    float mbHash = hashGrain(mbCoord + floor(uTime * 0.5) * 7.13) - 0.5;
-    float shadowMask = smoothstep(0.26, 0.02, yccCur.x);
-    col = clamp(col + vec3(mbHash * 0.0085 * shadowMask * uLiveFeed * (1.0 - iFrameSnap * 0.65) * (0.45 + 0.55 * uIsoNoise)), 0.0, 1.0);
-  }
-
-  // 7. Camera-Matched Luminance-Dependent CMOS ISO Noise + High-ISO Night Vertical FPN Banding
-  float lumaFinal = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  float tTick = floor(uTime * 29.97); // Real 29.97fps live broadcast sensor frame cadence!
-  float gLuma = hashGrain(gl_FragCoord.xy + tTick * 17.31) - 0.5;
-  float gR = hashGrain(gl_FragCoord.xy * 0.75 + vec2(31.7, tTick * 11.9)) - 0.5;
-  float gB = hashGrain(gl_FragCoord.xy * 0.75 + vec2(91.3, tTick * 23.1)) - 0.5;
-
-  // Shadows carry ~2.4x more CMOS read-noise than highlights; Ring Light ON reduces uIsoNoise cleanly!
-  float shadowBoost = mix(1.0, 2.35, smoothstep(0.42, 0.03, lumaFinal));
-  float liveGrainScale = uLensGrain * (1.0 + uLiveFeed * (0.65 + uIsoNoise * 1.45));
-  vec3 isoVec = vec3(gLuma) + vec3(gR * 0.55, -0.15 * (gR + gB), gB * 0.62) * (0.35 + 0.65 * uIsoNoise) * uLiveFeed;
-  col = clamp(col + isoVec * liveGrainScale * shadowBoost * (1.0 - lumaFinal * 0.42), 0.0, 1.0);
-
-  // Ultra-subtle CMOS column readout FPN banding (only perceptible in deep dark shadows at night ISO!)
-  if (uLiveFeed > 0.01 && uIsoNoise > 0.35) {
-    float colFpn = (hashGrain(vec2(floor(gl_FragCoord.x * 0.5), 4.2)) - 0.5) * 0.0075;
-    float deepShadow = smoothstep(0.18, 0.01, lumaFinal);
-    col = clamp(col + vec3(colFpn * deepShadow * uLiveFeed * smoothstep(0.35, 1.0, uIsoNoise)), 0.0, 1.0);
-
-    // 2 tiny fixed warm night-ISO hot pixels in peripheral corners (classic real CMOS signature!)
-    float hp1 = step(length(gl_FragCoord.xy - floor(uResolution * vec2(0.184, 0.731))), 0.85);
-    float hp2 = step(length(gl_FragCoord.xy - floor(uResolution * vec2(0.842, 0.193))), 0.85);
-    float hpStr = (hp1 + hp2) * smoothstep(0.45, 0.95, uIsoNoise) * uLiveFeed * deepShadow;
-    col = clamp(col + vec3(0.45, 0.16, 0.14) * hpStr, 0.0, 1.0);
-  }
+  // Low-level, mostly luminance grain in the remote feed. Keep sensor
+  // noise out of the history so stationary details can converge.
+  float lumaFinal = dot(col, vec3(.2126, .7152, .0722));
+  float tick = floor(uTime * 29.97);
+  float grain = hashGrain(gl_FragCoord.xy + tick * 17.31) - .5;
+  float gain = .38 + uLiveFeed * (.25 + .82 * uIsoNoise);
+  col = clamp(col + grain * uLensGrain * gain * (1.25 - lumaFinal), 0., 1.);
 
   fragColor = vec4(col, 1.0);
 }
@@ -325,11 +236,12 @@ export function createCameraPostPass(sceneTex, depthTex, width, height) {
     uNear: { value: 0.05 },
     uFar: { value: 420.0 },
     uFocusDist: { value: 1.85 },
+    uAperture: { value: 0.38 },
     uLensCA: { value: 0.004 },
     uLensBloom: { value: 0.26 },
     uAnamorphic: { value: 0.18 },
     uLensGrain: { value: 0.013 },
-    uLensSharpen: { value: 0.10 },
+    uLensSharpen: { value: 0.1 },
     uLensDof: { value: 0.16 },
     uLensVig: { value: 0.28 },
     uLensExposure: { value: 1.08 },
@@ -353,5 +265,11 @@ export function createCameraPostPass(sceneTex, depthTex, width, height) {
     })
   );
   postScene.add(quad);
-  return { postScene, postCam, uniforms };
+  const meter = createMeter(sceneTex, depthTex, postCam, uniforms);
+  const temporal = createTemporal(sceneTex, depthTex, postCam, uniforms);
+  function capture(renderer, scene, camera, dt, focus, inspect) {
+    temporal.render(renderer, scene, camera);
+    return meter(renderer, camera, dt, focus, inspect);
+  }
+  return { postScene, postCam, uniforms, capture, temporal };
 }

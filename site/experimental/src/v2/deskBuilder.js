@@ -1,12 +1,11 @@
-/**
- * Full 3D Resolute-Styled Granite Sitting Desk + Interactive Clock + Desk Barometer + River Stones + Zabuton.
- *
- * Authentic Japanese sitting-table height (Y = 0.42 m), with a complete carved 3D front face
- * modeled after the Resolute Desk (flanking molded pedestals, carved central heraldic panel,
- * brushed brass pulls, recessed slow-water weir channel, 4 honed volcanic river selector stones,
- * interactive analog Desk Clock, interactive Desk Barometer, and front zabuton sitting cushion).
- */
+/** The desk, its instruments and the weir use metres throughout. */
 
+import { createZabutonMesh } from './zabuton.js';
+export { createZabutonMesh };
+import { weirBed } from './weirBed.js';
+import { createSlab, polishedStone, softenStoneNormals } from './stoneSlab.js';
+import { createClockDialCanvas, createBarometerDialCanvas, pressureAngle } from './deskDials.js';
+import { brushedFinish, makeSlabWear } from './surfaceWear.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createBeveledBox } from './geoUtils.js';
 
@@ -15,6 +14,23 @@ export const DESK_Z = -0.58;
 export const WEIR_MIN_X = -0.44;
 export const WEIR_MAX_X = 0.44;
 export const WEIR_Z = DESK_Z + 0.285;
+
+// Keep the foot seated on the stone even though the face tilts back.
+function addInstrumentFoot(group, finish, trim) {
+  const foot = new THREE.Group();
+  foot.quaternion.copy(group.quaternion).invert();
+  foot.position.set(0,-.078,0).applyQuaternion(foot.quaternion);
+  foot.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),group.rotation.y));
+  for (const [width,height,depth,y,mat] of [
+    [.086,.005,.062,.0025,trim], [.078,.017,.056,.0135,finish]
+  ]) {
+    const part = new THREE.Mesh(createBeveledBox(width,height,depth,.0015,2),mat);
+    part.position.y = y;
+    part.castShadow = part.receiveShadow = true;
+    foot.add(part);
+  }
+  group.add(foot);
+}
 
 function createOrganicStoneGeometry(seed, rx, ry, rz) {
   const geo = new THREE.SphereGeometry(1, 36, 24);
@@ -37,229 +53,11 @@ function createOrganicStoneGeometry(seed, rx, ry, rz) {
   return geo;
 }
 
-/**
- * High-resolution 512x512 dynamic canvas texture for the interactive 3D Executive Desk Clock.
- */
-function createClockDialCanvas() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-
-  function redraw(hourFloat, dayFactor, hoverAmt) {
-    const cx = 256, cy = 256, r = 232;
-    ctx.clearRect(0, 0, 512, 512);
-
-    // Radial brushed obsidian dial face
-    const grad = ctx.createRadialGradient(cx - 40, cy - 50, 10, cx, cy, r);
-    grad.addColorStop(0, '#1a202b');
-    grad.addColorStop(0.75, '#0d1017');
-    grad.addColorStop(1, '#07090e');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Subtle electric-blue minute track ring
-    ctx.strokeStyle = hoverAmt > 0.05 ? 'rgba(42,168,255,0.85)' : 'rgba(30,130,220,0.42)';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r - 14, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // 12 precision baton indices (cardinals accented in electric blue)
-    for (let i = 0; i < 60; i++) {
-      const ang = (i / 60) * Math.PI * 2 - Math.PI / 2;
-      const isHour = i % 5 === 0;
-      const isCard = i % 15 === 0;
-      const rIn = isCard ? r - 56 : isHour ? r - 42 : r - 24;
-      const rOut = r - 18;
-      ctx.strokeStyle = isCard ? '#38b6ff' : isHour ? '#dce6f4' : 'rgba(180,195,215,0.35)';
-      ctx.lineWidth = isCard ? 8 : isHour ? 5 : 2;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * rIn, cy + Math.sin(ang) * rIn);
-      ctx.lineTo(cx + Math.cos(ang) * rOut, cy + Math.sin(ang) * rOut);
-      ctx.stroke();
-    }
-
-    // Sub-dial day/night solar indicator at 6 o'clock
-    ctx.fillStyle = dayFactor > 0.5 ? '#f5b85c' : '#2ea8ff';
-    ctx.beginPath();
-    ctx.arc(cx, cy + 92, 16, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.font = '600 18px system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(210,225,245,0.72)';
-    ctx.textAlign = 'center';
-    ctx.fillText('CHRONO · 24H', cx, cy - 68);
-
-    // Digital subtle readout at bottom
-    const norm = ((hourFloat % 24) + 24) % 24;
-    const hh = String(Math.floor(norm)).padStart(2, '0');
-    const mm = String(Math.floor((norm - Math.floor(norm)) * 60)).padStart(2, '0');
-    ctx.font = '600 26px Consolas, monospace';
-    ctx.fillStyle = '#cbe7ff';
-    ctx.fillText(`${hh}:${mm}`, cx, cy + 142);
-
-    // Soft drop-shadow cast onto the recessed dial by the physical 3D metallic hands!
-    const hAng = ((norm % 12) / 12) * Math.PI * 2 - Math.PI / 2;
-    const mAng = (norm - Math.floor(norm)) * Math.PI * 2 - Math.PI / 2;
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.52)';
-    ctx.lineWidth = 14;
-    ctx.beginPath();
-    ctx.moveTo(cx + 5 - Math.cos(hAng) * 20, cy + 7 - Math.sin(hAng) * 20);
-    ctx.lineTo(cx + 5 + Math.cos(hAng) * 116, cy + 7 + Math.sin(hAng) * 116);
-    ctx.stroke();
-
-    ctx.lineWidth = 9;
-    ctx.beginPath();
-    ctx.moveTo(cx + 6 - Math.cos(mAng) * 26, cy + 8 - Math.sin(mAng) * 26);
-    ctx.lineTo(cx + 6 + Math.cos(mAng) * 164, cy + 8 + Math.sin(mAng) * 164);
-    ctx.stroke();
-    ctx.restore();
-
-    // Subtle dark bezel inner shadow vignette around dial rim
-    const rimGrad = ctx.createRadialGradient(cx, cy, r - 28, cx, cy, r);
-    rimGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    rimGrad.addColorStop(1, 'rgba(0, 0, 0, 0.65)');
-    ctx.fillStyle = rimGrad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    tex.needsUpdate = true;
-  }
-
-  return { texture: tex, redraw };
-}
-
-/**
- * High-resolution 512x512 dynamic canvas texture for the interactive 3D Brass/Gunmetal Desk Barometer.
- */
-function createBarometerDialCanvas() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-
-  const LABELS = [
-    { name: 'STORM', ang: -2.25, col: '#ff7060' },
-    { name: 'RAIN', ang: -1.35, col: '#58b4ff' },
-    { name: 'FOG', ang: -0.45, col: '#9cb3c9' },
-    { name: 'CLOUD', ang: 0.45, col: '#b8cde0' },
-    { name: 'CLEAR', ang: 1.35, col: '#f4c76b' },
-    { name: 'SNOW', ang: 2.25, col: '#c8ecff' },
-  ];
-
-  function redraw(pressureHpa, weatherLabel, hoverAmt) {
-    const cx = 256, cy = 256, r = 232;
-    ctx.clearRect(0, 0, 512, 512);
-
-    // Warm antique ivory-charcoal maritime barometer face
-    const grad = ctx.createRadialGradient(cx - 35, cy - 40, 12, cx, cy, r);
-    grad.addColorStop(0, '#22242a');
-    grad.addColorStop(0.75, '#12141a');
-    grad.addColorStop(1, '#080a0e');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Brass hairline scale ring
-    ctx.strokeStyle = hoverAmt > 0.05 ? 'rgba(242,190,104,0.92)' : 'rgba(196,154,88,0.58)';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r - 16, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Fine barometric pressure ticks (970..1040 hPa)
-    for (let i = 0; i <= 42; i++) {
-      const t = i / 42;
-      const ang = -Math.PI * 0.78 + t * Math.PI * 1.56 - Math.PI / 2;
-      const major = i % 7 === 0;
-      const rIn = major ? r - 48 : r - 30;
-      ctx.strokeStyle = major ? '#e2c086' : 'rgba(210,190,150,0.45)';
-      ctx.lineWidth = major ? 5 : 2;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * rIn, cy + Math.sin(ang) * rIn);
-      ctx.lineTo(cx + Math.cos(ang) * (r - 18), cy + Math.sin(ang) * (r - 18));
-      ctx.stroke();
-    }
-
-    // Weather sector labels along arc
-    ctx.font = '700 20px Consolas, monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (const item of LABELS) {
-      const a = item.ang - Math.PI / 2;
-      const tx = cx + Math.cos(a) * 145;
-      const ty = cy + Math.sin(a) * 145;
-      ctx.fillStyle = item.name === weatherLabel ? '#ffffff' : item.col;
-      ctx.fillText(item.name, tx, ty);
-    }
-
-    ctx.font = '600 18px system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(226,192,134,0.78)';
-    ctx.fillText('BAROMETER · hPa', cx, cy - 62);
-
-    ctx.font = '700 28px Consolas, monospace';
-    ctx.fillStyle = '#f2d9a8';
-    ctx.fillText(`${Math.round(pressureHpa)}`, cx, cy + 124);
-    ctx.font = '600 18px Consolas, monospace';
-    ctx.fillStyle = '#5ac4ff';
-    ctx.fillText(weatherLabel, cx, cy + 156);
-
-    // Soft drop-shadow cast onto the recessed maritime dial by the physical 3D antique-bronze needle!
-    const pNorm = Math.max(0, Math.min(1, (pressureHpa - 970) / 70));
-    const nAng = -Math.PI * 0.78 + pNorm * Math.PI * 1.56 - Math.PI / 2;
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.52)';
-    ctx.lineWidth = 9;
-    ctx.beginPath();
-    ctx.moveTo(cx + 5 - Math.cos(nAng) * 30, cy + 7 - Math.sin(nAng) * 30);
-    ctx.lineTo(cx + 5 + Math.cos(nAng) * 162, cy + 7 + Math.sin(nAng) * 162);
-    ctx.stroke();
-    ctx.restore();
-
-    // Recessed bezel rim ambient occlusion shadow
-    const rimGrad = ctx.createRadialGradient(cx, cy, r - 28, cx, cy, r);
-    rimGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    rimGrad.addColorStop(1, 'rgba(0, 0, 0, 0.65)');
-    ctx.fillStyle = rimGrad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    tex.needsUpdate = true;
-  }
-
-  return { texture: tex, redraw };
-}
-
 export function buildResoluteSittingDesk(textures) {
   const group = new THREE.Group();
   group.name = 'resolute-sitting-desk';
 
-  // Real CC0 scanned photographic PBR materials (honed dark basalt granite + deep espresso black walnut!)
-  const graniteMat = new THREE.MeshPhysicalMaterial({
-    map: textures.granite.map,
-    normalMap: textures.granite.normalMap,
-    normalScale: new THREE.Vector2(0.32, 0.32),
-    roughnessMap: textures.granite.roughnessMap,
-    color: 0xa4a6a8,
-    roughness: 0.78,
-    metalness: 0.05,
-    clearcoat: 0.045,
-    clearcoatRoughness: 0.28,
-  });
+  const graniteMat = polishedStone(textures.slate, makeSlabWear());
 
   const darkGraniteCarvedMat = new THREE.MeshPhysicalMaterial({
     map: textures.resolutePanel.map,
@@ -282,16 +80,19 @@ export function buildResoluteSittingDesk(textures) {
     clearcoatRoughness: 0.36,
   });
 
+  const brushed = brushedFinish();
   const brassMat = new THREE.MeshStandardMaterial({
+    roughnessMap: brushed,
     color: 0xc39951,
-    metalness: 0.86,
-    roughness: 0.36,
+    metalness: 0.91,
+    roughness: 0.395,
   });
 
   const titaniumMat = new THREE.MeshStandardMaterial({
     color: 0x666970,
-    metalness: 0.86,
-    roughness: 0.28,
+    roughnessMap: brushed,
+    metalness: 0.9,
+    roughness: 0.335,
   });
 
   // Subtle recessed titanium hairline inlay with restrained electric-blue micro-edge glow (realistic in daylight & night!)
@@ -354,19 +155,19 @@ export function buildResoluteSittingDesk(textures) {
     }
 
     // Stepped Resolute plinth base resting solidly on the black corporate carpet
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(pedW + 0.04, 0.036, pedD + 0.04), woodTrimMat);
+    const plinth = new THREE.Mesh(createBeveledBox(pedW + 0.04, 0.036, pedD + 0.04, 0.004), woodTrimMat);
     plinth.position.set(px, 0.018, 0);
     plinth.castShadow = true;
     plinth.receiveShadow = true;
     deskGroup.add(plinth);
 
     // Upper cornice molding directly under the mitered granite slab
-    const cornice = new THREE.Mesh(new THREE.BoxGeometry(pedW + 0.03, 0.024, pedD + 0.03), woodTrimMat);
+    const cornice = new THREE.Mesh(createBeveledBox(pedW + 0.03, 0.024, pedD + 0.03, 0.003), woodTrimMat);
     cornice.position.set(px, pedH + 0.028, 0);
     deskGroup.add(cornice);
 
     // Side recessed architectural panels on outer flanks (-X and +X)
-    const sidePanel = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.25, pedD - 0.12), woodTrimMat);
+    const sidePanel = new THREE.Mesh(createBeveledBox(0.018, 0.25, pedD - 0.12, 0.003), woodTrimMat);
     sidePanel.position.set(px + side * (pedW * 0.5 + 0.004), 0.19, 0);
     deskGroup.add(sidePanel);
   }
@@ -380,50 +181,32 @@ export function buildResoluteSittingDesk(textures) {
   deskGroup.add(centerPanel);
 
   // Dark walnut architectural frame molding framing the central Resolute carved shield panel
-  const frameTop = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.026, 0.055), woodTrimMat);
+  const frameTop = new THREE.Mesh(createBeveledBox(0.68, 0.026, 0.055, 0.003), woodTrimMat);
   frameTop.position.set(0, 0.355, 0.245);
   deskGroup.add(frameTop);
-  const frameBot = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.026, 0.055), woodTrimMat);
+  const frameBot = new THREE.Mesh(createBeveledBox(0.68, 0.026, 0.055, 0.003), woodTrimMat);
   frameBot.position.set(0, 0.045, 0.245);
   deskGroup.add(frameBot);
   // Subtle recessed brass hairline accent across the Resolute center frieze
-  const brassFrieze = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.008, 0.012), brassMat);
-  brassFrieze.position.set(0, 0.365, 0.395);
+  const brassFrieze = new THREE.Mesh(createBeveledBox(1.52, 0.008, 0.012, 0.001), brassMat);
+  brassFrieze.position.set(0, 0.368, 0.391);
   deskGroup.add(brassFrieze);
 
   // =========================================================================
   // 2. MITERED HONED GRANITE DESKTOP SLAB WITH RECESSED WATER TROUGH (Y = 0.42m)
   // =========================================================================
-  // Build chamfered mitered granite slab in 4 interlocking beveled blocks framing the water trough!
-  const slabY = DESK_Y - 0.024;
-  const slabH = 0.048;
-  const backSlab = new THREE.Mesh(createBeveledBox(1.56, slabH, 0.615, 0.005, 2), graniteMat);
-  backSlab.position.set(0, slabY, -0.1025);
-  backSlab.castShadow = true;
-  backSlab.receiveShadow = true;
-  deskGroup.add(backSlab);
+  const slab = new THREE.Mesh(createSlab(), graniteMat);
+  slab.name = 'Honed slate worktop';
+  slab.position.y = DESK_Y - 0.024;
+  slab.castShadow = slab.receiveShadow = true;
+  deskGroup.add(slab);
 
-  const frontLip = new THREE.Mesh(createBeveledBox(1.56, slabH, 0.052, 0.005, 2), graniteMat);
-  frontLip.position.set(0, slabY, 0.390);
-  frontLip.castShadow = true;
-  frontLip.receiveShadow = true;
-  deskGroup.add(frontLip);
-
-  for (const side of [-1, 1]) {
-    const cheek = new THREE.Mesh(createBeveledBox(0.26, slabH, 0.164, 0.005, 2), graniteMat);
-    cheek.position.set(side * 0.65, slabY, 0.285);
-    cheek.castShadow = true;
-    cheek.receiveShadow = true;
-    deskGroup.add(cheek);
-  }
-
-  // Recessed wet dark basalt riverbed floor inside the channel (Y = DESK_Y - 0.044)
+  // The recessed bed and the water shader use matching metre-scale UVs.
   const riverbedMat = new THREE.MeshStandardMaterial({
-    map: textures.granite.map,
-    normalMap: textures.granite.normalMap,
-    color: 0x262b33,
-    roughness: 0.22,
-    metalness: 0.08,
+    map: weirBed(),
+    normalMap: textures.sand.normalMap,
+    normalScale: new THREE.Vector2(.28, .28),
+    roughness: .82,
   });
   const riverbed = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.016, 0.170), riverbedMat);
   riverbed.position.set(0, DESK_Y - 0.048, 0.285);
@@ -432,39 +215,39 @@ export function buildResoluteSittingDesk(textures) {
 
   // Brushed titanium trim framing the recessed water channel
   const rimThick = 0.008;
-  const rimBack = new THREE.Mesh(new THREE.BoxGeometry(1.055, 0.006, rimThick), titaniumMat);
+  const rimBack = new THREE.Mesh(createBeveledBox(1.052, 0.006, rimThick, 0.001), titaniumMat);
   rimBack.position.set(0, DESK_Y + 0.002, 0.205);
-  const rimFront = new THREE.Mesh(new THREE.BoxGeometry(1.055, 0.006, rimThick), titaniumMat);
+  const rimFront = new THREE.Mesh(createBeveledBox(1.052, 0.006, rimThick, 0.001), titaniumMat);
   rimFront.position.set(0, DESK_Y + 0.002, 0.365);
-  const rimL = new THREE.Mesh(new THREE.BoxGeometry(rimThick, 0.006, 0.168), titaniumMat);
+  const rimL = new THREE.Mesh(createBeveledBox(rimThick, 0.006, 0.152, 0.001), titaniumMat);
   rimL.position.set(-0.522, DESK_Y + 0.002, 0.285);
-  const rimR = new THREE.Mesh(new THREE.BoxGeometry(rimThick, 0.006, 0.168), titaniumMat);
+  const rimR = new THREE.Mesh(createBeveledBox(rimThick, 0.006, 0.152, 0.001), titaniumMat);
   rimR.position.set(0.522, DESK_Y + 0.002, 0.285);
   deskGroup.add(rimBack, rimFront, rimL, rimR);
 
-  const interactiveGroup = new THREE.Group();
-  interactiveGroup.position.set(0, 0, DESK_Z);
-  group.add(interactiveGroup);
-
-  // Subtle electric-blue ruler ticks along front edge of water trough
+  // Inset the graduations in the front lip in a single draw call.
+  const weirTicks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.004, 0.002, 1), electricBlueEmissive, 11);
+  const tick = new THREE.Matrix4();
   for (let i = 0; i <= 10; i++) {
-    const tx = -0.44 + (i / 10) * 0.88;
-    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.002, i % 5 === 0 ? 0.016 : 0.010), electricBlueEmissive);
-    tick.position.set(tx, DESK_Y + 0.0025, 0.382);
-    interactiveGroup.add(tick);
+    const x = THREE.MathUtils.lerp(WEIR_MIN_X, WEIR_MAX_X, i / 10);
+    tick.makeScale(1, 1, i % 5 === 0 ? 0.016 : 0.010);
+    weirTicks.setMatrixAt(i, tick.setPosition(x, DESK_Y + 0.0008, DESK_Z + 0.382));
   }
+  group.add(weirTicks);
 
   // =========================================================================
   // Draggable Weir River Stone seated directly inside the calm recessed water channel!
   const weirStoneMat = new THREE.MeshPhysicalMaterial({
-    map: textures.granite.map,
-    normalMap: textures.granite.normalMap,
-    color: 0x242830,
+    map: textures.slate.map,
+    normalMap: textures.slate.normalMap,
+    normalScale: new THREE.Vector2(0.09, 0.09),
+    color: 0x72788a,
     roughness: 0.22,
     metalness: 0.06,
     clearcoat: 0.65,
     clearcoatRoughness: 0.14,
   });
+  weirStoneMat.onBeforeCompile = softenStoneNormals;
   const weirStone = new THREE.Mesh(createOrganicStoneGeometry(9.4, 0.056, 0.042, 0.046), weirStoneMat);
   weirStone.position.set(0, DESK_Y - 0.004, WEIR_Z);
   weirStone.castShadow = true;
@@ -491,12 +274,7 @@ export function buildResoluteSittingDesk(textures) {
   clockHousing.userData = { kind: 'clock' };
   clockGroup.add(clockHousing);
 
-  const clockStand = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.022, 0.056), titaniumMat);
-  clockStand.position.set(0, -.067*Math.cos(.22), -.067*Math.sin(.22));
-  clockStand.quaternion.copy(clockGroup.quaternion).invert()
-    .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0), -.34));
-  clockStand.castShadow = true;
-  clockGroup.add(clockStand);
+  addInstrumentFoot(clockGroup, titaniumMat, woodTrimMat);
 
   const clockFace = new THREE.Mesh(
     new THREE.CircleGeometry(0.060, 40),
@@ -591,12 +369,7 @@ export function buildResoluteSittingDesk(textures) {
   baroBezel.userData = { kind: 'barometer' };
   baroGroup.add(baroBezel);
 
-  const baroStand = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.022, 0.056), woodTrimMat);
-  baroStand.position.set(0, -.067*Math.cos(.22), -.067*Math.sin(.22));
-  baroStand.quaternion.copy(baroGroup.quaternion).invert()
-    .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0), .34));
-  baroStand.castShadow = true;
-  baroGroup.add(baroStand);
+  addInstrumentFoot(baroGroup, woodTrimMat, brassMat);
 
   const baroFace = new THREE.Mesh(
     new THREE.CircleGeometry(0.060, 40),
@@ -644,8 +417,7 @@ export function buildResoluteSittingDesk(textures) {
     clockMinPivot.rotation.z = mAngle;
     clockSecPivot.rotation.z = sAngle;
 
-    const pNorm = Math.max(0, Math.min(1, (pressureHpa - 970) / 70));
-    baroNeedlePivot.rotation.z = -(-Math.PI * 0.78 + pNorm * Math.PI * 1.56);
+    baroNeedlePivot.rotation.z = -pressureAngle(pressureHpa);
   }
 
   // =========================================================================
@@ -677,11 +449,12 @@ export function buildResoluteSittingDesk(textures) {
     graniteMat,
     woodTrimMat,
     brassMat,
+    titaniumMat,
     deskContactAoMat,
     deskGroup,
-    setDepthOnlyProxy() { zabuton.visible = false; },
+    zabuton,
     weirStone,
-    weirTicks: interactiveGroup,
+    weirTicks,
     clockGroup,
     clockDial,
     baroGroup,
@@ -690,33 +463,4 @@ export function buildResoluteSittingDesk(textures) {
     setStaticVisible,
     updateInstruments,
   };
-}
-
-/**
- * Helper to create a plump, slightly tufted Japanese zabuton sitting cushion with soft pillow edges.
- */
-export function createZabutonMesh(w, h, d, material) {
-  const geo = new THREE.BoxGeometry(w, h, d, 14, 4, 14);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i);
-    let y = pos.getY(i);
-    let z = pos.getZ(i);
-    const nx = x / (w * 0.5);
-    const nz = z / (d * 0.5);
-    const edgeFalloff = Math.max(0, 1.0 - (nx * nx * 0.45 + nz * nz * 0.45));
-    // Soft pillow dome + subtle center tuft dimple
-    const r = Math.hypot(nx, nz);
-    const tuft = -0.18 * Math.exp(-r * r * 14.0);
-    const pinch = 0.45 + 0.55 * Math.pow(edgeFalloff, 0.55);
-    y = y * pinch + (y > 0 ? tuft * h : 0);
-    // Slightly soften square corners
-    const cornerPull = 1.0 - 0.06 * Math.abs(nx * nz);
-    pos.setXYZ(i, x * cornerPull, y, z * cornerPull);
-  }
-  geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, material);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
 }

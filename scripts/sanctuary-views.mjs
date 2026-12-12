@@ -2,7 +2,7 @@
 // the training data so close-up comparisons use genuinely unseen views.
 import { writeFileSync } from 'node:fs';
 import { Vector3 } from 'three';
-import { constrainCamera, furniture } from '../site/experimental/src/v2/roomNavigation.js';
+import { constrainCamera, furniture, tripodHulls } from '../site/experimental/src/v2/roomNavigation.js';
 
 const start = new Vector3(0, 0.98, 1.446);
 const training = [],
@@ -10,10 +10,10 @@ const training = [],
 const poses = new Set();
 let seed = 1628;
 const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-function add(set, eye, target, region) {
-  const p = constrainCamera(start, eye, false, [], new Vector3());
+function add(set, eye, target, region, previous = start) {
+  const p = constrainCamera(previous, eye, false, [], new Vector3());
   if (p.distanceTo(eye) > 0.02 || p.distanceTo(target) < 0.21) return false;
-  for (const [a, b, c, d, top, bottom] of furniture) {
+  for (const [a, b, c, d, top, bottom] of [...furniture, ...tripodHulls]) {
     if (
       p.x > a - 0.094 &&
       p.x < b + 0.094 &&
@@ -63,14 +63,18 @@ for (const [name, count, focus, near, far, dx, dy] of regions) {
 }
 for (const [name, from, to, target] of [
   ['bonsai approach', [-0.35, 0.98, 0.48], [-0.99, 0.72, -0.12], [-1.26, 0.59, -0.76]],
-  ['low garden pan', [-0.31, 0.72, 0.54], [-0.31, 0.75, 1.44], [-1.28, 0.24, 1.13]],
+  ['low garden pan', [-0.31, 0.72, 0.54], [-0.34, 0.75, 0.99], [-1.28, 0.24, 1.13]],
   ['behind desk', [1.22, 1.28, -1.4], [-0.58, 1.25, -1.4], [0, 0.6, 1.02]],
   ['window approach', [1.2, 1.32, 0.36], [1.2, 1.32, -1.37], [0, 1.22, -1.78]],
 ]) {
+  // Leave the docking rail before descending. Test the continuous path
+  // between consecutive views, including clearance around the tripod.
+  let previous = new Vector3(0, 0.98, 0.48);
   for (let i = 0; i < 8; i++) {
     const eye = new Vector3(...from).lerp(new Vector3(...to), i / 7);
-    if (!add(validation, eye, new Vector3(...target), name))
-      throw new Error('Blocked validation view at ' + name);
+    if (!add(validation, eye, new Vector3(...target), name, previous))
+      throw new Error('Blocked validation view at ' + name + ' frame ' + i);
+    previous = eye;
   }
 }
 if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify({ training, validation }, null, 2));

@@ -16,7 +16,7 @@ export const DEMOS = [
     summary:
       'Drag the river stone back to suspend the handkerchief. Let go to resume the drop, or catch a fold as it falls.',
     whyItMatters:
-      'A sideways stroke wipes water off the basalt. Pull up to lift, then let go. The stone remembers where you interrupted the drop.',
+      'Pull up to lift the linen. Wipe across the slate to dry it. The slider beside the title moves the stone even when you zoom in.',
     specs: [],
     contextualNote: (t) =>
       t > 0.99 ? 'Tap the linen drawer to replay.' : 'Touch a fold to take hold of it.',
