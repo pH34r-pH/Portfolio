@@ -91,7 +91,13 @@ export class WeatherSystem {
     this.mode = 'manual';
     this.locationLabel = '';
     this.target = { ...WEATHER_PRESETS[0] };
-    this.state = { ...this.target, lightning: 0, flashX: 0.5, wind: 0, travel: 0, film: 0, hour: 12 };
+    this.state = {
+      ...this.target,
+      lightning: 0, flashX: 0.5, wind: 0, travel: 0, film: 0, hour: 12, time: 0,
+      sunDir: new THREE.Vector3(0, 0.55, -0.83).normalize(),
+      strike: new THREE.Vector3(0, 235, -1200), strikeStart: false,
+      distantRain: 0, front: 0,
+    };
     this.lightningTimer = 3.5;
     this.flashAge = 1;
     this.setPrecipitation = createPrecipitation(this.group);
@@ -101,6 +107,7 @@ export class WeatherSystem {
     this.presetIdx = ((idx % WEATHER_PRESETS.length) + WEATHER_PRESETS.length) % WEATHER_PRESETS.length;
     this.mode = isLive ? 'live' : 'manual';
     this.target = { ...WEATHER_PRESETS[this.presetIdx] };
+    this.state.front = this.target.rain > this.state.rain+.15 ? 1 : 0;
     return this.target;
   }
 
@@ -148,12 +155,19 @@ export class WeatherSystem {
 
   updateLightning(dt) {
     const state = this.state;
+    state.strikeStart = false;
     this.flashAge += dt;
     if (state.storm > 0.35) {
       this.lightningTimer -= dt;
       if (this.lightningTimer <= 0) {
         this.flashAge = 0;
         state.flashX = 0.16 + Math.random() * 0.68;
+        // One source for the sky glow, the light entering the window and
+        // the acoustic arrival. The return stroke shares the same source.
+        const azimuth = (state.flashX - .5) * 1.78;
+        const range = 535 + 1520 * Math.random();
+        state.strike.set(range * Math.sin(azimuth), 125 + 185 * Math.random(), -range * Math.cos(azimuth));
+        state.strikeStart = true;
         this.lightningTimer = 4.4 + Math.random() * 9.2;
       }
     }
@@ -165,10 +179,18 @@ export class WeatherSystem {
   update(dt, time, dayFactor, hour = 12) {
     const state = this.state;
     const rate = 1 - Math.exp(-dt * 1.85);
-    for (const key of CLIMATE_KEYS) state[key] += (this.target[key] - state[key]) * rate;
+    state.front = Math.max(0, state.front - dt*.82);
+    state.distantRain += (this.target.rain-state.distantRain)*(1-Math.exp(-dt*4.6));
+    for (const key of CLIMATE_KEYS) {
+      // The outer wards disappear first. Drops reach the glass only as
+      // the approaching front passes the nearer roofs.
+      if (state.front>.17 && key==='rain') continue;
+      state[key] += (this.target[key] - state[key]) * rate;
+    }
     state.label = this.target.label;
     state.id = this.target.id;
     state.hour = hour;
+    state.time = time;
     const gust =
       0.34 * Math.sin(time * 0.69) + 0.21 * Math.sin(time * 1.37 + 0.8) + 0.16 * Math.cos(time * 0.32);
     state.wind = -(1.2 + state.rain + state.storm * 3.9) * (1 + gust);

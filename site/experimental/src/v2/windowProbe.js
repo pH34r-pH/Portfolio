@@ -1,4 +1,5 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { CITY } from './cityProjection.js';
 
 // A desk-height view through the glass, reusing just the live exterior
 // shader. Match the 126-degree, 4:3 projection from the centre of the desk.
@@ -13,11 +14,11 @@ export const windowView = /* glsl */ `
 export function createWindowProbe(sky) {
   const target = new THREE.WebGLRenderTarget(256, 192, {
     type: THREE.HalfFloatType,
-    depthBuffer: false,
+    depthBuffer: true,
     generateMipmaps: true,
     minFilter: THREE.LinearMipmapLinearFilter,
   });
-  const camera = new THREE.PerspectiveCamera(126, 4 / 3, 0.1, 425);
+  const camera = new THREE.PerspectiveCamera(126, 4 / 3, 0.1, CITY.far);
   camera.position.set(0, 0.67, -0.63);
   const backdrop = sky.clone();
   let next = 0,

@@ -29,7 +29,9 @@ import { gardenControls, gardenPose } from './gardenView.js';
 import { createSplatSanctuary } from './splatRoomLoader.js';
 import { createWeirSplashSystem } from './weirSplashPhysics.js';
 import { buildDowntownCity } from './cityBuilder.js';
+import { CITY } from './cityProjection.js';
 import { WeatherSystem } from './weatherSystem.js';
+import { cloudShadow } from './shinjukuAir.js';
 import { createHeroShowcase, HERO_CENTER } from './heroShowcase.js';
 import { buildPhysicalCameraTripod, TRIPOD_LENS_POS } from './cameraTripod.js';
 import { buildAcousticProps } from './acousticProps.js';
@@ -111,7 +113,7 @@ async function bootstrap() {
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0x0b101b, 0.0045);
 
-  const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.05, 420);
+  const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.05, CITY.far);
 
   const isMobileGPU = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || (navigator.maxTouchPoints > 1 && Math.min(window.innerWidth, window.innerHeight) < 900);
 
@@ -160,7 +162,9 @@ async function bootstrap() {
   scene.add(splatRoom.group);
   let usingSplatRoom = false;
 
-  const city = buildDowntownCity(textures);
+  const detailPlate = !isMobileGPU && renderer.capabilities.maxTextureSize >= 4096 &&
+    !navigator.connection?.saveData && (navigator.deviceMemory ?? 8) >= 6;
+  const city = buildDowntownCity(textures, detailPlate);
   scene.add(city.group);
   const windowProbe = createWindowProbe(city.sky);
   office.indirect.attachDesk(desk.graniteMat, windowProbe.texture);
@@ -1508,7 +1512,13 @@ async function bootstrap() {
     }
 
     // 2. Update Weather System & Interactive Physical 3D Desk Clock + Brass Barometer
+    const solarHour = THREE.MathUtils.clamp(activeHour, 5.5, 20);
+    const azimuth = (solarHour - 11) * .207;
+    sunLight.position.x = 4.86 * Math.sin(azimuth);
+    sunLight.position.y = 1.18 + 2.24 * Math.sin((solarHour - 5.5) * Math.PI / 14.5);
+    weather.state.sunDir.subVectors(sunLight.position, sunLight.target.position).normalize();
     const wx = weather.update(dt, time, dayFactor, activeHour);
+    if (wx.strikeStart) audio.playThunder(wx.strike, camera.position);
     desk.updateInstruments(activeHour, wx.pressure, time);
     const baroKey = `${Math.round(wx.pressure)}_${wx.label}_${dragMode === 'barometer' ? 1 : 0}`;
     if (baroKey !== lastBaroDrawKey) {
@@ -1525,12 +1535,9 @@ async function bootstrap() {
     // The garden streaming in must never turn down the room lights.
     const overcast = THREE.MathUtils.smoothstep(wx.cloudCover, .16, .98);
     const lights = sourceBalance(dayFactor,twilight,overcast);
+    lights.sun *= cloudShadow(wx, wx.sunDir, time, sunLight.target.position);
     const { sky } = lights;
     const sun = lights.sun / 5.655;
-    const solarHour = THREE.MathUtils.clamp(activeHour, 5.5, 20);
-    const azimuth = (solarHour - 11) * .207;
-    sunLight.position.x = 4.86 * Math.sin(azimuth);
-    sunLight.position.y = 1.18 + 2.24 * Math.sin((solarHour - 5.5) * Math.PI / 14.5);
     scene.environmentIntensity = .086 + .624 * sky;
     sunLight.intensity = lights.sun;
     sunLight.color.setRGB(1, .84 - twilight * .36, .65 - twilight * .46);
@@ -1540,7 +1547,8 @@ async function bootstrap() {
     office.spillLight.intensity = lights.spill;
     office.oil.update(dt,time,lights.oil);
     office.indirect.update(sun, sky + wx.lightning * .65, lights.lamp, twilight, lights.hall);
-    lightningLight.intensity = wx.lightning * 6.5;
+    lightningLight.position.copy(wx.strike);
+    lightningLight.intensity = wx.lightning * 8.3 / (1 + wx.strike.lengthSq() * 8.9e-7);
 
     // Update exterior atmospheric fog color & density to match time of day + weather
     scene.fog.color.copy(fogNight).lerp(fogDay, dayFactor)
@@ -1702,7 +1710,7 @@ async function bootstrap() {
     hero.optics.setDetail(renderDetail);
     hero.waterUniforms.uRing.value=ringVal;
     hero.waterUniforms.uDetail.value = renderDetail;
-    hero.waterUniforms.uSunDir.value.subVectors(sunLight.position, sunLight.target.position).normalize();
+    hero.waterUniforms.uSunDir.value.copy(wx.sunDir);
     hero.waterUniforms.uSunPower.value = sun;
     camera.getWorldDirection(camFwdVec);
 

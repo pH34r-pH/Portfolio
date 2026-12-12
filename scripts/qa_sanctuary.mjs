@@ -72,7 +72,7 @@ try {
         .replace(
           '  selectDemo(0, false);',
           `
-       window.qa={scene,camZoomSpring,office,officeIBL,post,weather,sunLight,
+       window.qa={scene,city,camZoomSpring,office,officeIBL,post,weather,sunLight,
          getDetail:()=>typeof renderDetail === 'number' ? Math.round(renderDetail * 100) : undefined,
          setSky:(h,preset)=>{
            clockMode='manual'; manualHour=h;
@@ -81,7 +81,7 @@ try {
            daySpring.target=daySpring.value=solar.dayFactor;
            twilightSpring.target=twilightSpring.value=solar.twilight;
            const sky=weather.setPreset(preset);
-           Object.assign(weather.state,sky,{film:sky.rain,lightning:0});
+           Object.assign(weather.state,sky,{film:sky.rain,lightning:0,front:0,distantRain:sky.rain});
          },
          sceneRT,renderer,cabinet,cloth,splatRoom,hero,desk,weirSplash,camera,raycastScene,props,
          plant:(x,z,yaw,height=.76,pitch=-.29)=>{
@@ -128,7 +128,10 @@ try {
     console.log(name, await page.locator('#hud-fps').textContent());
     return png;
   };
-  if (process.argv.includes('--finishes')) {
+  if (process.argv.includes('--skyline')) {
+    const { checkSkyline } = await import('./sanctuary-skyline.mjs');
+    await checkSkyline(page, shot);
+  } else if (process.argv.includes('--finishes')) {
     const { checkFinishes } = await import('./sanctuary-finishes.mjs');
     await checkFinishes(page, shot);
   } else if (process.argv.includes('--plume')) {
