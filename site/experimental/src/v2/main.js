@@ -3,6 +3,8 @@
  * scene with the streamed botanical captures and rigid drawer panels.
  * The camera runs after water, glass, splat updates and the selective mirror.
  */
+import { createShadowRefresh } from './shadowRefresh.js';
+import { createDeskProjector } from './deskProjector.js';
 import { createRenderBudget, renderRatio } from './renderBudget.js';
 import { prepareMaterials } from './prepareMaterials.js';
 import { stoneRoll } from './weirStone.js';
@@ -158,7 +160,7 @@ async function bootstrap() {
   const city = buildDowntownCity(textures);
   scene.add(city.group);
   const windowProbe = createWindowProbe(city.sky);
-  office.indirect.attachDesk(desk.graniteMat, windowProbe.texture, isMobileGPU);
+  office.indirect.attachDesk(desk.graniteMat, windowProbe.texture);
   splatRoom.film.uWindowMap.value = windowProbe.texture;
 
   const weather = new WeatherSystem();
@@ -218,7 +220,7 @@ async function bootstrap() {
   // Anchor the dial feet on the granite. Filter the sun over the same
   // physical footprint at both shadow resolutions.
   sunLight.shadow.normalBias = 0.003;
-  sunLight.shadow.radius = 2.6 * (shadowRes / 1024);
+  sunLight.shadow.radius = 1.1 * (shadowRes / 1024);
   sunLight.shadow.intensity = .94;
   scene.add(sunLight, sunLight.target);
 
@@ -233,7 +235,7 @@ async function bootstrap() {
   deskLamp.shadow.bias = -0.00018;
   deskLamp.shadow.normalBias = 0.0035;
   scene.add(deskLamp, deskLamp.target);
-  office.hallwaySpot.shadow.normalBias = 0.016;
+  deskLamp.shadow.radius = 2.8 * (shadowRes / 1024);
 
   // 4. Subtle Ambient Hemisphere Fill (dark charcoal carpet bounce + sky/office ceiling)
   const hemiLight = new THREE.HemisphereLight(0x6e85a8, 0x12141a, 0.42);
@@ -248,10 +250,13 @@ async function bootstrap() {
 
   // 6. V12 Camera-Mounted Studio LED Ring Light (5200K soft beauty-dish SpotLight + close fill!)
   const ringSpotLight = new THREE.SpotLight(0xfff6eb, 0.0, 5.4, Math.PI * 0.36, 0.88, 1.42);
-  ringSpotLight.castShadow = false;
+  const refreshShadows = createShadowRefresh(renderer, sunLight, deskLamp, ringSpotLight, isMobileGPU);
   scene.add(ringSpotLight, ringSpotLight.target);
   const ringFillLight = new THREE.PointLight(0xfff4e6, 0.0, 2.8, 1.6);
   scene.add(ringFillLight);
+  const projectDesk = createDeskProjector(renderer, desk, hero, cloth, deskLamp, ringSpotLight, isMobileGPU);
+  Object.assign(splatRoom.film, projectDesk.uniforms);
+  Object.assign(hero.waterUniforms, projectDesk.uniforms);
 
   // 8. V12 Airborne Sunlit & Lamp-Lit Office Dust Motes (140 soft bokeh motes drifting lazily in 3D!)
   const dustCount = 140;
@@ -1362,13 +1367,15 @@ async function bootstrap() {
   const fogDay = new THREE.Color(0x9cb4cc);
   const fogCloud = new THREE.Color(0x7c8a98);
   const fogTwi = new THREE.Color(0x8a5238);
-  let shadowPose = null;
-  function shadowKey(hour, weirX) {
-    const roomKey = [activeCamId, tripod.group.visible, Math.round(hour * 120), props.shadowRevision];
+  const deskBounds = new THREE.Box3(new THREE.Vector3(-.8, .4, -1), new THREE.Vector3(.8, .69, -.14));
+  const worktopView = new THREE.Frustum(), worktopVP = new THREE.Matrix4();
+  function shadowKey(weirX) {
+    const roomKey = [activeCamId, tripod.group.visible, props.shadowRevision,
+      Math.round(desk.clockGroup.scale.x * 512), Math.round(desk.baroGroup.scale.x * 512)];
     if (cabinet.parked) return roomKey.join('/');
-    if (cabinet.busy || activeDemoIdx === 1 || activeDemoIdx === 3) return null;
-    const linen = cloth.mesh.geometry.attributes.position.version;
-    return [...roomKey, activeDemoIdx, linen, Math.round(weirX * 2048)].join('/');
+    if (cabinet.busy || activeDemoIdx === 1) return null;
+    if (activeDemoIdx === 3) roomKey.push(hero.incense.shadowRevision);
+    return [...roomKey, activeDemoIdx, Math.round(weirX * 2048)].join('/');
   }
   const prepareDrawer = prepareMaterials(renderer, scene, camera, hero, mirror.view);
   let fpsAccum = 0;
@@ -1432,10 +1439,7 @@ async function bootstrap() {
     // 3. Update the environment map and switch to the decoded regions once sorted.
     scene.environment = officeIBL.update(dayFactor, twilight, wx.cloudCover, wx.lightning);
     const splatReady = splatRoom.isReady();
-    if (splatReady && !usingSplatRoom) {
-      office.hallwaySpot.castShadow = false;
-      usingSplatRoom = true;
-    }
+    usingSplatRoom = splatReady;
     scene.environmentRotation.y = officeIBL.iblReadyCount >= officeIBL.neededCount ? Math.PI / 2 : 0;
     // Cloud hides direct sun long before it extinguishes the sky dome.
     // The garden streaming in must never turn down the room lights.
@@ -1722,16 +1726,8 @@ async function bootstrap() {
       }
     }
 
-    // Cloth supplies a silhouette shadow. The remaining sculptures have a
-    // moving soft penumbra and actual key-light shadows on the live slab.
-    const heroShadowInfo = {
-      pos: fVis ? hero.ferroMesh.position : pVis ? hero.prismGroup.position : hero.incense.group.position,
-      strength: paused ? 0 : cabinet.lift * (fVis*.80+pVis*.36+iVis*.40),
-      radius: fVis?.22:pVis?.155:.13
-    };
-
-    splatRoom.overlay.visible = weirSplash.wet || heroShadowInfo.strength > .001;
-    splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, heroShadowInfo, camera, {
+    splatRoom.overlay.visible = weirSplash.wet;
+    splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, camera, {
       coverage: groveCoverage,
       weather: {direction: hero.waterUniforms.uSunDir.value, sun, sky, hour: solarHour, lamp: deskLamp.intensity}
     });
@@ -1739,12 +1735,12 @@ async function bootstrap() {
       && Math.abs(activeYaw)<.05 && camera.position.z>.25 && activePitch>.1 && activePitch<.7);
     needsSnapshot=wx.film>.02 || (!paused && (!!pVis || !isMobileGPU || (weirView && weirSplash.intercepted > 0)));
     hero.waterUniforms.uHasRefract.value=needsSnapshot?1:0;
-    // The crystal casts an analytic shadow. Its animation and the ring
-    // light do not invalidate the sun or lamp maps. Keep every sample
-    // for moving opaque subjects, and track the actual linen vertices.
-    const nextPose = splatReady ? shadowKey(solarHour, weirX) : null;
-    renderer.shadowMap.autoUpdate = nextPose === null || shadowPose !== nextPose;
-    shadowPose = nextPose;
+    // Keep moving light filters independent of the full-room depth maps.
+    const nextPose = splatReady ? shadowKey(weirX) : null;
+    worktopView.setFromProjectionMatrix(worktopVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    projectDesk(hero.waterUniforms.uSunDir.value, activeDemoIdx, nextPose, cabinet.parked,
+      !cabinet.parked || worktopView.intersectsBox(deskBounds));
+    refreshShadows(nextPose, Math.round(solarHour * 120));
     renderer.setRenderTarget(sceneRT);
     if (splatReady && !away && dragMode==='none' && (activeDemoIdx===0 || !cabinet.busy)) prepareDrawer();
     mirror.render(renderer, camera, paused || weirView ? -1 : activeDemoIdx, cabinet.lift, renderDetail);

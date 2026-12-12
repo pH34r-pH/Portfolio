@@ -138,7 +138,10 @@ try {
     await page.screenshot({ path: path.join(out, name + '.png') });
     console.log(name, await page.locator('#hud-fps').textContent());
   };
-  if (process.argv.includes('--contact')) {
+  if (process.argv.includes('--shadows')) {
+    const { checkShadows } = await import('./sanctuary-shadows.mjs');
+    await checkShadows(page, shot);
+  } else if (process.argv.includes('--contact')) {
     await wait(() => window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy);
     await page.keyboard.press('4');
     await wait(() => qa.cabinet.active === 3 && !qa.cabinet.busy);

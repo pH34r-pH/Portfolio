@@ -32,7 +32,19 @@ The 193,461-byte visibility file includes five solar directions plus the desk la
 
 The near view uses independent sun and lamp depth maps of the unculled tree. Each has a blocker-distance channel to widen soft shadows away from contact on rigid surfaces. On the mobile path the maps are 768 × 1024 and 576 × 768, about 3.52 MiB together before driver overhead. The sun map follows direction changes. The fixed desk lamp map is reusable. View changes and small tip movements leave the cached silhouettes in place. Context restoration rebuilds both. Sky visibility modulates ambient illumination separately from direct light.
 
-The office adds a 16 × 13 × 16 diffuse lighting grid. Its four first-order coefficients per light group use 53,248 bytes. Each cell was sampled along 1,024 directions through a simplified room. Window light, sunlight, lamp and interior bounce respond to the clock and weather. Mobile desk shadows use analytic silhouettes for the controls, cup, notepad and pencil.
+The office adds a 16 × 13 × 16 diffuse lighting grid. Its four first-order coefficients per light group use 53,248 bytes. Each cell was sampled along 1,024 directions through a simplified room. Window light, sunlight, lamp and interior bounce respond to the clock and weather. On both graphics tiers, the actual controls, cup, notepad and pencil now cast into a worktop projection.
+
+### Shadows between objects
+
+A 31,836-triangle proxy projects the redwood and pot onto the plaster, floor, lamp and stand. It stays in place while the camera crosses between splats and inspection geometry. The stand blends this projection with the detailed maps as the near tree appears. The proxy recovers the overall crown silhouette. Gaps between individual needles can differ. Only the sun and task lamp use these tree maps.
+
+The moving sun passes through the window opening and its two vertical mullions. A separate 256 × 1024 lossless texture stores the fixed hallway, lamp, lantern and broad window contributions for the floor and two walls. The texture contains visibility and irradiance, so light intensity and colour can still change. Rebuild it after moving fixed furniture or changing the room openings.
+
+The worktop uses one RGBA target with a tile each for the sun, desk lamp and camera ring. Each tile covers 1.68 × 0.96 metres at 640 × 320 on mobile or 1024 × 512 on desktop. RGB stores light transmitted through the layered linen, crystal or smoke. Alpha stores the inverse height of the highest blocker. The receiver uses this distance to filter the shadow edge and samples the ring around its rim. The direct lights dim independently. Reflections and ambient bounce remain separate. This approximates finite emitters using one projection per light, so it cannot resolve every partially overlapping layer. The wet film and weir reuse the same light paths.
+
+The room depth maps update separately. Moving the camera with the LED on refreshes its projection. Changing only the sun direction refreshes the solar projection. Settled cloth retains its tiles until a change to geometry, moisture, finish or light position. The worktop pass can stop when the drawers are closed and the desk is out of view. Smoke changes update the coloured projections. Moving ash and each half millimetre of burn invalidate the opaque shadow maps.
+
+The shadow walkthrough checks the GPU targets while the clock changes from 11 AM to 2 PM, then changes moissanite to ruby and checks the transmitted colour. It records the plume before and after a downward swipe. The separate smoke test tracks individual particles under angled and overhead puffs, downward swipes and constant airflow at two detail levels and two frame rates.
 
 ## Relightable Gaussian experiment
 
@@ -74,6 +86,7 @@ Use the [V17 tools](sanctuary-v17.md) from the repository root with fresh scratc
 
 ```sh
 node scripts/bake_office_probes.mjs
+node scripts/bake-room-sources.mjs
 node scripts/bake_grove_visibility.mjs
 node scripts/export_redwood_master.mjs <master>
 blender -b --factory-startup --python-exit-code 1 -P scripts/render_redwood_desk.py -- <master> <portrait>
@@ -92,6 +105,13 @@ node scripts/test-sanctuary-wood.mjs
 node scripts/test-redwood-blades.mjs
 node scripts/test-sanctuary-office.mjs
 node scripts/test-tree-shadow.mjs
+node scripts/test-tree-room-shadow.mjs
+node scripts/test-room-sources.mjs
+node scripts/test-desk-projector.mjs
+node scripts/test-desktop-transmission.mjs
+node scripts/test-incense-buoyancy.mjs
+node scripts/qa_sanctuary.mjs <run>/light-phone --dense --shadows
+node scripts/qa_sanctuary.mjs <run>/light-desktop --desktop --shadows
 node scripts/test-sanctuary-transport.mjs
 node scripts/qa_sanctuary.mjs <photos> --tree --fixed
 node scripts/qa_sanctuary.mjs <fallback> --tree --fixed --flat

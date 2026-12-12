@@ -37,9 +37,9 @@ export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, show
   const light = new THREE.Color();
   const shade = new THREE.Color(0.91, 0.95, 0.86);
 
-  function update(dayFactor, twilight, lightning, ringVal, heroShadow, camera, state) {
+  function update(dayFactor, twilight, lightning, ringVal, camera, state) {
     const { coverage } = state;
-    updateFilm(overlay.material.uniforms, dayFactor, ringVal, heroShadow);
+    updateFilm(overlay.material.uniforms, dayFactor, ringVal);
     const visible = cull(camera);
     if (visible.tree && !tree) tree = streamRedwood(group);
     const day = Math.round(dayFactor * 512) / 512;
@@ -186,11 +186,7 @@ function lightGarden(garden, visible, mix, day, light) {
   }
 }
 
-function updateFilm(uniforms, day, ring, hero) {
+function updateFilm(uniforms, day, ring) {
   uniforms.uDayFactor.value = day;
   uniforms.uRingLight.value = ring;
-  if (!hero) return;
-  uniforms.uHeroPos.value.copy(hero.pos);
-  uniforms.uHeroShadowStrength.value = hero.strength;
-  uniforms.uHeroShadowRadius.value = hero.radius;
 }

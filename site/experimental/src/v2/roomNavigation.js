@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createTreeRoomShadow } from './treeRoomShadow.js';
 
 // World-space low-poly collision hulls. Kept separate from the splat depth
 // pass. Format: xmin, xmax, zmin, zmax, top, bottom (metres).
@@ -146,6 +147,7 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
     uTreeAir: { value: new THREE.Vector2() },
   };
   const fade = createGroveTransition();
+  const castIntoRoom = createTreeRoomShadow(scene, renderer, sun, lamp, mobile, uniforms);
   let loading = false,
     shadows,
     group;
@@ -159,6 +161,7 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
   const frustum = new THREE.Frustum();
   const vp = new THREE.Matrix4();
   return (camera, day, twilight, lightning, ring, detail = 1, air = {}) => {
+    castIntoRoom();
     const distance = camera.position.distanceTo(center);
     if (!group && (loading || distance >= 1.52)) return 0;
     frustum.setFromProjectionMatrix(

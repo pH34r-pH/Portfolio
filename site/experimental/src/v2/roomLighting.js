@@ -110,10 +110,15 @@ function deskAndShelf(map) {
 }
 
 function gardenAndLounge(map) {
-  // The bonsai slab stands clear of the floor. Only its four legs touch.
-  shadow(map, [-1.32, -0.78, 0.54, 0.4, 0.07], 0.31, 0.33);
-  for (const x of [-1.58, -1.06]) {
-    for (const z of [-0.98, -0.58]) shadow(map, [x, z, 0.032, 0.032], 0.088, 0.35, 0.64);
+  // Rotate the four contact patches with the display stand and the
+  // corresponding light blockers in scripts/bake-room-sources.mjs.
+  const yaw = 0.33, c = Math.cos(yaw), s = Math.sin(yaw);
+  shadow(map, [-1.32, -0.78, 0.54, 0.4, 0.07, yaw], 0.31, 0.33);
+  for (const x of [-0.26, 0.26]) {
+    for (const z of [-0.2, 0.2]) {
+      const leg = [-1.32 + x*c + z*s, -0.78 + z*c - x*s, 0.036, 0.036, 0.003, yaw];
+      shadow(map, leg, 0.088, 0.35, 0.64);
+    }
   }
   shadow(map, [-1.46, -0.18, 0.26, 0.26, 0.006], 0.19, 0.35, 0.68);
   shadow(map, [-1.58, 0.24, 0.26, 0.28, 0.006, Math.PI * 0.44], 0.12, 0.32, 0.46);

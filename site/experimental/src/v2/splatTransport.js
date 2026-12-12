@@ -3,11 +3,13 @@
 import * as THREE from 'three';
 import { dyno } from '@sparkjsdev/spark';
 import { WIDTH, sunBracket, transportData } from './splatData.js';
+import { sunAperture } from './roomSources.js';
 
 // Spark evaluates this in its generator, once per splat on updates. Keep
 // the directional colour residual, partly undo the neutral capture's light
 // with the original material's diffuse luminance, then integrate new lights.
 const lighting = /* glsl */ `
+${sunAperture}
 vec3 domotoNormal(vec2 oct) {
   vec2 p=oct*2.-1.;
   vec3 n=vec3(p,1.-abs(p.x)-abs(p.y));
@@ -37,6 +39,7 @@ vec3 domotoShade(vec3 rgb, vec3 center, int id, sampler2D data, vec4 key, vec4 e
   float skyAccess=material.a;
   vec3 toView=eye.xyz-center;
   vec3 V=normalize(toView), S=normalize(key.xyz);
+  visibility.x *= windowSun(center,S);
   vec3 toLamp=vec3(-1.24,1.18,-.18)-center;
   vec3 L=normalize(toLamp);
   float cone=dot(-L,normalize(vec3(1.29,-.82,-.4)));

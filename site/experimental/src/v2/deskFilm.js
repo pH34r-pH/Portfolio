@@ -1,3 +1,4 @@
+import { worktopLight } from './deskVisibility.js';
 import { windowView } from './windowProbe.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { DESK_Y, DESK_Z, WEIR_Z } from './deskBuilder.js';
@@ -16,9 +17,7 @@ const fragmentShader = /* glsl */ `
   uniform sampler2D uWetTex;
   uniform float uDayFactor;
   uniform float uRingLight;
-  uniform vec3 uHeroPos;
-  uniform float uHeroShadowStrength;
-  uniform float uHeroShadowRadius;
+  ${worktopLight}
   varying vec3 vWorldPos;
 
   // The granite extends beyond the old overlay on the front lip. Taper
@@ -27,14 +26,6 @@ const fragmentShader = /* glsl */ `
     vec2 rim = abs(p - vec2(0., ${WEIR_Z.toFixed(3)})) - vec2(.5275, .084);
     vec2 edge = vec2(.775, .408) - abs(p - vec2(0., ${(DESK_Z + 0.003).toFixed(3)}));
     return smoothstep(0., .007, max(rim.x, rim.y)) * smoothstep(0., .008, min(edge.x, edge.y));
-  }
-
-  float contactShadow(vec2 p) {
-    vec2 shift = mix(vec2(.045, .030), vec2(-.025, .065), uDayFactor);
-    vec2 d = (p - (uHeroPos.xz + shift)) / max(uHeroShadowRadius, .08);
-    float r2 = dot(d, d);
-    float soft = exp(-r2 * 1.45) * .65 + exp(-r2 * 4.5) * .35;
-    return clamp(soft * uHeroShadowStrength * .56, 0., .62);
   }
 
   // G holds optical depth, B encodes signed capillary displacement. Use
@@ -83,8 +74,8 @@ const fragmentShader = /* glsl */ `
     float fresnel = .0204 + .9796 * pow(1. - clamp(dot(v, n), 0., 1.), 5.);
     vec3 lamp = vec3(-1.24, 1.18, -.18) - p;
     float spot = pow(max(0., dot(r, normalize(lamp))), 95.) / dot(lamp, lamp);
-    vec3 light = roomLight(p, r) + vec3(1., .79, .52) * spot * mix(3.6, 1.35, uDayFactor);
-    light += vec3(1., .975, .94) * uRingLight * 35. * ringImage(p, r);
+    vec3 light = roomLight(p, r) + vec3(1., .79, .52) * spot * mix(3.6, 1.35, uDayFactor) * throughDesk(p,1);
+    light += vec3(1., .975, .94) * uRingLight * 35. * ringImage(p, r) * throughDesk(p,2);
     // Compress the small emitter peaks before blending over the granite.
     vec3 spec = light * fresnel;
     return spec / (1. + spec * 4.);
@@ -94,18 +85,17 @@ const fragmentShader = /* glsl */ `
     vec2 p = vWorldPos.xz;
     float mask = slabMask(p);
     if (mask <= 0.) discard;
-    float shadow = contactShadow(p) * mask;
     vec2 uv = (p + 1.15) / vec2(2.30, 1.60);
     float wet = texture2D(uWetTex, uv).g;
     vec3 spec = vec3(0.);
     if (wet > 0.) {
       vec3 n = filmNormal(uv, wet);
       wet *= mask;
-      spec = reflection(n, vWorldPos) * wet * (1. - shadow);
-    } else if (shadow < .001) discard;
+      spec = reflection(n, vWorldPos) * wet;
+    } else discard;
     // Premultiplied blending keeps the original rock grain under the
     // thin layer. Absorption and reflected light vary independently.
-    gl_FragColor = vec4(spec, 1. - (1. - shadow) * (1. - .42 * wet));
+    gl_FragColor = vec4(spec, .42 * wet);
   }
 `;
 
@@ -122,9 +112,6 @@ export function createDeskFilm(deskWetTex) {
       uWetTex: { value: deskWetTex || dryTexture() },
       uDayFactor: { value: 0 },
       uRingLight: { value: 0 },
-      uHeroPos: { value: new THREE.Vector3(0, DESK_Y + 0.25, DESK_Z - 0.05) },
-      uHeroShadowStrength: { value: 0.82 },
-      uHeroShadowRadius: { value: 0.24 },
     },
     transparent: true,
     premultipliedAlpha: true,

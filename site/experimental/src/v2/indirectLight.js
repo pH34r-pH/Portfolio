@@ -1,5 +1,4 @@
 import { createPropLighting, glassResponse, sources } from './propLighting.js';
-import { mobileLampShadows } from './lampShadows.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 // Match the five islands in scripts/bake_sanctuary_light.py. A single RGBA
@@ -96,19 +95,18 @@ export function createIndirectLight() {
   };
   fetchTransport(uniforms);
   const attachProp = createPropLighting(uniforms);
-  function attach(material, lighting, id, mobile = false) {
+  function attach(material, lighting, id) {
     const prior = material.onBeforeCompile;
     const key = material.customProgramCacheKey();
     material.onBeforeCompile = function (shader, renderer) {
       prior.call(this, shader, renderer);
       Object.assign(shader.uniforms, uniforms);
-      if (mobile) shader.fragmentShader = mobileLampShadows(shader.fragmentShader);
       shader.fragmentShader =
         (id === 'slate' ? glassResponse + contacts : '') +
         declaration +
         shader.fragmentShader.replace('#include <aomap_fragment>', '#include <aomap_fragment>\n' + lighting);
     };
-    material.customProgramCacheKey = () => key + '-bounce-' + id + (mobile ? '-lamp' : '');
+    material.customProgramCacheKey = () => key + '-bounce-' + id;
     material.needsUpdate = true;
   }
   return {
@@ -117,10 +115,10 @@ export function createIndirectLight() {
     attachWorkspace(desk) {
       attachProp(desk.group, desk.graniteMat);
     },
-    attachDesk(material, texture, mobile = false) {
+    attachDesk(material, texture) {
       uniforms.uWindowMap.value = texture;
       Object.assign(uniforms, material.userData.contacts);
-      attach(material, stone, 'slate', mobile);
+      attach(material, stone, 'slate');
     },
     attachPlane(material, row) {
       attach(

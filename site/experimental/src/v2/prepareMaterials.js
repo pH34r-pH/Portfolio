@@ -16,6 +16,26 @@ export function prepareMaterials(renderer, scene, camera, hero, mirrorView) {
       variants.add(mesh.clone(false));
     });
     queue.push(variants, mirrorView);
+    // Portrait mode hides most walls, lamps and the bookcase. Prepare their
+    // individual finishes in small batches, including the multi-material
+    // bindings. Keep exterior blocks and unstreamed botany out of this pass.
+    const room = scene.getObjectByName('executive-office-10x10');
+    let batch;
+    function warm(mesh, material) {
+      if (!material?.isMeshStandardMaterial || seen.has(material)) return;
+      seen.add(material);
+      if (!batch || batch.children.length === 3) {
+        batch = new THREE.Group();
+        queue.push(batch);
+      }
+      const proxy = mesh.isInstancedMesh ? mesh.clone(false) : new THREE.Mesh(mesh.geometry, material);
+      proxy.material = material;
+      batch.add(proxy);
+    }
+    room?.traverseVisible((mesh) => {
+      if (Array.isArray(mesh.material)) mesh.material.forEach((m) => warm(mesh, m));
+      else if (mesh.isMesh) warm(mesh, mesh.material);
+    });
     collected = true;
   }
   return function prepare() {

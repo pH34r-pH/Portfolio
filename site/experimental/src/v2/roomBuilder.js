@@ -20,6 +20,7 @@ import { addArchitectLamp } from './architectLamp.js';
 import { interimRedwood } from './domotoProxy.js';
 import { addGallery, addNameplate } from './gallery.js';
 import { applyRoomLighting } from './roomLighting.js';
+import { attachRoomSources } from './roomSources.js';
 import { addKotatsuQuilt } from './kotatsuQuilt.js';
 import { createBeveledBox } from './geoUtils.js';
 
@@ -324,7 +325,7 @@ function buildBonsaiDisplay(textures) {
     for (const sz of [-0.2, 0.2]) {
       const leg = new THREE.Mesh(createBeveledBox(0.036, 0.24, 0.036, 0.003, 1), steelMat);
       leg.position.set(sx, 0.12, sz);
-      leg.castShadow = true;
+      leg.castShadow = leg.receiveShadow = true;
       stand.add(leg);
     }
   }
@@ -930,9 +931,8 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   const hallwaySpot = new THREE.SpotLight(0xddeeff, 4.8, 5.8, Math.PI * 0.45, 0.68, 1.35);
   hallwaySpot.position.set(HALF_W + 0.22, 2.02, hallZCenter);
   hallwaySpot.target.position.set(-0.35, 0.0, 0.18);
-  hallwaySpot.castShadow = true;
-  hallwaySpot.shadow.mapSize.set(1024, 1024);
-  hallwaySpot.shadow.bias = -0.0005;
+  // The broad etched pane is integrated into the stationary visibility
+  // atlas, independent of splat streaming or interactive shadow updates.
   room.add(hallwaySpot, hallwaySpot.target);
 
   // Subtle floor light-spill glow gradient on the black corporate carpet directly beneath the frosted window
@@ -990,6 +990,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   const leverBar = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.118, 14), brightAlumMat);
   leverBar.rotation.x = Math.PI / 2;
   leverBar.position.set(HALF_W - 0.092, 0.98, doorZ - doorW * 0.32);
+  for (const part of [leverPlate, leverPost, leverBar]) part.castShadow = part.receiveShadow = true;
   room.add(leverPlate, leverPost, leverBar);
 
   // =========================================================================
@@ -1019,6 +1020,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   const quilt = addKotatsuQuilt(room, textures, cushionMat);
   indirect.attachProp(quilt);
   architecture.push(quilt);
+  attachRoomSources(room, [floor, leftWall, rearWall]);
 
   // Keep each solid proxy until its own region reaches the sorted buffer.
   function showFallback(tree, sand) {

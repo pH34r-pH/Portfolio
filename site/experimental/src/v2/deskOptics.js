@@ -179,7 +179,7 @@ void main() {
 }
 `;
 
-const BOUNDARY = /* glsl */ `
+export const BOUNDARY = /* glsl */ `
 uniform mat4 uToWorld;
 uniform mat3 uRotation;
 uniform mat4 uViewProjection;

@@ -1,50 +1,6 @@
 import * as THREE from 'three';
-
-// The movable inspection camera never owns the light-space geometry.
-// It can clip away entire boughs that still shade other parts of the tree.
-const focus = new THREE.Vector3(-1.32, 0.63, -0.78);
-// The master is taller than it is wide. Matching the projection aspect
-// preserves square texels and avoids allocating empty strips on the sides.
-const aspect = 0.75;
-
-function makeProjector(camera, height) {
-  const width = height * aspect;
-  const depth = new THREE.DepthTexture(width, height, THREE.UnsignedShortType);
-  depth.minFilter = depth.magFilter = THREE.LinearFilter;
-  depth.compareFunction = THREE.LessEqualCompare;
-  // The red channel holds linear blocker distance for contact hardening.
-  // Hardware comparison on the depth channel filters the needle silhouette.
-  const target = new THREE.WebGLRenderTarget(width, height, {
-    format: THREE.RedFormat,
-    depthTexture: depth,
-    generateMipmaps: false,
-    minFilter: THREE.NearestFilter,
-    magFilter: THREE.NearestFilter,
-  });
-  const matrix = new THREE.Matrix4();
-  function capture(renderer, casters, position) {
-    camera.position.copy(position);
-    camera.lookAt(focus);
-    camera.updateMatrixWorld();
-    matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    const previous = renderer.getRenderTarget(),
-      face = renderer.getActiveCubeFace();
-    const mip = renderer.getActiveMipmapLevel(),
-      alpha = renderer.getClearAlpha();
-    const color = renderer.getClearColor(new THREE.Color());
-    try {
-      renderer.setRenderTarget(target);
-      renderer.setClearColor(0xffffff, 1);
-      if (!renderer.autoClear) renderer.clear();
-      renderer.render(casters, camera);
-    } finally {
-      renderer.setRenderTarget(previous, face, mip);
-      renderer.setClearColor(color, alpha);
-    }
-    return depth;
-  }
-  return { matrix, target, capture };
-}
+import { sunAperture } from './roomSources.js';
+import { treeMaps } from './treeProjection.js';
 
 function casterMaterial(plant) {
   return new THREE.ShaderMaterial({
@@ -121,28 +77,39 @@ const filtering = /* glsl */ `
 
 // Modulate only the emitter seen by the corresponding light-space map.
 // Existing room shadows, reflected sky, hall light and ring stay separate.
-const illuminate = THREE.ShaderChunk.lights_fragment_begin
-  .replace(
-    'getDirectionalLightInfo( directionalLight, directLight );',
-    `
+function illuminate(source, sky) {
+  return source
+    .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin)
+    .replace(
+      'IncidentLight directLight;',
+      `
+    IncidentLight directLight;
+    vec3 treePosition = cameraPosition - vViewPosition * mat3(viewMatrix);
+    vec3 treeNormal = normal * mat3(viewMatrix);`
+    )
+    .replace(
+      'getDirectionalLightInfo( directionalLight, directLight );',
+      `
     getDirectionalLightInfo( directionalLight, directLight );
     if (uTreeMapWeight.x>0. && dot(directLight.direction,mat3(viewMatrix)*uGroveSun)>.99998) {
       float visibility = treeFilter(uTreeSunDepth,uTreeSunBlocker,
         uTreeSunMatrix * vec4(treePosition + treeNormal * sign(dot(normal,directLight.direction)) * .00055,1.),true);
-      directLight.color *= mix(1.,visibility,.94*uTreeMapWeight.x);
+      directLight.color *= treeTransmission(visibility,.94,uTreeMapWeight.x);
+      ${sky ? 'directLight.color *= windowSun(treePosition,uGroveSun);' : ''}
     }`
-  )
-  .replace(
-    'getSpotLightInfo( spotLight, geometryPosition, directLight );',
-    `
+    )
+    .replace(
+      'getSpotLightInfo( spotLight, geometryPosition, directLight );',
+      `
     getSpotLightInfo( spotLight, geometryPosition, directLight );
     if (uTreeMapWeight.y>0. && directLight.visible &&
         distance(spotLight.position,(viewMatrix * vec4(uTreeLampPosition,1.)).xyz)<.001) {
       float visibility = treeFilter(uTreeLampDepth,uTreeLampBlocker,
         uTreeLampMatrix * vec4(treePosition + treeNormal * sign(dot(normal,directLight.direction)) * .00082,1.),false);
-      directLight.color *= mix(1.,visibility,.91*uTreeMapWeight.y);
+      directLight.color *= treeTransmission(visibility,.91,uTreeMapWeight.y);
     }`
-  );
+    );
+}
 
 function skyOcclusion(shader) {
   shader.vertexShader =
@@ -171,17 +138,17 @@ function receiver(material, uniforms, sky) {
     compile.call(this, shader, renderer);
     Object.assign(shader.uniforms, uniforms);
     if (sky) skyOcclusion(shader);
+    // On the stand fade the two optical densities in opposite directions.
+    // Identical shadows then retain constant brightness through the LOD swap.
+    const transfer = sky
+      ? 'return mix(1., visibility, strength * weight);'
+      : 'return pow(mix(1., visibility, strength), weight);';
     shader.fragmentShader =
       treeProjectors +
       filtering +
-      shader.fragmentShader.replace(
-        '#include <lights_fragment_begin>',
-        `
-      vec3 treePosition = cameraPosition - vViewPosition * mat3(viewMatrix);
-      vec3 treeNormal = normal * mat3(viewMatrix);
-      ${illuminate}
-    `
-      );
+      `float treeTransmission(float visibility, float strength, float weight) { ${transfer} }\n` +
+      (sky ? sunAperture : '') +
+      illuminate(shader.fragmentShader, sky);
   };
   material.customProgramCacheKey = () => key + (sky ? '-domoto-sky-projectors' : '-domoto-projectors');
   material.needsUpdate = true;
@@ -197,14 +164,8 @@ function bindReceivers(group, stand, uniforms) {
 export function createTreeShadowPass(group, sources, shaders, context) {
   const { scene, renderer, uniforms, mobile, lamp } = context;
   const casters = captureScene(group, sources, shaders);
-  const a = 0.43 * aspect;
-  const sunMap = makeProjector(
-    new THREE.OrthographicCamera(-a, a, 0.405, -0.455, 0.48, 1.52),
-    mobile ? 1024 : 2048
-  );
-  const lampMap = makeProjector(new THREE.PerspectiveCamera(56, aspect, 0.25, 1.65), mobile ? 768 : 1024);
-  const previous = new THREE.Vector3(),
-    position = new THREE.Vector3();
+  const { sunMap, lampMap } = treeMaps(mobile);
+  const previous = new THREE.Vector3();
   Object.assign(uniforms, {
     uTreeSunMatrix: { value: sunMap.matrix },
     uTreeSunDepth: { value: null },
@@ -212,7 +173,7 @@ export function createTreeShadowPass(group, sources, shaders, context) {
     uTreeLampMatrix: { value: lampMap.matrix },
     uTreeLampDepth: { value: null },
     uTreeLampBlocker: { value: null },
-    uTreeMapWeight: { value: new THREE.Vector2() },
+    uTreeMapWeight: uniforms.uTreeMapWeight ?? { value: new THREE.Vector2() },
   });
   let lampReady = false,
     attached = false;
@@ -232,7 +193,7 @@ export function createTreeShadowPass(group, sources, shaders, context) {
     if (!visible && !(attached && previous.lengthSq() === 0)) return;
     const W = uniforms.uGroveSun.value;
     if (previous.distanceToSquared(W) > 2.25e-6) {
-      uniforms.uTreeSunDepth.value = sunMap.capture(renderer, casters, position.copy(focus).add(W));
+      uniforms.uTreeSunDepth.value = sunMap.capture(renderer, casters, W);
       uniforms.uTreeSunBlocker.value = sunMap.target.texture;
       previous.copy(W);
       if (!lampReady) {

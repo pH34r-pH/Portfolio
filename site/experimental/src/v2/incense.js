@@ -142,6 +142,7 @@ class Incense {
     this.nextPiece = 0;
     this.emitter = new THREE.Vector3();
     this.emberWorld = new THREE.Vector3();
+    smoke.points.material.uniforms.uEmber.value = this.emberWorld;
     this.localCamera = new THREE.Vector3();
     this.localRay = new THREE.Ray();
     this.inverse = new THREE.Matrix4();
@@ -174,6 +175,7 @@ class Incense {
       0.028 + 0.076 * fire
     );
     light.intensity = 0.0023 * fire;
+    this.smoke.points.material.uniforms.uHeat.value = light.intensity;
     halo.visible = hot;
     halo.scale.setScalar(0.032 + 0.023 * this.stoke);
     halo.material.opacity = 0.36 * fire;
@@ -315,6 +317,12 @@ export function createIncenseDemo(textures) {
     group: incense.group,
     light: incense.light,
     emberWorld: incense.emberWorld,
+    smokeLight: incense.smoke.points.material.uniforms,
+    // The smoke has its own continuously updated transmission pass. Refresh
+    // opaque room depths only for moving ash or a half millimetre of burn.
+    get shadowRevision() {
+      return Math.round(incense.burn.x * 2000) + '/' + incense.deposits.instanceMatrix.version;
+    },
     setDetail: incense.smoke.setDetail.bind(incense.smoke),
     injectRay: incense.injectRay.bind(incense),
     relight: incense.relight.bind(incense),
