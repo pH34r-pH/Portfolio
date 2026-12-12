@@ -1,12 +1,13 @@
-"""Offline portrait captures at the Sanctuary inspection distance.
+"""Sanctuary inspection portraits and whole-tree orbit captures.
 
-blender -b --factory-startup --python-exit-code 1 -P scripts/render_redwood_close.py -- <output> [--proof] [--master <directory>] [--samples 32]
+blender -b --factory-startup --python-exit-code 1 -P scripts/render_redwood_close.py -- <output> [--proof] [--orbit] [--master <directory>] [--samples 32]
 
 Use --master with the directory produced by export_redwood_master.mjs.
 Proof renders two validation poses from V4 (16 spp) or the live grove (48 spp).
 Full captures use 96 spp and add overlapping training views. The optional
 --samples override applies to both splits. Train only on close/training/day.
-The two arcs cover the inspection areas.
+The default arcs cover the inspection areas. With --master --orbit,
+render 54 whole-tree images plus two validation angles instead.
 Use a fresh output directory. V17 datasets and the published splat stay intact.
 """
 import argparse
@@ -23,6 +24,23 @@ import sys
 POSES = (("needles", .74, .58, -.25), ("moss", .55, .51, -.46))
 FOV = 62
 WIDTH, HEIGHT = 860, 1864
+
+
+def orbit_views(training):
+    # Front follows the museum portrait, then an oblique view. Keep both
+    # out of training, including the corresponding camera elevations.
+    target = (-1.32, .637, -.78)
+    distance = 1.155
+    poses = [("front", .51, 8), ("side", 1.86, 21)]
+    if training:
+        poses = [(f"{layer}-{i}", .51 + math.tau * (i + layer / 3) / 18, elevation)
+                 for layer, elevation in enumerate((-5, 16, 39)) for i in range(18)]
+    for name, yaw, elevation in poses:
+        pitch = math.radians(elevation)
+        radius = distance * math.cos(pitch)
+        eye = (target[0] + radius * math.sin(yaw), target[1] + distance * math.sin(pitch),
+               target[2] + radius * math.cos(yaw))
+        yield name, eye, target
 
 
 def portrait_views(training):
@@ -108,8 +126,8 @@ def render_master(regions, views, out):
                 frames=frames, ply_file_path="points3d.ply")
 
 
-def capture(regions, root, training, renderer=render_v4):
-    views = list(portrait_views(training))
+def capture(regions, root, training, renderer, poses):
+    views = list(poses(training))
     out = root / ("training" if training else "held-out") / "day"
     meta = renderer(regions, views, out)
     for frame, (name, eye, target) in zip(meta["frames"], views, strict=True):
@@ -117,7 +135,7 @@ def capture(regions, root, training, renderer=render_v4):
         with image.open("rb") as f:
             size = struct.unpack(">II", f.read(24)[16:])
         if size != (WIDTH, HEIGHT):
-            raise ValueError(f"Unexpected portrait crop {size}")
+            raise ValueError(f"Unexpected render dimensions {size}")
         matrix = frame["transform_matrix"]
         depth = math.dist(eye, target)
         projected = [row[3] - row[2] * depth for row in matrix[:3]]
@@ -130,12 +148,19 @@ def capture(regions, root, training, renderer=render_v4):
 
 
 def main():
+    global WIDTH, HEIGHT, FOV
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--orbit", action="store_true", help="Full tree and pot at three orbit heights")
     parser.add_argument("--proof", action="store_true")
     parser.add_argument("--master", type=Path, help="Directory containing the exported grove manifest.json")
     parser.add_argument("--samples", type=int, help="Cycles samples per pixel for every view in this run")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    if args.orbit:
+        if not args.master:
+            parser.error("--orbit requires --master")
+        WIDTH, HEIGHT, FOV = 896, 896, 45
+    poses = orbit_views if args.orbit else portrait_views
     if args.samples is not None and args.samples < 1:
         parser.error("--samples must be a positive integer")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -147,16 +172,16 @@ def main():
     root.mkdir(parents=True, exist_ok=False)
     if args.master:
         import redwood_master
-        redwood_master.build(regions, args.master.resolve(), root)
+        redwood_master.build(regions, args.master.resolve(), root, 39000 if args.orbit else 120000)
     else:
         regions.build("redwood", root)
     regions.cycles.RES, regions.cycles.FOV_DEG = HEIGHT, FOV
     default_samples = (48 if args.master else 16) if args.proof else 96
     regions.cycles.SAMPLES = args.samples or default_samples
     renderer = render_master if args.master else render_v4
-    capture(regions, root, False, renderer)
+    capture(regions, root, False, renderer, poses)
     if not args.proof:
-        capture(regions, root, True, renderer)
+        capture(regions, root, True, renderer, poses)
 
 
 if __name__ == "__main__":

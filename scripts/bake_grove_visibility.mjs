@@ -6,16 +6,16 @@ import { strict as assert } from 'node:assert';
 import { geometry, grove } from './grove_geometry.mjs';
 import { Vector3 } from 'three';
 
-const output = new URL('../site/experimental/assets/v4/grove_visibility.bin', import.meta.url);
+const output = new URL('../site/experimental/assets/v17_splats/domoto-visibility.bin', import.meta.url);
 const size = 2048;
 const center = new Vector3(-1.32, 0.62, -0.78);
 const lamp = new Vector3(-1.24, 1.18, -0.18);
 
-function view(hour) {
+function view(hour, direction) {
   const azimuth = (hour - 11) * 0.207;
   const elevation = ((hour - 5.5) * Math.PI) / 14.5;
   const sun = new Vector3(4.86 * Math.sin(azimuth) + 0.15, 0.83 + 2.24 * Math.sin(elevation), -4.67);
-  const forward = (hour ? sun : lamp.clone().sub(center)).normalize();
+  const forward = direction ?? (hour ? sun : lamp.clone().sub(center)).normalize();
   const right = new Vector3(forward.z, 0, -forward.x).normalize();
   const up = new Vector3().crossVectors(forward, right);
   const distance = lamp.distanceTo(center);
@@ -88,10 +88,53 @@ function measure(depth, { screen, count, stride, attr }, tip) {
   return light;
 }
 
+// Cosine-weighted ambient visibility on the fixed surfaces. Integrate
+// once over the same foliage silhouettes as the moving-light samples.
+// The lower hemisphere receives only weak bounce light from the stand.
+function accumulate(mesh, dir, depth, hits, weights, base) {
+  const { screen, attr, stride } = mesh;
+  const n = new Vector3();
+  for (let i = 0; i < stride; i++) {
+    n.fromBufferAttribute(attr.normal, i);
+    const cosine = n.dot(dir);
+    if (cosine <= 0) continue;
+    const weight = cosine * (0.22 + 0.78 * Math.max(0, dir.y));
+    weights[base + i] += weight;
+    const p = 3 * i;
+    const k = Math.round(screen[p]) + size * Math.round(screen[p + 1]);
+    if (screen[p + 2] + 0.00042 / Math.max(0.25, cosine) >= depth[k]) hits[base + i] += weight;
+  }
+}
+
+function ambient(scene, solids, depth) {
+  const samples = 56;
+  const count = solids.reduce((n, mesh) => n + mesh.stride, 0);
+  const hits = new Float32Array(count),
+    weights = new Float32Array(count);
+  for (let i = 0; i < samples; i++) {
+    const y = 1 - (2 * (i + 0.5)) / samples;
+    const r = Math.sqrt(1 - y * y),
+      a = i * Math.PI * (3 - Math.sqrt(5));
+    const dir = new Vector3(r * Math.cos(a), y, r * Math.sin(a));
+    scene.forEach(view(12, dir));
+    depth.fill(-Infinity);
+    for (const mesh of scene) rasterize(depth, mesh);
+    let offset = 0;
+    for (const mesh of solids) {
+      accumulate(mesh, dir, depth, hits, weights, offset);
+      offset += mesh.stride;
+    }
+  }
+  const result = Buffer.alloc(count);
+  for (let i = 0; i < count; i++) result[i] = Math.round((255 * hits[i]) / (weights[i] || 1));
+  return result;
+}
+
 async function bake() {
-  const { moss, needles, trunks } = await grove();
+  const { moss, needles, group } = await grove();
   const plants = [...needles.children, moss].map(geometry);
-  const scene = [...plants, geometry(trunks)];
+  const solids = group.children.filter((m) => m.isMesh && !m.isInstancedMesh).map(geometry);
+  const scene = [...plants, ...solids];
   const depth = new Float32Array(size * size);
   const result = Buffer.alloc(3 * (moss.count + needles.children.reduce((n, m) => n + 2 * m.count, 0)));
   for (const [angle, hour] of [6.5, 9, 11, 13, 17.5, 0].entries()) {
@@ -109,7 +152,7 @@ async function bake() {
       }
     }
   }
-  return result;
+  return Buffer.concat([result, ambient(scene, solids, depth)]);
 }
 
 const visibility = await bake();

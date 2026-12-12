@@ -21,17 +21,40 @@ function print(parent, width, height, depth, map) {
   return surface;
 }
 
+function studyLabel() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 960;
+  canvas.height = 448;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#eae4d4';
+  ctx.fillRect(0, 0, 960, 448);
+  ctx.fillStyle = '#85352c';
+  ctx.fillRect(0, 0, 26, 448);
+  ctx.font = 'bold 34px sans-serif';
+  ctx.fillText('STUDY AFTER PACIFIC BONSAI MUSEUM    /    139', 68, 68);
+  ctx.fillStyle = '#262821';
+  ctx.font = '88px Georgia, serif';
+  ctx.fillText('Coast Redwood', 66, 178);
+  ctx.font = 'italic 51px Georgia, serif';
+  ctx.fillText('Sequoia sempervirens', 68, 242);
+  ctx.fillRect(70, 284, 812, 2);
+  ctx.font = '44px Georgia, serif';
+  ctx.fillText('Toichi Domoto', 69, 355);
+  ctx.font = '33px sans-serif';
+  ctx.fillText('In training since 1960', 69, 403);
+  return new THREE.CanvasTexture(canvas);
+}
+
 export function addNameplate(stand) {
   const holder = new THREE.Group();
   stand.add(holder);
-  holder.position.set(0.175, 0.282, 0.185);
-  holder.rotation.y = THREE.MathUtils.degToRad(32);
+  holder.position.set(0.228, 0.282, 0.133);
+  holder.rotation.y = 0.45;
   const bronze = new THREE.MeshStandardMaterial({ color: 0x8e7042, metalness: 0.77, roughness: 0.37 });
-  box(holder, [0.152, 0.014, 0.046], [0, 0.007, 0.014], bronze);
-  const face = box(holder, [0.172, 0.086, 0.006], [0, 0.051, 0], bronze, 0.0014);
+  box(holder, [0.112, 0.008, 0.035], [0, 0.004, 0.009], bronze);
+  const face = box(holder, [0.127, 0.061, 0.004], [0, 0.032, 0], bronze, 0.0014);
   face.rotation.x = -Math.PI / 6;
-  const url = new URL('../../assets/v4/bonsai_plaque_albedo.webp', import.meta.url);
-  print(face, 0.169, 0.083, 0.0031, new THREE.TextureLoader().load(url.href));
+  print(face, 0.124, 0.058, 0.0021, studyLabel());
 }
 
 // Original ink landscape on a warm paper ground. The distant ridges

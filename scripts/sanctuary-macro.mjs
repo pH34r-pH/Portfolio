@@ -34,7 +34,10 @@ export async function inspectDetails(page, shot, out, files) {
     data.fileCount = sizes.length;
     data.bytes = sizes.reduce((sum, entry) => sum + entry[1], 0);
     if (name === 'desk')
-      await fs.writeFile(path.join(out, 'requests.json'), JSON.stringify(Object.fromEntries(sizes), null, 2));
+      await fs.writeFile(
+        path.join(out, 'requests.json'),
+        JSON.stringify(Object.fromEntries(sizes), null, 2)
+      );
     result[name] = data;
     console.log(name, JSON.stringify(data));
     await fs.writeFile(path.join(out, 'macro.json'), JSON.stringify(result, null, 2));
@@ -87,4 +90,38 @@ export async function inspectDetails(page, shot, out, files) {
   await wait(() => qa.splatRoom.daySplat?.numSplats && qa.splatRoom.daySplat.visible);
   await capture('garden');
   assert.ok(result.garden.bytes >= result.desk.bytes);
+}
+
+export async function inspectRedwood(page, shot) {
+  const wait = (fn) => page.waitForFunction(fn);
+  await wait(() => window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy);
+  await page.keyboard.press('5');
+  await wait(() => qa.scene.getObjectByName('Redwood | near field')?.visible);
+  await page.waitForTimeout(2650);
+  assert.ok(await page.evaluate(() => qa.scene.getObjectByName('Domoto | stoneware')?.visible));
+  await shot('front');
+  await page.evaluate(() => {
+    qa.splatOnly = true;
+  });
+  await wait(() => qa.splatRoom.spark.display.mapping.some(({ node }) => node.name === 'redwood'));
+  await page.waitForTimeout(900);
+  assert.equal(await page.evaluate(() => qa.scene.getObjectByName('Redwood | near field').visible), false);
+  await shot('splat');
+  await page.evaluate(() => {
+    qa.splatOnly = false;
+  });
+  await page.setViewportSize({ width: 1140, height: 778 });
+  await page.waitForTimeout(2100);
+  await shot('wide');
+  await page.evaluate(() => qa.setSky(19.25, 0));
+  await page.waitForTimeout(1100);
+  await shot('twilight');
+  await page.evaluate(() => qa.setSky(13, 0));
+  await page.evaluate(() => qa.plant(-0.58, -0.93, 1.77, 0.79, -0.23));
+  await page.waitForTimeout(1500);
+  await shot('side');
+  await page.evaluate(() => qa.plant(-0.59, 0.47, 0.53, 0.88, -0.16));
+  await wait(() => qa.splatRoom.group.getObjectByName('redwood')?.visible);
+  await page.waitForTimeout(1500);
+  await shot('distant');
 }

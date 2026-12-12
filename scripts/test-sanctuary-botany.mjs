@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createBotanicalDetail } from '../site/experimental/src/v2/roomNavigation.js';
 
-// Exercise the real binary layouts and view transition without a GPU or network.
+// Exercise the actual model and baked illumination and view transition without a GPU or network.
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.05, 100);
 const light = new THREE.DirectionalLight(0xffffff, 2.8275);
@@ -42,7 +42,7 @@ async function assemble() {
     assert.equal(requests.length, 0, 'distant and backward views request no geometry');
     pose(1.4, 45, 1);
     for (let tries = 0; !scene.children.length && tries < 150; tries++) await delay(20);
-    assert.deepEqual(requests.sort(), ['grove_visibility.bin', 'moss_tufts.bin', 'redwood_sprigs.bin']);
+    assert.deepEqual(requests.sort(), ['domoto-visibility.bin']);
     const group = scene.getObjectByName('Redwood | near field');
     assert.ok(group, 'the streamed grove was assembled');
     pose(0.82, 50, 1);
@@ -66,7 +66,13 @@ grove.traverse((mesh) => {
   assert.ok(attributes.normal.array.every(Number.isFinite));
   assert.ok(index.array.every((id) => id < count));
   assert.ok(attributes.position.array.every(Number.isFinite));
-  if (!mesh.isInstancedMesh) return;
+  if (!mesh.isInstancedMesh) {
+    assert.ok(
+      attributes.color.array.every((v) => Number.isFinite(v) && v >= 0),
+      mesh.name
+    );
+    return;
+  }
   const { uniforms } = mesh.material;
   assert.equal(uniforms.uGroveEnergy.value.x, 0.5);
   assert.equal(uniforms.uGroveEnergy.value.y, 0.5);
@@ -87,7 +93,8 @@ const totals = () =>
 // Every needle cluster has a matching socket in the wood mesh. Check the
 // maximum radial separation from the vertices of the surrounding bark ring.
 function checkShoots() {
-  const bark = grove.getObjectByName('Redwood | trunks, roots and boughs').geometry.attributes.position.array;
+  const bark = grove.getObjectByName('Redwood | trunks, roots and boughs').geometry.attributes.position
+    .array;
   const rows = new Map();
   for (let i = 0; i < bark.length; i += 3) {
     const key = Math.floor(100 * bark[i + 1]);
@@ -113,6 +120,47 @@ function checkShoots() {
 }
 checkShoots();
 
+// Check the subject in its photographic frame, independently from the
+// source control points. A stale nine-tree layout or missing turn fails.
+function checkPortrait() {
+  function extents(name) {
+    const mesh = grove.getObjectByName(name);
+    const box = new THREE.Box3();
+    const p = new THREE.Vector3(),
+      axis = new THREE.Vector3(0, 1, 0);
+    const { position } = mesh.geometry.attributes;
+    for (let i = 0; i < position.count; i++) {
+      p.fromBufferAttribute(position, i)
+        .add(new THREE.Vector3(1.32, 0, 0.78))
+        .applyAxisAngle(axis, -0.51);
+      box.expandByPoint(p);
+    }
+    return box;
+  }
+  const slab = extents('Domoto | slate');
+  const pot = extents('Domoto | stoneware');
+  assert.ok(Math.abs(slab.min.y - 0.282) < 0.0001, 'slate rests on the stand');
+  assert.ok(Math.abs(slab.max.y - pot.min.y) < 0.0003, 'feet contact the slate');
+  assert.ok(pot.max.x > 0.17 && pot.max.x < 0.18 && pot.max.z < 0.13);
+  const stem = extents('Redwood | trunks, roots and boughs');
+  assert.ok(stem.max.y > 0.97 && stem.max.y < 0.99);
+  assert.ok(stem.min.x < -0.17 && stem.max.x > 0.17);
+  const low = new THREE.Vector3();
+  let pendant = 0,
+    bare = 0;
+  for (const mesh of batches) {
+    if (!mesh.geometry.attributes.aBlade) continue;
+    for (let i = 0; i < mesh.count; i++) {
+      low.fromArray(mesh.instanceMatrix.array, 16 * i + 12);
+      if (low.y < 0.45) bare++;
+      if (low.y < 0.51 && low.x < -1.36) pendant++;
+    }
+  }
+  assert.equal(bare, 0, 'bare lower leader');
+  assert.ok(pendant > 45, 'drooping branch on the left');
+}
+checkPortrait();
+
 // The offline light field stays registered to plant sockets as the
 // camera switches between folded and solid meshes and changes its crop.
 function lightSamples() {
@@ -134,7 +182,7 @@ assert.ok(changing.length > 1500, 'morning and afternoon cast different shadows'
 const partial = referenceLights.filter(([, base, tip]) => tip !== undefined && base !== tip);
 assert.ok(partial.length > 1200, 'sprig bases and tips have independent sun and lamp access');
 const full = totals();
-assert.equal(full.instances, 8481 + 2633);
+assert.equal(full.instances, 4049 + 3530);
 const versions = batches.map((m) => m.instanceMatrix.version);
 pose(0.82, 50, 1);
 assert.deepEqual(

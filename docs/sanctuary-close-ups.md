@@ -1,5 +1,7 @@
 # Sanctuary close-up experiments
 
+[The Domoto study](sanctuary-domoto.md) replaces the earlier grove. The measurements below describe that earlier build.
+
 ## What the camera sees
 
 At the desk the distant tree can be the V17 SPZ. On approach the app starts preparing the grove within 1.52 m if its bounds are visible. It transitions over 220 ms after entering 1.15 m. At full coverage the near geometry completely replaces the tree splat. The two close walkthrough captures reported zero visible splats. Increasing the size of the existing SPZ has no influence there.

@@ -14,7 +14,7 @@ const { smoothstep, lerp } = MathUtils;
 const mix = (a, b, t) => a.map((v, i) => lerp(v, b[i], t));
 
 function leaf(r, g, b, h) {
-  let color = mix([0.01, 0.033, 0.013], [0.094, 0.214, 0.057], smoothstep(r, 0.14, 1));
+  let color = mix([0.01, 0.028, 0.006], [0.132, 0.235, 0.031], smoothstep(r, 0.14, 1));
   const tint = mix([0.73, 0.77, 1], [1.36, 1.18, 0.81], h);
   color = r >= 1.05 ? [0.14, 0.055, 0.015] : color.map((v, i) => v * tint[i]);
   return mix(color, [0.096, 0.055, 0.024], b).map((v) => v * lerp(0.54, 1.06, g));
@@ -34,7 +34,7 @@ function pigment(kind, attr, j, i) {
   if (kind === 'moss') return cushion(r, g, attr.aTuftHue.getX(i));
   if (kind === 'needles') return leaf(r, g, b, attr.aSprigHue.getX(i));
   // Representative linear base colours for the scanned bark and stone.
-  if (kind === 'bark') return [0.205 * r, 0.126 * g, 0.082 * b];
+  if (kind === 'bark') return [0.154 * r, 0.101 * g, 0.068 * b];
   if (kind === 'slate') return [0.104 * r, 0.098 * g, 0.089 * b];
   return [r, g, b];
 }
@@ -46,7 +46,7 @@ function material(mesh) {
   if (mesh.name.includes('trunks')) return 'bark';
   if (mesh.name.includes('slate')) return 'slate';
   if (mesh.name.includes('sporophytes')) return 'spores';
-  if (mesh.name.includes('cushion')) return 'soil';
+  for (const part of ['stoneware', 'fern', 'soil']) if (mesh.name.endsWith(part)) return part;
   throw new Error('Missing master material for ' + mesh.name);
 }
 

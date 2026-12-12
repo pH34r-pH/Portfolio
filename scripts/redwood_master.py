@@ -55,7 +55,8 @@ SURFACE = {
     "bark": ((115, 36, 1), .00065, .79, 0),
     "slate": ((125, 125, 780), .00041, .66, 0),
     "soil": ((560, 560, 560), .00065, .9, 0),
-    "litter": ((390, 390, 390), .00014, .68, 0),
+    "stoneware": ((520, 520, 520), .000052, .51, 0),
+    "fern": ((240, 240, 240), .000025, .43, .17),
     "needles": ((360, 360, 360), .000035, .48, .18),
     "moss": ((105, 105, 105), .000085, .64, .14),
     "spores": ((220, 220, 220), .00003, .55, .06),
@@ -198,7 +199,7 @@ def write_seeds(path, batches):
         seeds.tofile(stream)
 
 
-def build(regions, directory, root):
+def build(regions, directory, root, seed_budget=120000):
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     total = sum(batch["vertices"] for batch in manifest)
     if not total:
@@ -216,7 +217,7 @@ def build(regions, directory, root):
         arrays = read_batch(directory, entry)
         add_mesh(entry, arrays, materials[entry["kind"]])
         xyz, rgb = arrays[:2]
-        count = min(len(xyz), 1024 + math.ceil(120000 * len(xyz) / total))
+        count = min(len(xyz), 512 + math.ceil(seed_budget * len(xyz) / total))
         ids = rng.choice(len(xyz), count, replace=False)
         sample = np.empty(count, dtype=[("p", "<f4", 3), ("rgb", "u1", 3)])
         sample["p"] = xyz[ids]

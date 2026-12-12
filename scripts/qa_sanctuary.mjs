@@ -75,7 +75,7 @@ try {
     if (u.pathname.endsWith('v2/main.js')) {
       // Expose closures in the intercepted copy only, never in the site.
       // Pin the solar hour without changing the real RAF or performance clock.
-      const body = (await fs.readFile(filename, 'utf8'))
+      let body = (await fs.readFile(filename, 'utf8'))
         .replace(/function getLocalHour\(\) \{[^}]*\}/, 'function getLocalHour(){return 13;}')
         .replace(
           '  selectDemo(0, false);',
@@ -106,6 +106,16 @@ try {
        };
        selectDemo(0,false);`
         );
+      if (process.argv.includes('--tree')) {
+        // Keep pose, lens and depth of field fixed while comparing the two representations.
+        body = body.replace('const groveCoverage = botanicalDetail(', 'let groveCoverage = botanicalDetail(')
+          .replace('splatRoom.update(dayFactor,', `
+            if (window.qa?.splatOnly) {
+              scene.getObjectByName('Redwood | near field').visible = false;
+              groveCoverage = 0;
+            }
+            splatRoom.update(dayFactor,`);
+      }
       // For matched GPU tests lock only the dimensions, leaving detail selection and clocks live.
       const script = process.argv.includes('--fixed')
         ? body.replace('if (ratio !== null) resizeTargets(ratio);', 'void ratio;')
@@ -148,6 +158,9 @@ try {
     await page.waitForTimeout(1450);
     await shot('return');
     await wait(() => qa.weirSplash.impacts.w - qa.weirSplash.impacts.y > .056);
+  } else if (process.argv.includes('--tree')) {
+    const { inspectRedwood } = await import('./sanctuary-macro.mjs');
+    await inspectRedwood(page, shot);
   } else if (process.argv.includes('--macro')) {
     const { inspectDetails } = await import('./sanctuary-macro.mjs');
     await inspectDetails(page, shot, out, files);

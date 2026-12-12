@@ -98,7 +98,6 @@ export function createTextureLibrary(renderer, isMobile = false) {
       normalMap: loadTex(TEX_V3, 'cushion_normal.webp', { repeat: [2.4, 2.4] }),
       roughnessMap: loadTex(TEX_V3, 'cushion_roughness.webp', { repeat: [2.4, 2.4] }),
     },
-    bonsaiNeedles: loadTex(TEX_V3, 'bonsai_needles.webp', { srgb: true, clamp: true }),
 
     // --- CUSTOM-BAKED ARCHITECTURAL ASSETS (textures/) ---
     resolutePanel: {

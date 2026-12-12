@@ -24,7 +24,7 @@ const needle = /* glsl */ `
     n.xy = turn*n.xy;
     ao = clamp(aSprigAO, .11, 1.);
     float newGrowth = smoothstep(.14, 1., color.r);
-    vec3 leaf = mix(vec3(.010,.033,.013), vec3(.094,.214,.057),newGrowth);
+    vec3 leaf = mix(vec3(.010,.028,.006), vec3(.132,.235,.031),newGrowth);
     leaf *= mix(vec3(.73,.77,1.),vec3(1.36,1.18,.81),aSprigHue);
     float dry = step(1.05,color.r);
     leaf = mix(leaf,vec3(.14,.055,.015),dry);
@@ -51,11 +51,11 @@ const moss = /* glsl */ `
 // Each 24-bit value contains five samples along the sun path and one
 // for the lamp. Keep scalar attributes so view compaction preserves them.
 export async function loadGroveVisibility() {
-  const url = new URL('../../assets/v4/grove_visibility.bin', import.meta.url);
+  const url = new URL('../../assets/v17_splats/domoto-visibility.bin', import.meta.url);
   const response = await fetch(url);
   if (!response.ok) throw new Error('Missing grove visibility');
   const bytes = new Uint8Array(await response.arrayBuffer());
-  return (moss, needles) => {
+  return (moss, needles, group) => {
     let offset = 0;
     function assign(mesh, name) {
       const packed = new Float32Array(mesh.count);
@@ -69,6 +69,16 @@ export async function loadGroveVisibility() {
       assign(mesh, 'aLightTip');
     }
     assign(moss, 'aLightBase');
+    // These vertices never move relative to the tree. Fold the ambient
+    // visibility into their existing attributes once, before the upload.
+    for (const mesh of group.children) {
+      if (!mesh.isMesh || mesh.isInstancedMesh) continue;
+      const { color } = mesh.geometry.attributes;
+      for (let i = 0; i < color.count; ++i) {
+        const ao = 0.16 + 0.84 * bytes[offset++] / 255;
+        color.setXYZ(i, color.getX(i) * ao, color.getY(i) * ao, color.getZ(i) * ao);
+      }
+    }
     if (offset !== bytes.length) throw new Error('Mismatched grove visibility');
   };
 }

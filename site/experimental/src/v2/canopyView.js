@@ -98,7 +98,9 @@ export function createCanopyView(needles, moss) {
     // Compare predicted blade width at this lens setting with the current
     // GPU budget. Hysteresis removes toggling at the ribbon threshold.
     const zoom = camera.projectionMatrix.elements[5];
-    const focal = zoom * (3.85 + 5.65 * detail);
+    // The short Domoto sprays average 21 mm. Reserve solid blades for
+    // close crops or enough GPU headroom to resolve their midribs.
+    const focal = zoom * (3.85 + 17.5 * detail);
     if (
       aspect === camera.aspect &&
       Math.abs(zoom / lastZoom - 1) < 0.012 &&

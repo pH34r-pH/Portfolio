@@ -33,7 +33,7 @@ export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, show
   let ready = false;
   const cull = regionVisibility();
   const light = new THREE.Color();
-  const shade = new THREE.Color(0.48, 0.62, 0.43);
+  const shade = new THREE.Color(0.91, 0.95, 0.86);
 
   function lightTree(inView, coverage, day) {
     const drawTree = !!tree?.ready && inView && coverage < 1;
@@ -58,7 +58,7 @@ export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, show
   ) {
     updateFilm(overlay.material.uniforms, dayFactor, ringVal, heroShadow);
     const visible = cull(camera);
-    if (visible.tree && !tree) tree = stream(group, 'redwood');
+    if (visible.tree && !tree) tree = stream(group, 'redwood', 'domoto');
     const day = Math.round(dayFactor * 512) / 512;
     const mix = visible.garden ? twilightBlend(group, garden, day) : 0;
     colorLight(light, day, Math.round(twilight * 512) / 512, lightning, Math.round(ringVal * 512) / 512);
@@ -111,8 +111,8 @@ function twilightBlend(group, garden, day) {
   return mix;
 }
 
-function stream(group, name) {
-  const mesh = new SplatMesh({ url: SPLAT_BASE + name + '.spz', raycastable: false });
+function stream(group, name, asset = name) {
+  const mesh = new SplatMesh({ url: SPLAT_BASE + asset + '.spz', raycastable: false });
   mesh.name = name;
   mesh.visible = false;
   group.add(mesh);

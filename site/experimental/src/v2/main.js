@@ -507,7 +507,7 @@ async function bootstrap() {
   // supports FULL 360° orbit/free-look, two-finger pinch-to-zoom, and bottom-center Walk Joystick + WASD!
   const CAMERA_VIEWS = [
     { id: 'desk',   label: 'DESK',   yaw: 0.0,   pitch: 0.247, distD: 1.92, distP: 2.09, focus: 1.92, tgtD: [TRIPOD_LENS_POS.x, DESK_Y + 0.05, DESK_Z], tgtP: [0, DESK_Y + 0.05, DESK_Z] },
-    { id: 'bonsai', label: 'BONSAI', yaw: .51, pitch: .22, distD: .96, distP: .95, focus: .86, tgtD: [-1.32,.635,-.78], tgtP: [-1.32,.625,-.78] },
+    { id: 'bonsai', label: 'BONSAI', yaw: .51, pitch: .135, distD: 1.07, distP: .98, focus: .95, tgtD: [-1.32,.636,-.78], tgtP: [-1.32,.632,-.78] },
     { id: 'office', label: 'OFFICE', yaw: -0.94, pitch: 0.24,  distD: 2.38, distP: 2.48, focus: 2.42, tgtD: [0.62, 0.72, 0.36],                         tgtP: [0.48, 0.72, 0.36] },
     { id: 'garden', label: 'GARDEN', yaw: 1.04,  pitch: 0.38,  distD: 1.92, distP: 2.10, focus: 1.94, tgtD: [-1.08, 0.28, 0.88],                        tgtP: [-1.08, 0.28, 0.88] },
     { id: 'street', label: 'STREET', yaw: 0.0,   pitch: 0.21,  distD: 0.72, distP: 0.80, focus: 38.0, tgtD: [0.0, 0.56, -2.28],                         tgtP: [0.0, 0.56, -2.28] },
@@ -1742,7 +1742,7 @@ async function bootstrap() {
     renderer.setRenderTarget(sceneRT);
     if (splatReady && !away && dragMode==='none' && (activeDemoIdx===0 || !cabinet.busy)) prepareDrawer();
     mirror.render(renderer, camera, paused || weirView ? -1 : activeDemoIdx, cabinet.lift, renderDetail);
-    const aeVal = post.capture(renderer, scene, camera, dt, walkMode ? 0 : focusDistSpring.step(dt) + .94*reveal, closeUp);
+    const aeVal = post.capture(renderer, scene, camera, dt, walkMode ? 0 : focusDistSpring.step(dt) + .94*reveal, closeUp || CAMERA_VIEWS[viewIdx]?.id === 'bonsai');
 
     const L = camProf.lens;
     post.uniforms.uTime.value = time;

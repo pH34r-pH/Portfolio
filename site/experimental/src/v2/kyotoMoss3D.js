@@ -154,6 +154,10 @@ export async function loadTrue3DKyotoMoss(sharedUniforms, material, pause) {
   }
   const buf = await res.arrayBuffer();
   const data = new Float32Array(buf);
+  return makeTufts(data, material ?? createMossTuftMaterial(sharedUniforms), pause);
+}
+
+export async function makeTufts(data, mat, pause) {
   const STRIDE = 8; // px, py, pz, nx, ny, nz, scale, hue
   const count = Math.floor(data.length / STRIDE);
   if (count <= 0) return null;
@@ -164,7 +168,6 @@ export async function loadTrue3DKyotoMoss(sharedUniforms, material, pause) {
   geo.setAttribute('aTuftHue', new THREE.InstancedBufferAttribute(hueArr, 1));
   geo.setAttribute('aTuftAO', new THREE.InstancedBufferAttribute(aoArr, 1));
 
-  const mat = material ?? createMossTuftMaterial(sharedUniforms);
   const inst = new THREE.InstancedMesh(geo, mat, count);
   inst.name = 'Bonsai_KyotoMoss3D_Instanced';
   inst.castShadow = false;

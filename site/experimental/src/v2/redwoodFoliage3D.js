@@ -417,6 +417,10 @@ export async function loadTrue3DRedwoodFoliage(sharedUniforms, onLayout, materia
   }
   const buf = await res.arrayBuffer();
   const data = new Float32Array(buf);
+  return makeSprigs(data, material ?? createTrue3DNeedleMaterial(sharedUniforms), pause, onLayout);
+}
+
+export async function makeSprigs(data, mat, pause, onLayout) {
   const STRIDE = data.length % 14 === 0 ? 14 : 12;
   const totalCount = Math.floor(data.length / STRIDE);
   if (totalCount <= 0) return null;
@@ -433,7 +437,6 @@ export async function loadTrue3DRedwoodFoliage(sharedUniforms, onLayout, materia
 
   const foliageGroup = new THREE.Group();
   foliageGroup.name = 'Redwood_True3DNeedles_4Archetypes';
-  const mat = material ?? createTrue3DNeedleMaterial(sharedUniforms);
 
   const dummyPos = new THREE.Vector3();
   const dummyQuat = new THREE.Quaternion();
