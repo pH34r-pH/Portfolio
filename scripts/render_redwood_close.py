@@ -43,6 +43,21 @@ def orbit_views(training):
         yield name, eye, target
 
 
+def specimen_views(training):
+    # Fixed close views for checking the crotch, foot and substrate in
+    # isolation. These are intentionally excluded from the training set.
+    for name, y, a, elev, dist, shift in [
+        ("union", .584, .79, -.09, .22, 0),
+        ("side-union", .579, .17, -.31, .153, 0),
+        ("foot", .385, .74, .29, .32, -.009),
+        ("soil", .361, 1.25, .72, .20, .043)
+    ]:
+        x, z = -1.32 + shift * math.cos(.84), -.78 - shift * math.sin(.84)
+        eye = (x + dist * math.sin(a) * math.cos(elev), y + dist * math.sin(elev),
+               z + dist * math.cos(a) * math.cos(elev))
+        yield name, eye, (x, y, z)
+
+
 def portrait_views(training):
     for name, y, yaw, pitch in POSES:
         eye = (-1.085, y, -.205)
@@ -97,6 +112,7 @@ def render_master(regions, views, out):
     scene.view_settings.view_transform = "Standard"
     scene.view_settings.exposure = -.4
     data = bpy.data.cameras.new("Portrait")
+    data.clip_start = .008
     data.sensor_fit = "VERTICAL"
     data.angle_y = math.radians(FOV)
     camera = bpy.data.objects.new("Portrait", data)
@@ -147,11 +163,12 @@ def capture(regions, root, training, renderer, poses):
     (out / "transforms.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
 
-def main():
+def arguments():
     global WIDTH, HEIGHT, FOV
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--orbit", action="store_true", help="Full tree and pot at three orbit heights")
+    parser.add_argument("--specimen", action="store_true", help="Four macro views of the tree and soil")
     parser.add_argument("--proof", action="store_true")
     parser.add_argument("--master", type=Path, help="Directory containing the exported grove manifest.json")
     parser.add_argument("--samples", type=int, help="Cycles samples per pixel for every view in this run")
@@ -161,8 +178,19 @@ def main():
             parser.error("--orbit requires --master")
         WIDTH, HEIGHT, FOV = 896, 896, 45
     poses = orbit_views if args.orbit else portrait_views
+    if args.specimen:
+        if args.orbit or not args.master:
+            parser.error("--specimen needs a master and a separate output from --orbit")
+        args.proof = True
+        WIDTH, HEIGHT, FOV = 896, 896, 30
+        poses = specimen_views
     if args.samples is not None and args.samples < 1:
         parser.error("--samples must be a positive integer")
+    return args, poses
+
+
+def main():
+    args, poses = arguments()
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import render_regions as regions
 

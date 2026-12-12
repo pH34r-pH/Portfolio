@@ -185,40 +185,136 @@ function rootField(a, y) {
   return 0.19 * knee + (0.19 * crown + 0.59 * spread) * (ridge - 0.2) + 0.12 * crown * cos(a * 3 - 1.1);
 }
 
-// Horizontal rings prevent the rapid bends at the foot from folding an
-// orthogonal sweep over itself. Bow both the fibre and UV fields around
-// old cuts. Keep the main split deeper than the fine parallel fissures.
-export function boleRing(bark, p, radius, t) {
-  const y = 1045 - (p.y - 0.366) / unit;
+// Periodic around the circumference, aperiodic along the tree. Each
+// elongated cell has its own termination, colour and projecting lip.
+function hash(x, y) {
+  let h = Math.imul(x, 0x526ab739) ^ Math.imul(y, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+  return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
+}
+
+export function plate(turn, height, count) {
+  const x = turn * count;
+  let first = 10,
+    second = 10,
+    fleck = 0;
+  const u = Math.floor(x),
+    v = Math.floor(height);
+  for (let i = u - 1; i <= u + 1; i++) {
+    const key = (i + count * 10) % count;
+    for (let j = v - 1; j <= v + 1; j++) {
+      const seed = hash(key, j);
+      const dx = i + 0.12 + 0.76 * seed - x;
+      const dy = j + 0.07 + 0.86 * hash(key + 132, j + 7) - height;
+      const d = dx * dx + dy * dy;
+      if (d < first) {
+        second = first;
+        first = d;
+        fleck = hash(key + 35, j);
+      } else if (d < second) second = d;
+    }
+  }
+  const gap = Math.sqrt(second) - Math.sqrt(first);
+  const crack = exp(-gap * 10);
+  const lip = exp(-(((gap - 0.15) / 0.087) ** 2));
+  return { crack, fleck, lift: (0.48 + fleck) * (0.26 * lip - crack) };
+}
+
+// Older bark opens into long uneven rents. The pale lifted edge has
+// a different width from the exposed dark fibre below it. Stagger their
+// end heights and let the same grain field lead them around the cuts.
+const rents = Array.from({ length: 166 }, (_, i) => ({
+  a: (i * 2.399963 + hash(i, 10) * 0.29) % (2 * Math.PI),
+  mid: 0.012 + i * 0.00357 + 0.028 * hash(i, 11),
+  half: 0.014 + 0.047 * hash(i, 12) ** 2,
+  width: 0.038 + 0.047 * hash(i, 13),
+  tilt: (hash(i, 14) - 0.5) * 0.24,
+  side: hash(i, 15) > 0.5 ? 1 : -1,
+  depth: 0.54 + 0.46 * hash(i, 16),
+}));
+
+function peel(turn, h, strips, mark) {
+  for (const strip of strips) {
+    const f = (h - strip.mid) / strip.half;
+    const offset = turn - strip.a + strip.tilt * f + 0.013 * sin(10 * f + strip.a);
+    const x = offset - 2 * Math.PI * Math.round(offset / (2 * Math.PI));
+    if (Math.abs(x) > 0.3) continue;
+    const t = (strip.side * x) / strip.width;
+    const fade = strip.depth * (1 - f * f);
+    const cleft = exp(-t * t * 1.64) * fade;
+    const edge = exp(-((t - 1.18) ** 2) * 2.5) * fade;
+    mark.width += 0.073 * edge - 0.093 * cleft;
+    mark.tone *= (1 - 0.92 * cleft) * (1 + 0.54 * edge);
+  }
+}
+
+// Long strands divide around wounds and the living tissue above the
+// branch. A raised tongue descends on either side of the lower union.
+function attachment(a, y, radius, joins, mark) {
+  for (const joint of joins) {
+    const dh = (y - joint.origin.y) / joint.size;
+    const dx = (Math.atan2(sin(a - joint.angle), cos(a - joint.angle)) * radius) / joint.size;
+    if (Math.abs(dx) > 3.4) continue;
+    const peak = dh > 0 ? 1.6 : 2.24;
+    const distance = Math.hypot(dx, dh / peak);
+    const roll = exp(-distance * distance * 0.78);
+    const ridge = exp(-(((dh - 1.12 + 0.42 * Math.abs(dx)) / 0.31) ** 2) - dx * dx * 0.65);
+    const fold = exp(-(((Math.abs(dx) - 0.73 + 0.12 * dh) / 0.27) ** 2) - dh * dh * 0.22);
+    mark.warp += (dx * roll * 0.62 * joint.size) / radius;
+    mark.width += ((0.34 * roll + 0.115 * ridge + 0.078 * fold) * joint.size) / radius;
+    mark.tone *= 1 + 0.13 * ridge - 0.15 * fold - 0.21 * exp(-((dh + 1.2) ** 2) - dx * dx);
+  }
+}
+
+// Sample one horizontal cut of the bole. UVs below account for the
+// (2,4) repeat on the existing scan shared by Three and Cycles.
+export function boleSection(p, radius, joints) {
+  const h = p.y - 0.366;
+  const y = 1045 - h / unit;
   const wound = woundField(y, radius / unit);
-  const row = [];
-  for (let i = 0; i <= 112; i++) {
-    const a = (i / 112 - 0.5) * Math.PI * 2;
+  const local = joints.filter((j) => Math.abs(p.y - j.origin.y) < 5.5 * j.size);
+  const strips = rents.filter((r) => Math.abs(h - r.mid) < r.half);
+  const foot = exp(-(((h - 0.013) / 0.037) ** 2));
+  const drift = 0.19 * sin(h * 26) + 0.062 * sin(h * 83 + 1) + 0.37 * sin(h * 12.3);
+  return (a) => {
     const mark = { width: 1 + rootField(a, y), tone: 1, warp: 0 };
     wound(a, mark);
+    attachment(a, p.y, radius, local, mark);
     const turn =
       a -
       mark.warp +
-      0.042 * sin(5 * a + 36 * t) +
-      0.027 * cos(11 * a + 12 * t) +
-      0.012 * sin(131 * t + 8 * a);
-    const grain = sin(17 * turn + sin(6 * a + 16 * t) + 2 * t);
-    const split = (0.5 + 0.5 * grain) ** 6 * (0.62 + 0.38 * cos(4 * a + 33 * t));
-    const ridge = 0.048 * sin(7 * turn + 13 * t) + 0.035 * cos(11 * turn - 5 * t);
-    const r = radius * (mark.width + ridge - 0.115 * split + 0.017 * sin(54 * a + 81 * t));
-    const grey = 0.5 + 0.5 * sin(5 * a + 9 * t + cos(32 * a - 24 * t));
-    const tone = mark.tone * (0.88 + 0.23 * grey + 2.6 * ridge) * (1 - 0.79 * split);
-    const rgb = [tone, (0.77 + 0.16 * grey) * tone, (0.61 + 0.24 * grey) * tone];
-    row.push(
-      bark.point(
-        p.x + sin(a) * r,
-        p.y,
-        p.z + cos(a) * r,
-        rgb,
-        0.51 + turn / (Math.PI * 2),
-        (p.y - 0.27) * 3.7 + 0.027 * sin(6 * a + 22 * t)
-      )
-    );
-  }
-  return row;
+      0.056 * sin(4 * a + h * 34) +
+      0.029 * cos(9 * a - h * 14) +
+      0.009 * sin(7 * a + h * 184);
+    peel(turn, h, strips, mark);
+    const u = turn / (2 * Math.PI);
+    const long = plate(u, h * 15.6 + 0.14 * sin(6 * a + 13 * h), 19);
+    const fine = plate(u + 0.003 * sin(11 * a + h * 253), h * 41.3 + 0.19 * cos(3 * a), 33);
+    const fluting = 0.042 * sin(7 * turn + 13 * h) + 0.026 * cos(11 * turn - 7 * h);
+    const lamina = 0.039 * (long.fleck - 0.5) + 0.106 * long.lift + 0.047 * fine.lift;
+    const r =
+      radius * (mark.width + fluting + 0.011 * sin(a * 41 + h * 105)) + Math.min(radius, 0.02) * lamina;
+    const patina = foot * (0.54 + 0.27 * sin(4 * a + 82 * h) + 0.17 * cos(8 * a - h * 255));
+    const grey = 0.25 + 0.36 * long.fleck + 0.24 * fine.fleck + 0.15 * sin(3 * a + 40 * h);
+    const tone =
+      mark.tone *
+      (0.65 + 0.52 * long.fleck + 0.24 * fine.fleck + fluting) *
+      (1 - 0.78 * long.crack) *
+      (1 - 0.49 * fine.crack);
+    const rgb = [
+      tone * (1 - 0.46 * patina),
+      (0.77 + 0.24 * grey - 0.16 * patina) * tone,
+      (0.58 + 0.41 * grey - 0.32 * patina) * tone,
+    ];
+    const warp = 0.016 * sin(4 * a + h * 41) + 0.004 * sin(9 * a - h * 123) - 0.092 * mark.warp;
+    // Weight the skirt by its larger circumference and steeper slope.
+    // Retain integer wrap at the seam, redistributing width around the flutes.
+    const buttress = 0.007 * foot * sin(7 * a + 9 * h - 0.84 * sin(4 * a));
+    const uv = [
+      (a / Math.PI + drift + warp + buttress) * 0.5,
+      0.25 *
+        (h * 17.6 + 0.18 * sin(h * 31) + 0.066 * cos(h * 78) - 0.62 * exp(-Math.max(0, h + 0.022) * 27)),
+    ];
+    return { x: p.x + sin(a) * r, y: p.y, z: p.z + cos(a) * r, rgb, uv };
+  };
 }

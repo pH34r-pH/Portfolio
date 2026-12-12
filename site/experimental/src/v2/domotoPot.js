@@ -1,6 +1,8 @@
 // The low, banded oval and split slate in the Domoto redwood's 2015 portrait.
 // Local x/z are relative to the trunk. Heights and the finished vertices are in world metres.
 import * as THREE from 'three';
+import { growFern, fernMaterial } from './domotoFern.js';
+import { crumble, soilMaterial, surfaceRoots } from './domotoSoil.js';
 
 const { sin, cos, exp, max, abs } = Math;
 const { smoothstep, lerp } = THREE.MathUtils;
@@ -224,78 +226,62 @@ export function mossCover(x, z) {
   return substrate(x, z) * smoothstep(outside, 0.0016, 0.005);
 }
 
+// A shared millimetre-scale height field binds roots, moss and litter to
+// the crumbling bank. Bilinear interpolation retains angular shoulders.
+function grit(x, z) {
+  let h = Math.imul(x, 374761393) ^ Math.imul(z, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return (h ^ (h >>> 16)) / 2147483648;
+}
+
+function brokenSurface(x, z) {
+  const u = x * 194 + z * 71,
+    v = z * 194 - x * 71;
+  const i = Math.floor(u),
+    j = Math.floor(v);
+  return lerp(
+    lerp(grit(i, j), grit(i + 1, j), u - i),
+    lerp(grit(i, j + 1), grit(i + 1, j + 1), u - i),
+    v - j
+  );
+}
+
 export function soilHeight(x, z) {
   const radius2 = (x / 0.166) ** 2 + (z / 0.116) ** 2;
-  const rise = 0.014 * exp(-4.5 * radius2);
+  const rise = 0.0156 * exp(-4.5 * radius2);
   const ridges = 0.0015 * sin(57 * x + 35 * z) * cos(78 * z);
-  const grain = 0.00058 * sin(351 * x + 142 * z) * cos(454 * z - 82 * x);
+  const grain = 0.00137 * brokenSurface(x, z) + 0.00077 * brokenSurface(0.46 * z, -0.46 * x);
   const near = exp(-(((Math.hypot(x, z) - 0.046) / 0.022) ** 2));
   const bank = 0.0048 * near * (0.72 + 0.37 * sin(139 * x + 47 * z) + 0.24 * cos(167 * z - 28 * x));
   return 0.35 + rise + ridges + 0.0022 * substrate(x, z) + grain + bank;
 }
 
 function soilBed(geo, random) {
+  const bands = 48;
   const inner = layers(
     geo,
-    112,
-    Array.from({ length: 39 }, (_, i) => 39 - i),
+    172,
+    Array.from({ length: bands }, (_, i) => bands - i),
     (ring, f) => {
-      const r = (ring + (ring === 39 ? 0 : 0.58 * random() - 0.29)) / 39;
-      const a = f * tau + 0.03 * (random() - 0.5);
+      const r = (ring + (ring === bands ? 0 : 0.54 * random() - 0.27)) / bands;
+      const a = f * tau + 0.016 * (random() - 0.5);
       const x = 0.167 * r * cos(a),
         z = 0.117 * r * sin(a);
       const green = mossCover(x, z);
-      const under = [0.047, 0.027, 0.013],
-        algae = [0.045, 0.073, 0.017];
+      const under = [0.043, 0.024, 0.012],
+        algae = [0.038, 0.064, 0.014];
+      // Dark humus collects in the cracks and around the damp root flare.
+      const crumb = brokenSurface(x, z);
       const shade =
-        (0.32 + 1.17 * random()) *
-        (1 - smoothstep(r, 0.94, 1) * 0.56) *
-        (0.56 + 0.44 * smoothstep(r, 0.18, 0.57));
+        (0.48 + 0.89 * random()) *
+        (0.99 + 0.62 * crumb) *
+        (1 - smoothstep(r, 0.94, 1) * 0.54) *
+        (0.55 + 0.45 * smoothstep(r, 0.18, 0.57));
       const color = under.map((c, i) => lerp(c, algae[i], green) * shade);
-      return geo.point(x, soilHeight(x, z), z, color, 0.5 + x * 2.8, 0.5 + z * 2.8);
+      return geo.point(x, soilHeight(x, z), z, color);
     }
   );
   geo.cap(inner, geo.point(0, soilHeight(0, 0), 0, [0.019, 0.025, 0.01]));
-}
-
-// Little fractured akadama grains. Their irregular collars lie beneath
-// the substrate, only the crowns of the grains break the surface.
-function gravel(geo, random) {
-  const palette = [
-    [0.037, 0.016, 0.007],
-    [0.09, 0.054, 0.028],
-    [0.17, 0.088, 0.029],
-    [0.315, 0.24, 0.14],
-  ];
-  for (let i = 0; i < 3650; ++i) {
-    const d = 0.967 * Math.sqrt(random()),
-      a = tau * random();
-    const x = 0.166 * d * cos(a),
-      z = 0.116 * d * sin(a);
-    if (d < 0.18 || random() < substrate(x, z) * 0.61) continue;
-    const r = 0.00077 + random() ** 2 * 0.00159;
-    const y = soilHeight(x, z);
-    const col = palette[Math.floor(random() ** 4 * 4)];
-    const base = [],
-      shoulder = [];
-    const sides = r > 0.00175 ? 4 : 5;
-    const height = r * (0.41 + 0.32 * random());
-    for (let j = 0; j < sides; j++) {
-      const f = (tau * j) / sides + a;
-      const u = r * cos(f) * (1 + 0.44 * random()),
-        v = r * sin(f);
-      base.push(geo.point(x + u, y - 0.0009, z + v, tint(col, 0.33 + 0.47 * random())));
-      if (sides === 4) {
-        const crown = height * (0.49 + 0.41 * random());
-        shoulder.push(geo.point(x + 0.63 * u, y + crown, z + 0.57 * v, tint(col, 0.7 + random() * 0.42)));
-      }
-    }
-    if (shoulder.length) geo.join(base, shoulder);
-    geo.cap(
-      shoulder.length ? shoulder : base,
-      geo.point(x + r * 0.17, y + height, z, tint(col, 0.86 + random() * 0.6))
-    );
-  }
 }
 
 // Thin, tea-stained mesh bags resting on the soil in the portrait.
@@ -312,13 +298,13 @@ function sachet(geo, cx, cz, angle, width, random) {
       const rise = max(0, 1 - u ** 2) * max(0, 1 - v ** 2);
       const y =
         soilHeight(x, z) +
-        0.0022 -
-        0.0015 * seam +
-        rise * 0.0038 +
+        0.0015 -
+        0.00125 * seam +
+        rise * 0.00245 +
         0.00058 * sin(j * 17 + k) +
         random() * 0.0005;
       const tone = 0.39 + 0.66 * random() + 0.43 * seam;
-      row.push(geo.point(x, y, z, tint([0.156, 0.096, 0.054], tone)));
+      row.push(geo.point(x, y, z, tint([0.117, 0.078, 0.041], tone), x + 1, z));
     }
     if (previous) geo.join(previous, row, false);
     previous = row;
@@ -349,7 +335,7 @@ function litter(geo, random) {
         const px = x + u * cos(a) + v * sin(a),
           pz = z + u * sin(a) - v * cos(a);
         const y = soilHeight(px, pz) - 0.00068 + 0.00255 * curve - abs(s) * 0.00031;
-        return geo.point(px, y, pz, tint(colour, 1 + 0.18 * s), px, pz);
+        return geo.point(px, y, pz, tint(colour, 1 + 0.18 * s), px + 1, pz);
       });
       if (last) geo.join(last, row, false);
       last = row;
@@ -362,84 +348,24 @@ async function soil(pause, textures) {
   let seed = 201505;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   soilBed(geo, random);
+  await crumble(geo, soilHeight, mossCover, random, pause);
   await pause();
-  gravel(geo, random);
+  surfaceRoots(geo, soilHeight);
   for (const bag of sachets) sachet(geo, ...bag, random);
   litter(geo, random);
-  return geo.mesh('soil', {
-    color: 0xa5a295,
-    roughness: 0.96,
-    normalMap: textures.slate?.normalMap ?? null,
-    normalScale: new THREE.Vector2(0.47, 0.47),
-  });
-}
-
-// Fronds arch away from the root flare. A creased midrib and scalloped
-// pinnae retain their shape and their underside when viewed from the back.
-const Vec = THREE.Vector3;
-
-function pinna(geo, frame, length, hue, sign) {
-  const { base, tangent, side, normal } = frame;
-  const direction = side.clone().multiplyScalar(sign).addScaledVector(tangent, 0.42).normalize();
-  const across = normal.clone().cross(direction);
-  let previous;
-  const widths = [0.055, 0.175, 0.136, 0.195, 0.13, 0.168, 0.12, 0.016];
-  for (let i = 0; i < widths.length; i++) {
-    const t = i / (widths.length - 1);
-    const center = base.clone().addScaledVector(direction, length * t);
-    center.addScaledVector(normal, length * (0.38 * t - 0.65 * t * t));
-    const row = [-1, 0, 1].map((s) => {
-      const width = length * widths[i] * 1.23;
-      const point = center.clone().addScaledVector(across, s * width);
-      point.addScaledVector(normal, (1 - abs(s)) * width * 0.26);
-      const color = tint(hue, 0.86 + t * 0.32 - 0.14 * abs(s));
-      return geo.point(point.x, point.y, point.z, color);
-    });
-    if (previous) geo.join(previous, row, false);
-    previous = row;
-  }
-}
-
-function frond(geo, control, tip, pairs, span, shade) {
-  const root = new Vec(-0.025, 0.355, 0.022);
-  const arc = new THREE.CubicBezierCurve3(
-    root,
-    new Vec(-0.026, 0.407, 0.027),
-    new Vec(...control),
-    new Vec(...tip)
+  return soilMaterial(
+    geo.mesh('soil', {
+      roughness: 0.96,
+      normalMap: textures.slate?.normalMap ?? null,
+      normalScale: new THREE.Vector2(0.61, 0.61),
+    })
   );
-  const side = new Vec(tip[2] - root.z, 0, root.x - tip[0]).normalize();
-  const pigment = tint([0.138, 0.283, 0.036], shade);
-  // The narrow stem is tapered towards the tip. Its local frame is
-  // transported by projecting the original width axis onto the curve.
-  function frame(t) {
-    const tangent = arc.getTangentAt(t);
-    const normal = tangent.clone().cross(side).normalize();
-    return { base: arc.getPointAt(t), tangent, normal, side: normal.clone().cross(tangent) };
-  }
-  const stem = Array.from({ length: pairs * 2 + 1 }, (_, i) => frame(i / (pairs * 2)));
-  layers(geo, 4, stem, ({ base, side: width, normal }, f) => {
-    const r = 0.00017 + (0.00056 * base.distanceTo(arc.v3)) / arc.getLength();
-    const p = base
-      .clone()
-      .addScaledVector(width, r * cos(tau * f))
-      .addScaledVector(normal, -r * sin(tau * f));
-    return geo.point(p.x, p.y, p.z, tint(pigment, 0.59));
-  });
-  for (let i = 0; i < pairs * 2; i++) {
-    const u = i / (pairs * 2);
-    const length = span * (0.42 + 0.61 * sin(0.27 + u * 3.02)) * (1 + 0.09 * sin(29 * i));
-    pinna(geo, frame(0.36 + 0.63 * u), length, tint(pigment, 0.78 + u * 0.4), i % 2 ? -1 : 1);
-  }
 }
 
 function fern() {
   const geo = batch();
-  frond(geo, [-0.094, 0.486, 0.051], [-0.104, 0.369, 0.069], 19, 0.013, 0.65);
-  frond(geo, [-0.049, 0.483, 0.007], [-0.059, 0.391, -0.036], 11, 0.009, 0.86);
-  frond(geo, [-0.029, 0.431, 0.069], [-0.009, 0.365, 0.066], 13, 0.009, 1.25);
-  frond(geo, [-0.053, 0.431, 0.048], [-0.059, 0.395, 0.055], 9, 0.007, 0.9);
-  return geo.mesh('fern', { side: THREE.DoubleSide, roughness: 0.77 });
+  growFern(geo, soilHeight);
+  return fernMaterial(geo.mesh('fern', { side: THREE.DoubleSide, roughness: 0.73 }));
 }
 
 export async function potDisplay(textures, pause) {

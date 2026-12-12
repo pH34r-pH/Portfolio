@@ -52,9 +52,9 @@ def add_mesh(entry, arrays, material):
 # metres, so a fleck on the slate keeps its size across different batches.
 # Each entry specifies frequency, relief in metres, roughness, thin transmission.
 SURFACE = {
-    "bark": ((115, 36, 1), .00065, .79, 0),
+    "bark": ((155, 29, 1), .00084, .79, 0),
     "slate": ((125, 125, 780), .00041, .66, 0),
-    "soil": ((560, 560, 560), .00065, .9, 0),
+    "soil": ((570, 570, 570), .00118, .9, 0),
     "stoneware": ((520, 520, 520), .000052, .51, 0),
     "fern": ((240, 240, 240), .000025, .43, .17),
     "needles": ((360, 360, 360), .000035, .48, .18),
@@ -103,6 +103,50 @@ def grain_maps(tree, kind, bump, color):
     return flakes.outputs[0]
 
 
+def microrelief(tree, coord, grain, kind):
+    # The soil crust also needs the hollows between adjacent crumbs.
+    # On the swollen roots, break up UV stretch with real-space fibres.
+    node, link = tree.nodes.new, tree.links.new
+    if kind == "soil":
+        fine = node("ShaderNodeTexVoronoi")
+        fine.feature = "DISTANCE_TO_EDGE"
+        fine.inputs["Scale"].default_value = 462
+        link(coord.outputs["Object"], fine.inputs["Vector"])
+        # Fibre roots and leaf litter share the soil material but are
+        # identified by the second UV tile, just as in the web shader.
+        tile = node("ShaderNodeSeparateXYZ")
+        link(coord.outputs["UV"], tile.inputs[0])
+        mask = node("ShaderNodeMath")
+        mask.operation = "LESS_THAN"
+        mask.inputs[1].default_value = .5
+        link(tile.outputs[0], mask.inputs[0])
+        amount = node("ShaderNodeMath")
+        amount.operation = "MULTIPLY"
+        amount.inputs[1].default_value = .54
+        link(mask.outputs[0], amount.inputs[0])
+
+    elif kind == "bark":
+        basis = node("ShaderNodeVectorMath")
+        basis.operation = "MULTIPLY"
+        basis.inputs[1].default_value = (1380, 1380, 232)
+        link(coord.outputs["Object"], basis.inputs[0])
+        fine = node("ShaderNodeTexNoise")
+        fine.inputs["Scale"].default_value = 1
+        fine.inputs["Detail"].default_value = 3.5
+        link(basis.outputs[0], fine.inputs["Vector"])
+        amount = .45
+    else:
+        return grain
+    blend = node("ShaderNodeMixRGB")
+    if kind == "soil":
+        link(amount.outputs[0], blend.inputs[0])
+    else:
+        blend.inputs[0].default_value = amount
+    link(grain, blend.inputs[1])
+    link(fine.outputs[0], blend.inputs[2])
+    return blend.outputs[0]
+
+
 def relief(tree, kind, bsdf):
     scale, distance, _, _ = SURFACE[kind]
     node, link = tree.nodes.new, tree.links.new
@@ -119,14 +163,21 @@ def relief(tree, kind, bsdf):
     bump = node("ShaderNodeBump")
     bump.inputs["Strength"].default_value = .52
     bump.inputs["Distance"].default_value = distance
-    link(grain.outputs["Fac"], bump.inputs["Height"])
+    detail = microrelief(tree, coord, grain.outputs["Fac"], kind)
+    link(detail, bump.inputs["Height"])
     link(bump.outputs[0], bsdf.inputs["Normal"])
     ramp = node("ShaderNodeValToRGB")
     dark, light = ramp.color_ramp.elements
     dark.position, light.position = .27, .73
     dark.color = (.44, .4, .38, 1) if kind == "bark" else (.73, .8, .77, 1)
     light.color = (1.34, 1.18, 1.02, 1) if kind == "moss" else (1.2, 1.15, 1.1, 1)
-    link(grain.outputs["Fac"], ramp.inputs[0])
+    if kind == "soil":
+        dark.position, light.position = .17, .52
+        dark.color, light.color = (.20,.15,.10,1), (1.8,1.68,1.57,1)
+    if kind == "bark":
+        dark.position, light.position = .343, .675
+        dark.color, light.color = (.22,.19,.16,1), (1.32,1.29,1.18,1)
+    link(detail, ramp.inputs[0])
     if kind in ("bark", "slate"):
         return grain_maps(tree, kind, bump, ramp.outputs[0])
     return ramp.outputs[0]

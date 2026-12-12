@@ -83,7 +83,7 @@ try {
         .replace(
           '  selectDemo(0, false);',
           `
-       window.qa={scene,office,officeIBL,post,weather,sunLight,
+       window.qa={scene,camZoomSpring,office,officeIBL,post,weather,sunLight,
          getDetail:()=>typeof renderDetail === 'number' ? Math.round(renderDetail * 100) : undefined,
          setSky:(h,preset)=>{
            clockMode='manual'; manualHour=h;
@@ -161,6 +161,9 @@ try {
     await page.waitForTimeout(1450);
     await shot('return');
     await wait(() => qa.weirSplash.impacts.w - qa.weirSplash.impacts.y > .056);
+  } else if (process.argv.includes('--specimen')) {
+    const { inspectSpecimen } = await import('./sanctuary-macro.mjs');
+    await inspectSpecimen(page, shot);
   } else if (process.argv.includes('--tree')) {
     const { inspectRedwood } = await import('./sanctuary-macro.mjs');
     await inspectRedwood(page, shot);

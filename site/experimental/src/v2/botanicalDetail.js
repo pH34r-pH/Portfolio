@@ -1,8 +1,9 @@
 import { createCanopyView } from './canopyView.js';
 import { canopyMaterial, loadGroveVisibility } from './canopyLight.js';
-import { unit, yaw, leader, tiers, pendantForks, boleRing } from './domotoStudy.js';
+import { unit, yaw, tiers, pendantForks } from './domotoStudy.js';
 import { potDisplay, mossCover, soilHeight } from './domotoPot.js';
 import * as THREE from 'three';
+import { grow, buildLeader } from './redwoodWood.js';
 import { makeSprigs } from './redwoodFoliage3D.js';
 import { makeTufts } from './kyotoMoss3D.js';
 
@@ -10,7 +11,7 @@ const X = -1.32,
   Z = -0.78,
   TAU = Math.PI * 2;
 const V = THREE.Vector3;
-const { sin, cos, max, min, pow, exp } = Math;
+const { sin, cos, max, min, exp } = Math;
 const smooth = THREE.MathUtils.smoothstep;
 
 function rootShade(x, z) {
@@ -18,6 +19,19 @@ function rootShade(x, z) {
 }
 // One indexed batch per material. No new texture downloads.
 function batch() {
+  const welds = [];
+  const shifted = new Map();
+  function unwrap(index) {
+    if (!shifted.has(index)) {
+      const next = p.length / 3;
+      p.push(...p.slice(3 * index, 3 * index + 3));
+      c.push(...c.slice(3 * index, 3 * index + 3));
+      uv.push(uv[2 * index] + 1, uv[2 * index + 1]);
+      welds.push([index, next]);
+      shifted.set(index, next);
+    }
+    return shifted.get(index);
+  }
   const p = [],
     c = [],
     uv = [],
@@ -30,7 +44,20 @@ function batch() {
       return p.length / 3 - 1;
     },
     tri(a, b, d) {
-      indices.push(a, b, d);
+      // Across the back seam, interpolate within one chart of the scan.
+      const hi = max(uv[2 * a], uv[2 * b], uv[2 * d]);
+      if (hi - min(uv[2 * a], uv[2 * b], uv[2 * d]) > 0.5) {
+        for (const i of [a, b, d]) indices.push(hi - uv[2 * i] > 0.5 ? unwrap(i) : i);
+      } else indices.push(a, b, d);
+    },
+    vertex(i) {
+      return new V().fromArray(p, i * 3);
+    },
+    uv(i) {
+      return [uv[2 * i], uv[2 * i + 1]];
+    },
+    smooth(a, b) {
+      welds.push([a, b]);
     },
     finish(name, material) {
       const geometry = new THREE.BufferGeometry();
@@ -39,6 +66,14 @@ function batch() {
       geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       geometry.setIndex(indices);
       geometry.computeVertexNormals();
+      const normals = geometry.attributes.normal;
+      const normal = new V(),
+        adj = new V();
+      for (const [a, b] of welds) {
+        normal.fromBufferAttribute(normals, a).add(adj.fromBufferAttribute(normals, b)).normalize();
+        normal.toArray(normals.array, a * 3);
+        normal.toArray(normals.array, b * 3);
+      }
       geometry.computeBoundingSphere();
       const mesh = new THREE.Mesh(
         geometry,
@@ -53,80 +88,6 @@ function batch() {
       return mesh;
     },
   };
-}
-
-function barkCleft(a, t, phase) {
-  const grain = 13 * a + phase + 1.2 * sin(13 * t + 4 * a) + 0.5 * sin(28 * t + 3 * a);
-  const split = 0.5 + 0.5 * cos(6 * a - 34 * t + phase + 1.1 * sin(9 * a + 5 * t));
-  const secondary = sin(2 * grain + 1.6 * sin(19 * a + t * 31));
-  return (
-    pow(0.5 + 0.5 * sin(grain), 5) * (0.47 + 0.56 * split) + 0.42 * split * pow(0.5 + 0.5 * secondary, 4)
-  );
-}
-
-function joinBark(bark, last, row) {
-  if (!last) return;
-  for (let s = 1; s < row.length; s++) {
-    bark.tri(last[s - 1], last[s], row[s - 1]);
-    bark.tri(row[s - 1], last[s], row[s]);
-  }
-}
-
-function branchBuilder(bark) {
-  // Parallel transport keeps a split from spinning around an upright twig.
-  function tube(points, radii, n, phase = 0) {
-    let last,
-      tangent,
-      distance = 0;
-    for (let i = 0; i < points.length; i++) {
-      const p = points[i],
-        t = i / (points.length - 1);
-      if (i) distance += p.distanceTo(points[i - 1]);
-      const axis = points[min(i + 1, points.length - 1)]
-        .clone()
-        .sub(points[max(0, i - 1)])
-        .normalize();
-      const u =
-        tangent ?? new V().crossVectors(axis, Math.abs(axis.x) < 0.8 ? new V(1, 0, 0) : new V(0, 1, 0));
-      u.addScaledVector(axis, -axis.dot(u)).normalize();
-      tangent = u;
-      const v = new V().crossVectors(axis, u);
-      const row = [];
-      for (let s = 0; s <= n; s++) {
-        const a = (s * TAU) / n;
-        const split = 0.5 * barkCleft(a, t * 0.2, phase);
-        const r = radii[i] * (1 - 0.086 * split + 0.05 * cos(5 * a + 7 * t));
-        const q = p
-          .clone()
-          .addScaledVector(u, r * cos(a))
-          .addScaledVector(v, r * sin(a));
-        const shade =
-          0.69 * (0.9 + 0.12 * cos(19 * a + sin(5 * a + t * 14) * 2 + t * 4)) * (1 - 0.74 * split);
-        row.push(
-          bark.point(
-            q.x,
-            q.y,
-            q.z,
-            [shade, 0.81 * shade, 0.7 * shade],
-            s / n + phase,
-            distance * 3.15 + phase * 0.3
-          )
-        );
-      }
-      joinBark(bark, last, row);
-      last = row;
-    }
-  }
-  tube.leader = async (stem, widths) => {
-    let last;
-    for (let i = 0; i < stem.length; i++) {
-      const row = boleRing(bark, stem[i], widths[i], i / (stem.length - 1));
-      joinBark(bark, last, row);
-      last = row;
-      if (i % 32 === 31) await yieldFrame();
-    }
-  };
-  return tube;
 }
 
 const point = ([x, y, z]) => new V(X + (x - 424) * unit, 0.366 + (1045 - y) * unit, Z + z * unit);
@@ -221,49 +182,23 @@ function earlyFork(tube, joints, fork, index) {
   return path;
 }
 
-function bough(tube, stem, data, tier, rnd) {
-  const [y, r, path, ...pads] = tier;
-  const height = point([424, y, 0]).y;
-  const base = stem.reduce((p, q) => (Math.abs(q.y - height) < Math.abs(p.y - height) ? q : p));
-  const curve = new THREE.CatmullRomCurve3([base, ...path.map(point)]);
-  const joints = curve.getPoints(6 * path.length);
-  const radii = joints.map((p, i) => {
-    const t = i / (joints.length - 1);
-    p.y += unit * 2.3 * sin(t * 35 + y) * sin(Math.PI * t);
-    p.z += unit * 3 * sin(t * 18 + y);
-    return (
-      unit *
-      (0.44 + r * (1 - t) ** 1.45 * (1 + 0.42 * exp(-t * 17) + 0.15 * sin(t * 19) + 0.071 * cos(t * 38)))
-    );
-  });
-  tube(joints, radii, 13, rnd() * 5);
+function bough(tube, attach, data, tier, rnd, index) {
+  const joints = attach(index, rnd() * 5);
+  const pads = tier.slice(3);
   for (const [i, pad] of pads.entries()) {
     const parent = tier === tiers[0] ? earlyFork(tube, joints, pendantForks[i], i) : joints;
     fan(tube, data, parent, pad, rnd);
   }
 }
 
-async function woodyAxis(tube) {
-  const line = new THREE.CatmullRomCurve3(leader.map(point));
-  const steps = 11;
-  const samples = steps * (leader.length - 1);
-  const stem = line.getPoints(samples);
-  const widths = stem.map((p, i) => {
-    const j = Math.min(leader.length - 2, Math.floor(i / steps));
-    return unit * THREE.MathUtils.lerp(leader[j][3], leader[j + 1][3], i / steps - j);
-  });
-  await tube.leader(stem, widths);
-  return stem;
-}
-
 async function wood(textures, rnd) {
   const bark = batch(),
     data = [];
-  const tube = branchBuilder(bark);
-  const stem = await woodyAxis(tube);
+  const tube = grow.bind(null, bark);
+  const attach = await buildLeader(bark, yieldFrame);
   await yieldFrame();
   for (const [i, tier] of tiers.entries()) {
-    bough(tube, stem, data, tier, rnd);
+    bough(tube, attach, data, tier, rnd, i);
     if (i % 7 === 6) await yieldFrame();
   }
   await yieldFrame();
@@ -395,13 +330,56 @@ function surfaceGrain(mesh) {
   `
     : `
     vec2 st = vMapUv;
-    vec3 wood = texture2D(map, st*vec2(.56,.32)+.43).rgb;
-    float vein = st.x*63.+.76*sin(st.x*21.+st.y*3.)+wood.r*10.;
-    float split = pow(.5+.5*sin(vein),5.) * (1.-smoothstep(.85,3.5,fwidth(vein)));
-    diffuseColor.rgb *= clamp(.47+wood.r*4.5,.54,1.7) * (1.-.47*split);
-    diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.36,.29,.20),.38*smoothstep(.19,.42,wood.g));
+    // The scan follows the fibre direction. A second, metric projection
+    // covers the splayed foot where the bark crosses several steep faces.
+    vec3 root = (barkPoint - vec3(-1.32,.366,-.78))*vec3(36.,21.,36.);
+    vec3 w = abs(inverseTransformDirection(normalize(vNormal),viewMatrix));
+    w *= w;
+    w /= max(.001,w.x+w.y+w.z);
+    float foot = 1.-smoothstep(.403,.446,barkPoint.y);
+    vec3 crust = w.x*texture2D(map,root.zy).rgb + w.y*texture2D(map,root.xz).rgb
+      + w.z*texture2D(map,root.xy).rgb;
+    vec3 flakes = texture2D(map,st*vec2(1.63,.78)).rgb;
+    vec2 thread = st*vec2(4.43,1.09) + .16*flakes.rg;
+    vec3 threads = texture2D(map, thread).rgb;
+    float grey = dot(diffuseColor.rgb,vec3(.28,.6,.12));
+    float patina = smoothstep(.053,.165,.62*flakes.g+.38*threads.g);
+    vec3 wood = mix(diffuseColor.rgb,vec3(1.31,.98,.78)*grey,.33);
+    wood *= clamp(.42+flakes.r*2.9+threads.r*2.3,.5,1.60);
+    vec3 heel = vColor.rgb * crust * vec3(1.26,1.12,.99);
+    wood = mix(wood,vec3(.24,.201,.155)*vColor.rgb,.43*patina);
+    diffuseColor.rgb = mix(wood,heel,foot);
   `;
   mat.onBeforeCompile = (shader) => {
+    if (!clay) {
+      shader.vertexShader =
+        'varying vec3 barkPoint;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nbarkPoint=position;'
+        );
+      shader.fragmentShader =
+        'varying vec3 barkPoint;\n' +
+        shader.fragmentShader.replace(
+          '#include <normal_fragment_maps>',
+          `vec3 footNormal=normal;
+         #include <normal_fragment_maps>
+         // Tangent-space microfibrils. Cap their contrast when the
+         // footprint of one pixel spans several strands.
+         vec2 fibre = texture2D(normalMap,thread).rg*2.-1.;
+         float resolved = 1.-smoothstep(.022,.11,length(fwidth(thread)));
+         normal=normalize(normal+tbn*vec3(fibre*vec2(.42,.11)*resolved,0.));
+         // Use the slope in surface space on the root buttresses.
+         // UV-space normal maps also stretch there, even with flat colour.
+         vec3 dx=dFdx(-vViewPosition), dy=dFdy(-vViewPosition);
+         vec3 ax=cross(dy,footNormal), ay=cross(footNormal,dx);
+         float area=dot(dx,ax);
+         vec3 grad=ax*dFdx(crust.r)+ay*dFdy(crust.r);
+         footNormal=normalize(footNormal-.0017*grad*sign(area)/max(1.e-10,abs(area)));
+         normal=normalize(mix(normal,footNormal,foot));
+         roughnessFactor=mix(clamp(roughnessFactor+.07*patina,.48,.99),.72+.63*crust.g,foot);`
+        );
+    }
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
       '#include <map_fragment>\n' + variation

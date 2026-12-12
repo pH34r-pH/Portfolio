@@ -150,3 +150,31 @@ export async function inspectRedwood(page, shot) {
   await page.waitForTimeout(1500);
   await shot('distant');
 }
+
+// Magnify a single walk pose for diagnosing seams at and beyond user zoom.
+export async function inspectSpecimen(page, shot) {
+  await page.waitForFunction(() => window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy);
+  await page.keyboard.press('5');
+  await page.waitForFunction(() => qa.scene.getObjectByName('Redwood | near field')?.visible);
+  await page.waitForTimeout(2800);
+  await shot('tree');
+  await page.setViewportSize({ width: 840, height: 840 });
+  for (const [name, height, pitch, zoom, hour] of [
+    ['walk', 0.71, -0.235, 0.42, 13],
+    ['union', 0.636, -0.095, 0.19, 9],
+    ['roots', 0.571, -0.296, 0.28, 9],
+    ['soil', 0.551, -0.37, 0.235, 13],
+  ]) {
+    await page.evaluate(
+      ([y, angle, lens, h]) => {
+        qa.plant(-1.085, -0.205, 0.388, y, angle);
+        qa.setSky(h, 0);
+        qa.camZoomSpring.value = qa.camZoomSpring.target = lens;
+      },
+      [height, pitch, zoom, hour]
+    );
+    await page.waitForTimeout(1900);
+    for (let i = 0; i < 3; i++) console.log(name, JSON.stringify(await page.evaluate(sample)));
+    await shot(name);
+  }
+}
