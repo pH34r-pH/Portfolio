@@ -327,6 +327,17 @@
   "allOf": [
     {
       "if": {
+        "required": ["articles"],
+        "properties": {
+          "articles": {
+            "contains": {"type": "object", "required": ["compiled_experiment"]}
+          }
+        }
+      },
+      "then": {"required": ["compilerProjection"]}
+    },
+    {
+      "if": {
         "properties": {
           "schemaVersion": {
             "const": 1

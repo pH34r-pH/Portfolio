@@ -2,7 +2,7 @@
 import tempfile
 import copy
 from compiled_experiment_reference import resolve_reference, render_handoff
-from compiler_projection_input import load_pin, verified_projection
+from compiler_projection_input import load_pin, load_sources, verified_projection
 import unittest
 import json
 import sys
@@ -106,7 +106,8 @@ class ReaderPublicationTest(unittest.TestCase):
                              ('package', {'sha256':'invalid'}),
                              ('package', {'sha256':'a'*64,'size':True}),
                              ('package', {'sha256':'a'*64,'size':0}), ('source', {'repository':'other/repo','commit':'main'}),
-                             ('backlinks', []), ('backlinks', [{**article,'sourceCommit':'d'*40}]),
+                             ('backlinks', []), ('backlinks', [article, article]),
+                             ('backlinks', [{**article,'sourceCommit':'d'*40}]),
                              ('backlinks', [{**article,'url':'https://other.example/articles/other/'}]),
                              ('backlinks', [{**article,'url':'https://user:secret@tyharbin.com/articles/contract-fixture/'}])):
             changed = copy.deepcopy(projection); changed['experiments'][0][field] = value
@@ -135,6 +136,10 @@ class ReaderPublicationTest(unittest.TestCase):
                                               '--compiler-projection-pin',str(pin)])
             manifest = json.loads((bundle/'publication.json').read_text())
             Draft202012Validator(schema).validate(manifest)
+            self.assertEqual((bundle/'publication/compiler-projection.json').read_bytes(), path.read_bytes())
+            without_projection = {key: value for key, value in manifest.items() if key != 'compilerProjection'}
+            with self.assertRaises(ValidationError):
+                Draft202012Validator(schema).validate(without_projection)
             self.assertEqual(manifest['articles'][0]['compiled_experiment'],reference)
             page = BeautifulSoup((bundle/'articles/sample-article/index.html').read_text(),'html.parser')
             handoff = page.select_one('aside[aria-label="Compiled experiment reference"]')
@@ -262,6 +267,26 @@ class ReaderPublicationTest(unittest.TestCase):
             link = root/'pin-link.json'; link.symlink_to(pin_path)
             with self.assertRaises(ValueError): load_pin(link)
 
+    def test_source_lock_is_strict_and_checked_before_rendering(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args, _, revisions, bundle, _ = self._article_bundle_fixture(Path(directory))
+            source_lock = Path(directory)/'public-sources.lock.json'
+            pins = {'schemaVersion': 1, 'researchNotes': revisions[1], 'theoremLibrary': revisions[2]}
+            source_lock.write_text(json.dumps(pins))
+            self.assertEqual(load_sources(source_lock), pins)
+            with self.assertRaisesRegex(ValueError, 'requires a Compiler projection'):
+                self._build_fixture_bundle(args + ['--public-sources-pin', str(source_lock)])
+            source_lock.write_text(json.dumps({**pins, 'researchNotes': '9'*40}))
+            with self.assertRaisesRegex(ValueError, 'differ from the public source lock'):
+                self._build_fixture_bundle(args + ['--public-sources-pin', str(source_lock)])
+            self.assertFalse(bundle.exists())
+            for invalid in (json.dumps({**pins, 'schemaVersion': True}), json.dumps({**pins, 'other': True}),
+                            json.dumps({**pins, 'researchNotes': 'main'}),
+                            '{"schemaVersion":1,' + json.dumps(pins)[1:]):
+                source_lock.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    load_sources(source_lock)
+
     def test_projection_receipt_preserves_unreferenced_articles(self):
         with tempfile.TemporaryDirectory() as directory:
             args, schema, _, bundle, _ = self._article_bundle_fixture(Path(directory))
@@ -282,6 +307,7 @@ class ReaderPublicationTest(unittest.TestCase):
             manifest = json.loads((bundle/'publication.json').read_text())
             Draft202012Validator(schema).validate(manifest)
             self.assertEqual(manifest['compilerProjection']['sha256'],digest)
+            self.assertEqual((bundle/'publication/compiler-projection.json').read_bytes(), path.read_bytes())
             self.assertEqual(set(manifest['sources']),{'portfolio','researchNotes','theoremLibrary'})
             self.assertEqual(original,[(bundle/article['url'].strip('/')/'index.html').read_bytes()
                                      for article in manifest['articles']])
