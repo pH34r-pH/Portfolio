@@ -135,6 +135,19 @@ reader's device and can fall back to CPU. Python examples use a separate
 browser kernel. A working animation alone tells you nothing about whether a
 kernel or model loaded.
 
+## Explore the Sanctuary
+
+The [experimental room](../site/experimental/index.html) runs separately
+from the article kernel. Start at the desk, choose a drawer and select
+**Inspect**. Drag the object or use the slider in the lower readout to
+reach both ends of the channel. **Walk** stows the object. Choose **Desk**
+to return to the saved arrangement.
+
+Try the clock to change the hour, then the barometer to cycle through six
+weather presets. For the connection between the controls and the scene,
+read the [V18 walkthrough](sanctuary-v18.md) alongside the
+[weather system](../site/experimental/src/v2/weatherSystem.js).
+
 ## When a check fails
 
 | Symptom | Next check |
