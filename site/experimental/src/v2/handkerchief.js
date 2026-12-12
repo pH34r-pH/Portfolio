@@ -51,96 +51,24 @@ function foldedEdge(t) {
   return (Math.abs(u - 2 * Math.floor((u + 1) / 2)) - 0.5) * 0.153;
 }
 
-export function createHandkerchief(textures, weir) {
-  const sim = createClothSolver(floor);
-  const { p, prev, water } = sim;
-  const surface = createLinenSurface(textures.hemp, floor);
-  const group = new THREE.Group();
-  group.name = 'Linen drawer';
-  group.add(surface.mesh, surface.shadow);
-  const initial = p.slice(),
-    departure = p.slice(),
-    pinch = p.slice(),
-    nextWet = water.slice();
+function createTouch(state, sim, group) {
+  const { p } = sim;
   const hit = new THREE.Vector3(),
     cursor = new THREE.Vector3(),
     axis = new THREE.Vector3();
   const dragPlane = new THREE.Plane(),
     deskPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -floor);
-  let mode = 'play',
-    clip = null,
-    progress = 0,
-    hold = HOLD;
-  let grabbed = false,
-    accumulator = 0,
-    quiet = 0,
-    wet = false,
-    transferTime = 0;
-  let returning = false,
-    lastLift = 0;
-  let pencil = null,
-    lastX = 0,
-    lastZ = 0;
-  function setProps(desk, items) {
-    sim.setProps(desk, items);
-    pencil = items.find((item) => item.userData.kind === 'pencil')?.position;
-    if (pencil) {
-      lastX = pencil.x;
-      lastZ = pencil.z;
-    }
-  }
-  const ready = fetch(recordingUrl)
-    .then((response) => {
-      if (!response.ok) throw new Error('missing drop');
-      return response.arrayBuffer();
-    })
-    .then((bytes) => {
-      if (bytes.byteLength !== DIM * NUM_FRAMES * 2) throw new Error('invalid drop');
-      clip = new Int16Array(bytes);
-      readPose(pinch, initial, clip, 0);
-      if (mode === 'play' || mode === 'seek') {
-        sample(progress);
-        surface.update(p, water, true);
-      }
-      return true;
-    })
-    .catch(() => false);
-
-  function sample(t) {
-    progress = clamp(t, 0, 1);
-    readPose(p, initial, clip, progress);
-    sim.contacts();
-    if (progress <= 0 || progress >= 1) prev.set(p);
-    else readPose(prev, initial, clip, Math.max(0, progress - H / DROP));
-  }
   function stopTouch() {
-    grabbed = false;
+    state.grabbed = false;
     sim.release();
-    accumulator = 0;
-    quiet = 0;
-  }
-  function reset() {
-    stopTouch();
-    hold = HOLD;
-    mode = 'play';
-    sample(0);
-    surface.update(p, water, true);
-  }
-  function seek(t) {
-    stopTouch();
-    mode = 'seek';
-    hold = 0;
-    sample(t);
-    surface.update(p, water, true);
-  }
-  function resume() {
-    if (mode === 'seek') mode = 'play';
+    state.accumulator = 0;
+    state.quiet = 0;
   }
 
   // Capture the surface under the pointer, keep the remainder of the cached
   // velocity field and let the solver take over. Only seek() rejoins playback.
   function grab(point, uv) {
-    if (mode === 'lift') return false;
+    if (state.mode === 'lift') return false;
     hit.copy(point);
     group.worldToLocal(hit);
     let particle = 0;
@@ -163,13 +91,13 @@ export function createHandkerchief(textures, weir) {
     }
     stopTouch();
     sim.catchAt(particle);
-    mode = 'live';
-    grabbed = true;
+    state.mode = 'live';
+    state.grabbed = true;
     hit.fromArray(sim.target);
     return true;
   }
   function drag(ray) {
-    if (!grabbed) return;
+    if (!state.grabbed) return;
     // A vertical screen-facing plane makes an upward gesture lift. Near the
     // desk switch continuously to the tabletop plane for wiping in depth.
     axis.subVectors(ray.origin, hit).setY(0).normalize();
@@ -181,19 +109,90 @@ export function createHandkerchief(textures, weir) {
     sim.target[2] = clamp(cursor.z, -0.95, -0.39);
   }
   function release() {
-    if (!grabbed) return;
+    if (!state.grabbed) return;
     stopTouch();
   }
+  return { stopTouch, grab, drag, release };
+}
 
+function createRecording(state, sim, surface, stopTouch) {
+  const { p, prev, water } = sim;
+  const initial = p.slice(),
+    pinch = p.slice();
+  let clip = null;
+  const ready = fetch(recordingUrl)
+    .then((response) => {
+      if (!response.ok) throw new Error('missing drop');
+      return response.arrayBuffer();
+    })
+    .then((bytes) => {
+      if (bytes.byteLength !== DIM * NUM_FRAMES * 2) throw new Error('invalid drop');
+      clip = new Int16Array(bytes);
+      readPose(pinch, initial, clip, 0);
+      if (state.mode === 'play' || state.mode === 'seek') {
+        sample(state.progress);
+        surface.update(p, water, true);
+      }
+      return true;
+    })
+    .catch(() => false);
+
+  function sample(t) {
+    state.progress = clamp(t, 0, 1);
+    readPose(p, initial, clip, state.progress);
+    sim.contacts();
+    if (state.progress <= 0 || state.progress >= 1) prev.set(p);
+    else readPose(prev, initial, clip, Math.max(0, state.progress - H / DROP));
+  }
+
+  function reset() {
+    stopTouch();
+    state.hold = HOLD;
+    state.mode = 'play';
+    sample(0);
+    surface.update(p, water, true);
+  }
+  function seek(t) {
+    stopTouch();
+    state.mode = 'seek';
+    state.hold = 0;
+    sample(t);
+    surface.update(p, water, true);
+  }
+  function resume() {
+    if (state.mode === 'seek') state.mode = 'play';
+  }
+
+  function play(dt) {
+    let changed = false;
+    if (state.mode === 'play' && state.progress < 1) {
+      const moving = Math.max(0, dt - state.hold);
+      state.hold = Math.max(0, state.hold - dt);
+      if (moving > 0) {
+        sample(state.progress + moving / DROP);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  return { ready, pinch, sample, reset, seek, resume, play };
+}
+
+function createDrawerLift(state, sim, surface, group, stopTouch, pinch) {
+  const { p, water } = sim;
+  const departure = p.slice();
+  let returning = false,
+    lastLift = 0;
   // The returning cloth retains the exact manipulated pose at t=1. The pinch
   // clears the drawer before moving rearward, with the hem trailing behind.
   function setLift(t, origin) {
     t = clamp(t, 0, 1);
-    if (mode !== 'lift') {
+    if (state.mode !== 'lift') {
       returning = t > 0.5;
       if (returning) departure.set(p);
       stopTouch();
-      mode = 'lift';
+      state.mode = 'lift';
     } else if (t > lastLift && lastLift === 0) returning = false;
     lastLift = t;
     group.visible = true;
@@ -216,6 +215,14 @@ export function createHandkerchief(textures, weir) {
     }
     surface.update(p, water, true);
   }
+  return setLift;
+}
+
+function createWicking(state, sim, weir) {
+  const { p, water } = sim;
+  const nextWet = water.slice();
+  let wet = false,
+    transferTime = 0;
 
   function absorb(dt) {
     if (!weir?.wipe) return false;
@@ -241,50 +248,93 @@ export function createHandkerchief(textures, weir) {
     return wet || wasWet;
   }
 
-  function update(dt, visibility = 1, finish = 0) {
-    group.visible = visibility > 0.02;
-    if (!group.visible) return progress;
-    surface.finish(finish);
-    dt = clamp(dt, 0, 1 / 15);
+  function transfer(dt) {
+    transferTime += dt;
+    let dyed = false;
+    if (state.mode !== 'lift' && transferTime >= 1 / 20) {
+      dyed = absorb(Math.min(0.1, transferTime));
+      transferTime = 0;
+    }
+    return dyed;
+  }
+  return transfer;
+}
+
+function trackProps(state, sim, sample) {
+  let pencil = null,
+    lastX = 0,
+    lastZ = 0;
+  function setProps(desk, items) {
+    sim.setProps(desk, items);
+    pencil = items.find((item) => item.userData.kind === 'pencil')?.position;
+    if (pencil) {
+      lastX = pencil.x;
+      lastZ = pencil.z;
+    }
+  }
+
+  function checkPencil() {
     let changed = false;
     if (pencil && (pencil.x !== lastX || pencil.z !== lastZ)) {
       lastX = pencil.x;
       lastZ = pencil.z;
-      if (mode === 'live') quiet = 0;
-      else if (mode === 'seek' || progress === 1) {
-        sample(progress);
+      if (state.mode === 'live') state.quiet = 0;
+      else if (state.mode === 'seek' || state.progress === 1) {
+        sample(state.progress);
         changed = true;
       }
     }
-    if (mode === 'play' && progress < 1) {
-      const moving = Math.max(0, dt - hold);
-      hold = Math.max(0, hold - dt);
-      if (moving > 0) {
-        sample(progress + moving / DROP);
-        changed = true;
-      }
+    return changed;
+  }
+
+  return { setProps, checkPencil };
+}
+
+function liveStep(state, sim, dt) {
+  const { p, prev } = sim;
+  let changed = false;
+  if (state.mode === 'live' && state.quiet < 0.2) {
+    state.accumulator += dt;
+    while (state.accumulator >= H) {
+      sim.step();
+      state.accumulator -= H;
+      changed = true;
     }
-    if (mode === 'live' && quiet < 0.2) {
-      accumulator += dt;
-      while (accumulator >= H) {
-        sim.step();
-        accumulator -= H;
-        changed = true;
-      }
-      if (!grabbed) {
-        let motion = 0;
-        for (let i = 0; i < p.length; i++) motion += (p[i] - prev[i]) ** 2;
-        quiet = motion < COUNT * (0.038 * H) ** 2 ? quiet + dt : 0;
-      }
+    if (!state.grabbed) {
+      let motion = 0;
+      for (let i = 0; i < p.length; i++) motion += (p[i] - prev[i]) ** 2;
+      state.quiet = motion < COUNT * (0.038 * H) ** 2 ? state.quiet + dt : 0;
     }
-    transferTime += dt;
-    let dyed = false;
-    if (mode !== 'lift' && transferTime >= 1 / 20) {
-      dyed = absorb(Math.min(0.1, transferTime));
-      transferTime = 0;
-    }
+  }
+  return changed;
+}
+
+export function createHandkerchief(textures, weir) {
+  const sim = createClothSolver(floor);
+  const { p, water } = sim;
+  const surface = createLinenSurface(textures.hemp, floor);
+  const group = new THREE.Group();
+  group.name = 'Linen drawer';
+  group.add(surface.mesh, surface.shadow);
+  const state = { mode: 'play', progress: 0, hold: HOLD, grabbed: false, accumulator: 0, quiet: 0 };
+  const { stopTouch, grab, drag, release } = createTouch(state, sim, group);
+  const { ready, pinch, sample, reset, seek, resume, play } = createRecording(state, sim, surface, stopTouch);
+  const setLift = createDrawerLift(state, sim, surface, group, stopTouch, pinch);
+  const transfer = createWicking(state, sim, weir);
+  const { setProps, checkPencil } = trackProps(state, sim, sample);
+
+  function update(dt, visibility = 1, finish = 0) {
+    group.visible = visibility > 0.02;
+    if (!group.visible) return state.progress;
+    surface.finish(finish);
+    dt = clamp(dt, 0, 1 / 15);
+    const pencilMoved = checkPencil();
+    const played = play(dt);
+    const simulated = liveStep(state, sim, dt);
+    const dyed = transfer(dt);
+    const changed = pencilMoved || played || simulated;
     if (changed || dyed) surface.update(p, water, changed);
-    return progress;
+    return state.progress;
   }
 
   surface.finish(0);
@@ -305,7 +355,7 @@ export function createHandkerchief(textures, weir) {
     setLift,
     setProps,
     get progress() {
-      return progress;
+      return state.progress;
     },
   };
 }

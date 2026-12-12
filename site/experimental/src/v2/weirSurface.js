@@ -1,0 +1,210 @@
+import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+
+// Wetness map world bounds (must match v4RoomLoader.js shader: X in [-1.15, 1.15], Z in [-1.15, 0.45])
+const WET_RES = 192;
+const WET_MIN_X = -1.15;
+const WET_SPAN_X = 2.3;
+const WET_MIN_Z = -1.15;
+const WET_SPAN_Z = 1.6;
+
+const MAX_DROPS = 280;
+
+// World-space film volume, separately mapped to optical wetness for the desk.
+const filmUnit = ((WET_SPAN_X * WET_SPAN_Z) / (WET_RES * WET_RES)) * 0.00045;
+
+export class SurfaceFilm {
+  constructor() {
+    const wetGrid = new Float64Array(WET_RES * WET_RES);
+    const wetBytes = new Uint8Array(WET_RES * WET_RES * 4);
+    for (let i = 0; i < WET_RES * WET_RES; i++) {
+      wetBytes[i * 4 + 3] = 255;
+    }
+    const wetTex = new THREE.DataTexture(
+      wetBytes,
+      WET_RES,
+      WET_RES,
+      THREE.RGBAFormat,
+      THREE.UnsignedByteType
+    );
+    wetTex.minFilter = THREE.LinearFilter;
+    wetTex.magFilter = THREE.LinearFilter;
+    wetTex.wrapS = THREE.ClampToEdgeWrapping;
+    wetTex.wrapT = THREE.ClampToEdgeWrapping;
+    wetTex.needsUpdate = true;
+    Object.assign(this, { wetGrid, wetBytes, wetTex });
+    this.wetActive = false;
+    this.wetUploadTimer = 0;
+    this.absorbed = 0;
+    this.evaporated = 0;
+  }
+
+  // Normalize the kernel for splashes, so light and heavy drops leave
+  // different amounts of water, even when a pixel is optically saturated.
+  film(x, z, radius, volume, fraction = 0) {
+    const cx = ((x - WET_MIN_X) / WET_SPAN_X) * WET_RES - 0.5;
+    const cz = ((z - WET_MIN_Z) / WET_SPAN_Z) * WET_RES - 0.5;
+    const rx = Math.max(1, (radius * WET_RES) / WET_SPAN_X);
+    const rz = Math.max(1, (radius * WET_RES) / WET_SPAN_Z);
+    let total = 0,
+      taken = 0;
+    for (let pass = fraction ? 1 : 0; pass < 2; pass++) {
+      for (let j = Math.max(0, Math.floor(cz - rz)); j <= Math.min(WET_RES - 1, cz + rz); j++) {
+        for (let i = Math.max(0, Math.floor(cx - rx)); i <= Math.min(WET_RES - 1, cx + rx); i++) {
+          const weight = Math.max(0, 1 - ((i - cx) / rx) ** 2 - ((j - cz) / rz) ** 2);
+          const index = j * WET_RES + i;
+          if (fraction) {
+            const transfer = this.wetGrid[index] * weight * fraction;
+            this.wetGrid[index] -= transfer;
+            taken += transfer;
+          } else if (!pass) total += weight;
+          else this.wetGrid[index] += (volume * weight) / total;
+        }
+      }
+      if (!fraction && !total) return 0;
+    }
+    this.wetActive = true;
+    this.absorbed += taken;
+    return Math.min(1, taken / filmUnit);
+  }
+
+  addSplash(wx, wz, radius = 0.032, amount = 0.85) {
+    this.film(wx, wz, radius, Math.PI * radius * radius * amount * 0.00023);
+  }
+  wipe(x, z, radius = 0.03, fraction = 0.8) {
+    return this.wetActive && fraction > 0 ? this.film(x, z, radius, 0, Math.min(1, fraction)) : 0;
+  }
+  sampleWetness(x, z) {
+    if (!this.wetActive) return 0;
+    const i = Math.floor(((x - WET_MIN_X) / WET_SPAN_X) * WET_RES);
+    const j = Math.floor(((z - WET_MIN_Z) / WET_SPAN_Z) * WET_RES);
+    if (i < 0 || j < 0 || i >= WET_RES || j >= WET_RES) return 0;
+    return Math.min(1, this.wetGrid[j * WET_RES + i] / filmUnit);
+  }
+
+  evaporate(dt) {
+    if (!this.wetActive) return;
+    this.wetUploadTimer += dt;
+    if (this.wetUploadTimer < 1 / 30) return;
+    this.wetActive = false;
+    for (let i = 0; i < this.wetGrid.length; i++) {
+      const removal = Math.min(
+        this.wetGrid[i],
+        this.wetUploadTimer * (0.09 * filmUnit + 0.17 * this.wetGrid[i])
+      );
+      this.wetGrid[i] -= removal;
+      this.evaporated += removal;
+      const wet = Math.min(1, this.wetGrid[i] / filmUnit);
+      if (wet > 0) this.wetActive = true;
+      this.wetBytes[i * 4] = this.wetBytes[i * 4 + 1] = this.wetBytes[i * 4 + 2] = Math.round(255 * wet);
+    }
+    this.wetTex.needsUpdate = true;
+    this.wetUploadTimer = 0;
+  }
+}
+
+// Draw only active droplets, stretched along their trajectories. Their
+// simulation tracks physical volume independently of render geometry.
+function addDropMesh(group) {
+  const dropGeo = new THREE.IcosahedronGeometry(0.0046, 1);
+  const dropUniforms = {
+    uDayFactor: { value: 0.0 },
+  };
+  const dropMat = new THREE.ShaderMaterial({
+    uniforms: dropUniforms,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      void main() {
+        vec4 instPos = instanceMatrix * vec4(position, 1.0);
+        vec4 wp = modelMatrix * instPos;
+        vWorldPos = wp.xyz;
+        mat3 scale = mat3(instanceMatrix);
+        vec3 scale2 = vec3(dot(scale[0], scale[0]), dot(scale[1], scale[1]), dot(scale[2], scale[2]));
+        vWorldNormal = normalize(mat3(modelMatrix) * scale * (normal / scale2));
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      uniform float uDayFactor;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float ndv = clamp(dot(N, V), 0.0, 1.0);
+        // Physical water IOR 1.333: crystal-transparent interior, crisp gleaming refractive rim + bright pinpoint glints!
+        float fres = pow(1.0 - ndv, 2.8);
+        vec3 lampDir = normalize(vec3(-1.24, 1.18, -0.18) - vWorldPos);
+        vec3 winDir  = normalize(vec3(0.15, 0.55, -0.82));
+        vec3 hallDir = normalize(vec3(1.80, 1.45, 0.20) - vWorldPos);
+        float sLamp = pow(max(dot(N, normalize(V + lampDir)), 0.0), 140.0) * mix(2.8, 0.9, uDayFactor);
+        float sWin  = pow(max(dot(N, normalize(V + winDir)), 0.0), 180.0) * (0.65 + 2.4 * uDayFactor);
+        float sHall = pow(max(dot(N, normalize(V + hallDir)), 0.0), 120.0) * 1.1;
+        // Internal caustic refraction glow near lower hemisphere of droplet
+        float caust = pow(clamp(1.0 - abs(ndv - 0.35), 0.0, 1.0), 3.0) * 0.38;
+        vec3 rimCol = mix(vec3(0.76, 0.86, 0.98), vec3(0.96, 0.99, 1.0), uDayFactor);
+        vec3 col = rimCol * (fres * 0.95 + caust * 0.45)
+                 + vec3(1.0, 0.82, 0.56) * sLamp
+                 + vec3(1.0, 0.99, 0.97) * sWin
+                 + vec3(0.86, 0.94, 1.0) * sHall;
+        float alpha = clamp(0.14 + fres * 0.68 + clamp(sLamp + sWin + sHall, 0.0, 1.0) * 0.85, 0.0, 0.96);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  const dropInst = new THREE.InstancedMesh(dropGeo, dropMat, MAX_DROPS);
+  dropInst.name = 'Weir_SplashDroplets';
+  dropInst.frustumCulled = false;
+  dropInst.renderOrder = 8;
+  group.add(dropInst);
+
+  dropInst.count = 0;
+  dropInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  return dropInst;
+}
+
+export function createDroplets(group) {
+  const dropInst = addDropMesh(group);
+  const drops = Array.from({ length: MAX_DROPS }, () => ({
+    active: false,
+    x: 0,
+    y: -10,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    r: 1.0,
+    age: 0,
+    volume: 0,
+  }));
+  const dummyPos = new THREE.Vector3();
+  const dummyQuat = new THREE.Quaternion();
+  const dummyScale = new THREE.Vector3();
+  const dummyMat = new THREE.Matrix4();
+  const upAxis = new THREE.Vector3(0, 1, 0);
+  const velDir = new THREE.Vector3();
+
+  function upload(day) {
+    dropInst.material.uniforms.uDayFactor.value = day;
+    let active = 0;
+    for (const d of drops) {
+      if (!d.active) continue;
+      dummyPos.set(d.x, d.y, d.z);
+      const speed = velDir.set(d.vx, d.vy, d.vz).length();
+      if (speed > 0.08) dummyQuat.setFromUnitVectors(upAxis, velDir.normalize());
+      else dummyQuat.identity();
+      const stretch = 1 + Math.min(1.27, speed * 0.46);
+      const width = d.r / Math.sqrt(stretch);
+      dummyScale.set(width, d.r * stretch, width);
+      dummyMat.compose(dummyPos, dummyQuat, dummyScale);
+      dropInst.setMatrixAt(active++, dummyMat);
+    }
+    dropInst.count = active;
+    if (active) dropInst.instanceMatrix.needsUpdate = true;
+  }
+
+  return { drops, upload };
+}

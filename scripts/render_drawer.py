@@ -24,17 +24,17 @@ s.render.resolution_x=s.render.resolution_y=896
 s.render.resolution_percentage=100
 wood = v.make_pbr_mat('Satin walnut', *[v.TEX_V3/('walnut_'+channel+'.webp') for channel in ('albedo','normal','roughness')],tint=(.54,.39,.28),roughness=.47,normal_strength=.46,coat=.09)
 render.enhance_mat_with_ao_and_micro_wear(wood,ao_dist=.024,noise_scale=18,bump_strength=.015)
-def box(name,w,h,d,x,y,z,b):
-    v.add_beveled_box(name,(w,h,d),(x,y,z),wood,b,4,2.3,coll=s.collection)
-box('panel',.368,.123,.012,0,0,.006,.0025)
-box('field',.310,.078,.009,0,0,.015,.004)
+def box(name, size, center, bevel):
+    v.add_beveled_box(name, size, center, wood, bevel, 4, 2.3, coll=s.collection)
+box('panel', (.368, .123, .012), (0, 0, .006), .0025)
+box('field', (.310, .078, .009), (0, 0, .015), .004)
 for side in (-1,1):
     for k,(off,r) in enumerate(((0,.002),(.006,.0013),(.014,.0024))):
-        box('bead',.359-off*2,r*2,r*2,0,side*(.057-off),.012,r*.9)
-        box('rail',r*2,.114-off*2,r*2,side*(.179-off),0,.012,r*.9)
+        box('bead', (.359-off*2, r*2, r*2), (0, side*(.057-off), .012), r*.9)
+        box('rail', (r*2, .114-off*2, r*2), (side*(.179-off), 0, .012), r*.9)
     for j in range(13):
         x=side*(.082+j*.005)
-        box('fluting',.003,.058-.024*math.cos(j*math.pi/12),.003,x,0,.020,.0014)
+        box('fluting', (.003, .058-.024*math.cos(j*math.pi/12), .003), (x, 0, .020), .0014)
 s.world=bpy.data.worlds.new('studio')
 s.world.color=(.29,.29,.29)
 for pos,power,size in [((-.32,.36,.24),3.2,.38),((.42,.20,.5),1.5,.45)]:

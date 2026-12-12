@@ -47,6 +47,16 @@ for (const [x0, x1, z0, z1, top] of furniture) {
   move(above, above);
 }
 
+function assertWrapHidden(endpoint, z) {
+  for (const cx of [-1.65, 1.65])
+    for (const cz of [-1.54, 1.63]) {
+      // Project the innermost tail/wing extent onto the window plane.
+      const a = (-1.825 - cz) / (z - 2 - cz);
+      const intercept = cx + (endpoint - Math.sign(endpoint) * 6 - cx) * a;
+      assert.ok(Math.abs(intercept) > 1.83, 'visible wrap');
+    }
+}
+
 for (const { x, z, speed } of AV_SPECS) {
   const bound = routeLimit(z);
   let p = x,
@@ -56,14 +66,8 @@ for (const { x, z, speed } of AV_SPECS) {
     const q = flightX(p, speed, dt, bound);
     if (Math.abs(q - p) > bound) {
       wraps++;
-      for (const endpoint of [p, q])
-        for (const cx of [-1.65, 1.65])
-          for (const cz of [-1.54, 1.63]) {
-            // Project the innermost tail/wing extent onto the window plane.
-            const a = (-1.825 - cz) / (z - 2 - cz);
-            const intercept = cx + (endpoint - Math.sign(endpoint) * 6 - cx) * a;
-            assert.ok(Math.abs(intercept) > 1.83, 'visible wrap');
-          }
+      assertWrapHidden(p, z);
+      assertWrapHidden(q, z);
       assert.ok(Math.abs(q - p + Math.sign(speed) * bound * 2 - speed * dt) < 1e-10);
     } else assert.ok(Math.abs(q - p - speed * dt) < 1e-10);
     p = q;

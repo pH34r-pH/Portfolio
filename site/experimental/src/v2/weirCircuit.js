@@ -37,6 +37,10 @@ export function addWeirCircuit(group) {
   }
   group.add(bars);
 
+  return addFallingSheet(add);
+}
+
+function addFallingSheet(add) {
   // Vertices follow the trajectory of a thin sheet leaving a horizontal slot.
   // The stream narrows as it accelerates and terminates below the local level.
   const uniforms = { uTime: { value: 0 }, uDrop: { value: 0.06 }, uDay: { value: 0 } };

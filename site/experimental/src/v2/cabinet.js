@@ -43,30 +43,25 @@ function badge(index) {
   );
 }
 
-export function createCabinet(desk, hero, cloth, onChange, click) {
-  const { woodTrimMat: wood, brassMat: brass } = desk;
+function part(parent, geo, mat, x, y, z) {
+  const obj = new THREE.Mesh(geo, mat);
+  obj.castShadow = obj.receiveShadow = true;
+  obj.position.set(x, y, z);
+  parent.add(obj);
+  return obj;
+}
+function timber(parent, size, position, mat) {
+  return part(parent, createBeveledBox(...size, 0.002, 2), mat, ...position);
+}
+function makeTray(wood, brass) {
   const lining = new THREE.MeshStandardMaterial({ color: 0x15222e, roughness: 0.98 });
-  const proxies = [],
-    cuts = [],
-    drawers = [],
-    skins = [];
-  function part(parent, geo, mat, x, y, z) {
-    const obj = new THREE.Mesh(geo, mat);
-    obj.castShadow = obj.receiveShadow = true;
-    obj.position.set(x, y, z);
-    parent.add(obj);
-    return obj;
-  }
-  function timber(parent, w, h, d, x, y, z, mat = wood) {
-    return part(parent, createBeveledBox(w, h, d, 0.002, 2), mat, x, y, z);
-  }
   const tray = new THREE.Group();
-  timber(tray, 0.364, 0.01, 0.48, 0, -0.05, -0.24);
-  timber(tray, 0.34, 0.004, 0.45, 0, -0.043, -0.24, lining);
-  timber(tray, 0.363, 0.082, 0.009, 0, -0.004, -0.476);
+  timber(tray, [0.364, 0.01, 0.48], [0, -0.05, -0.24], wood);
+  timber(tray, [0.34, 0.004, 0.45], [0, -0.043, -0.24], lining);
+  timber(tray, [0.363, 0.082, 0.009], [0, -0.004, -0.476], wood);
   for (const side of [-1, 1]) {
-    timber(tray, 0.012, 0.081, 0.466, 0.175 * side, -0.004, -0.236);
-    timber(tray, 0.004, 0.004, 0.462, 0.175 * side, 0.037, -0.236, brass);
+    timber(tray, [0.012, 0.081, 0.466], [0.175 * side, -0.004, -0.236], wood);
+    timber(tray, [0.004, 0.004, 0.462], [0.175 * side, 0.037, -0.236], brass);
     part(
       tray,
       new THREE.CylinderGeometry(0.006, 0.007, 0.026, 12),
@@ -80,7 +75,14 @@ export function createCabinet(desk, hero, cloth, onChange, click) {
   handle.name = 'brass pull';
   handle.rotation.z = Math.PI / 2;
   // Recessed solid backer writes depth and closes gaps at grazing angles.
-  timber(tray, 0.368, 0.123, 0.013, 0, 0, -0.002);
+  timber(tray, [0.368, 0.123, 0.013], [0, 0, -0.002], wood);
+  return tray;
+}
+function buildDrawers(desk) {
+  const { woodTrimMat: wood, brassMat: brass } = desk;
+  const tray = makeTray(wood, brass);
+  const proxies = [],
+    drawers = [];
   for (let i = 0; i < 4; i++) {
     const group = tray.clone();
     group.name = names[i] + ' drawer';
@@ -99,11 +101,15 @@ export function createCabinet(desk, hero, cloth, onChange, click) {
     const plate = badge(i);
     plate.position.set(-0.109, 0, 0.025);
     group.add(plate);
-    const fallback = timber(group, 0.318, 0.085, 0.014, 0, 0, 0.012);
+    const fallback = timber(group, [0.318, 0.085, 0.014], [0, 0, 0.012], wood);
     drawers.push({ group, plate, fallback, pull: group.getObjectByName('brass pull') });
     desk.group.add(group);
   }
 
+  return { drawers, proxies };
+}
+function attachSkins(drawers) {
+  const skins = [];
   // One decoded source, four independent transforms. The raycaster never
   // traverses the splats. All movement is relative to the tray's local origin.
   const first = new SplatMesh({
@@ -122,6 +128,10 @@ export function createCabinet(desk, hero, cloth, onChange, click) {
     })
     .catch((err) => console.warn('Using solid drawer panels', err));
 
+  return skins;
+}
+function cutSamples(drawers, hero) {
+  const cuts = [];
   const sample = new THREE.MeshPhysicalMaterial({
     color: 0xaccdf2,
     metalness: 0.45,
@@ -138,36 +148,25 @@ export function createCabinet(desk, hero, cloth, onChange, click) {
     cuts.push(gem);
   }
 
-  const origin = new THREE.Vector3(),
-    place = new THREE.Vector3();
-  let active = 0,
-    cut = 0,
-    requested = 0,
-    requestedCut = 0;
-  let mode = 'taking',
-    time = 0,
-    lift = 0;
-  const openness = [0, 0, 0, 0];
-  const dock = new THREE.Vector3(0, DESK_Y, DESK_Z - 0.05);
-  function select(index, nextCut = cut) {
-    requested = index;
-    requestedCut = nextCut;
-    // Tapping linen again replays the drop. Ignore queued duplicate requests.
-    if (mode === 'idle' && (index !== active || (index === 2 && cut !== nextCut) || index === 0)) {
-      mode = 'returning';
-      time = 0;
-      click(active);
-    }
-  }
-
+  return cuts;
+}
+function createStowMotion(desk, hero, cloth, state) {
+  const { drawers, cuts, openness } = state;
   // Carry the displayed pose into the drawer without modifying the cloth
   // solver, gem cut or burn clock. Reverse the same path on an early return.
-  let travel = 0;
+
   const anchor = new THREE.Vector3();
   const path = new THREE.Vector3();
-  const cover = timber(desk.group, 1.07, 0.009, 0.175, 0, DESK_Y + 0.011, DESK_Z + 0.285, desk.graniteMat);
+  const cover = timber(
+    desk.group,
+    [1.07, 0.009, 0.175],
+    [0, DESK_Y + 0.011, DESK_Z + 0.285],
+    desk.graniteMat
+  );
   cover.visible = false;
-  function park(away, elapsed) {
+  return function park(away, elapsed) {
+    const { active, cut } = state;
+    let { travel } = state;
     if (!away && !travel) return;
     if (travel === 0) {
       const subject = [
@@ -179,6 +178,7 @@ export function createCabinet(desk, hero, cloth, onChange, click) {
       anchor.copy(subject);
     }
     travel = clamp(travel + ((away ? 1 : -1) * Math.min(elapsed, 0.1)) / 0.92);
+    state.travel = travel;
     const open = ease(travel / 0.29),
       close = ease((travel - 0.74) / 0.26);
     for (let i = 0; i < 4; i++) {
@@ -207,54 +207,86 @@ export function createCabinet(desk, hero, cloth, onChange, click) {
     cover.visible = travel > 0.001;
     cover.scale.x = Math.max(0.001, ease(travel / 0.45));
     for (const [i, gem] of cuts.entries()) gem.visible = travel < 0.96 && (active !== 2 || i !== cut);
+  };
+}
+function createSelection(state, hero, cloth, onChange, click) {
+  let requested = 0,
+    requestedCut = 0,
+    time = 0;
+  function select(index, nextCut = state.cut) {
+    requested = index;
+    requestedCut = nextCut;
+    // Tapping linen again replays the drop. Ignore queued duplicate requests.
+    if (
+      state.mode === 'idle' &&
+      (index !== state.active || (index === 2 && state.cut !== nextCut) || index === 0)
+    ) {
+      state.mode = 'returning';
+      time = 0;
+      click(state.active);
+    }
   }
 
-  function update(dt, finish) {
+  function advance(dt) {
     time += dt;
-    if (mode === 'returning' && time >= 1.23) {
-      active = requested;
-      cut = requestedCut;
-      if (active === 2) hero.optics.setCut(cut);
-      if (active === 0) cloth.reset();
-      mode = 'taking';
+    if (state.mode === 'returning' && time >= 1.23) {
+      state.active = requested;
+      state.cut = requestedCut;
+      if (state.active === 2) hero.optics.setCut(state.cut);
+      if (state.active === 0) cloth.reset();
+      state.mode = 'taking';
       time = 0;
-      onChange(active);
+      onChange(state.active);
     }
-    if (mode === 'taking' && time >= 1.36) {
-      mode = 'idle';
+    if (state.mode === 'taking' && time >= 1.36) {
+      state.mode = 'idle';
       time = 0;
-      if (active === 0) cloth.reset();
-      if (requested !== active || requestedCut !== cut) select(requested, requestedCut);
+      if (state.active === 0) cloth.reset();
+      if (requested !== state.active || requestedCut !== state.cut) select(requested, requestedCut);
     }
-    lift =
-      mode === 'returning'
-        ? 1 - ease((time - (active === 2 ? 0 : 0.36)) / 0.82)
-        : mode === 'taking'
+    state.lift =
+      state.mode === 'returning'
+        ? 1 - ease((time - (state.active === 2 ? 0 : 0.36)) / 0.82)
+        : state.mode === 'taking'
           ? ease((time - 0.39) / 0.95)
           : 1;
-    for (let i = 0; i < 4; i++) {
-      const drawer = drawers[i];
-      const open = active === i && (mode !== 'idle' || i === 2);
-      openness[i] = clamp(openness[i] + dt * (open ? 2.5 : -2.0));
-      drawer.pull.position.z = 0.044 + 0.003 * Math.sin(Math.PI * openness[i]);
-      drawer.group.position.z = DESK_Z + 0.37 + 0.36 * ease(openness[i]);
-      drawer.plate.material.emissiveIntensity = active === i ? 1.4 : 0.32;
-    }
-    origin.copy(drawers[active].group.position);
-    origin.x += active === 2 ? (cut - 1) * 0.105 : 0;
-    origin.z -= active === 2 ? 0.184 : 0.119;
-    origin.y -= 0.04;
-    cloth.group.visible = active === 0;
-    if (active === 0) {
-      if (mode === 'idle') cloth.update(dt, 1, finish);
-      else cloth.setLift(lift, origin);
-    }
-    cuts.forEach((obj, i) => {
-      obj.visible = active !== 2 || i !== cut;
-    });
   }
+  return { select, advance };
+}
+function moveTrays(state, cloth, dt, finish) {
+  const { active, cut, mode, openness, drawers, cuts, lift, origin } = state;
+  for (let i = 0; i < 4; i++) {
+    const drawer = drawers[i];
+    const open = active === i && (mode !== 'idle' || i === 2);
+    openness[i] = clamp(openness[i] + dt * (open ? 2.5 : -2.0));
+    drawer.pull.position.z = 0.044 + 0.003 * Math.sin(Math.PI * openness[i]);
+    drawer.group.position.z = DESK_Z + 0.37 + 0.36 * ease(openness[i]);
+    drawer.plate.material.emissiveIntensity = active === i ? 1.4 : 0.32;
+  }
+  origin.copy(drawers[active].group.position);
+  origin.x += active === 2 ? (cut - 1) * 0.105 : 0;
+  origin.z -= active === 2 ? 0.184 : 0.119;
+  origin.y -= 0.04;
+  cloth.group.visible = active === 0;
+  if (active === 0) {
+    if (mode === 'idle') cloth.update(dt, 1, finish);
+    else cloth.setLift(lift, origin);
+  }
+  cuts.forEach((obj, i) => {
+    obj.visible = active !== 2 || i !== cut;
+  });
+}
 
+function createPlacement(hero, state, skins) {
+  const { origin } = state;
+  const place = new THREE.Vector3();
+  const dock = new THREE.Vector3(0, DESK_Y, DESK_Z - 0.05);
+  const magnetDock = dock.clone(),
+    prismDock = dock.clone();
+  magnetDock.y += 0.268;
+  prismDock.y += 0.288;
   function pose(obj, target, minScale) {
+    const { lift, active } = state;
     // Rise clear of the front panel before crossing the rim. Overlap the
     // motions slightly to avoid a pause at the apex.
     const cross = ease((lift - 0.24) / 0.76);
@@ -267,11 +299,11 @@ export function createCabinet(desk, hero, cloth, onChange, click) {
     obj.scale.setScalar(minScale + (1 - minScale) * ease((lift - 0.23) / 0.77));
   }
 
-  function apply(day, ring) {
-    if (!travel && active === 1)
-      pose(hero.ferroMesh, new THREE.Vector3(0, DESK_Y + 0.268, DESK_Z - 0.05), 0.16);
+  return function apply(day, ring) {
+    const { travel, active, lift } = state;
+    if (!travel && active === 1) pose(hero.ferroMesh, magnetDock, 0.16);
     if (!travel && active === 2) {
-      pose(hero.prismGroup, new THREE.Vector3(0, DESK_Y + 0.288, DESK_Z - 0.05), 0.13);
+      pose(hero.prismGroup, prismDock, 0.13);
       hero.prismGroup.rotation.x += (Math.PI * 0.5 - hero.prismGroup.rotation.x) * (1 - lift);
     }
     if (!travel && active === 3) pose(hero.incense.group, dock, 0.18);
@@ -280,6 +312,30 @@ export function createCabinet(desk, hero, cloth, onChange, click) {
         0.37 + 0.24 * day + 0.135 * ring + 0.073 * ease((skin.parent.position.z + 0.21) / 0.36);
       skin.recolor.setRGB(brightness, brightness * (0.9 + 0.1 * day), brightness * (0.82 + 0.18 * day));
     }
+  };
+}
+
+export function createCabinet(desk, hero, cloth, onChange, click) {
+  const { drawers, proxies } = buildDrawers(desk);
+  const skins = attachSkins(drawers);
+  const cuts = cutSamples(drawers, hero);
+  const state = {
+    drawers,
+    cuts,
+    active: 0,
+    cut: 0,
+    lift: 0,
+    travel: 0,
+    mode: 'taking',
+    openness: drawers.map(() => 0),
+    origin: new THREE.Vector3(),
+  };
+  const { select, advance } = createSelection(state, hero, cloth, onChange, click);
+  const park = createStowMotion(desk, hero, cloth, state);
+  const apply = createPlacement(hero, state, skins);
+  function update(dt, finish) {
+    advance(dt);
+    moveTrays(state, cloth, dt, finish);
   }
   return {
     drawers,
@@ -288,27 +344,27 @@ export function createCabinet(desk, hero, cloth, onChange, click) {
     select,
     park,
     get parked() {
-      return travel === 1;
+      return state.travel === 1;
     },
     get paused() {
-      return travel > 0;
+      return state.travel > 0;
     },
     update,
     apply,
     get active() {
-      return active;
+      return state.active;
     },
     get lift() {
-      return lift;
+      return state.lift;
     },
     get cut() {
-      return cut;
+      return state.cut;
     },
     get busy() {
-      return mode !== 'idle' || travel > 0;
+      return state.mode !== 'idle' || state.travel > 0;
     },
     get mode() {
-      return mode;
+      return state.mode;
     },
   };
 }

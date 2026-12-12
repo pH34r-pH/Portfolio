@@ -72,11 +72,10 @@ function generateShell(sites) {
           .normalize();
         positions.push(p.x, p.y, p.z);
         centers.push(...ids);
-        if (col < N - row) {
-          const next = j + N - row + 1;
-          indices.push(j, j + 1, next);
-          if (col + 1 < N - row) indices.push(j + 1, next + 1, next);
-        }
+        if (col === N - row) continue;
+        const next = j + N - row + 1;
+        indices.push(j, j + 1, next);
+        if (col + 1 < N - row) indices.push(j + 1, next + 1, next);
       }
     }
   }
@@ -88,6 +87,24 @@ function generateShell(sites) {
   geo.setIndex(indices);
   geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0.249);
   return geo;
+}
+
+function makeMagnetProjection(uniforms, pole) {
+  const view = new THREE.Vector3(),
+    magnet = new THREE.Vector3();
+  return function project(camera, mesh) {
+    // Project the finger onto the camera-facing cap. A stand-off keeps the
+    // finite magnet outside the fluid, even for a touch near the center.
+    view.subVectors(camera.position, mesh.position).normalize();
+    magnet.subVectors(uniforms.uMagnetWorld.value, mesh.position);
+    magnet.addScaledVector(view, -magnet.dot(view));
+    const x2 = magnet.lengthSq();
+    magnet.addScaledVector(view, Math.sqrt(Math.max(0.002, 0.041 - x2)));
+    pole.copy(magnet).normalize();
+    magnet.copy(pole).multiplyScalar(0.267 + Math.max(0, Math.sqrt(x2) - 0.19) * 0.86);
+
+    return magnet;
+  };
 }
 
 export function createMagneticSurface(uniforms) {
@@ -104,8 +121,7 @@ export function createMagneticSurface(uniforms) {
   const field = new THREE.Vector3(),
     delta = new THREE.Vector3(),
     target = new THREE.Vector3();
-  const view = new THREE.Vector3(),
-    magnet = new THREE.Vector3();
+  const projectMagnet = makeMagnetProjection(uniforms, pole);
   let initialized = false;
 
   function update(dt, camera, mesh) {
@@ -113,16 +129,7 @@ export function createMagneticSurface(uniforms) {
     const flux = THREE.MathUtils.clamp(uniforms.uFlux.value, 0, 1);
     const strength = THREE.MathUtils.clamp(uniforms.uMagnetStrength.value, 0, 1);
     bias.set(0.32 + 0.08 * Math.sin(0.43 * time), 0.9, 0.4 + 0.05 * Math.sin(0.54 * time)).normalize();
-    // Project the finger onto the camera-facing cap. A stand-off keeps the
-    // finite magnet outside the fluid, even for a touch near the center.
-    view.subVectors(camera.position, mesh.position).normalize();
-    magnet.subVectors(uniforms.uMagnetWorld.value, mesh.position);
-    magnet.addScaledVector(view, -magnet.dot(view));
-    const x2 = magnet.lengthSq();
-    magnet.addScaledVector(view, Math.sqrt(Math.max(0.002, 0.041 - x2)));
-    pole.copy(magnet).normalize();
-    magnet.copy(pole).multiplyScalar(0.267 + Math.max(0, Math.sqrt(x2) - 0.19) * 0.86);
-
+    const magnet = projectMagnet(camera, mesh);
     const elapsed = Math.min(dt, 0.06);
     const steps = Math.max(1, Math.ceil(elapsed * 120));
     const h = elapsed / steps;

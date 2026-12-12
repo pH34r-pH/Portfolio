@@ -15,7 +15,43 @@ export const furniture = [
   [-1.745, -1.415, 0.08, 0.4, 0.885, 0],
 ];
 const empty = new THREE.Vector3();
+function drawerHull({ group }) {
+  const { x, y, z } = group.position;
+  return [x - 0.184, x + 0.184, z - 0.48, z + 0.05, y + 0.063, y - 0.063];
+}
+
+// An overhead orbit can enter Walk inside overlapping objects. If sliding
+// cannot separate them, project to the nearest clear boundary intersection.
+function recoverOverlap(out, desired, hulls, radius, walk) {
+  function clear(x, z) {
+    if (Math.abs(x) > 1.65 || z < -1.54 || z > 1.63) return false;
+    for (const [a, b, c, d, top, bottom] of hulls) {
+      if ((!walk && out.y >= top + radius) || out.y <= bottom - radius) continue;
+      if (x > a - radius && x < b + radius && z > c - radius && z < d + radius) return false;
+    }
+    return true;
+  }
+  if (clear(out.x, out.z)) return;
+  const xs = [out.x],
+    zs = [out.z];
+  for (const [a, b, c, d] of hulls) {
+    xs.push(a - radius, b + radius);
+    zs.push(c - radius, d + radius);
+  }
+  let best = Infinity;
+  for (const x of xs)
+    for (const z of zs) {
+      const dist = (x - desired.x) ** 2 + (z - desired.z) ** 2;
+      if (dist < best && clear(x, z)) {
+        out.x = x;
+        out.z = z;
+        best = dist;
+      }
+    }
+}
+
 export function constrainCamera(prev, desired, walk, drawers = [], out = empty) {
+  const hulls = drawers.length ? furniture.concat(drawers.map(drawerHull)) : furniture;
   const radius = walk ? 0.145 : 0.095;
   // Substep both walk and orbit so a fast swipe cannot tunnel through a side.
   const steps = Math.max(1, Math.ceil(prev.distanceTo(desired) / 0.04));
@@ -42,61 +78,13 @@ export function constrainCamera(prev, desired, walk, drawers = [], out = empty) 
     out.z += dz;
     out.y += dy;
     for (let k = 0; k < 3; k++) {
-      for (const box of furniture) push(...box);
-      for (const drawer of drawers) {
-        const { x, y, z } = drawer.group.position;
-        push(x - 0.184, x + 0.184, z - 0.48, z + 0.05, y + 0.063, y - 0.063);
-      }
+      for (const box of hulls) push(...box);
       out.x = THREE.MathUtils.clamp(out.x, -1.65, 1.65);
       out.z = THREE.MathUtils.clamp(out.z, -1.54, 1.63);
       out.y = THREE.MathUtils.clamp(out.y, walk ? 0.55 : 0.24, walk ? 1.65 : 2.68);
     }
   }
-  // Entering walk mode from an overhead orbit can put the body inside
-  // overlapping furniture. Find the nearest clear boundary intersection
-  // only if the local slide iterations could not separate the body.
-  function clear(x, z) {
-    if (Math.abs(x) > 1.65 || z < -1.54 || z > 1.63) return false;
-    for (const [a, b, c, d, top, bottom] of furniture) {
-      if ((!walk && out.y >= top + radius) || out.y <= bottom - radius) continue;
-      if (x > a - radius && x < b + radius && z > c - radius && z < d + radius) return false;
-    }
-    for (const drawer of drawers) {
-      const p = drawer.group.position;
-      if ((!walk && out.y >= p.y + 0.063 + radius) || out.y <= p.y - 0.063 - radius) continue;
-      if (
-        x > p.x - 0.184 - radius &&
-        x < p.x + 0.184 + radius &&
-        z > p.z - 0.48 - radius &&
-        z < p.z + 0.05 + radius
-      )
-        return false;
-    }
-    return true;
-  }
-  if (!clear(out.x, out.z)) {
-    const xs = [out.x],
-      zs = [out.z];
-    for (const [a, b, c, d] of furniture) {
-      xs.push(a - radius, b + radius);
-      zs.push(c - radius, d + radius);
-    }
-    for (const drawer of drawers) {
-      const p = drawer.group.position;
-      xs.push(p.x - 0.184 - radius, p.x + 0.184 + radius);
-      zs.push(p.z - 0.48 - radius, p.z + 0.05 + radius);
-    }
-    let best = Infinity;
-    for (const x of xs)
-      for (const z of zs) {
-        const dist = (x - desired.x) ** 2 + (z - desired.z) ** 2;
-        if (dist < best && clear(x, z)) {
-          out.x = x;
-          out.z = z;
-          best = dist;
-        }
-      }
-  }
+  recoverOverlap(out, desired, hulls, radius, walk);
   return out;
 }
 

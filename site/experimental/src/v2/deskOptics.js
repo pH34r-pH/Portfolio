@@ -242,15 +242,7 @@ function applySpecimen(uniforms) {
   }
 }
 
-export function createDeskOptics(center, refractTex, initialResolution) {
-  const light = {
-    uLamp: { value: new THREE.Vector3(-1.24, 1.18, -0.18) },
-    uProbe: { value: null },
-    uHasProbe: { value: 0 },
-    uRing: { value: 0 },
-    uDayFactor: { value: 0 },
-    uTwilight: { value: 0 },
-  };
+function makeMagneticInk(light, center) {
   const ferroUniforms = {
     ...light,
     uCenter: { value: center.clone() },
@@ -287,6 +279,9 @@ export function createDeskOptics(center, refractTex, initialResolution) {
   ferroMesh.renderOrder = 6;
   ferroMesh.userData = { kind: 'hero', demo: 1 };
 
+  return { magnetic, ferroMesh, ferroUniforms };
+}
+function makeCrystal(light, center, refractTex, initialResolution) {
   const cuts = CUT_NAMES.map((_, i) => createCut(i));
   const prismUniforms = {
     ...light,
@@ -327,6 +322,24 @@ export function createDeskOptics(center, refractTex, initialResolution) {
   prismGroup.add(prism, caustics);
   prismGroup.position.copy(center);
   prismGroup.visible = false;
+  return { cuts, prism, prismGroup, prismUniforms, seeds, caustics };
+}
+export function createDeskOptics(center, refractTex, initialResolution) {
+  const light = {
+    uLamp: { value: new THREE.Vector3(-1.24, 1.18, -0.18) },
+    uProbe: { value: null },
+    uHasProbe: { value: 0 },
+    uRing: { value: 0 },
+    uDayFactor: { value: 0 },
+    uTwilight: { value: 0 },
+  };
+  const { magnetic, ferroMesh, ferroUniforms } = makeMagneticInk(light, center);
+  const { cuts, prism, prismGroup, prismUniforms, seeds, caustics } = makeCrystal(
+    light,
+    center,
+    refractTex,
+    initialResolution
+  );
   const rotation = new THREE.Matrix4();
   function setCut(index) {
     if (!cuts[index]) return;

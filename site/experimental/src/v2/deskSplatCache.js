@@ -1,19 +1,6 @@
 import * as THREE from 'three';
 
-// Reuse only the premultiplied splat pass while the tripod, lighting and
-// drawer fronts are stationary. The window, water, cloth and every other
-// live object continue rendering with their own depth on every frame.
-export function createDeskSplatCache(renderer, scene, room, desk, cabinet) {
-  const { spark } = room;
-  const SPLATS = 2,
-    DEPTH = 3;
-  spark.layers.enable(SPLATS);
-  for (const root of [desk.deskGroup, ...cabinet.drawers.map((d) => d.group)]) {
-    root.traverse((m) => {
-      if (m.isMesh && m.material.visible && !m.material.alphaTest) m.layers.enable(DEPTH);
-    });
-  }
-  const depth = new THREE.MeshBasicMaterial({ colorWrite: false });
+function createOverlay() {
   const texture = new THREE.WebGLRenderTarget(1, 1, {
     type: THREE.HalfFloatType,
     depthTexture: new THREE.DepthTexture(1, 1),
@@ -52,14 +39,15 @@ export function createDeskSplatCache(renderer, scene, room, desk, cabinet) {
   );
   overlay.frustumCulled = false;
   overlay.visible = false;
-  overlay.renderOrder = spark.renderOrder;
-  scene.add(overlay);
+  return { texture, overlay };
+}
+
+const SPLATS = 2,
+  DEPTH = 3;
+function createCapture(renderer, scene, spark, texture, overlay) {
+  const depth = new THREE.MeshBasicMaterial({ colorWrite: false });
   const clearColor = new THREE.Color();
-  const position = new THREE.Vector3();
-  const rotation = new THREE.Quaternion();
-  let lastKey = '',
-    stable = 0;
-  function capture(camera, w, h) {
+  return function capture(camera, w, h) {
     texture.setSize(w, h);
     const mask = camera.layers.mask,
       clear = renderer.autoClear;
@@ -94,7 +82,28 @@ export function createDeskSplatCache(renderer, scene, room, desk, cabinet) {
       renderer.autoClear = clear;
       renderer.shadowMap.autoUpdate = shadows;
     }
+  };
+}
+
+// Reuse only the premultiplied splat pass while the tripod, lighting and
+// drawer fronts are stationary. The window, water, cloth and every other
+// live object continue rendering with their own depth on every frame.
+export function createDeskSplatCache(renderer, scene, room, desk, cabinet) {
+  const { spark } = room;
+  spark.layers.enable(SPLATS);
+  for (const root of [desk.deskGroup, ...cabinet.drawers.map((d) => d.group)]) {
+    root.traverse((m) => {
+      if (m.isMesh && m.material.visible && !m.material.alphaTest) m.layers.enable(DEPTH);
+    });
   }
+  const { texture, overlay } = createOverlay();
+  overlay.renderOrder = spark.renderOrder;
+  scene.add(overlay);
+  const capture = createCapture(renderer, scene, spark, texture, overlay);
+  const position = new THREE.Vector3();
+  const rotation = new THREE.Quaternion();
+  let lastKey = '',
+    stable = 0;
   return function update(camera, rt, enabled) {
     const key = [
       rt.width,

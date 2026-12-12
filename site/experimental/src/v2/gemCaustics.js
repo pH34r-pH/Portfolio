@@ -36,8 +36,8 @@ export function photonSeeds(geometry) {
   return seeds;
 }
 
-export function createCaustics(uniforms, boundary, seeds) {
-  const vertexShader = /* glsl */ `
+function projectPhotons(boundary) {
+  return /* glsl */ `
     ${boundary}
     uniform vec2 uResolution;
     uniform vec3 uLamp;
@@ -97,7 +97,8 @@ export function createCaustics(uniforms, boundary, seeds) {
       }
     }
   `;
-  const fragmentShader = /* glsl */ `
+}
+const fragmentShader = /* glsl */ `
     uniform mat4 uScreenToWorld;
     uniform mat4 uViewProjection;
     uniform vec2 uResolution;
@@ -119,6 +120,9 @@ export function createCaustics(uniforms, boundary, seeds) {
       fragColor = vec4(vEnergy * exp(-4.8 * r * r), 1.);
     }
   `;
+
+export function createCaustics(uniforms, boundary, seeds) {
+  const vertexShader = projectPhotons(boundary);
   const points = new THREE.Points(
     seeds,
     new THREE.ShaderMaterial({

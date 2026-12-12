@@ -2,18 +2,18 @@ import * as THREE from 'three';
 import { createBeveledBox } from './geoUtils.js';
 import { DESK_Y as y } from './deskBuilder.js';
 
+function obj(parent, geometry, mat, x, h, z) {
+  const m = new THREE.Mesh(geometry, mat);
+  m.position.set(x, h, z);
+  m.castShadow = m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+
 // Wetness is sampled in desk space. The coating stays glossy as the base
 // darkens, so highlights move with the observer even on a stationary puddle.
-export function addDeskProps(desk, water) {
-  const { group, brassMat, deskContactAoMat } = desk;
-  const deskItems = [];
-  function obj(parent, geometry, mat, x, h, z) {
-    const m = new THREE.Mesh(geometry, mat);
-    m.position.set(x, h, z);
-    m.castShadow = m.receiveShadow = true;
-    parent.add(m);
-    return m;
-  }
+function stationeryMaterials(desk, water) {
+  const { brassMat } = desk;
   const cover = new THREE.MeshStandardMaterial({ color: 0x572f1a, roughness: 0.73 });
   const paper = new THREE.MeshStandardMaterial({ color: 0xe4d3ae, roughness: 0.86, side: THREE.DoubleSide });
   const graphite = new THREE.MeshStandardMaterial({ color: 0x20222a, roughness: 0.6 });
@@ -40,13 +40,9 @@ export function addDeskProps(desk, water) {
         );
     };
   }
-  function shade(x, z, w, d) {
-    const shadow = obj(group, new THREE.PlaneGeometry(w, d), deskContactAoMat, x, y + 0.001, z);
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.renderOrder = 2;
-    shadow.castShadow = false;
-    return shadow;
-  }
+  return { cover, paper, graphite, cedar };
+}
+function addNotepad(group, brassMat, cover, paper, shade, deskItems) {
   // Open leather-bound pad, pages hinged at the rear binding.
   const book = new THREE.Group();
   book.position.set(0.64, y, -0.675);
@@ -75,6 +71,9 @@ export function addDeskProps(desk, water) {
     );
     loop.rotation.y = Math.PI / 2;
   }
+  return pages;
+}
+function addPencil(group, brassMat, graphite, cedar, shade, deskItems) {
   const pencil = new THREE.Group();
   pencil.position.set(0.601, y + 0.005, -0.491);
   pencil.userData.kind = 'pencil';
@@ -90,6 +89,9 @@ export function addDeskProps(desk, water) {
     obj(pencil, new THREE.CylinderGeometry(a, b, h, mat === graphite ? 6 : 16), mat, x, 0, 0).rotation.z =
       -Math.PI / 2;
   }
+  return { pencil, shadow };
+}
+function addCup(group, cover, shade) {
   const cup = new THREE.MeshPhysicalMaterial({ color: 0x424e55, clearcoat: 0.55, roughness: 0.35 });
   const profile = [
     [0, 0],
@@ -115,7 +117,22 @@ export function addDeskProps(desk, water) {
   );
   obj(group, new THREE.CylinderGeometry(0.033, 0.033, 0.002, 32), cover, -0.64, y + 0.057, -0.7);
   shade(-0.64, -0.7, 0.132, 0.132);
+}
 
+export function addDeskProps(desk, water) {
+  const { group, brassMat, deskContactAoMat } = desk;
+  const deskItems = [];
+  const { cover, paper, graphite, cedar } = stationeryMaterials(desk, water);
+  function shade(x, z, w, d) {
+    const shadow = obj(group, new THREE.PlaneGeometry(w, d), deskContactAoMat, x, y + 0.001, z);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.renderOrder = 2;
+    shadow.castShadow = false;
+    return shadow;
+  }
+  const pages = addNotepad(group, brassMat, cover, paper, shade, deskItems);
+  const { pencil, shadow } = addPencil(group, brassMat, graphite, cedar, shade, deskItems);
+  addCup(group, cover, shade);
   let riffle = 0,
     elapsed = 2,
     roll = 0;

@@ -10,47 +10,40 @@ const finishes = [
   [0xb6c1d2, 0xbfcbd3, 0.36, 0.18, 0.78],
 ];
 
-function linenMaterial(hemp) {
-  const material = new THREE.MeshPhysicalMaterial({
-    map: hemp.map,
-    roughnessMap: hemp.roughnessMap,
-    normalMap: hemp.normalMap,
-    normalScale: new THREE.Vector2(0.86, 0.86),
-    side: THREE.DoubleSide,
-    sheenRoughness: 0.64,
-    sheen: 0.58,
-  });
-  material.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `
+function linenVertex(source) {
+  return source
+    .replace(
+      '#include <common>',
+      `
       #include <common>
       attribute vec2 moistureFold;
       varying vec4 vWeave;
     `
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `
+    )
+    .replace(
+      '#include <begin_vertex>',
+      `
       #include <begin_vertex>
       vWeave = vec4(uv, moistureFold);
     `
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `
+    );
+}
+
+function linenFragment(source) {
+  return source
+    .replace(
+      '#include <common>',
+      `
       #include <common>
       varying vec4 vWeave;
       float stripe(float d, float width, float aa) {
         return 1.0 - smoothstep(width - aa, width + aa, abs(d));
       }
     `
-      )
-      .replace(
-        '#include <color_fragment>',
-        `
+    )
+    .replace(
+      '#include <color_fragment>',
+      `
       #include <color_fragment>
       vec2 hem = min(vWeave.xy, 1.0 - vWeave.xy);
       float edge = min(hem.x, hem.y);
@@ -70,17 +63,17 @@ function linenMaterial(hemp) {
       float fold = vWeave.w * (gl_FrontFacing ? 1.0 : -1.0);
       diffuseColor.rgb *= clamp(1.0 - fold, 0.42, 1.1);
     `
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        `
+    )
+    .replace(
+      '#include <roughnessmap_fragment>',
+      `
       #include <roughnessmap_fragment>
       roughnessFactor *= 1.0 - 0.38 * damp;
     `
-      )
-      .replace(
-        '#include <opaque_fragment>',
-        `
+    )
+    .replace(
+      '#include <opaque_fragment>',
+      `
       // Transmitted light is tinted by the dye and follows the actual room lights.
       vec3 scattered = vec3(0.0);
       #if NUM_DIR_LIGHTS > 0
@@ -97,7 +90,22 @@ function linenMaterial(hemp) {
          * smoothstep(0.002, 0.025, edge);
       #include <opaque_fragment>
     `
-      );
+    );
+}
+
+function linenMaterial(hemp) {
+  const material = new THREE.MeshPhysicalMaterial({
+    map: hemp.map,
+    roughnessMap: hemp.roughnessMap,
+    normalMap: hemp.normalMap,
+    normalScale: new THREE.Vector2(0.86, 0.86),
+    side: THREE.DoubleSide,
+    sheenRoughness: 0.64,
+    sheen: 0.58,
+  });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = linenVertex(shader.vertexShader);
+    shader.fragmentShader = linenFragment(shader.fragmentShader);
   };
   material.customProgramCacheKey = () => 'v16-stitched-linen';
   return material;
@@ -106,7 +114,17 @@ function linenMaterial(hemp) {
 // The same smooth mesh is used for display, CPU raycasts and the shadow pass.
 // Two passes of quadratic subdivision leave the boundary in place and prevent
 // spline overshoot through the table. Wetness stays attached to material space.
-function subdivide(source, dest, components, rows, step, stride, outStep, outStride) {
+function smoothGrid(source, scratch, dest, components) {
+  subdivide(source, scratch, components, false);
+  subdivide(scratch, dest, components, true);
+}
+
+function subdivide(source, dest, components, vertical) {
+  const rows = vertical ? R : N;
+  const step = vertical ? R * components : components;
+  const stride = vertical ? components : N * components;
+  const outStep = step;
+  const outStride = vertical ? components : R * components;
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < N; i++) {
       const a = i * step + j * stride,
@@ -205,8 +223,7 @@ export function createLinenSurface(hemp, floor) {
   }
   function update(p, water, shapeChanged) {
     if (shapeChanged) {
-      subdivide(p, tmp, 3, N, 3, N * 3, 3, R * 3);
-      subdivide(tmp, pos.array, 3, R, R * 3, 3, R * 3, 3);
+      smoothGrid(p, tmp, pos.array, 3);
       pos.needsUpdate = true;
       geometry.computeVertexNormals();
       geometry.computeBoundingSphere();
@@ -226,8 +243,7 @@ export function createLinenSurface(hemp, floor) {
       refresh(p);
     }
     for (let i = 0; i < COUNT; i++) info[2 * i] = water[i];
-    subdivide(info, tmp, 2, N, 2, N * 2, 2, R * 2);
-    subdivide(tmp, aux.array, 2, R, R * 2, 2, R * 2, 2);
+    smoothGrid(info, tmp, aux.array, 2);
     aux.needsUpdate = true;
   }
   return { mesh, shadow, center, update, finish };
