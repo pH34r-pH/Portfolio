@@ -1,3 +1,4 @@
+import { bookBinding, shadeBooks } from './bookBinding.js';
 /**
  * Complete 10x10 ft (3.05m x 3.05m x 2.85m) Japanese-Modern Executive Office Builder.
  *
@@ -12,7 +13,13 @@
  */
 
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
-import { createZabutonMesh } from './deskBuilder.js';
+import { WINDOW_WEATHER } from './windowWeather.js';
+import { TRIPOD_LENS_POS } from './cameraTripod.js';
+import { addKotatsuTop } from './kotatsu.js';
+import { addArchitectLamp } from './architectLamp.js';
+import { addGallery, addNameplate } from './gallery.js';
+import { applyRoomLighting } from './roomLighting.js';
+import { addKotatsuQuilt } from './kotatsuQuilt.js';
 import { createBeveledBox } from './geoUtils.js';
 
 /**
@@ -108,11 +115,13 @@ varying vec3 vWorldPos;
 uniform float uTime;
 uniform float uNightVis;
 uniform float uRainAmt;
+uniform float uWind;
+uniform float uFilm;
 uniform float uSnowAmt;
 uniform float uFogAmt;
 uniform int uCameraShape;
 uniform float uRingLight;
-uniform vec2 uReflShift;
+uniform vec3 uTripod;
 uniform sampler2D uRefractTex;
 uniform vec2 uResolution;
 
@@ -137,56 +146,42 @@ float sdSeg2(vec2 p, vec2 a, vec2 b) {
   return length(pa - ba * h);
 }
 
-// Physically curved exterior raindrop lens offset (xy = refractive normal offset, z = droplet mask)
-vec3 rainLayer(vec2 uv, float t, float scale, float speed) {
-  vec2 aspect = vec2(2.1, 1.0);
-  vec2 st = uv * scale * aspect;
-  vec2 id = floor(st);
-  st.y += t * speed * (0.45 + 0.55 * hash21(vec2(id.x, 11.7)));
-  id = floor(st);
-  vec2 gv = fract(st) - 0.5;
-  float n = hash21(id);
-  float dropX = (n - 0.5) * 0.54 + sin(st.y * 2.4 + n * 6.28) * 0.07;
-  float dropY = -sin(t * speed * 1.35 + n * 6.28) * 0.20;
-  vec2 p = gv - vec2(dropX, dropY);
-  float d = length(p * vec2(1.0, 0.72));
-  float drop = smoothstep(0.145, 0.055, d);
-  // Tiny condensation beads left behind the sliding rivulet
-  float trailY = fract(gv.y * 6.0) - 0.5;
-  vec2 tp = vec2(gv.x - dropX, trailY * 0.22);
-  float trail = smoothstep(0.065, 0.015, length(tp)) * smoothstep(dropY, 0.45, gv.y);
-  float present = step(0.38, n);
-  float mask = clamp(drop + trail * 0.55, 0.0, 1.0) * present;
-  vec2 grad = (p * drop + tp * trail * 0.5) * present;
-  return vec3(grad, mask);
-}
+${WINDOW_WEATHER}
 
 void main() {
   vec3 col = vec3(0.0);
-  float alpha = 0.03;
+  float pixelSize = max(length(dFdx(vWorldPos)),length(dFdy(vWorldPos)));
+  vec3 incoming = normalize(vWorldPos-cameraPosition);
+  vec3 reflected = vec3(incoming.xy,-incoming.z);
+  vec2 dir = reflected.xy / max(.01,reflected.z);
+  vec2 baseP = vWorldPos.xy + dir * (uTripod.z-vWorldPos.z) - uTripod.xy;
+  float fresnel = pow(1.-clamp(reflected.z,0.,1.),5.);
+  float alpha = .023+.19*fresnel;
 
   // 1. Subtle architectural double-pane nighttime interior reflection + tripod camera/phone ghost
   if (uNightVis > 0.06) {
     float nv = smoothstep(0.06, 0.96, uNightVis);
-    // Warm off-camera lamp diagonal sheen on left pane & cool hallway reflection on right pane (50Hz Tokyo AC shimmer!)
-    float lampSheen = exp(-pow(vUv.x - 0.24, 2.0) * 8.0 - pow(vUv.y - 0.62, 2.0) * 7.0);
-    float hallRefl = exp(-pow(vUv.x - 0.86, 2.0) * 14.0 - pow(vUv.y - 0.52, 2.0) * 2.4);
-    float acBeat = 1.0 + 0.028 * sin(uTime * 11.4 + vUv.y * 4.0);
-    col += vec3(0.36, 0.22, 0.10) * lampSheen * 0.14 * nv;
-    col += vec3(0.55, 0.65, 0.80) * hallRefl * 0.12 * nv * acBeat;
+    // Project the reflected ray onto the architectural light sources.
+    vec2 lampRay = vWorldPos.xy + dir*(-.18-vWorldPos.z) - vec2(-1.24,1.18);
+    float lamp = exp(-dot(lampRay,lampRay)*9.);
+    vec2 hallHit = vWorldPos.yz + reflected.yz*(1.83-vWorldPos.x)/max(.001,reflected.x);
+    float hall = 1.-smoothstep(-.04,.11,sdBox2(hallHit-vec2(1.4,.19),vec2(1.29,.59)));
+    col += vec3(.91,.56,.31) * lamp * .73 * nv;
+    col += vec3(.55,.65,.80) * hall * (.49+.48*fresnel) * nv;
+    alpha += (.044*hall+.054*lamp)*nv;
 
     // Double-pane ghost reflection of the user's phone/camcorder on a slim carbon tripod
-    vec2 baseP = (vUv - vec2(0.50 + uReflShift.x * 0.16, 0.56 + uReflShift.y * 0.12)) * vec2(2.4, 2.2);
     for (int pane = 0; pane < 2; pane++) {
-      vec2 cp = baseP - (pane == 0 ? vec2(0.0) : vec2(0.011, -0.006));
+      vec2 cp = baseP - (pane == 0 ? vec2(0.0) : dir * .022);
       float pw = pane == 0 ? 1.0 : 0.30;
 
       // Slim tripod legs
-      vec2 mount = vec2(0.0, -0.10);
-      float dLegL = sdSeg2(cp, mount, vec2(-0.15, -0.52)) - 0.0032;
-      float dLegC = sdSeg2(cp, mount, vec2( 0.00, -0.54)) - 0.0028;
-      float dLegR = sdSeg2(cp, mount, vec2( 0.15, -0.52)) - 0.0032;
-      float dHead = sdRoundBox2(cp - vec2(0.0, -0.082), vec2(0.026, 0.015), 0.005);
+      vec2 mount = vec2(-.42,-.22);
+      float dLegL = sdSeg2(cp, mount, vec2(-.634,-.93)) - .009;
+      float dLegC = sdSeg2(cp, mount, vec2(-.291,-.93) + .338*dir) - .009;
+      float dLegR = sdSeg2(cp, mount, vec2(-.291,-.93) - .338*dir) - .009;
+      float head = sdRoundBox2(cp - vec2(0.,-.082), vec2(.026,.044),.005);
+      float dHead = min(head,sdBox2(cp+vec2(.344,.12),vec2(.36,.016)));
       float dTrip = min(min(dLegL, dLegR), min(dLegC, dHead));
       float tripRim = smoothstep(0.007, 0.001, abs(dTrip));
       vec3 rimCol = mix(vec3(0.35, 0.22, 0.12), vec3(0.20, 0.36, 0.56), smoothstep(-0.08, 0.08, cp.x));
@@ -257,7 +252,7 @@ void main() {
       // V12 Glowing LED Ring Light double-pane reflection right around the camera/phone silhouette!
       if (uRingLight > 0.01) {
         vec2 ringCenter = (uCameraShape == 0) ? vec2(0.012, 0.008) : vec2(0.0, 0.064);
-        float ringD = abs(length(cp - ringCenter) - 0.112);
+        float ringD = abs(length(cp - ringCenter) - 0.088);
         float ringCore = smoothstep(0.014, 0.003, ringD);
         float ringHalo = exp(-ringD * 22.0) * 0.36;
         vec3 ringCol = vec3(1.18, 1.12, 1.04) * (ringCore * 0.85 + ringHalo) * uRingLight * pw * (0.28 + 0.72 * nv);
@@ -267,38 +262,15 @@ void main() {
     }
   } else if (uRingLight > 0.01) {
     // Even during daytime, a bright camera-mounted LED ring light casts a subtle ghost ring on double-pane glass!
-    vec2 baseP = (vUv - vec2(0.50 + uReflShift.x * 0.16, 0.56 + uReflShift.y * 0.12)) * vec2(2.4, 2.2);
     vec2 ringCenter = (uCameraShape == 0) ? vec2(0.012, 0.008) : vec2(0.0, 0.064);
-    float ringD = abs(length(baseP - ringCenter) - 0.112);
+    float ringD = abs(length(baseP - ringCenter) - 0.088);
     float ringCore = smoothstep(0.014, 0.003, ringD);
     col += vec3(1.0, 0.96, 0.90) * ringCore * 0.24 * uRingLight;
     alpha += ringCore * 0.12 * uRingLight;
   }
 
-  // 2. Hyperrealistic REFRACTIVE exterior raindrops & running rivulets distorting the live city lights!
-  if (uRainAmt > 0.02) {
-    vec3 r1 = rainLayer(vUv, uTime, 15.0, 0.26);
-    vec3 r2 = rainLayer(vUv + vec2(0.37, 0.19), uTime, 27.0, 0.16);
-    float dropMask = clamp(r1.z * 0.90 + r2.z * 0.68, 0.0, 1.0) * uRainAmt;
-    if (dropMask > 0.01) {
-      vec2 screenUv = gl_FragCoord.xy / max(uResolution, vec2(1.0));
-      vec2 refrOff = (r1.xy * 0.16 + r2.xy * 0.11) * uRainAmt;
-      vec3 refrCity = texture2D(uRefractTex, clamp(screenUv - refrOff, 0.002, 0.998)).rgb * 1.22;
-      // Crisp micro-specular rim catchlight on lower curve of droplet
-      float specRim = smoothstep(0.02, 0.11, -r1.y - r2.y * 0.6) * dropMask;
-      vec3 dropCol = refrCity + vec3(0.85, 0.92, 1.0) * specRim * 0.65;
-      col = mix(col, dropCol, dropMask);
-      alpha = max(alpha, dropMask * 0.88);
-    }
-  }
-
-  // 3. Edge frost condensation during Snow / subtle mist during Fog
-  if (uSnowAmt > 0.02 || uFogAmt > 0.02) {
-    float edgeDist = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
-    float frostBand = smoothstep(0.14, 0.0, edgeDist) * (uSnowAmt * 0.55 + uFogAmt * 0.22);
-    col += vec3(0.76, 0.86, 0.96) * frostBand * 0.45;
-    alpha += frostBand * 0.32;
-  }
+  if (uFilm > .02) wetGlass(vWorldPos.xy,pixelSize,col,alpha);
+  if (uSnowAmt > .02 || uFogAmt > .36) condensation(vUv,col,alpha);
 
   // 4. V10 Subtle Real-World Window Imperfections (faint skin-oil smudges, mineral water spots & squeegee streaks!)
   // Whisper-subtle straight-on; catches warm lamp glare & grazing Tokyo skyline light naturally!
@@ -325,8 +297,8 @@ void main() {
  * Builds a sculptural multi-branch Japanese Black Pine bonsai tree in a stoneware tray on a low granite plinth.
  */
 function buildBonsaiDisplay(textures) {
-  const bonsaiGroup = new THREE.Group();
-  bonsaiGroup.position.set(-1.32, 0, -0.78);
+  const stand = new THREE.Group();
+  stand.position.set(-1.32, 0, -0.78);
 
   // Low honed granite display table (H = 0.28m) with beveled architectural edges
   const stoneMat = new THREE.MeshPhysicalMaterial({
@@ -340,20 +312,31 @@ function buildBonsaiDisplay(textures) {
   });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x262b33, metalness: 0.85, roughness: 0.34 });
 
-  const tableTop = new THREE.Mesh(createBeveledBox(0.52, 0.045, 0.44, 0.006, 2), stoneMat);
+  const tableTop = new THREE.Mesh(createBeveledBox(0.64, 0.044, 0.50, 0.006, 2), stoneMat);
   tableTop.position.y = 0.26;
   tableTop.castShadow = true;
   tableTop.receiveShadow = true;
-  bonsaiGroup.add(tableTop);
+  stand.add(tableTop);
 
-  for (const sx of [-0.21, 0.21]) {
-    for (const sz of [-0.17, 0.17]) {
+  for (const sx of [-0.26, 0.26]) {
+    for (const sz of [-0.2, 0.2]) {
       const leg = new THREE.Mesh(createBeveledBox(0.036, 0.24, 0.036, 0.003, 1), steelMat);
       leg.position.set(sx, 0.12, sz);
       leg.castShadow = true;
-      bonsaiGroup.add(leg);
+      stand.add(leg);
     }
   }
+
+  // Both stone supports meet the inclined underside of the slate.
+  for (const [x,z,w,h,d] of [[-.18,0,.11,.033,.13],[.17,.02,.09,.010,.11]]) {
+    const foot = new THREE.Mesh(createBeveledBox(w,h,d,.003,2),stoneMat);
+    foot.position.set(x,.282+h/2,z);
+    foot.castShadow = foot.receiveShadow = true;
+    stand.add(foot);
+  }
+  const bonsaiGroup = new THREE.Group();
+  stand.name = 'Redwood display stand';
+  bonsaiGroup.position.copy(stand.position);
 
   // Shallow dark glazed Tokoname stoneware bonsai pot with beveled rim & corner feet
   const potMat = new THREE.MeshPhysicalMaterial({
@@ -516,7 +499,7 @@ function buildBonsaiDisplay(textures) {
   if (needleInst.instanceColor) needleInst.instanceColor.needsUpdate = true;
   bonsaiGroup.add(needleInst);
 
-  return bonsaiGroup;
+  return { bonsai: bonsaiGroup, stand };
 }
 
 /**
@@ -651,7 +634,7 @@ function buildZenSandGarden(textures) {
     roughness: 0.88,
   });
   const lantern = new THREE.Group();
-  lantern.position.set(-0.18, 0.008, 0.22);
+  lantern.position.set(-0.20, 0.008, 0.26);
 
   // Smooth carved stone pedestal + lotus column + chūdai firebox platform via LatheGeometry
   const baseProfile = [
@@ -717,8 +700,8 @@ function buildZenSandGarden(textures) {
   lantern.add(roofLathe);
 
   const lanternLight = new THREE.PointLight(0xffaa55, 0.95, 2.2, 2.0);
-  lanternLight.position.set(0, 0.38, 0);
-  lantern.add(lanternLight);
+  // The emitter must keep illuminating the room after its mesh is hidden.
+  lanternLight.position.copy(garden.position).add(lantern.position).add(glowCore.position);
 
   garden.add(lantern);
 
@@ -801,6 +784,7 @@ function buildRealBookcase(textures) {
     return (seed - 1) / 2147483646;
   };
 
+  shadeBooks(spineBaseMat, pagesMat);
   let titleIdx = 0;
   for (let row = 0; row < 6; row++) {
     const baseY = shelfYs[row] + 0.014;
@@ -822,24 +806,7 @@ function buildRealBookcase(textures) {
       if (row===2 && curX < .425 && curX+width > .095) curX=.425;
       if (curX + width > maxX) break;
 
-      const col = titleIdx % 12;
-      const atlasRow = Math.floor((titleIdx % 24) / 12);
-      titleIdx++;
-
-      // Create box with spine (+Z face) UV-mapped cleanly to one exact title cell in the 12x2 atlas!
-      const geo = new THREE.BoxGeometry(bw, bh, bd);
-      const uv = geo.attributes.uv;
-      const u0 = col / 12.0 + 0.002;
-      const u1 = (col + 1) / 12.0 - 0.002;
-      const v0 = atlasRow === 0 ? 0.504 : 0.004;
-      const v1 = atlasRow === 0 ? 0.996 : 0.496;
-      // BoxGeometry face 4 (+Z, vertices 16..19) is the visible spine facing into the room!
-      uv.setXY(16, u0, v1);
-      uv.setXY(17, u1, v1);
-      uv.setXY(18, u0, v0);
-      uv.setXY(19, u1, v0);
-      uv.needsUpdate = true;
-
+      const geo = bookBinding(bw, bh, bd, titleIdx++);
       const coverMat = coverPalette[titleIdx % coverPalette.length];
       // BoxGeometry faces: 0=+X(cover), 1=-X(cover), 2=+Y(pages), 3=-Y(pages), 4=+Z(spine!), 5=-Z(pages)
       const mats = [coverMat, coverMat, pagesMat, pagesMat, spineBaseMat, pagesMat];
@@ -911,70 +878,6 @@ function buildRealBookcase(textures) {
     bc.add(mesh);
   }
   return bc;
-}
-
-/**
- * Builds the Rear Japanese Kotatsu Lounge Table + Quilted Futon + 3 Sitting Cushions.
- */
-function buildKotatsuLounge(textures, cushionMat) {
-  const kot = new THREE.Group();
-  // Spacious rear-right lounge zone in the 12x12 ft office!
-  kot.position.set(0.72, 0, 1.12);
-
-  const woodMat = new THREE.MeshPhysicalMaterial({
-    map: textures.wood.map,
-    normalMap: textures.wood.normalMap,
-    normalScale: new THREE.Vector2(0.22, 0.22),
-    roughnessMap: textures.wood.roughnessMap,
-    color: 0x4e3728,
-    roughness: 0.50,
-    metalness: 0.02,
-    clearcoat: 0.12,
-    clearcoatRoughness: 0.40,
-  });
-
-  // Low dark walnut beveled tabletop (H = 0.34m)
-  const top = new THREE.Mesh(createBeveledBox(0.66, 0.034, 0.66, 0.008, 3), woodMat);
-  top.position.y = 0.33;
-  top.castShadow = true;
-  top.receiveShadow = true;
-  kot.add(top);
-
-  // Draped quilted kotatsu-buton blanket flowing from table edge onto the black carpet
-  const quiltGeo = new THREE.CylinderGeometry(0.38, 0.54, 0.31, 4, 5, true);
-  quiltGeo.rotateY(Math.PI / 4);
-  const qPos = quiltGeo.attributes.position;
-  for (let i = 0; i < qPos.count; i++) {
-    const x = qPos.getX(i), y = qPos.getY(i), z = qPos.getZ(i);
-    const wave = 1.0 + 0.05 * Math.sin(Math.atan2(z, x) * 8.0) * (0.5 - y / 0.31);
-    qPos.setXYZ(i, x * wave, y, z * wave);
-  }
-  quiltGeo.computeVertexNormals();
-  const quilt = new THREE.Mesh(quiltGeo, cushionMat);
-  quilt.position.y = 0.158;
-  quilt.castShadow = true;
-  quilt.receiveShadow = true;
-  kot.add(quilt);
-
-  // Subtle warm amber heater glow underneath the kotatsu
-  const kotGlow = new THREE.PointLight(0xff7d3a, 0.30, 1.2, 2.0);
-  kotGlow.position.set(0, 0.14, 0);
-  kot.add(kotGlow);
-
-  // Three sitting cushions arranged around the kotatsu
-  const cushionLocs = [
-    [-0.56, 0.032, 0.0, 0.12],
-    [ 0.02, 0.032, -0.54, 0.05],
-    [ 0.54, 0.032, 0.04, -0.10],
-  ];
-  for (const [cx, cy, cz, ry] of cushionLocs) {
-    const z = createZabutonMesh(0.42, 0.062, 0.40, cushionMat);
-    z.position.set(cx, cy, cz);
-    z.rotation.y = ry;
-    kot.add(z);
-  }
-
-  return kot;
 }
 
 export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initialResolution) {
@@ -1090,11 +993,13 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     uTime: { value: 0 },
     uNightVis: { value: 1.0 },
     uRainAmt: { value: 0.0 },
+    uWind: { value: 0.0 },
+    uFilm: { value: 0.0 },
     uSnowAmt: { value: 0.0 },
     uFogAmt: { value: 0.0 },
     uCameraShape: { value: 0 },
     uRingLight: { value: 0.0 },
-    uReflShift: { value: new THREE.Vector2(0, 0) },
+    uTripod: { value: TRIPOD_LENS_POS },
     uRefractTex: { value: refractTex },
     uResolution: { value: initialResolution.clone() },
   };
@@ -1256,33 +1161,42 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   // =========================================================================
   // 4. FURNITURE & ORGANIC SANCTUARY FEATURES
   // =========================================================================
+  // Seal the outer jamb between the door edge and the rear wall.
+  const jamb = new THREE.Mesh(new THREE.BoxGeometry(.067, doorH, .078), doorWoodMat);
+  jamb.position.set(HALF_W-.02, doorH*.5, HALF_D-.034);
+  room.add(jamb);
+  const indirect = applyRoomLighting({ floor, leftWall, rearWall, ceiling });
+  addArchitectLamp(room, textures);
+  addGallery(room, textures);
+  addKotatsuTop(room, textures);
+  const architecture = room.children.filter(m => m.isMesh && !m.material.transparent && !m.material.alphaTest);
   const bookcase = buildRealBookcase(textures);
   room.add(bookcase);
 
-  const bonsai = buildBonsaiDisplay(textures);
-  room.add(bonsai);
+  const { bonsai, stand } = buildBonsaiDisplay(textures);
+  room.add(bonsai, stand);
+  addNameplate(stand);
+  architecture.push(stand);
 
   const { garden, lanternLight } = buildZenSandGarden(textures);
-  room.add(garden);
+  room.add(garden, lanternLight);
 
-  const kotatsu = buildKotatsuLounge(textures, cushionMat);
-  room.add(kotatsu);
+  architecture.push(addKotatsuQuilt(room, textures, cushionMat));
 
+  // Only the two botanical regions stream. Keep solid surfaces, seating
+  // and glazing in the live scene, including during fallback.
   function setStaticVisible(visible) {
-    room.children.forEach((child) => {
-      if (child === bookcase || child === windowGlass || child.isLight || child === hallwaySpot.target) return;
-      child.visible = visible;
-    });
+    bonsai.visible = garden.visible = visible;
   }
 
   function setDepthOnlyProxy() {
-    // Splat centres can lie behind the architectural plane. Keep only
-    // the dynamic room objects to avoid cutting holes in the walls.
     setStaticVisible(false);
   }
 
   return {
     room,
+    architecture,
+    indirect,
     windowGlass,
     windowGlassUniforms,
     lanternLight,

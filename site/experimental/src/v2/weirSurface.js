@@ -1,6 +1,6 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
-// Wetness map world bounds (must match v4RoomLoader.js shader: X in [-1.15, 1.15], Z in [-1.15, 0.45])
+// Wetness map world bounds shared with deskFilm.js and workspaceProps.js.
 const WET_RES = 192;
 const WET_MIN_X = -1.15;
 const WET_SPAN_X = 2.3;
@@ -12,11 +12,56 @@ const MAX_DROPS = 280;
 // World-space film volume, separately mapped to optical wetness for the desk.
 const filmUnit = ((WET_SPAN_X * WET_SPAN_Z) / (WET_RES * WET_RES)) * 0.00045;
 
+// Small displacements on the film are visual only. The two buffers
+// propagate waves at 12 cm/s on the same grid as the measured volume.
+// A dry cell absorbs the disturbance instead of carrying it across a gap.
+const waveStep = 1 / 30;
+const courantX = ((0.12 * waveStep * WET_RES) / WET_SPAN_X) ** 2;
+const courantZ = ((0.12 * waveStep * WET_RES) / WET_SPAN_Z) ** 2;
+class CapillaryWaves {
+  constructor() {
+    this.height = new Float32Array(WET_RES * WET_RES);
+    this.previous = new Float32Array(WET_RES * WET_RES);
+    this.elapsed = 0;
+  }
+
+  strike(index, depth) {
+    this.height[index] = Math.max(-1, this.height[index] - Math.min(0.52, depth * 0.43));
+  }
+
+  advance(dt, grid) {
+    this.elapsed += dt;
+    while (this.elapsed >= waveStep) {
+      this.elapsed -= waveStep;
+      this.propagate(grid);
+    }
+  }
+
+  propagate(grid) {
+    const { height, previous } = this;
+    for (let i = 0; i < height.length; i++) {
+      if (!grid[i] || i < WET_RES || i >= grid.length - WET_RES || !((i + 1) % WET_RES) || !(i % WET_RES)) {
+        previous[i] = 0;
+        continue;
+      }
+      const h = height[i];
+      const dx = height[i + 1] + height[i - 1] - 2 * h;
+      const dz = height[i + WET_RES] + height[i - WET_RES] - 2 * h;
+      const velocity = (h - previous[i]) * 0.66;
+      const next = h * 0.91 + velocity + courantX * dx + courantZ * dz;
+      previous[i] = Math.max(-1, Math.min(1, next));
+    }
+    this.height = previous;
+    this.previous = height;
+  }
+}
+
 export class SurfaceFilm {
   constructor() {
     const wetGrid = new Float64Array(WET_RES * WET_RES);
     const wetBytes = new Uint8Array(WET_RES * WET_RES * 4);
     for (let i = 0; i < WET_RES * WET_RES; i++) {
+      wetBytes[i * 4 + 2] = 128;
       wetBytes[i * 4 + 3] = 255;
     }
     const wetTex = new THREE.DataTexture(
@@ -32,6 +77,7 @@ export class SurfaceFilm {
     wetTex.wrapT = THREE.ClampToEdgeWrapping;
     wetTex.needsUpdate = true;
     Object.assign(this, { wetGrid, wetBytes, wetTex });
+    this.waves = new CapillaryWaves();
     this.wetActive = false;
     this.wetUploadTimer = 0;
     this.absorbed = 0;
@@ -57,7 +103,11 @@ export class SurfaceFilm {
             this.wetGrid[index] -= transfer;
             taken += transfer;
           } else if (!pass) total += weight;
-          else this.wetGrid[index] += (volume * weight) / total;
+          else {
+            const deposit = (volume * weight) / total;
+            this.wetGrid[index] += deposit;
+            this.waves.strike(index, deposit / filmUnit);
+          }
         }
       }
       if (!fraction && !total) return 0;
@@ -84,7 +134,8 @@ export class SurfaceFilm {
   evaporate(dt) {
     if (!this.wetActive) return;
     this.wetUploadTimer += dt;
-    if (this.wetUploadTimer < 1 / 30) return;
+    if (this.wetUploadTimer < waveStep) return;
+    this.waves.advance(this.wetUploadTimer, this.wetGrid);
     this.wetActive = false;
     for (let i = 0; i < this.wetGrid.length; i++) {
       const removal = Math.min(
@@ -93,9 +144,14 @@ export class SurfaceFilm {
       );
       this.wetGrid[i] -= removal;
       this.evaporated += removal;
-      const wet = Math.min(1, this.wetGrid[i] / filmUnit);
-      if (wet > 0) this.wetActive = true;
-      this.wetBytes[i * 4] = this.wetBytes[i * 4 + 1] = this.wetBytes[i * 4 + 2] = Math.round(255 * wet);
+      const depth = this.wetGrid[i] / filmUnit;
+      if (depth > 0) this.wetActive = true;
+      else this.waves.height[i] = this.waves.previous[i] = 0;
+      // R preserves the original wetness mask, G rolls off gradually even
+      // in deep puddles, and B is a signed ripple around neutral 128.
+      this.wetBytes[i * 4] = Math.round(255 * Math.min(1, depth));
+      this.wetBytes[i * 4 + 1] = Math.round((255 * depth) / (depth + 0.7));
+      this.wetBytes[i * 4 + 2] = 128 + Math.round(127 * this.waves.height[i]);
     }
     this.wetTex.needsUpdate = true;
     this.wetUploadTimer = 0;

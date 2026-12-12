@@ -174,8 +174,8 @@ function createSprigArchetypeGeometry(archId) {
         const lenVar = rRange(0.58, 1.44) * (archId === 2 ? 0.84 : 1.0);
         const widVar = rRange(0.72, 1.36);
         const nLen = (0.22 + 0.26 * env) * lenVar;
-        const nHalfW = (0.034 + 0.018 * env) * widVar;
-        const nHalfT = (0.016 + 0.006 * env) * rRange(0.78, 1.28);
+        const nHalfW = (0.024 + 0.013 * env) * widVar;
+        const nHalfT = (0.011 + 0.004 * env) * rRange(0.78, 1.28);
 
         // Occasional weathered dry copper-brown winter needle near base of gnarled spurs!
         const isCopper = archId === 2 && i < 3 && rand() < 0.24;
@@ -355,7 +355,7 @@ function createTrue3DNeedleMaterial(sharedUniforms) {
  * Loads `redwood_sprigs.bin` (14 floats/sprig: pos, quat, scale, ao, hue, archetype, seed)
  * and builds 4 GPU-instanced true-3D solid Coast Redwood foliage archetype batches!
  */
-export async function loadTrue3DRedwoodFoliage(sharedUniforms) {
+export async function loadTrue3DRedwoodFoliage(sharedUniforms, onLayout, material) {
   const res = await fetch(V4_BASE + 'redwood_sprigs.bin');
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} loading redwood_sprigs.bin`);
@@ -365,6 +365,8 @@ export async function loadTrue3DRedwoodFoliage(sharedUniforms) {
   const STRIDE = data.length % 14 === 0 ? 14 : 12;
   const totalCount = Math.floor(data.length / STRIDE);
   if (totalCount <= 0) return null;
+
+  if (STRIDE === 14) onLayout?.(data);
 
   // Partition sprigs into 4 biological archetype buckets
   const buckets = [[], [], [], []];
@@ -376,7 +378,7 @@ export async function loadTrue3DRedwoodFoliage(sharedUniforms) {
 
   const foliageGroup = new THREE.Group();
   foliageGroup.name = 'Redwood_True3DNeedles_4Archetypes';
-  const mat = createTrue3DNeedleMaterial(sharedUniforms);
+  const mat = material ?? createTrue3DNeedleMaterial(sharedUniforms);
 
   const dummyPos = new THREE.Vector3();
   const dummyQuat = new THREE.Quaternion();

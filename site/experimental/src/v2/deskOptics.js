@@ -1,3 +1,4 @@
+import { windowView } from './windowProbe.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createMagneticSurface, MAGNETIC_VERTEX } from './magneticSurface.js';
 import { createCaustics, photonSeeds } from './gemCaustics.js';
@@ -23,7 +24,11 @@ const SAMPLES = [
 ];
 
 const LIGHT = /* glsl */ `
+${windowView}
 uniform sampler2D uProbe;
+uniform mat4 uLampView;
+uniform float uMirror;
+uniform float uSky;
 uniform float uHasProbe;
 uniform float uDayFactor;
 uniform float uTwilight;
@@ -49,14 +54,25 @@ vec3 roomHit(vec3 p, vec3 d) {
   return p + d * t;
 }
 
-vec3 roomLight(vec3 hit) {
+vec3 roomLight(vec3 hit, vec3 ray) {
   vec3 d = normalize(hit - vec3(0., 0.92, -0.15));
   vec2 uv = vec2(atan(d.x, -d.z) * 0.15915494, asin(clamp(d.y,-1.,1.)) * 0.31830989) + 0.5;
   vec3 probe = textureLod(uProbe, uv, 0.).rgb;
   float window = smoothstep(0.53, 0.59, -d.z);
   vec3 fallback = vec3(.026,.029,.034) + window * mix(vec3(.18,.26,.46),vec3(1.8,2.,2.2),uDayFactor);
   fallback += vec3(.9, .32, .12) * uTwilight * window;
-  return mix(fallback, probe, uHasProbe);
+  vec3 room = mix(fallback, probe, uHasProbe);
+  // Resolve the two luminous openings in room space. They occupy a
+  // different solid angle for every spike and refracted exit point.
+  if (hit.z < -1.824 && hit.y > .13 && hit.y < 2.82) {
+    float frame = mix(.06, 1., smoothstep(.019, .055, abs(abs(hit.x) - 1.16)));
+    float sky = .16 + smoothstep(.35, 2.6, hit.y);
+    vec3 exterior = cityLight(ray, .95);
+    room = .22*room + frame * (exterior * (1.56 + 2.8*uSky) + vec3(1.88,2.11,2.68)*sky*uSky);
+  }
+  if (hit.x > 1.816 && abs(hit.z - .19) < .58 && hit.y > .08 && hit.y < 2.7)
+    room += vec3(.55, .63, .82);
+  return room;
 }
 
 vec3 emitters(vec3 p, vec3 d, float footprint) {
@@ -67,8 +83,8 @@ vec3 emitters(vec3 p, vec3 d, float footprint) {
   vec3 light = vec3(1., .625, .315) * bulb * mix(23., 7., uDayFactor);
   if (uRing > 0.001) {
     // Camera-space intersection with the actual 88 mm tripod diffuser.
-    vec3 o = (viewMatrix * vec4(p, 1.)).xyz;
-    vec3 w = mat3(viewMatrix) * d;
+    vec3 o = (uLampView * vec4(p, 1.)).xyz;
+    vec3 w = mat3(uLampView) * d;
     float t = -o.z / max(w.z, 0.001);
     float radius = length(o.xy + t * w.xy);
     float blur = clamp(t * footprint, 0.002, 0.20);
@@ -90,7 +106,7 @@ void main() {
   vec3 d = reflect(-view, n);
   float F = 0.046 + 0.954 * pow(1.0 - clamp(dot(n,view), 0.,1.), 5.);
   float footprint = clamp(0.38 * (length(dFdx(d)) + length(dFdy(d))), .005, .14);
-  vec3 light = roomLight(roomHit(vWorldPos, d));
+  vec3 light = roomLight(roomHit(vWorldPos, d), d);
   // Approximate sheltering between crests where rays would re-enter the pool.
   float openness = smoothstep(-0.14, 0.25, dot(d,normalize(vWorldPos - uCenter)));
   float ao = 0.20 + 0.80 * max(openness, smoothstep(.0, .045, vHeight));
@@ -166,14 +182,14 @@ uniform sampler2D uRefractTex;
 ${BOUNDARY}
 vec3 exitLight(vec3 p, vec3 d) {
   vec3 hit = roomHit(p, d);
-  vec3 sky = roomLight(hit);
+  vec3 sky = roomLight(hit, d);
   vec4 clip = uViewProjection * vec4(hit,1.);
   vec2 uv = clip.xy / max(clip.w, .001) * .5 + .5;
   vec2 border = min(uv, 1. - uv);
   float visible = smoothstep(.0,.065,min(border.x,border.y));
   visible *= smoothstep(.15,.62,dot(d,normalize(hit - cameraPosition))) * step(0.,clip.w);
   vec3 live = textureLod(uRefractTex, clamp(uv,.001,.999), 0.).rgb;
-  return mix(sky, live, visible) + emitters(p,d,.003);
+  return mix(sky, live, visible * (1. - uMirror)) + emitters(p,d,.003);
 }
 
 float throughGem(int band, vec3 incident, vec3 n, float eta, float absorption) {
@@ -212,7 +228,7 @@ void main() {
   vec3 absorb = uOpticalDepth + uTanzanite * vec3(0.88, -0.24, -0.035) * (local.x*local.x-axial);
   vec3 d = reflect(incident,uRotation*n);
   float footprint = clamp(.36 * (length(dFdx(d))+length(dFdy(d))),.0025,.035);
-  vec3 reflected = roomLight(roomHit(vWorldPos,d)) + emitters(vWorldPos,d,footprint);
+  vec3 reflected = roomLight(roomHit(vWorldPos,d), d) + emitters(vWorldPos,d,footprint);
   vec3 F0 = (eta-1.)/(eta+1.);
   F0 *= F0;
   vec3 F = F0 + (1.-F0)*pow(1.-clamp(dot(-local,n),0.,1.),5.);
@@ -326,6 +342,10 @@ function makeCrystal(light, center, refractTex, initialResolution) {
 }
 export function createDeskOptics(center, refractTex, initialResolution) {
   const light = {
+    uWindowMap: { value: null },
+    uLampView: { value: new THREE.Matrix4() },
+    uSky: { value: 0 },
+    uMirror: { value: 0 },
     uLamp: { value: new THREE.Vector3(-1.24, 1.18, -0.18) },
     uProbe: { value: null },
     uHasProbe: { value: 0 },
@@ -355,6 +375,7 @@ export function createDeskOptics(center, refractTex, initialResolution) {
   function step(dt, camera, ring, officeIBL, lamp, sun) {
     if (lamp) light.uLamp.value.copy(lamp.position);
     light.uRing.value = ring;
+    light.uLampView.value.copy(camera.matrixWorldInverse);
     const ready = officeIBL && officeIBL.iblReadyCount >= officeIBL.neededCount;
     light.uProbe.value = ready ? officeIBL.iblRT.texture : null;
     light.uHasProbe.value = ready ? 1 : 0;

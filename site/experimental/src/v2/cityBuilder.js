@@ -1,13 +1,6 @@
-/**
- * V7 Pixel-Locked Living Nishi-Shinjuku Tokyo Skyline + Exponential Beer-Lambert Depth Weather
- * + Living Animated Vehicle Sprites (chassis, ground shadow, headlights/taillights, perspective scale)
- * + Walking Pedestrian Silhouettes + High-Altitude AV Traffic & Rooftop Beacons!
- *
- * Every skyscraper, window pane, and avenue is 100.00% pixel-locked across Day, Golden Hour,
- * and Night from the exact same 3200x2400 high-rise vantage, paired with an edge-aligned
- * 1024x768 depth buffer so fog, rain, and snow thicken exponentially with distance!
- */
-
+import { addLedge } from './facadeLedge.js';
+/** Registered Shinjuku photography with moving traffic, beacons and aircraft. */
+import { createSkyline, plateToWorld, STREET_RADIUS } from './shinjuku.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 export const AV_SPECS = [
@@ -24,30 +17,6 @@ export const routeLimit = z => 1.83 + 3.66 * (Math.abs(z) + 2) / .23 + 6;
 export function flightX(x, speed, elapsed, limit) {
   const next = x + speed*elapsed;
   return next - Math.floor((next+limit)/(2*limit))*2*limit;
-}
-
-const V4_BASE = new URL('../../assets/v4/', import.meta.url).href;
-
-const CYL_RADIUS = 26.0;
-const CYL_HEIGHT = 44.0;
-const CYL_ARC = Math.PI * 0.96;
-const CYL_THETA_START = Math.PI - CYL_ARC * 0.5;
-const CYL_OFFSET_Y = -1.6;
-const CYL_OFFSET_Z = -1.8;
-
-/**
- * Exact inverse of TOKYO_PLATE_FS UV mapping: projects a normalized image coordinate
- * (xImg: 0..1 left-to-right, yImg: 0..1 top-to-bottom) onto the curved cyclorama cylinder.
- */
-function plateToWorld(xImg, yImg, radius = CYL_RADIUS - 0.55) {
-  const uGeo = 1.0 - xImg;
-  const pUvY = 1.0 - yImg;
-  const vGeo = (pUvY - 0.06) / 0.90;
-  const theta = CYL_THETA_START + uGeo * CYL_ARC;
-  const x = radius * Math.sin(theta);
-  const z = radius * Math.cos(theta) + CYL_OFFSET_Z;
-  const y = (vGeo - 0.5) * CYL_HEIGHT + CYL_OFFSET_Y;
-  return { x, y, z, theta };
 }
 
 /**
@@ -158,170 +127,12 @@ function createPedestrianSpriteTexture() {
   return tex;
 }
 
-const TOKYO_PLATE_VS = /* glsl */ `
-out vec2 vUv;
-out vec3 vWorldPos;
-void main() {
-  vUv = uv;
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  vWorldPos = wp.xyz;
-  gl_Position = projectionMatrix * viewMatrix * wp;
-}
-`;
-
-const TOKYO_PLATE_FS = /* glsl */ `
-precision highp float;
-in vec2 vUv;
-in vec3 vWorldPos;
-
-uniform sampler2D uPlateNight;
-uniform sampler2D uPlateDay;
-uniform sampler2D uDepthMap;
-uniform float uTime;
-uniform float uDayFactor;
-uniform float uTwilight;
-uniform float uCloudCover;
-uniform float uFogDensity;
-uniform float uRainAmt;
-uniform float uSnowAmt;
-uniform float uLightning;
-
-out vec4 fragColor;
-
-void main() {
-  // Flip X because we view the inside (BackSide) of the curved panoramic plate!
-  vec2 uv = vec2(1.0 - vUv.x, vUv.y);
-  vec2 pUv = vec2(uv.x, clamp(0.06 + uv.y * 0.90, 0.002, 0.998));
-
-  vec3 nightTex = texture(uPlateNight, pUv).rgb;
-  vec3 dayTex   = texture(uPlateDay, pUv).rgb;
-  float depthRaw = texture(uDepthMap, pUv).r;
-
-  // Pixel-locked HDR expansion: crisp glowing office windows at night, bright sunlit skyline by day
-  float nLum = dot(nightTex, vec3(0.2126, 0.7152, 0.0722));
-  vec3 nightHDR = nightTex * (0.90 + smoothstep(0.28, 0.90, nLum) * 2.55);
-  // Subtle deep night sky richness
-  nightHDR = mix(nightHDR, nightHDR * vec3(0.84, 0.89, 0.98), smoothstep(0.82, 0.99, depthRaw) * 0.42);
-
-  float dLum = dot(dayTex, vec3(0.2126, 0.7152, 0.0722));
-  vec3 dayHDR = dayTex * (1.66 + smoothstep(0.52, 0.95, dLum) * 2.65);
-  dayHDR = mix(dayHDR, dayHDR * vec3(0.66, 0.72, 0.84), uCloudCover * 0.60);
-
-  // Golden-hour twilight color grade bridging exact pixel-locked Night & Day seamlessly!
-  vec3 duskCol = mix(nightHDR * 1.12, dayHDR * vec3(1.18, 0.74, 0.46), 0.50);
-  duskCol += vec3(0.46, 0.19, 0.08) * smoothstep(0.60, 0.98, depthRaw) * (1.0 - uCloudCover * 0.55);
-
-  vec3 col = mix(nightHDR, dayHDR, uDayFactor);
-  col = mix(col, duskCol, uTwilight * 0.72);
-
-  // =========================================================================
-  // V7 TRUE EXPONENTIAL BEER-LAMBERT DEPTH WEATHER (FOG / RAIN / SNOW)!
-  // Foreground towers (~48-110m) stay legible while mid (~280m) & distant (~650m+)
-  // skyscrapers exponentially dissolve into atmospheric mist, rain curtains, or snow!
-  // =========================================================================
-  float distM = mix(42.0, 980.0, depthRaw * depthRaw);
-  float sigmaBase = 0.00028 + uCloudCover * 0.00058;
-  float sigmaFog  = uFogDensity * 0.0118;
-  float sigmaRain = uRainAmt * 0.0040;
-  float sigmaSnow = uSnowAmt * 0.0066;
-  float sigma = sigmaBase + sigmaFog + sigmaRain + sigmaSnow;
-
-  // Exponential Beer-Lambert optical thickness: 1 - exp(-distance * sigma)
-  float expExtinction = 1.0 - exp(-distM * sigma);
-  // Subtle lower-canyon moisture pooling along street level
-  float canyonPool = smoothstep(0.38, 0.04, uv.y) * (uFogDensity * 0.22 + uRainAmt * 0.14);
-
-  // Distant depth-modulated rain & snow veil sheets between skyscraper canyons
-  float rainVeil = 0.0;
-  if (uRainAmt > 0.04) {
-    float r1 = sin(uv.x * 240.0 + uv.y * 26.0 + uTime * 21.0) * 0.5 + 0.5;
-    float r2 = sin(uv.x * 390.0 - uv.y * 19.0 + uTime * 31.0) * 0.5 + 0.5;
-    rainVeil = (r1 * r2) * uRainAmt * smoothstep(0.10, 0.72, depthRaw) * 0.22;
-  }
-  float snowVeil = 0.0;
-  if (uSnowAmt > 0.04) {
-    float s1 = sin(uv.x * 145.0 + sin(uTime * 1.3 + uv.y * 28.0) * 2.2) * cos(uv.y * 105.0 + uTime * 4.8);
-    snowVeil = smoothstep(0.30, 0.92, s1 * 0.5 + 0.5) * uSnowAmt * smoothstep(0.08, 0.76, depthRaw) * 0.30;
-  }
-
-  vec3 fogNight = mix(vec3(0.024, 0.034, 0.056), vec3(0.070, 0.088, 0.122), uSnowAmt * 0.75 + uFogDensity * 0.22);
-  vec3 fogDay   = mix(vec3(0.76, 0.83, 0.91), vec3(0.54, 0.60, 0.68), uCloudCover);
-  fogDay = mix(fogDay, vec3(0.84, 0.90, 0.97), uSnowAmt * 0.68);
-  vec3 fogCol   = mix(fogNight, fogDay, uDayFactor);
-  fogCol = mix(fogCol, vec3(0.62, 0.38, 0.24), uTwilight * 0.56);
-
-  // Preserve slight glowing skyscraper window penetration through mid-distance fog at night!
-  float windowPunch = smoothstep(0.55, 1.35, nLum) * (1.0 - uDayFactor) * (1.0 - smoothstep(0.35, 0.85, depthRaw));
-  float totalHaze = clamp(expExtinction * 0.97 + canyonPool * (0.25 + 0.75 * depthRaw) + rainVeil + snowVeil - windowPunch * 0.22, 0.0, 0.95);
-  col = mix(col, fogCol, totalHaze);
-
-  // Storm sheet lightning flash illuminating the Tokyo sky & distant tower clouds!
-  if (uLightning > 0.01) {
-    float skyArea = smoothstep(0.35, 0.95, depthRaw);
-    col += vec3(0.82, 0.92, 1.28) * uLightning * (0.28 + 1.55 * skyArea);
-  }
-
-  fragColor = vec4(col, 1.0);
-}
-`;
-
 export function buildDowntownCity(textures) {
   const cityGroup = new THREE.Group();
-  cityGroup.name = 'v7-tokyo-shinjuku-living-skyline';
-
-  const loader = new THREE.TextureLoader();
-  const plateNight = loader.load(V4_BASE + 'shinjuku_night.webp');
-  plateNight.colorSpace = THREE.SRGBColorSpace;
-  plateNight.anisotropy = 8;
-
-  const plateDay = loader.load(V4_BASE + 'shinjuku_day.webp');
-  plateDay.colorSpace = THREE.SRGBColorSpace;
-  plateDay.anisotropy = 8;
-
-  const depthMap = loader.load(V4_BASE + 'city_depth.webp');
-  depthMap.colorSpace = THREE.NoColorSpace;
-  depthMap.minFilter = THREE.LinearFilter;
-  depthMap.magFilter = THREE.LinearFilter;
-
-  // =========================================================================
-  // 1. CURVED 4K PIXEL-LOCKED SHINJUKU WINDOW CYCLORAMA (R = 26m)
-  // =========================================================================
-  const plateUniforms = {
-    uPlateNight: { value: plateNight },
-    uPlateDay: { value: plateDay },
-    uDepthMap: { value: depthMap },
-    uTime: { value: 0 },
-    uDayFactor: { value: 0.0 },
-    uTwilight: { value: 0.0 },
-    uCloudCover: { value: 0.2 },
-    uFogDensity: { value: 0.1 },
-    uRainAmt: { value: 0.0 },
-    uSnowAmt: { value: 0.0 },
-    uLightning: { value: 0.0 },
-  };
-
-  const cylGeo = new THREE.CylinderGeometry(
-    CYL_RADIUS, CYL_RADIUS, CYL_HEIGHT, 48, 1, true, CYL_THETA_START, CYL_ARC
-  );
-  const plateMat = new THREE.ShaderMaterial({
-    vertexShader: TOKYO_PLATE_VS,
-    fragmentShader: TOKYO_PLATE_FS,
-    uniforms: plateUniforms,
-    side: THREE.BackSide,
-    // The skyline is a backdrop. Its 26 m cylinder must never slice an
-    // aircraft in half as it recedes past the side of the window.
-    depthWrite: false,
-    glslVersion: THREE.GLSL3,
-  });
-  const cyclorama = new THREE.Mesh(cylGeo, plateMat);
-  cyclorama.position.set(0, CYL_OFFSET_Y, CYL_OFFSET_Z);
-  cyclorama.renderOrder = -5;
-  cityGroup.add(cyclorama);
-
-  const domeMat = new THREE.MeshBasicMaterial({ color: 0x090c14, side: THREE.BackSide, depthWrite: false });
-  const outerDome = new THREE.Mesh(new THREE.SphereGeometry(80, 16, 12), domeMat);
-  outerDome.renderOrder = -10;
-  cityGroup.add(outerDome);
+  cityGroup.name = 'Shinjuku';
+  const updateLedge = addLedge(cityGroup, textures.slate);
+  const { sky, updateSky } = createSkyline(cityGroup);
+  const trafficScale = STREET_RADIUS / 25.5;
 
   // =========================================================================
   // 2. LIVING STREET VEHICLE SPRITES ALONG THE 3 CLEANED SHINJUKU AVENUES!
@@ -814,14 +625,14 @@ export function buildDowntownCity(textures) {
   // Blinking red aviation beacons locked to the exact pixel-locked Shinjuku rooftop crowns!
   const beaconMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 0.14, 0.10) });
   const beaconImgCoords = [
-    [0.34, 0.035],
-    [0.64, 0.015],
-    [0.558, 0.365], // Docomo distant spire
-    [0.94, 0.425],
+    [0.343, 0.021, STREET_RADIUS],
+    [0.64, 0.015, 48],
+    [0.558, 0.365, 285], // Docomo distant spire
+    [0.92, 0.42, 285],
   ];
-  beaconImgCoords.forEach(([bx, by]) => {
-    const p = plateToWorld(bx, by, CYL_RADIUS - 0.8);
-    const m = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), beaconMat);
+  beaconImgCoords.forEach(([bx, by, radius]) => {
+    const p = plateToWorld(bx, by, radius);
+    const m = new THREE.Mesh(new THREE.SphereGeometry(radius * .0013, 8, 6), beaconMat);
     m.position.set(p.x, p.y, p.z);
     cityGroup.add(m);
   });
@@ -838,15 +649,8 @@ export function buildDowntownCity(textures) {
   const fogColTmp = new THREE.Color();
 
   function update(dt, time, dayFactor, twilight, weatherState, elapsed = dt) {
-    plateUniforms.uTime.value = time;
-    plateUniforms.uDayFactor.value = dayFactor;
-    plateUniforms.uTwilight.value = twilight;
-    plateUniforms.uCloudCover.value = weatherState.cloudCover;
-    plateUniforms.uFogDensity.value = weatherState.fogDensity;
-    plateUniforms.uRainAmt.value = weatherState.rain;
-    plateUniforms.uSnowAmt.value = weatherState.snow;
-    plateUniforms.uLightning.value = weatherState.lightning;
-
+    updateLedge(weatherState);
+    updateSky(time, dayFactor, twilight, weatherState);
     const nightVis = Math.max(0.08, 1.0 - dayFactor * 0.88 + twilight * 0.45);
     avFlameUniforms.uTime.value = time;
     avFlameUniforms.uNightVis.value = nightVis;
@@ -854,16 +658,10 @@ export function buildDowntownCity(textures) {
     carHeadMat.opacity = Math.max(0.16, nightVis * 0.92);
     carTailMat.opacity = Math.max(0.22, nightVis * 0.94);
 
-    domeMat.color.setRGB(
-      0.03 + 0.48 * dayFactor,
-      0.04 + 0.56 * dayFactor,
-      0.07 + 0.68 * dayFactor
-    );
-
-    const blink = 0.25 + 0.75 * Math.pow(Math.sin(time * 2.0) * 0.5 + 0.5, 5.0);
+    const blink = Math.pow(Math.sin(time * 2.0) * 0.5 + 0.5, 5.0) * (1 - weatherState.fogDensity);
     beaconMat.color.setRGB(2.6 * blink * nightVis, 0.12 * blink * nightVis, 0.08 * blink * nightVis);
 
-    // Fog tint matching TOKYO_PLATE_FS so sprites dissolve at exact matching Beer-Lambert depth!
+    // Atmospheric extinction for traffic along the thoroughfares.
     const sigma = 0.0003 + weatherState.fogDensity * 0.0118 + weatherState.rain * 0.0040 + weatherState.snow * 0.0066;
     fogColTmp.setRGB(
       THREE.MathUtils.lerp(0.035, 0.70, dayFactor),
@@ -871,7 +669,12 @@ export function buildDowntownCity(textures) {
       THREE.MathUtils.lerp(0.072, 0.84, dayFactor)
     );
 
-    // 1. Update Living Vehicle Sprites along exact cleaned Shinjuku avenues
+    animateCars(dt, dayFactor, weatherState, sigma);
+    animatePedestrians(dt, time, weatherState);
+    return fly(elapsed, time);
+  }
+
+  function animateCars(dt, dayFactor, weatherState, sigma) {
     const shadeMul = THREE.MathUtils.lerp(0.32, 1.05 - weatherState.cloudCover * 0.22, dayFactor);
     for (let i = 0; i < CAR_COUNT; i++) {
       const car = cars[i];
@@ -883,8 +686,8 @@ export function buildDowntownCity(textures) {
       const xImg2 = THREE.MathUtils.lerp(lane.x0, lane.x1, Math.min(1.0, t + 0.02));
       const yImg2 = THREE.MathUtils.lerp(lane.y0, lane.y1, Math.min(1.0, t + 0.02));
 
-      const w0 = plateToWorld(xImg, yImg, CYL_RADIUS - 0.52);
-      const w1 = plateToWorld(xImg2, yImg2, CYL_RADIUS - 0.52);
+      const w0 = plateToWorld(xImg, yImg);
+      const w1 = plateToWorld(xImg2, yImg2);
       pCur.set(w0.x, w0.y, w0.z);
       pNext.set(w1.x, w1.y, w1.z);
 
@@ -895,7 +698,7 @@ export function buildDowntownCity(textures) {
       tangent.crossVectors(binormal, normal).normalize();
       rotMat.makeBasis(tangent, binormal, normal);
 
-      const sc = THREE.MathUtils.lerp(lane.scaleMin, lane.scaleMax, t);
+      const sc = trafficScale * THREE.MathUtils.lerp(lane.scaleMin, lane.scaleMax, t);
       const fogF = 1.0 - Math.exp(-lane.depthM * sigma);
 
       // Chassis sprite + soft contact shadow
@@ -925,7 +728,9 @@ export function buildDowntownCity(textures) {
     carHeadInst.instanceMatrix.needsUpdate = true;
     carTailInst.instanceMatrix.needsUpdate = true;
 
-    // 2. Update Walking Pedestrian Silhouettes on sidewalks, plaza & elevated skybridge
+  }
+
+  function animatePedestrians(dt, time, weatherState) {
     pedMat.opacity = Math.max(0.18, 0.88 * (1.0 - Math.min(0.75, weatherState.fogDensity * 0.65)));
     for (let i = 0; i < PED_COUNT; i++) {
       const ped = peds[i];
@@ -935,20 +740,22 @@ export function buildDowntownCity(textures) {
       const path = ped.path;
       const xImg = THREE.MathUtils.lerp(path.x0, path.x1, ped.t);
       const yImg = THREE.MathUtils.lerp(path.y0, path.y1, ped.t);
-      const w0 = plateToWorld(xImg, yImg, CYL_RADIUS - 0.44);
-      const sc = THREE.MathUtils.lerp(path.scaleMin, path.scaleMax, ped.t) * ped.stride;
+      const w0 = plateToWorld(xImg, yImg);
+      const sc = trafficScale * THREE.MathUtils.lerp(path.scaleMin, path.scaleMax, ped.t) * ped.stride;
       const bob = Math.abs(Math.sin(time * 5.8 + ped.phase)) * sc * 0.07;
 
       dummy.position.set(w0.x, w0.y + bob, w0.z);
       // Face inward toward room center
       dummy.rotation.set(0, w0.theta + Math.PI, 0);
-      dummy.scale.set(sc * 0.72 * ped.dir, sc, 1);
+      dummy.scale.set(sc * 0.72, sc, 1);
       dummy.updateMatrix();
       pedInst.setMatrixAt(i, dummy.matrix);
     }
     pedInst.instanceMatrix.needsUpdate = true;
 
-    // 3. Infrequent High-Detail Cyberpunk 2077 AV Fleet + Closest-AV Telemetry for Spatial Sub-Bass Rumble!
+  }
+
+  function fly(elapsed,time) {
     let closestAv = null;
     let closestDist = 1e9;
     for (let i = 0; i < avFleet.length; i++) {
@@ -976,5 +783,5 @@ export function buildDowntownCity(textures) {
     };
   }
 
-  return { group: cityGroup, update };
+  return { group: cityGroup, update, sky };
 }

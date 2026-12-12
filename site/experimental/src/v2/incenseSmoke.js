@@ -40,7 +40,7 @@ function makePoints(positions, sizes, opacity) {
       void main() {
         vec2 p = gl_PointCoord * 2.0 - 1.0;
         float falloff = max(0., 1. - dot(p, p));
-        vec3 color = mix(vec3(0.55, 0.62, 0.71), vec3(1.05, 1.11, 1.19), uDay);
+        vec3 color = mix(vec3(0.55, 0.62, 0.71), vec3(.79, .84, .91), uDay);
         gl_FragColor = vec4(color, falloff * falloff * vDensity);
       }
     `,
@@ -141,9 +141,9 @@ class Smoke {
       const x = positions[j],
         y = positions[j + 1],
         z = positions[j + 2];
-      const churn = clamp((age - 0.48 + air * 0.27) / 0.7, 0, 1);
+      const churn = clamp((age - 0.32 + air * 0.27) / 0.7, 0, 1);
       const eddy = churn * (0.128 + 0.031 * seed[i]);
-      const phase = strand[i] * 1.15 * clamp((age - 0.85) / 1.3, 0, 1);
+      const phase = (strand[i] * .91 + (seed[i] - .5) * .91) * clamp((age - .52) / 1.42, 0, 1);
       const a = 20 * x + t * 1.56 + phase;
       const b = 25 * y - t * 3.1 + phase * 0.69;
       const c = 21 * z + t * 1.12 - phase;
@@ -166,10 +166,10 @@ class Smoke {
       }
       const airiness = age / lifetime;
       sizes[i] =
-        (0.00265 + 0.00078 * age + churn * (0.0018 + 0.009 * airiness)) * (0.78 + seed[i] * 0.44) +
+        (0.00195 + 0.00094 * age + churn * (0.0028 + 0.014 * airiness)) * (0.78 + seed[i] * 0.44) +
         scatter[i] * 0.012;
       opacity[i] =
-        (0.175 - 0.079 * churn) * (1 - airiness ** 1.7) * Math.min(1, age * 32) * (1 - scatter[i] * 0.9);
+        (0.052 - 0.029 * churn) * (1 - airiness ** 1.7) * Math.min(1, age * 32) * (1 - scatter[i] * 0.9);
     }
     points.visible = any;
     for (const attr of Object.values(points.geometry.attributes)) attr.needsUpdate = true;

@@ -145,7 +145,7 @@ function createMossTuftMaterial(sharedUniforms) {
  * Loads `moss_tufts.bin` (8 floats per tuft: px, py, pz, nx, ny, nz, scale, hue)
  * and builds the single-draw-call GPU-instanced 3D velvety Kyoto cushion moss!
  */
-export async function loadTrue3DKyotoMoss(sharedUniforms) {
+export async function loadTrue3DKyotoMoss(sharedUniforms, material) {
   const res = await fetch(V4_BASE + 'moss_tufts.bin');
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} loading moss_tufts.bin`);
@@ -162,7 +162,7 @@ export async function loadTrue3DKyotoMoss(sharedUniforms) {
   geo.setAttribute('aTuftHue', new THREE.InstancedBufferAttribute(hueArr, 1));
   geo.setAttribute('aTuftAO', new THREE.InstancedBufferAttribute(aoArr, 1));
 
-  const mat = createMossTuftMaterial(sharedUniforms);
+  const mat = material ?? createMossTuftMaterial(sharedUniforms);
   const inst = new THREE.InstancedMesh(geo, mat, count);
   inst.name = 'Bonsai_KyotoMoss3D_Instanced';
   inst.castShadow = false;

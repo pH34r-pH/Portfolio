@@ -11,6 +11,67 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 export const TRIPOD_LENS_POS = new THREE.Vector3(0.08, 0.94, 1.28);
 
+// Carpet between the garden (x <= -.627) and the left zabuton
+// (x >= -.174). World-space pairs shared with the floor contact map.
+export const TRIPOD_FEET = [
+  [-0.554, 1.28],
+  [-0.211, 0.942],
+  [-0.211, 1.618],
+];
+const columnX = -0.34 - TRIPOD_LENS_POS.x;
+const spiderY = 0.72;
+
+function addBase(root, carbon, metal, rubber) {
+  const spider = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.032, 24), metal);
+  spider.position.set(columnX, spiderY, 0);
+  spider.castShadow = spider.receiveShadow = true;
+  root.add(spider);
+  const down = new THREE.Vector3(0, -1, 0);
+  const feet = new THREE.SphereGeometry(0.013, 14, 10);
+  const collarGeo = new THREE.CylinderGeometry(0.0125, 0.0125, 0.022, 16);
+  for (const [x, z] of TRIPOD_FEET) {
+    const end = new THREE.Vector3(x - root.position.x, 0.01, z - root.position.z);
+    const radial = new THREE.Vector3(end.x - columnX, 0, end.z).normalize();
+    const start = spider.position.clone().addScaledVector(radial, 0.032);
+    start.y -= 0.008;
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.0075, start.distanceTo(end), 14), carbon);
+    leg.position.lerpVectors(start, end, 0.5);
+    leg.quaternion.setFromUnitVectors(down, end.clone().sub(start).normalize());
+    leg.castShadow = leg.receiveShadow = true;
+    root.add(leg);
+    for (const t of [0.36, 0.68]) {
+      const collar = new THREE.Mesh(collarGeo, metal);
+      collar.position.lerpVectors(start, end, t);
+      collar.quaternion.copy(leg.quaternion);
+      root.add(collar);
+    }
+    const foot = new THREE.Mesh(feet, rubber);
+    foot.scale.y = 0.01 / 0.013;
+    foot.position.copy(end);
+    root.add(foot);
+  }
+}
+
+// A counterbalanced horizontal centre column puts the camera over
+// the cushion while the three rubber feet stand on the carpet.
+function addSlider(root, carbon, metal, rubber, chrome) {
+  const railY = 0.82;
+  function mount(geometry, material, x, y, rotation = 0) {
+    const part = new THREE.Mesh(geometry, material);
+    part.position.set(x, y, 0);
+    part.rotation.z = rotation;
+    part.castShadow = part.receiveShadow = true;
+    root.add(part);
+  }
+  mount(new THREE.CylinderGeometry(0.014, 0.014, 0.09, 18), carbon, columnX, 0.776);
+  mount(new THREE.CylinderGeometry(0.033, 0.035, 0.048, 24), metal, columnX, railY);
+  mount(new THREE.CylinderGeometry(0.015, 0.015, 0.724, 24), carbon, -0.344, railY, Math.PI / 2);
+  mount(new THREE.BoxGeometry(0.054, 0.036, 0.042), metal, 0, railY);
+  mount(new THREE.CylinderGeometry(0.046, 0.046, 0.063, 32), metal, -0.659, railY, Math.PI / 2);
+  mount(new THREE.CylinderGeometry(0.047, 0.047, 0.009, 32), rubber, -0.689, railY, Math.PI / 2);
+  mount(new THREE.CylinderGeometry(0.021, 0.021, 0.008, 20), chrome, -0.62, railY, Math.PI / 2);
+}
+
 export function buildPhysicalCameraTripod(lookTarget) {
   const root = new THREE.Group();
   root.name = 'physical-camera-tripod';
@@ -23,7 +84,7 @@ export function buildPhysicalCameraTripod(lookTarget) {
   });
   const anodizedMat = new THREE.MeshStandardMaterial({
     color: 0x2a303a,
-    roughness: 0.30,
+    roughness: 0.3,
     metalness: 0.85,
   });
   const chromeMat = new THREE.MeshStandardMaterial({
@@ -47,52 +108,8 @@ export function buildPhysicalCameraTripod(lookTarget) {
   const recLedMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.16, 0.12) });
   const screenGlowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.18, 0.48, 0.78) });
 
-  // =========================================================================
-  // 1. CARBON-FIBER 3-LEG TRIPOD BASE (grounded cleanly at Y = 0.0)
-  // =========================================================================
-  const spiderY = 0.72;
-  const spider = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.032, 18), anodizedMat);
-  spider.position.y = spiderY;
-  spider.castShadow = true;
-  spider.receiveShadow = true;
-  root.add(spider);
-
-  const legSpread = 0.34;
-  for (let i = 0; i < 3; i++) {
-    const ang = (i / 3) * Math.PI * 2 + Math.PI / 6;
-    const top = new THREE.Vector3(Math.cos(ang) * 0.032, spiderY - 0.008, Math.sin(ang) * 0.032);
-    const bot = new THREE.Vector3(Math.cos(ang) * legSpread, 0.008, Math.sin(ang) * legSpread);
-    const dir = new THREE.Vector3().subVectors(bot, top);
-    const len = dir.length();
-
-    // Upper & lower telescoping carbon leg tubes + anodized twist-lock collars
-    const legGeo = new THREE.CylinderGeometry(0.010, 0.0075, len, 10);
-    const legMesh = new THREE.Mesh(legGeo, carbonMat);
-    legMesh.position.copy(top).addScaledVector(dir, 0.5);
-    legMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), dir.clone().normalize());
-    legMesh.castShadow = true;
-    legMesh.receiveShadow = true;
-    root.add(legMesh);
-
-    for (const frac of [0.36, 0.68]) {
-      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.0125, 0.0125, 0.022, 12), anodizedMat);
-      collar.position.copy(top).addScaledVector(dir, frac);
-      collar.quaternion.copy(legMesh.quaternion);
-      root.add(collar);
-    }
-
-    // Rubber tripod foot resting squarely on the corporate carpet
-    const foot = new THREE.Mesh(new THREE.SphereGeometry(0.011, 10, 8), rubberMat);
-    foot.position.copy(bot);
-    foot.scale.set(1.0, 0.75, 1.0);
-    root.add(foot);
-  }
-
-  // Center column + precision ball head + Arca-Swiss quick-release clamp
-  const colMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.16, 14), carbonMat);
-  colMesh.position.y = spiderY + 0.072;
-  colMesh.castShadow = true;
-  root.add(colMesh);
+  addBase(root, carbonMat, anodizedMat, rubberMat);
+  addSlider(root, carbonMat, anodizedMat, rubberMat, chromeMat);
 
   const ballBase = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.036, 18), anodizedMat);
   ballBase.position.y = spiderY + 0.145;
@@ -103,9 +120,9 @@ export function buildPhysicalCameraTripod(lookTarget) {
   root.add(ballSphere);
 
   // Locking knob on side of ball head
-  const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, 0.026, 12), anodizedMat);
+  const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.026, 12), anodizedMat);
   knob.rotation.z = Math.PI / 2;
-  knob.position.set(0.030, spiderY + 0.150, 0);
+  knob.position.set(0.03, spiderY + 0.15, 0);
   root.add(knob);
 
   // =========================================================================
@@ -125,7 +142,7 @@ export function buildPhysicalCameraTripod(lookTarget) {
     headPivot.quaternion.copy(dummyLook.quaternion);
   }
 
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.010, 0.044), anodizedMat);
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.01, 0.044), anodizedMat);
   plate.position.set(0, -0.044, 0);
   headPivot.add(plate);
 
@@ -136,11 +153,11 @@ export function buildPhysicalCameraTripod(lookTarget) {
   camcorderHead.add(camBody);
 
   // Top carry handle + hot-shoe mic barrel
-  const handleTop = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.014, 0.120), anodizedMat);
+  const handleTop = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.014, 0.12), anodizedMat);
   handleTop.position.set(0, 0.056, -0.008);
-  const handlePostF = new THREE.Mesh(new THREE.BoxGeometry(0.020, 0.024, 0.016), anodizedMat);
-  handlePostF.position.set(0, 0.042, 0.040);
-  const handlePostB = new THREE.Mesh(new THREE.BoxGeometry(0.020, 0.024, 0.016), anodizedMat);
+  const handlePostF = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.024, 0.016), anodizedMat);
+  handlePostF.position.set(0, 0.042, 0.04);
+  const handlePostB = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.024, 0.016), anodizedMat);
   handlePostB.position.set(0, 0.042, -0.056);
   const micBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.072, 12), rubberMat);
   micBarrel.rotation.x = Math.PI / 2;
@@ -148,7 +165,7 @@ export function buildPhysicalCameraTripod(lookTarget) {
   camcorderHead.add(handleTop, handlePostF, handlePostB, micBarrel);
 
   // Cinema lens barrel + rectangular matte box hood (+Z facing desk!)
-  const lensBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.030, 0.052, 22), anodizedMat);
+  const lensBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.03, 0.052, 22), anodizedMat);
   lensBarrel.rotation.x = Math.PI / 2;
   lensBarrel.position.set(0, 0.002, 0.092);
   const focusRing = new THREE.Mesh(new THREE.CylinderGeometry(0.0305, 0.0305, 0.016, 22), rubberMat);
@@ -157,19 +174,19 @@ export function buildPhysicalCameraTripod(lookTarget) {
   const lensGlass = new THREE.Mesh(new THREE.CircleGeometry(0.024, 22), glassLensMat);
   lensGlass.position.set(0, 0.002, 0.119);
   const matteHood = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.062, 0.024), rubberMat);
-  matteHood.position.set(0, 0.002, 0.110);
+  matteHood.position.set(0, 0.002, 0.11);
   camcorderHead.add(lensBarrel, focusRing, lensGlass, matteHood);
 
   // Flip-out side LCD preview screen + glowing red REC tally LED
   const lcdBezel = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.044, 0.006), anodizedMat);
-  lcdBezel.position.set(-0.072, 0.002, -0.010);
+  lcdBezel.position.set(-0.072, 0.002, -0.01);
   lcdBezel.rotation.y = 0.25;
-  const lcdScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.060, 0.036), screenGlowMat);
+  const lcdScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.036), screenGlowMat);
   lcdScreen.position.set(-0.072, 0.002, -0.0135);
   lcdScreen.rotation.y = Math.PI + 0.25;
   const recLed = new THREE.Mesh(new THREE.SphereGeometry(0.0045, 8, 6), recLedMat);
   recLed.position.set(0.026, 0.028, 0.076);
-  const eyecup = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.030, 14), rubberMat);
+  const eyecup = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.03, 14), rubberMat);
   eyecup.rotation.x = Math.PI / 2;
   eyecup.position.set(0, 0.018, -0.086);
   camcorderHead.add(lcdBezel, lcdScreen, recLed, eyecup);
@@ -220,7 +237,7 @@ export function buildPhysicalCameraTripod(lookTarget) {
   // --- MODEL B: GALAXY S26 ULTRA (shapeId = 1) ---
   const s26Head = buildPhoneMount(0x2a2f3a, chromeMat, (g, m) => {
     // Iconic floating P-array quad lenses on top-left corner (+Z desk side)
-    addLensRing(g, -0.021, 0.100, 0.0082, m);
+    addLensRing(g, -0.021, 0.1, 0.0082, m);
     addLensRing(g, -0.021, 0.078, 0.0082, m);
     addLensRing(g, -0.021, 0.056, 0.0082, m);
     addLensRing(g, -0.002, 0.078, 0.0056, m);
@@ -238,14 +255,14 @@ export function buildPhysicalCameraTripod(lookTarget) {
 
   // --- MODEL D: PIXEL PRO (shapeId = 3) ---
   const pixelHead = buildPhoneMount(0x22252b, chromeMat, (g, m) => {
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.020, 0.006), m);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.02, 0.006), m);
     visor.position.set(0, 0.095, 0.005);
     const pill = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.013, 0.003), rubberMat);
     pill.position.set(0, 0.095, 0.0075);
     g.add(visor, pill);
     addLensRing(g, -0.018, 0.095, 0.0055, anodizedMat);
     addLensRing(g, -0.002, 0.095, 0.0055, anodizedMat);
-    addLensRing(g,  0.016, 0.095, 0.0055, anodizedMat);
+    addLensRing(g, 0.016, 0.095, 0.0055, anodizedMat);
   });
 
   // =========================================================================
@@ -322,7 +339,7 @@ export function buildPhysicalCameraTripod(lookTarget) {
   function update(time, cameraPos) {
     // Subtle pulsing REC tally LED on the camcorder
     const pulse = 0.45 + 0.55 * Math.sin(time * 3.0);
-    recLedMat.color.setRGB(2.4 * pulse, 0.14 * pulse, 0.10 * pulse);
+    recLedMat.color.setRGB(2.4 * pulse, 0.14 * pulse, 0.1 * pulse);
 
     // Hide tripod only while user's camera is aligned directly inside the tripod's lens (< 0.24m)!
     // The instant the user swipes/orbits or walks away, the tripod stays planted in the room!

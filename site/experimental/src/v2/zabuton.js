@@ -1,0 +1,177 @@
+import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+
+// Cross-section through the rolled edge. Radius, height, unwrapped cloth
+// distance, ambient visibility. Both recessed lips and the cord between
+// them are part of the shell, with no coincident faces or separate draw.
+const welt = [
+  [0.93, 0.381, 0.933, 1],
+  [0.958, 0.316, 0.968, 0.99],
+  [0.975, 0.244, 0.995, 0.98],
+  [0.981, 0.17, 1.018, 0.95],
+  [0.978, 0.119, 1.033, 0.89],
+  [0.968, 0.073, 1.049, 0.68],
+  [0.969, 0.049, 1.056, 0.49],
+  [0.982, 0.038, 1.07, 0.9],
+  [0.991, 0.023, 1.08, 1.29],
+  [0.994, 0.002, 1.087, 1.24],
+  [0.992, -0.02, 1.08, 1.08],
+  [0.985, -0.033, 1.07, 0.86],
+  [0.969, -0.046, 1.053, 0.44],
+  [0.966, -0.067, 1.046, 0.38],
+  [0.974, -0.111, 1.03, 0.61],
+  [0.978, -0.182, 1.009, 0.73],
+  [0.968, -0.269, 0.981, 0.63],
+  [0.945, -0.351, 0.949, 0.45],
+  [0.902, -0.419, 0.9, 0.32],
+  [0.838, -0.463, 0.834, 0.23],
+  [0.768, -0.48, 0.763, 0.19],
+  [0.49, -0.48, 0.49, 0.18],
+];
+
+const { cos, sin, exp, abs } = Math;
+
+// Round the four corners on a superellipse. The little deviations in the
+// seam follow the same line through every layer, including the underside.
+function meridian(i, count) {
+  const a = (2 * Math.PI * i) / count;
+  const c = cos(a),
+    s = sin(a);
+  const scale = (abs(c) ** 6.4 + abs(s) ** 6.4) ** (-1 / 6.4);
+  const x = c * scale,
+    z = s * scale;
+  const corner = (x * z) ** 4;
+  const ripple = 0.006 * sin(7 * a + 0.4) + 0.003 * cos(13 * a - 1.2) + 0.002 * sin(29 * a);
+  const seam = 0.025 * sin(5 * a + 0.9) + 0.017 * cos(11 * a) + 0.009 * sin(19 * a - 0.2);
+  return { a, x, z, corner, ripple, seam };
+}
+
+function crown(line, r) {
+  const { a, x, z, corner, seam } = line;
+  const u = r * x,
+    v = r * z;
+  const dist = u * u + v * v;
+  // Broad depression from sitting and the much tighter central binding.
+  const seat = 0.235 * exp(-10 * dist) + 0.11 * exp(-3.5 * dist);
+  const tuft = exp(-180 * dist);
+  const pull = cos(5 * a + 0.64 * sin(3 * a) + 2.5 * r);
+  const gathers = (0.047 * pull - 0.023 * pull * pull) * r * 11 * exp(-28 * dist);
+  // Creases from the edge of the cover fade into the loft of the batting.
+  const pleat = sin(19 * a + 7 * r + sin(11 * a - 5 * r)) + 0.54 * cos(33 * a - 12 * r);
+  const tension = exp(-32 * (r - 0.817) ** 2) * (0.58 + 0.42 * sin(7 * a + r));
+  const drape = sin(7 * u + 4 * v) * cos(6 * v - 2 * u) * 0.022 * (1 - r ** 4);
+  const h = 0.68 - 0.085 * r * r - 0.33 * r ** 8 + (seam - 0.16 * corner) * r ** 4;
+  const y = h + drape + gathers + pleat * tension * 0.023 - seat - 0.125 * tuft;
+  const shade = 1 - 0.49 * tuft - 0.53 * seat + gathers + pleat * tension * 0.034;
+  return [r, y, r, shade];
+}
+
+function edge(line, section) {
+  const [r, y, uv, shade] = section;
+  const flutter = line.seam * THREE.MathUtils.smoothstep(y, -0.42, -0.06);
+  const pinch = line.corner * 0.16 * THREE.MathUtils.smoothstep(y, 0.02, 0.46);
+  return [r, y + flutter - pinch, uv, shade];
+}
+
+// Only the two position-dependent knot dimensions need a special shader.
+// Use fabric coordinates so the small crossed linen threads stay anchored
+// to the dimple. Fade the stitches out when they are smaller than a pixel.
+function tieStitch(shader) {
+  shader.vertexShader =
+    'varying vec2 panelUv;\n' +
+    shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\n panelUv = uv - vec2(0.5);'
+    );
+  shader.fragmentShader =
+    'varying vec2 panelUv;\n' +
+    shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      `
+      #include <color_fragment>
+      vec2 cord = abs(vec2(panelUv.x * .8 - panelUv.y * .6, panelUv.x * .6 + panelUv.y * .8));
+      float aa = max(fwidth(panelUv.x), fwidth(panelUv.y));
+      float stitch = 1. - smoothstep(.001, .002 + aa, min(cord.x, cord.y));
+      stitch *= 1. - smoothstep(.010, .014 + aa, max(cord.x, cord.y));
+      stitch *= 1. - smoothstep(.004, .012, aa);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.36, .31, .224), stitch);
+    `
+    );
+}
+
+function dyedLinen(material) {
+  const linen = material.clone();
+  linen.name = 'Zabuton / woven slate indigo';
+  // The cushion scan is already dyed (mean sRGB 28, 33, 42). Balance it in
+  // linear space before lighting and avoid tinting the shared kotatsu quilt.
+  if (linen.map) linen.color.setRGB(8.4, 7.45, 5.55);
+  else linen.color.setHex(0x535e6d);
+  linen.vertexColors = true;
+  linen.normalScale.set(0.84, 0.84);
+  linen.roughness = 0.94;
+  linen.sheen = 0.39;
+  linen.sheenColor.setHex(0x8998a9);
+  linen.sheenRoughness = 0.73;
+  linen.onBeforeCompile = tieStitch;
+  return linen;
+}
+
+function stitchRing(indices, start, count) {
+  for (let i = 0; i < count; i++) {
+    const a = start + i,
+      b = start + ((i + 1) % count);
+    if (start === 1) indices.push(0, b, a);
+    else indices.push(a - count, b - count, a, b - count, b, a);
+  }
+}
+
+function sewPanels(w, h, d) {
+  const positions = [],
+    colors = [],
+    uvs = [],
+    indices = [];
+  const count = w > 0.5 ? 144 : 88;
+  const rows = w > 0.5 ? 32 : 21;
+  const lines = Array.from({ length: count }, (_, i) => meridian(i, count));
+  function vertex(line, section) {
+    const [r, y, uv, shade] = section;
+    const width = r * (1 + line.ripple * r * r);
+    positions.push((line.x * width * w) / 2, y * h, (line.z * width * d) / 2);
+    colors.push(shade, shade, shade);
+    uvs.push(0.5 + (line.x * uv) / 2, 0.5 - (line.z * uv) / 2);
+  }
+  vertex(lines[0], crown(lines[0], 0));
+  for (let j = 1; j <= rows; j++) {
+    stitchRing(indices, positions.length / 3, count);
+    for (const line of lines) vertex(line, crown(line, (0.9 * j) / rows));
+  }
+  for (const section of welt) {
+    stitchRing(indices, positions.length / 3, count);
+    for (const line of lines) vertex(line, edge(line, section));
+  }
+  const bottom = positions.length / 3;
+  vertex(lines[0], [0, -0.48, 0, 0.18]);
+  for (let i = 0; i < count; i++) {
+    indices.push(bottom, bottom - count + i, bottom - count + ((i + 1) % count));
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+// Share the fallback lounge cushions' geometry and texture references.
+const panels = new Map();
+export function createZabutonMesh(w, h, d, material) {
+  const key = [w, h, d].join('/');
+  if (!panels.has(key)) panels.set(key, sewPanels(w, h, d));
+  const cushion = new THREE.Mesh(panels.get(key), dyedLinen(material));
+  cushion.name = 'Hand-tufted zabuton';
+  cushion.castShadow = cushion.receiveShadow = true;
+  return cushion;
+}
