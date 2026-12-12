@@ -58,6 +58,20 @@ const linenCommon = /* glsl */ `
   }
 `;
 
+// Water first enters the yarn, then fills the gaps between fibres. A dull
+// wick front surrounds the much narrower highlight on saturated strands.
+const threadFinish = /* glsl */ `
+  float hemThread = visibility * seam * stitches;
+  float exposed = 1. - .71 * occluded;
+  float fineThread = 1. - smoothstep(.45,.82,roughness);
+  float film = smoothstep(.55,.98, damp - .115*crownReturn);
+  float fibreReturn = exposed * mix(.46 + .32*fineThread + .19*crownReturn, .55, film);
+  float napReturn = yarnSheen * exposed * (1. + .31*hemThread + fineThread*(alongWarp*alongWarp-.3));
+  // Polished silk keeps a narrower lobe than the plain and indigo flax.
+  float clothWidth = mix(roughness,roughnessFactor,.58) - .075*hemThread;
+  roughnessFactor = mix(clothWidth * (1.-.19*damp), .245 - .047*crownReturn, film);
+`;
+
 function linenFragment(source) {
   return source
     .replace('#include <common>', linenCommon)
@@ -90,16 +104,10 @@ function linenFragment(source) {
       float cavity = gl_FrontFacing ? vShelter.x : vShelter.y;
       float occluded = 1. - exp2(-1.72 * cavity);
       diffuseColor.rgb *= 1. - .71 * occluded;
-      diffuseColor.rgb *= 1.0 - 0.48 * damp;
+      // A metal filament retains its colour as water beads on the surface.
+      diffuseColor.rgb *= 1.0 - (0.48 - .38 * metalness) * damp;
       float fold = vWeave.w * (gl_FrontFacing ? 1.0 : -1.0);
       diffuseColor.rgb *= clamp(1.0 - .68 * fold, 0.53, 1.08);
-    `
-    )
-    .replace(
-      '#include <roughnessmap_fragment>',
-      `
-      #include <roughnessmap_fragment>
-      roughnessFactor = mix(roughnessFactor, min(.24, roughnessFactor * .63), damp);
     `
     )
     .replace('#include <normal_fragment_maps>', seamNormals)
@@ -143,11 +151,11 @@ function linenMaterial(hemp, detail) {
     shader.fragmentShader = withFibres(
       linenFragment(shader.fragmentShader),
       `vWeave.xy * ${SIDE}`,
-      'damp',
+      threadFinish,
       true
     );
   };
-  material.customProgramCacheKey = () => 'bound-linen-print';
+  material.customProgramCacheKey = () => 'bound-linen-fibres';
   return material;
 }
 

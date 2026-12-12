@@ -12,30 +12,77 @@ const interlace = /* glsl */ `
         }
       `;
 
-export function withFibres(source, metres, moisture = '0.', linen = false) {
-  return source
-    .replace(
-      '#include <normal_fragment_maps>',
-      `#include <normal_fragment_maps>
+// The dye controls diffuse absorption. The exposed fibre tips control the
+// neutral reflection and the softer grazing lobe, even across printed areas.
+// Modify both F0 values before Three evaluates direct and environment lights.
+export function textileResponse(source, finish) {
+  return source.replace(
+    '#include <lights_physical_fragment>',
+    `
       #ifdef USE_NORMALMAP_TANGENTSPACE
+        ${finish}
+      #endif
+      #include <lights_physical_fragment>
+      #ifdef USE_NORMALMAP_TANGENTSPACE
+        material.specularColor *= fibreReturn;
+        material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
+        #ifdef USE_SHEEN
+          material.sheenColor *= napReturn;
+        #endif
+      #endif`
+  );
+}
+
+export function withFibres(source, metres, finish, handkerchief = false) {
+  return textileResponse(
+    source,
+    `
         vec2 yarn = (${metres}) * vec2(710., 740.);
         vec2 footprint = fwidth(yarn);
         vec2 resolved = 1. - smoothstep(vec2(.17), vec2(.47), footprint);
         vec2 bundle = sin(yarn * 1.12 + sin(yarn.yx * .089));
         vec2 ridge = resolved * sin(yarn * 6.283185 + bundle * .47);
-        float loft = 1. - .81 * ${moisture};
-        ${linen ? interlace : ''}
+        float loft = ${handkerchief ? '1. - .81*damp' : '1.'};
+        ${handkerchief ? interlace : ''}
         normal = normalize(normal + tbn * vec3(ridge * .135 * loft, 0.));
         vec2 streak = bundle * (1. - smoothstep(vec2(.7), vec2(2.75), footprint));
         diffuseColor.rgb *= 1. + dot(streak, vec2(.036, .023)) * loft;
-      #endif`
-    )
-    .replace(
-      '#include <lights_physical_fragment>',
-      `#include <lights_physical_fragment>
-      #if defined(USE_NORMALMAP_TANGENTSPACE) && defined(USE_SHEEN)
+        // The scan averages .72 roughness. Yarn crowns are smoother than
+        // the loose fibres in the gaps. Let both signals filter with distance.
+        float yarnWidth = roughnessFactor / max(.01,roughness);
+        float crownReturn = clamp((.72 - yarnWidth)*2.6 + dot(streak,vec2(.15)), -.65, .65);
         float alongWarp = dot(normalize(vViewPosition), tbn[0]);
-        material.sheenColor *= (.89 + .31 * alongWarp * alongWarp) * loft;
-      #endif`
-    );
+        float yarnSheen = (.89 + .31 * alongWarp * alongWarp) * loft * (1. + .34*crownReturn);
+        ${finish}`
+  );
+}
+
+// The wool scan is already charcoal. Tint around its linear-light mean
+// instead of multiplying two nearly black colours. Leave the check in the
+// dye only. Use the registered loop roughness and slope for the pile.
+const pile = /* glsl */ `
+  diffuseColor.rgb = mix(.57 * diffuse, 75. * diffuseColor.rgb, .16);
+  vec2 floorPoint = (cameraPosition - vViewPosition*mat3(viewMatrix)).xz;
+  // Slight compression along the route from the door to the front cushion.
+  vec2 path = floorPoint - vec2(.17,.48);
+  vec2 run = vec2(1.65,.91);
+  vec2 offset = path - run * clamp(dot(path,run)/dot(run,run),0.,1.);
+  float traffic = 1. - smoothstep(.045,.36,length(offset));
+  float loopTop = clamp(.54 + 1.85*(.62 - roughnessFactor) - 3.*dot(mapN.xy,mapN.xy),0.,1.);
+  float nap = dot(normalize(vViewPosition), tbn[1]);
+  float fibreReturn = .42 + .26*loopTop + .08*traffic;
+  float napReturn = (.42 + .68*loopTop) * (1. - .26*traffic + .21*nap);
+  // Keep the measured spread between loop crowns and hollows. A single
+  // high roughness suppresses even the low window reflection under the desk.
+  roughnessFactor = clamp(.7*roughnessFactor + .285 - .118*loopTop - .066*traffic,.5,.96);
+`;
+
+export function finishCarpet(material) {
+  const prior = material.onBeforeCompile;
+  const key = material.customProgramCacheKey();
+  material.onBeforeCompile = function (shader, renderer) {
+    prior.call(this, shader, renderer);
+    shader.fragmentShader = textileResponse(shader.fragmentShader, pile);
+  };
+  material.customProgramCacheKey = () => key + '-loop-pile';
 }

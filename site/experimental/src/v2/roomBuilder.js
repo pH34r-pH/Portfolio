@@ -1,4 +1,6 @@
-import { carveGranite, stoneFinish, drainGrille } from './gardenStone.js';
+import { carveGranite, stoneFinish, drainGrille, mineralFinish, sandFinish } from './gardenStone.js';
+import { coating } from './hardwareFinish.js';
+import { brushedFinish } from './surfaceWear.js';
 import { createOilLamp } from './oilLamp.js';
 import { fillBooks } from './bookshelf.js';
 import { lightLibrary } from './bookLight.js';
@@ -26,6 +28,7 @@ import { finishConcrete } from './concrete.js';
 import { applyRoomLighting } from './roomLighting.js';
 import { attachRoomSources } from './roomSources.js';
 import { addKotatsuQuilt } from './kotatsuQuilt.js';
+import { finishCarpet } from './textileFinish.js';
 import { createBeveledBox } from './geoUtils.js';
 
 /**
@@ -289,11 +292,16 @@ void main() {
   vec2 spotCell = floor(vUv * vec2(42.0, 26.0));
   vec2 spotLocal = fract(vUv * vec2(42.0, 26.0)) - 0.5;
   float spotSeed = hash21(spotCell);
-  float spotRing = smoothstep(0.24, 0.18, abs(length(spotLocal) - 0.22)) * step(0.84, spotSeed) * smoothstep(0.22, 0.03, vUv.y);
+  float spotRing = (1.-smoothstep(.013,.047,abs(length(spotLocal) - .22)))
+    * step(.84,spotSeed) * (1.-smoothstep(.03,.22,vUv.y));
   float smudgeMask = (palmSmudge1 * 0.085 + fingerSmudge2 * 0.065) * smGrain + squeegee + spotRing * 0.055;
-  vec3 smudgeTint = mix(vec3(0.68, 0.76, 0.86), vec3(0.92, 0.78, 0.64), smoothstep(0.65, 0.15, vUv.x));
-  col += smudgeTint * smudgeMask * (0.28 + 0.55 * uNightVis);
-  alpha += smudgeMask * 0.48;
+  // Residue veils reflected shapes. Make it visible mainly around a
+  // bright reflection or at grazing incidence, and inhibit it under water.
+  float glare = smoothstep(.014,.33,dot(col,vec3(.213,.715,.072)));
+  float veil = smudgeMask * (.12+.88*max(glare,fresnel))*(1.-.7*uFilm);
+  vec3 haze = vec3(.68,.76,.86)*(.24+.51*(1.-uNightVis)+.32*glare);
+  col = mix(col,haze,veil);
+  alpha += veil*.55;
 
   gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.76));
 }
@@ -315,9 +323,10 @@ function buildBonsaiDisplay(textures) {
     roughnessMap: textures.slate.roughnessMap,
     color: 0x818687,
     roughness: 0.56,
-    metalness: 0.04,
+    metalness: 0,
   });
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0x262b33, metalness: 0.85, roughness: 0.34 });
+  stoneMat.onBeforeCompile = mineralFinish;
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x262b33, roughnessMap: coating, roughness: .53 });
 
   const tableTop = new THREE.Mesh(createBeveledBox(0.64, 0.044, 0.50, 0.006, 2), stoneMat);
   tableTop.position.y = 0.26;
@@ -363,6 +372,7 @@ function buildZenSandGarden(textures) {
     roughness: 0.94,
     metalness: 0.0,
   });
+  sandMat.onBeforeCompile = sandFinish;
   const sandBed = new THREE.Mesh(new THREE.PlaneGeometry(gw - 0.10, gd - 0.10), sandMat);
   sandBed.rotation.x = -Math.PI / 2;
   sandBed.position.y = 0.0115;
@@ -370,11 +380,7 @@ function buildZenSandGarden(textures) {
   garden.add(sandBed);
 
   // Brushed Stainless Steel Grate bordering the entire Zen Sand Garden!
-  const steelMat = new THREE.MeshStandardMaterial({
-    color: 0xb8c0ca,
-    metalness: 0.90,
-    roughness: 0.28,
-  });
+  const steelMat = brushedFinish('titanium');
   const darkRecessMat = new THREE.MeshStandardMaterial({ color: 0x090b0f, roughness: 0.9 });
 
   const borderW = 0.068;
@@ -393,6 +399,7 @@ function buildZenSandGarden(textures) {
     color: 0x3b4048,
     roughness: 0.78,
   });
+  rockMat.onBeforeCompile = mineralFinish;
 
   const makeGardenRock = (seed, sx, sy, sz) => {
     // Indexed SphereGeometry ensures smooth weathered stone normals (no flat low-poly facets!)
@@ -564,7 +571,9 @@ function addShelfAccents(bc, shelfYs, woodMat) {
     bc.add(m);
     return m;
   }
-  const bronze = new THREE.MeshStandardMaterial({ color: 0xb28248, roughness: .32, metalness: .82 });
+  const bronze = brushedFinish('brass');
+  bronze.color.setHex(0xb28248);
+  bronze.roughness = .49;
   const base = shelfYs[1] + .014;
   accent(createBeveledBox(.175,.026,.108,.004,2), woodMat, 0,base+.013,.042);
   accent(new THREE.CylinderGeometry(.009,.012,.042,24), bronze, 0,base+.047,.042);
@@ -574,8 +583,29 @@ function addShelfAccents(bc, shelfYs, woodMat) {
     [.05,.03],[.054,.045],[.055,.054],[.054,.064],[.051,.077],[.046,.087],[.036,.100],
     [.031,.106],[.027,.113],[.024,.121],[.023,.128],[.024,.132],[.026,.134],
     [.026,.136],[.025,.138],[.021,.138],[.019,.129],[.022,.114],[0,.065]];
-  const glaze = new THREE.MeshPhysicalMaterial({ color: 0x436760, roughness: .38, clearcoat: .34, clearcoatRoughness:.13 });
+  const glaze = new THREE.MeshPhysicalMaterial({
+    color: 0x436760, roughness: .43, clearcoat: .59, clearcoatRoughness: .17, roughnessMap: coating
+  });
+  glaze.onBeforeCompile = celadon;
   accent(new THREE.LatheGeometry(profile.map(([x,y])=>new THREE.Vector2(x,y)),64), glaze,.265,stack+.096,.042);
+}
+
+function celadon(shader) {
+  // The coating pools at the shoulder and runs thin at the rim of the
+  // vessel. Keep the foot unglazed and the kiln speckles below the glass.
+  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', `
+    float turn = vRoughnessMapUv.x * 3.141593;
+    float h = vRoughnessMapUv.y*.5;
+    float foot = 1.-smoothstep(.088,.134,h+.012*sin(11.*turn));
+    float lip = smoothstep(.57,.67,h)*(1.-smoothstep(.72,.8,h));
+    float pool = .5+.29*sin(7.*turn+3.*h)+.21*sin(19.*turn+7.*h);
+    diffuseColor.rgb *= .96+.34*lip+.74*(texelRoughness.g-.88)-.22*pool;
+    diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.19,.109,.068),foot);
+    roughnessFactor += .37*foot;
+    #include <lights_physical_fragment>
+    material.clearcoat *= (1.-foot)*(.75+.25*pool);
+    material.clearcoatRoughness += .042*lip;
+  `);
 }
 
 export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initialResolution) {
@@ -608,28 +638,27 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     normalMap: textures.wall.normalMap,
     normalScale: new THREE.Vector2(0.32, 0.32),
     roughnessMap: textures.wall.roughnessMap,
-    color: 0x262a33,
+    // The scan is already charcoal in linear light (mean Y about .016).
+    color: new THREE.Color(.76, .75, .72),
     roughness: 0.92,
-    metalness: 0.02,
+    metalness: 0,
   });
   const ceilingMat = new THREE.MeshStandardMaterial({
     map: textures.wall.map,
     normalMap: textures.wall.normalMap,
     normalScale: new THREE.Vector2(0.18, 0.18),
-    color: 0x1a1e26,
+    color: new THREE.Color(.61, .61, .60),
     roughness: 0.94,
-    metalness: 0.02,
+    metalness: 0,
   });
   const frameMetalMat = new THREE.MeshStandardMaterial({
     color: 0x20252d,
-    metalness: 0.84,
-    roughness: 0.30,
+    // Powder-coated mullions have a neutral highlight over the pigment.
+    metalness: 0,
+    roughness: 0.49,
+    roughnessMap: coating,
   });
-  const brightAlumMat = new THREE.MeshStandardMaterial({
-    color: 0x9aa4b2,
-    metalness: 0.88,
-    roughness: 0.26,
-  });
+  const brightAlumMat = brushedFinish('aluminium');
 
   // Left Wall (-X)
   const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_D, ROOM_H), wallMat);
@@ -770,13 +799,20 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     normalMap: textures.frosted.normalMap,
     normalScale: new THREE.Vector2(0.30, 0.30),
     roughnessMap: textures.frosted.roughnessMap,
-    roughness: 0.54,
+    roughness: 0.72,
     metalness: 0.0,
     transparent: true,
     opacity: 0.52,
     emissive: new THREE.Color(0x9cb8d4),
     emissiveIntensity: 0.18,
   });
+  frostedMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      float incidence = 1.-saturate(dot(normalize(vViewPosition),normal));
+      diffuseColor.a = saturate(opacity + .19*(roughnessFactor-.5)+.26*incidence*incidence);
+      #include <opaque_fragment>
+    `);
+  };
   const frostedPane = new THREE.Mesh(new THREE.PlaneGeometry(hallW, ROOM_H - 0.08), frostedMat);
   frostedPane.position.set(HALF_W - 0.004, ROOM_H * 0.5, hallZCenter);
   frostedPane.rotation.y = -Math.PI / 2;
@@ -867,6 +903,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   jamb.position.set(HALF_W-.02, doorH*.5, HALF_D-.034);
   room.add(jamb);
   const indirect = applyRoomLighting({ floor, leftWall, rearWall, ceiling });
+  finishCarpet(carpetMat);
   finishConcrete({ leftWall, rearWall, right: [rWallFront, rWallPier, aboveDoor], ceiling });
   indirect.attachProp(addArchitectLamp(room, textures));
   indirect.attachProp(addGallery(room, textures));

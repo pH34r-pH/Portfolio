@@ -2,6 +2,7 @@
 // Local x/z are relative to the trunk. Heights and the finished vertices are in world metres.
 import * as THREE from 'three';
 import { growFern, fernMaterial } from './domotoFern.js';
+import { dielectric } from './surfaceOptics.js';
 import { crumble, soilMaterial, surfaceRoots } from './domotoSoil.js';
 
 const { sin, cos, exp, max, abs } = Math;
@@ -200,11 +201,23 @@ function stoneware(textures) {
     },
     geo.point(0, 0.301, 0, tint(clay, 0.3))
   );
-  return geo.mesh('stoneware', {
-    roughness: 0.53,
+  const bowl = geo.mesh('stoneware', {
+    roughness: 0.76,
     normalMap: textures.slate?.normalMap ?? null,
     normalScale: new THREE.Vector2(0.075, 0.082),
   });
+  bowl.material.onBeforeCompile = (shader) => {
+    // The rim and the feet are handled and rubbed. Kiln flashes on the
+    // upright wall colour the clay without turning it into a glaze.
+    const source = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+      #include <roughnessmap_fragment>
+      float clayHeight = cameraPosition.y - (vViewPosition * mat3(viewMatrix)).y;
+      float polishedClay = smoothstep(.349,.357,clayHeight) + 1.-smoothstep(.296,.301,clayHeight);
+      roughnessFactor -= .215*polishedClay;
+    `);
+    shader.fragmentShader = dielectric(source, 'mix(.018,.031,polishedClay)');
+  };
+  return bowl;
 }
 
 // These functions are shared by ground cover and exposed roots. Sampling

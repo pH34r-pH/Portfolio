@@ -1,13 +1,12 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { sunAperture } from './roomSources.js';
+import { ThermalColumn } from './thermalColumn.js';
 const clamp = THREE.MathUtils.clamp;
 
-// Separate Lagrangian particles. A swipe can open a gap in the plume without
-// stretching a strip across it. A shared velocity field keeps the core thin.
-const lifetime = 5.4;
-const initialRise = 0.145; // metres per second at the ember
-const slowRise = 0.026;
-const count = 4608;
+const lifetime = 24;
+const initialRise = 0.082; // metres per second at the ember
+const slowRise = 0.017;
+const count = 8192;
 
 function makePoints(positions, sizes, opacity) {
   const geometry = new THREE.BufferGeometry();
@@ -57,8 +56,9 @@ function makePoints(positions, sizes, opacity) {
         gl_Position = projectionMatrix * cameraPoint;
         float px = radius * uHeight * projectionMatrix[1][1] * length(modelMatrix[0].xyz)
           / max(0.05, -cameraPoint.z);
-        gl_PointSize = clamp(px, 1.5, 72.);
-        vDensity = density * min(1.0, px / 1.5);
+        gl_PointSize = clamp(px, 2., 92.);
+        float coverage = min(1., px / gl_PointSize);
+        vDensity = density * coverage * coverage;
       }
     `,
     fragmentShader: /* glsl */ `
@@ -66,8 +66,9 @@ function makePoints(positions, sizes, opacity) {
       varying float vDensity;
       void main() {
         vec2 p = gl_PointCoord * 2.0 - 1.0;
-        float falloff = max(0., 1. - dot(p, p));
-        gl_FragColor = vec4(vScatter, falloff * falloff * vDensity);
+        float falloff = max(0., 1. - dot(p,p));
+        float depth = falloff*falloff*vDensity;
+        gl_FragColor = vec4(vScatter, 1.-exp(-depth));
       }
     `,
   });
@@ -94,10 +95,11 @@ class Smoke {
     this.points = makePoints(positions, sizes, opacity);
     Object.assign(this, { positions, sizes, opacity, ages, velocity, scatter, seed });
     this.live = 0;
-    this.emission = 600;
+    this.emission = 260;
     this.weight = new Float32Array(count);
     this.carry = 0;
-    this.strand = new Float32Array(count);
+    this.heat = new Float32Array(count);
+    this.cooling = 0;
     this.v = new THREE.Vector3();
     this.draft = new THREE.Vector3();
     this.radial = new THREE.Vector3();
@@ -114,7 +116,7 @@ class Smoke {
   }
 
   setDetail(level) {
-    this.emission = 350 + 460 * clamp(level, 0, 1);
+    this.emission = 144 + 192 * clamp(level, 0, 1);
   }
 
   // Keep a packed, allocation-free active prefix. A cool plume or a low
@@ -129,7 +131,7 @@ class Smoke {
     }
     this.ages[i] = this.ages[j];
     this.scatter[i] = this.scatter[j];
-    this.strand[i] = this.strand[j];
+    this.heat[i] = this.heat[j];
     this.weight[i] = this.weight[j];
     const seed = this.seed[i];
     this.seed[i] = this.seed[j];
@@ -180,7 +182,7 @@ class Smoke {
   }
 
   emit(dt, emitter, emitting) {
-    const { strand, seed, positions, velocity, scatter, emission } = this;
+    const { seed, positions, velocity, scatter, emission } = this;
     this.carry += emitting ? emission * dt : 0;
     while (this.carry >= 1 && this.live < count) {
       this.carry--;
@@ -188,86 +190,115 @@ class Smoke {
         j = i * 3;
       // Birth time is continuous even at 20 Hz. Weight follows the particle
       // so changing quality cannot flash the whole column brighter.
-      this.weight[i] = 605 / emission;
+      this.weight[i] = 240 / emission;
       this.ages[i] = this.carry / emission - dt;
-      // Preserve a common thin core. Advect lighter wisps away from it
-      // after buoyancy gives way to turbulence, even in still air.
-      strand[i] = seed[i] > 0.75 ? 1 : seed[i] < 0.21 ? -1 : 0;
-      positions[j] = emitter.x + (seed[i] - 0.5) * 0.0007;
+      // Sample the full burning disc. There are no discrete filaments.
+      const r = 0.00137 * Math.sqrt(seed[i]);
+      const angle = this.seed[(i + 571) % count] * 2 * Math.PI;
+      this.heat[i] = 1 - 0.039 * seed[i];
+      positions[j] = emitter.x + r * Math.cos(angle);
       positions[j + 1] = emitter.y;
-      positions[j + 2] = emitter.z;
+      positions[j + 2] = emitter.z + r * Math.sin(angle);
       velocity[j] = velocity[j + 2] = scatter[i] = 0;
       velocity[j + 1] = initialRise;
     }
   }
 
+  // Heat drives the vertical speed. A smooth curl field entrains cool
+  // air above the laminar zone. Every parcel at a point sees the same
+  // velocity, even when an earlier gesture folded the plume back on itself.
+  transport(i, step, t, emitter, air, camera) {
+    const { positions, velocity, scatter, heat } = this;
+    const j = 3 * i;
+    const x = positions[j] - emitter.x,
+      z = positions[j + 2] - emitter.z;
+    const h = positions[j + 1] - emitter.y;
+    const transition = THREE.MathUtils.smoothstep(h, 0.9, 1.12);
+    const pressure = air * Math.max(0, -camera.y);
+    scatter[i] += (1 - scatter[i]) * step * (0.38 * air + 0.61 * pressure);
+    const churn = Math.min(1, transition + scatter[i] + 0.7 * air);
+    const stirring = 1 - 1 / (1 + step * 3.2);
+    this.column.mix(this, i, emitter, stirring);
+    heat[i] /= 1 + step * (0.034 + 0.23 * scatter[i] + 0.095 * transition);
+    const breeze = air * (0.153 + 0.016 * Math.sin(0.85 * t));
+    const a = 32 * x + 0.59 * t;
+    const b = 29 * h - 0.87 * t;
+    const c = 35 * z - 0.46 * t;
+    const roll = Math.sin(51 * (x + h) - 1.9 * t);
+    const eddy = 0.029 * churn;
+    // A weak breathing mode in the hot core keeps the silhouette from
+    // looking machined. Its displacement is measured in millimetres.
+    const wave = t - this.ages[i];
+    const spread = (0.24 * heat[i] + 0.1 + 0.13 * Math.cos(wave * 1.65)) * Math.max(0, 1 - h / 0.36);
+    const dx =
+      air * this.draft.x +
+      breeze * camera.x +
+      x * spread +
+      0.0011 * Math.sin(1.38 * t - 7 * h) +
+      eddy * (Math.sin(b) + 0.76 * Math.cos(c) + 0.41 * roll);
+    const dz =
+      air * this.draft.z +
+      breeze * camera.z +
+      z * spread +
+      0.0012 * Math.cos(1.61 * t - 9 * h) +
+      eddy * (Math.sin(a) - 0.84 * Math.cos(b));
+    const lift = slowRise + (initialRise - slowRise) * heat[i];
+    const curl = eddy * 0.39 * (Math.sin(c) - Math.cos(a) - 0.41 * roll);
+    const dy = Math.max(slowRise, (lift + curl) * (1 - 0.39 * scatter[i] - 0.22 * pressure));
+    const drag = 1 - 1 / (1 + step * (5.6 - 2 * churn));
+    velocity[j] += (dx - velocity[j]) * drag;
+    velocity[j + 1] += (dy - velocity[j + 1]) * drag;
+    velocity[j + 2] += (dz - velocity[j + 2]) * drag;
+    positions[j] += velocity[j] * step;
+    positions[j + 1] += velocity[j + 1] * step;
+    positions[j + 2] += velocity[j + 2] * step;
+    return churn;
+  }
+
+  // Overlapping kernels integrate optical depth. A cool parcel spreads
+  // its mass over a wider area. Wind and turbulent mixing dilute it faster.
+  density(i, age, t, churn) {
+    const radius = 0.0029 + 0.00155 * Math.sqrt(age);
+    const width = radius + 0.011 * churn + 0.009 * this.scatter[i];
+    const flux = 0.83 + 0.12 * Math.sin((t - age) * 2.1) + 0.09 * Math.cos((t - age) * 3.73);
+    const fade = 1 - THREE.MathUtils.smoothstep(age, 16, lifetime);
+    const spread = radius / width;
+    this.sizes[i] = width;
+    this.opacity[i] =
+      this.weight[i] *
+      flux *
+      fade *
+      Math.min(1, age * 30) *
+      (0.000086 / radius) *
+      spread *
+      spread *
+      (1 - 0.88 * this.scatter[i]) *
+      (1 - this.cooling);
+  }
+
   advance(dt, t, emitter, emitting, air, day, cameraDirection) {
-    const { positions, ages, velocity, scatter, strand, seed, opacity, sizes, points } = this;
+    const { ages, points } = this;
     points.material.uniforms.uDay.value = day;
+    // Relighting starts a new stream. Preserve the dilution of smoke
+    // already aloft when we reset the burnout fade.
+    if (emitting && this.cooling > 0) {
+      for (let i = 0; i < this.live; i++) this.weight[i] *= 1 - this.cooling;
+    }
+    this.cooling = emitting ? 0 : Math.min(1, this.cooling + dt / 5);
+    if (this.cooling >= 1) return this.reset();
     this.emit(dt, emitter, emitting);
-    const breeze = air * (0.172 + 0.028 * Math.sin(t));
-    const tremor = 0.008 * Math.sin(t * 4.1) + 0.0035 * Math.sin(t * 8.7);
-    const pressure = air * Math.max(0, -cameraDirection.y);
+    this.column ??= new ThermalColumn();
+    this.column.deposit(this, emitter);
     for (let i = 0; i < this.live; i++) {
-      const age = (ages[i] += dt);
+      // A birth exactly at frame end can round a few ns below zero in
+      // the packed float buffer. Diffusion uses the square root of age.
+      const age = (ages[i] = Math.max(0, ages[i] + dt));
       if (age >= lifetime) {
         this.retire(i--);
         continue;
       }
-      const step = clamp(age, 0, dt);
-      const j = i * 3;
-      const x = positions[j],
-        y = positions[j + 1],
-        z = positions[j + 2];
-      const churn = clamp((age - 0.34 + air * 0.22) / 1.12, 0, 1);
-      const eddy = churn * (0.068 + 0.009 * seed[i]);
-      const release = t - age;
-      const phase = (strand[i] * 0.82 + (seed[i] - 0.5) * 0.27) * clamp((age - 0.56) / 1.56, 0, 1);
-      const a = 20 * x + t * 1.09 + phase;
-      const b = 25 * y - t * 2.18 + phase * 0.69;
-      const c = 21 * z + t * 0.79 - phase;
-      // A narrow laminar core sheds two outer sheets into small eddies.
-      // A cool outer wisp has less lift, even at the top of a curl.
-      const swirl = 0.29 * Math.sin((x + y) * 57 - t * 3.45 + phase);
-      const drift = churn * (0.62 + 0.38 * Math.sin(t * 2.18 + y * 8));
-      const dx =
-        this.draft.x * drift +
-        eddy * (Math.sin(b) + 0.64 * Math.cos(c) + swirl) +
-        breeze * cameraDirection.x +
-        tremor +
-        0.006 * Math.sin(7.4 * release + 2 * Math.sin(1.7 * release));
-      // Keep buoyancy independent of the camera pitch. A sustained flow
-      // mixes in cool air and widens the stream instead of reversing it.
-      const lift = initialRise - 0.029 * churn - (0.022 * age) / lifetime;
-      const curl = eddy * 0.23 * (Math.sin(c) - Math.cos(a) - swirl);
-      scatter[i] += (1 - scatter[i]) * step * 0.51 * pressure * pressure;
-      const dy = Math.max(slowRise, (lift + curl) * (1 - 0.46 * scatter[i] - 0.25 * pressure));
-      const dz =
-        this.draft.z * drift + eddy * (Math.sin(a) - 0.75 * Math.cos(b)) + breeze * cameraDirection.z;
-      const ease = 1 - Math.exp(-step * (6.3 - scatter[i] * 2.3));
-      velocity[j] += (dx - velocity[j]) * ease;
-      velocity[j + 1] += (dy - velocity[j + 1]) * ease;
-      velocity[j + 2] += (dz - velocity[j + 2]) * ease;
-      positions[j] += velocity[j] * step;
-      positions[j + 1] += velocity[j + 1] * step;
-      positions[j + 2] += velocity[j + 2] * step;
-      const airiness = age / lifetime;
-      const lobe = strand[i] === 0 ? 1 : 0.62;
-      const radius =
-        (0.0015 + 0.00092 * age + churn * (0.0011 + 0.0095 * airiness) * lobe) * (0.81 + seed[i] * 0.38);
-      sizes[i] = radius + scatter[i] * 0.009;
-      // The point sprite expands in two dimensions. Dilute it as it
-      // spreads so a hard swipe cannot create a bright opaque cloud.
-      const ratio = radius / sizes[i];
-      opacity[i] =
-        this.weight[i] *
-        (0.033 - 0.012 * churn) *
-        (0.96 + 0.14 * Math.sin(release * 6.8)) *
-        (1 - airiness * airiness) *
-        Math.min(1, age * 46) *
-        ratio *
-        ratio *
-        (1 - scatter[i] * 0.72);
+      const churn = this.transport(i, clamp(age, 0, dt), t, emitter, air, cameraDirection);
+      this.density(i, age, t, churn);
     }
     points.visible = this.live > 0;
     points.geometry.setDrawRange(0, this.live);

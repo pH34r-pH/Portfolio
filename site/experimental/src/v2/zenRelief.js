@@ -100,7 +100,8 @@ function crushedGranite() {
   }
   for (let k = 0; k < pixels.length; k += 4) {
     if (!pixels[k + 3]) pixels[k] = pixels[k + 1] = pixels[k + 2] = 134;
-    pixels[k + 3] = 255;
+    // Keep a fraction of the exposed crown in the otherwise unused byte.
+    pixels[k + 3] = Math.min(230, Math.max(0, pixels[k + 3] - 52) * 1.46);
   }
   const map = texture(new Uint8Array(pixels.buffer), size, size);
   map.colorSpace = THREE.SRGBColorSpace;

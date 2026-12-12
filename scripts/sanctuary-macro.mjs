@@ -81,7 +81,9 @@ export async function inspectDetails(page, shot, out, files) {
   await wait(() => qa.cabinet.parked);
   await wait(() => qa.scene.getObjectByName('Redwood | near field')?.visible);
   await capture('bonsai', 2800);
-  assert.ok(Math.abs(result.bonsai.fov - 62) < 0.1, 'same lens for both grove runs');
+  const { width, height } = page.viewportSize();
+  const walkFov = height > width * 1.05 ? 62 : 45;
+  assert.ok(Math.abs(result.bonsai.fov - walkFov) < 0.1, 'walk uses the unzoomed lens for this viewport');
   await page.evaluate(() => qa.plant(-1.11, -0.3, 0.58, 0.74, -0.25));
   await capture('needles');
   await page.evaluate(() => qa.plant(-1.17, -0.29, 0.51, 0.55, -0.46));

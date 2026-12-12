@@ -8,11 +8,21 @@ const leaves = [0xeee3ca, 0xe3c99f, 0xd9c7a3, 0xece6d6, 0xffebbe].map((c) => new
 const flags = [0xbc543f, 0xc9ab60, 0x4b8981].map((c) => new THREE.Color(c));
 const white = new THREE.Color();
 
+// Encode stock in the integer part and finish roughness in the fraction.
+// A folded jacket keeps the same lamination across its spine and boards.
+function coverFinish(book) {
+  if (book.cloth) return 2.68;
+  const stock = book.soft ? 0 : 1;
+  if (book.style === 'paper') return stock + 0.73;
+  if (['jacket', 'grid', 'orbit'].includes(book.style)) return stock + 0.33;
+  return stock + (book.soft ? 0.58 : 0.5);
+}
+
 function compositor(b, data, size) {
   const { w, h, d, angle, lip, left, right, bottom, seed } = b;
   const c = Math.cos(angle),
     s = Math.sin(angle);
-  const finish = b.soft ? 0 : b.cloth ? 2 : 1;
+  const finish = coverFinish(b);
   return function vertex(point, normal, surface, color) {
     const [x, y, z] = point;
     const [nx, ny, nz] = normal;

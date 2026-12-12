@@ -23,19 +23,24 @@ const surface = /* glsl */ `
   float bindingWidth = vTrim.x;
   float side = bindingWidth*.5 - abs(pt.x);
   float end = min(pt.y,vTrim.y-pt.y);
-  float edge = min(side,end);
-  vec2 p = vec2(pt.x+.41*pt.z,pt.y-.63*pt.z) + vTrim.w;
+  vec2 p = kind < .5 ? pt.xy : (kind > 4.5 ? pt.zy : pt.xy+pt.z*vec2(.41,-.63));
+  p += vTrim.w;
   float fiber = bookGrain(floor(p*3.7))-.5;
   float mottling = bookGrain(floor(p*.81));
   float fine = 1.-smoothstep(.2,1.15,length(fwidth(p)));
-  float cloth = step(1.5,vTrim.z);
-  float soft = 1.-step(.5,vTrim.z);
+  float stock = floor(vTrim.z);
+  float cloth = step(1.5,stock);
+  float soft = 1.-step(.5,stock);
+  float stockRoughness = fract(vTrim.z);
   float grain = printedWave(p.x*14.3) * printedWave(p.y*12.2);
   float line = 3.2*pt.x + .01*pt.z;
   float leaves = .052*printedWave(4.2*line) + .049*printedWave(line)
                 + .033*printedWave(.345*line);
-  vec3 printed = texture2D(map,vMapUv).rgb;
-  float foil = .0;
+  // Alpha is the registered die, unrelated to the colour of the inks.
+  // Other faces (endpapers, flags, bare board edges) reuse the spine UVs.
+  vec4 atlas = texture2D(map,vMapUv);
+  vec3 printed = atlas.rgb;
+  float foil = kind < .5 || kind > 4.5 ? clamp(2.*(1.-atlas.a),0.,1.) : 0.;
   float varnish = .68;
   float relief = 0.;
   if (kind < .5) {
@@ -43,21 +48,19 @@ const surface = /* glsl */ `
     float crease = 1.-smoothstep(.12,.63,abs(side-(1.18+.02*bindingWidth)));
     float fade = 1.-smoothstep(.13,2.9+fiber,min(end,side));
     float damage = fade*smoothstep(.42,.9,mottling+fiber*fine);
-    float luminance = dot(printed,vec3(.28,.59,.13));
-    foil = cloth*smoothstep(.28,.63,luminance);
-    varnish = .48+.15*cloth+.21*soft-.21*foil-.08*fade;
-    printed *= .99+.12*fiber*fine+.10*grain*cloth;
+    foil *= 1.-damage*.72;
+    varnish = stockRoughness-.08*fade;
     printed *= (1.-.31*crease)*(.59+.41*smoothstep(.06,2.2,side));
     diffuseColor.rgb *= mix(printed,vec3(.58,.46,.29),damage*(.09+.38*soft));
-    relief = .048*foil-.046*crease+.012*grain*cloth+.01*fiber*fine;
+    relief = -.046*crease;
   } else if (kind < 1.5 || kind > 4.5) {
     // Rebated hinge and subtle rubbed edges on the cover boards.
     float hinge = 1.-smoothstep(.0,1.65,abs(10.+pt.z));
     float access = exp2(.034*pt.z);
     if(kind>4.5) diffuseColor.rgb *= printed;
-    diffuseColor.rgb *= (.91-.24*hinge+.12*grain*cloth+.13*fiber*fine)*(.52+.48*access);
-    varnish = .64+.19*soft-.14*hinge;
-    relief = -.13*hinge+.015*grain*cloth;
+    diffuseColor.rgb *= (.91-.24*hinge)*(.52+.48*access);
+    varnish = stockRoughness-.09*hinge;
+    relief = -.13*hinge;
   } else if (kind < 2.5) {
     float fox = smoothstep(.61,.94,mottling+.29*fiber*fine);
     diffuseColor.rgb *= (1.+leaves) * (.63+.37*smoothstep(.4,4.2,side));
@@ -66,6 +69,15 @@ const surface = /* glsl */ `
     relief = .12*leaves;
   } else if (kind < 3.5) {
     diffuseColor.rgb *= .72+.25*printedWave(pt.x*9.);
+  }
+  if (kind < 1.5 || kind > 4.5) {
+    // Blocking compresses the bookcloth, with occasional missed threads.
+    // A raised seal on a laminated jacket catches light on the opposite rim.
+    foil *= 1.-.34*cloth*smoothstep(.52,.97,-grain);
+    diffuseColor.rgb *= 1.+(.12*fiber*fine+.11*grain*cloth)*(1.-.72*foil);
+    float tooth = .014*grain*cloth + (.003+.008*cloth)*fiber*fine;
+    relief += tooth*(1.-.74*foil) + mix(.094,-.062,cloth)*foil;
+    varnish = mix(varnish,.215+.064*cloth+.028*grain,foil);
   }
 `;
 
@@ -90,7 +102,7 @@ function shadeEditions(shader) {
     shader.fragmentShader
       .replace('#include <map_fragment>', surface)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = varnish;')
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = .52*foil;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = .94*foil;')
       .replace(
         '#include <normal_fragment_maps>',
         `
@@ -137,6 +149,8 @@ function addRow(group, books, row, y) {
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 4;
   const material = new THREE.MeshStandardMaterial({ map, vertexColors: true });
+  // The live window probe must see metallic areas within this mixed row.
+  material.userData.reflectiveFinish = true;
   material.onBeforeCompile = shadeEditions;
   const mesh = new THREE.Mesh(boundBooks(books, size), material);
   mesh.name = 'Bound editions / shelf ' + (row + 1);

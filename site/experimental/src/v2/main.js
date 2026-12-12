@@ -869,8 +869,8 @@ async function bootstrap() {
     if(closeUp) frameInspection(idx);
     // Expand hit volume upward over the rising smoke column when Demo 04 (Incense) is active!
     if (idx === 3) {
-      hero.heroHitMesh.scale.set(1.45, 1.85, 1.45);
-      hero.heroHitMesh.position.set(0, DESK_Y + 0.36, DESK_Z - 0.05);
+      hero.heroHitMesh.scale.set(1.28, 2.94, 1.28);
+      hero.heroHitMesh.position.set(0, DESK_Y + 0.83, DESK_Z - 0.05);
     } else {
       hero.heroHitMesh.scale.set(1, 1, 1);
       hero.heroHitMesh.position.copy(HERO_CENTER);
@@ -1786,7 +1786,7 @@ async function bootstrap() {
       }
     }
     // Update the tray transforms before evaluating lighting and smoke.
-    cabinet.apply(Math.round(dayFactor*512)/512,Math.round(ringVal*512)/512);
+    cabinet.apply(Math.round(dayFactor*512)/512,Math.round(ringVal*512)/512,camera);
     if (!paused) {
       hero.ferroUniforms.uSky.value = sky;
       hero.optics.step(dt,camera,ringVal,officeIBL,deskLamp,sunLight);

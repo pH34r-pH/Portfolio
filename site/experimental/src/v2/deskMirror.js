@@ -11,11 +11,13 @@ const composite = /* glsl */ `
     vec2 uv = .5 + .5 * clip.xy / max(.001, clip.w) + n.xz * .124;
     float border = min(min(uv.x, uv.y), 1.-max(uv.x, uv.y));
     if (border > 0. && clip.w > 0.) {
-      float lod = clamp(roughnessFactor * 6.8, .8, 3.6);
+      float lod = clamp(material.roughness * 6.8, .8, 4.);
       vec4 o = textureLod(mirrorTex, uv, lod) * smoothstep(0., .04, border);
       float facing = clamp(dot(normalize(cameraPosition-mirrorPt), n), 0., 1.);
-      float f = .038 + .962 * pow(1.-facing, 5.);
-      vec3 blocked = reflectedLight.indirectSpecular + reflectedLight.directSpecular;
+      vec3 f = mix(material.specularColorBlended, vec3(material.specularF90), pow(1.-facing, 5.));
+      // The reflected toy occludes the environment. The projector already
+      // masks the lamps and sun independently for their actual directions.
+      vec3 blocked = reflectedLight.indirectSpecular;
       outgoingLight = max(vec3(0.), outgoingLight - o.a * blocked) + o.rgb * f;
     }
   }

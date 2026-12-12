@@ -47,6 +47,7 @@ export function createTextureLibrary(renderer, isMobile = false) {
     tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
     tex.repeat.set(repeat[0], repeat[1]);
     tex.anisotropy = maxAniso;
+    if (filename === 'walnut_albedo.webp') tex.userData.reflectiveFinish = true;
     cache.set(key, tex);
     return tex;
   }

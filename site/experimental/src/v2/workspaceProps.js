@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { createBeveledBox } from './geoUtils.js';
 import { DESK_Y as y } from './deskBuilder.js';
+import { coating } from './hardwareFinish.js';
+import { dielectric } from './surfaceOptics.js';
 
 function obj(parent, geometry, mat, x, h, z) {
   const m = new THREE.Mesh(geometry, mat);
@@ -59,19 +61,26 @@ function pageEdges() {
 // darkens, so highlights move with the observer even on a stationary puddle.
 function stationeryMaterials(desk, water) {
   const { brassMat, titaniumMat } = desk;
-  const cover = new THREE.MeshStandardMaterial({ color: 0x572f1a, roughness: 0.73 });
-  const paper = new THREE.MeshStandardMaterial({ color: 0xe4d3ae, roughness: 0.86, side: THREE.DoubleSide });
+  const cover = new THREE.MeshStandardMaterial({ color: 0x572f1a, roughness: 0.64, roughnessMap: coating });
+  const paper = new THREE.MeshStandardMaterial({
+    color: 0xe4d3ae, roughness: 1, roughnessMap: coating, side: THREE.DoubleSide
+  });
   const block = paper.clone();
   block.map = pageEdges();
   paper.map = ruledPage();
-  const graphite = new THREE.MeshStandardMaterial({ color: 0x20222a, roughness: 0.6 });
-  const cedar = new THREE.MeshStandardMaterial({ color: 0xc0945b, roughness: 0.65 });
+  const graphite = new THREE.MeshStandardMaterial({ color: 0x41454a, roughness: 0.43, metalness: 0.31 });
+  const barrel = new THREE.MeshPhysicalMaterial({
+    color: 0x171922, roughness: 0.36, clearcoat: 0.63, clearcoatRoughness: 0.19,
+  });
+  const cedar = new THREE.MeshStandardMaterial({ color: 0xc0945b, roughness: 0.86, roughnessMap: coating });
   // The slab has its own film overlay. Its granite material also belongs
   // to the dry sliding lid above the trough, which must stay uncoated.
-  for (const material of [desk.woodTrimMat, brassMat, titaniumMat, cover, block, paper, graphite, cedar]) {
+  for (const material of [desk.woodTrimMat, brassMat, titaniumMat, cover, block, paper, barrel, graphite, cedar]) {
+    const porous = material === paper || material === block || material === cedar;
+    const sealed = material.metalness > .5 || material === barrel;
     const prior = material.onBeforeCompile;
     const key = material.customProgramCacheKey();
-    material.customProgramCacheKey = () => key + '-wet-film';
+    material.customProgramCacheKey = () => key + '-wet-film-' + (porous ? 'fibre' : sealed ? 'sealed' : 'hide');
     material.onBeforeCompile = function (shader, renderer) {
       prior.call(this, shader, renderer);
       shader.uniforms.wetFilm = { value: water.wetTex };
@@ -94,12 +103,15 @@ function stationeryMaterials(desk, water) {
         vec2 filmUV=(surfacePoint.xz+1.15)/vec2(2.3,1.6);
         float film=texture2D(wetFilm,filmUV).g
           *smoothstep(.38,.419,surfacePoint.y)*(1.-smoothstep(.45,.51,surfacePoint.y));
-        diffuseColor.rgb*=1.-.38*film;
-        roughnessFactor=mix(roughnessFactor,min(roughnessFactor,.18),film);`
+        // Wet fibres darken before a free water layer forms. Polished
+        // hardware can hold beads but the substrate doesn't soak them up.
+        diffuseColor.rgb*=1.-${porous ? '.49' : sealed ? '.06' : '.33'}*film;
+        roughnessFactor=mix(roughnessFactor,min(roughnessFactor,${porous ? '.47' : '.18'}),film);`
         );
+      if (porous) shader.fragmentShader = dielectric(shader.fragmentShader, 'mix(.016,.023,film)');
     };
   }
-  return { cover, block, paper, graphite, cedar };
+  return { cover, block, paper, barrel, graphite, cedar };
 }
 function addNotepad(group, brassMat, stationery, deskItems) {
   const { cover, block, paper } = stationery;
@@ -146,18 +158,18 @@ function curlPage(geometry, index, elapsed, riffle) {
   geometry.computeVertexNormals();
 }
 
-function addPencil(group, brassMat, graphite, cedar, deskItems) {
+function addPencil(group, brassMat, { barrel, graphite, cedar }, deskItems) {
   const pencil = new THREE.Group();
   pencil.position.set(0.601, y + 0.0055, -0.491);
   pencil.userData.kind = 'pencil';
   group.add(pencil);
   deskItems.push(pencil);
   for (const [a, b, h, x, mat] of [
-    [0.005, 0.005, 0.149, 0, graphite],
+    [0.005, 0.005, 0.149, 0, barrel],
     [0.0008, 0.005, 0.015, 0.082, cedar],
     [0, 0.0012, 0.004, 0.091, graphite],
   ]) {
-    obj(pencil, new THREE.CylinderGeometry(a, b, h, mat === graphite ? 6 : 16), mat, x, 0, 0).rotation.z =
+    obj(pencil, new THREE.CylinderGeometry(a, b, h, mat === barrel ? 6 : 16), mat, x, 0, 0).rotation.z =
       -Math.PI / 2;
   }
   // Rolled edges on the brass ferrule catch two separate lines of light.
@@ -230,8 +242,13 @@ function firedGlaze(shader) {
     float visible = 1.-smoothstep(.24,1.6,span);
     diffuseColor.rgb *= 1. - vec3(.12,.30,.48)*stain;
     diffuseColor.rgb *= 1. + visible*(.032*relief - .74*spot);
-    roughnessFactor += .24*(1.-smoothstep(4.,5.,mm.y)) + visible*(.065*relief+.32*spot);`
+    float exposedClay = max(1.-smoothstep(4.,5.,mm.y),visible*spot);
+    roughnessFactor += .29*exposedClay + visible*.065*relief;`
   );
+  shader.fragmentShader = dielectric(shader.fragmentShader, 'mix(.034,.019,exposedClay)', `
+    material.clearcoat *= 1.-.96*exposedClay;
+    material.clearcoatRoughness += .18*exposedClay+.045*visible*relief;
+  `);
 }
 
 // Two standing waves in a cup of radius 34 mm. The first lateral and
@@ -290,9 +307,8 @@ export function addDeskProps(desk, water) {
   const { group, brassMat, graniteMat } = desk;
   const deskItems = [];
   const stationery = stationeryMaterials(desk, water);
-  const { graphite, cedar } = stationery;
   const pages = addNotepad(group, brassMat, stationery, deskItems);
-  const pencil = addPencil(group, brassMat, graphite, cedar, deskItems);
+  const pencil = addPencil(group, brassMat, stationery, deskItems);
   graniteMat.userData.contacts.pencilBase.value = pencil.position;
   const tea = addCup(group);
   let shadowRevision = 0;

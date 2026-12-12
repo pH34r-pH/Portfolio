@@ -7,6 +7,7 @@ const display = 'Impact,"Arial Black",Arial,sans-serif';
 const mono = 'Consolas,"Courier New",monospace';
 const ivory = '#f2ead3',
   ink = '#191e22',
+  gold = '#f4cb7a',
   red = '#ad3429';
 
 const colors = {
@@ -46,6 +47,18 @@ export function bindingColors(tone) {
   };
 }
 
+// The cover is opaque. Store the die in the spare alpha channel of the
+// same atlas as the artwork, so minification filters both in register.
+// Half alpha leaves enough precision for the canvas's premultiplied RGB.
+function stamp(ctx, draw) {
+  draw();
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.globalAlpha = 0.5;
+  draw();
+  ctx.restore();
+}
+
 function press(ctx, book) {
   const { title, author, type, seed } = book;
   // All text has a measured safe area, including the long academic titles.
@@ -73,8 +86,13 @@ function press(ctx, book) {
   function mark(x, size, color = type) {
     const k = seed % 5;
     if (k === 0) {
-      disc(x, 50, size, color);
-      disc(x + size * 0.4, 48, size * 0.64, book.dye);
+      // Cut the crescent out of the die too, leaving bare stock inside.
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x, 50, size, 0, 2 * Math.PI);
+      ctx.moveTo(x + 0.96 * size, 50 - 0.1 * size);
+      ctx.arc(x + 0.34 * size, 50 - 0.1 * size, 0.62 * size, 0, 2 * Math.PI);
+      ctx.fill('evenodd');
     } else if (k === 1) {
       for (let n = 0; n < 5; n++) rect(x - size + n * 0.44 * size, 34 + n, size * 0.22, 28 - n, color);
     } else if (k === 2) {
@@ -90,21 +108,27 @@ function press(ctx, book) {
 // Each spine occupies 1000 x 100 design units. The title face size is
 // further limited by the trim of the actual edition.
 const designs = {
-  cloth({ rect, text, caps, author, dye, mark }) {
-    const gold = dye === colors.wheat ? '#5b2d20' : '#e0be78';
-    rect(90, 12, 750, 1.4, gold);
-    rect(90, 87, 750, 1.4, gold);
-    text(caps, 113, 38, 692, 34, serif, 600, gold);
-    text(author, 115, 70, 660, 21, serif, 400, gold);
-    mark(919, 17, gold);
-    for (const x of [48, 57, 865]) rect(x, 0, 1.8, 100, gold);
+  cloth({ ctx, rect, text, caps, author, dye, mark }) {
+    const color = dye === colors.wheat ? '#5b2d20' : gold;
+    function lettering() {
+      rect(90, 12, 750, 1.4, color);
+      rect(90, 87, 750, 1.4, color);
+      text(caps, 113, 38, 692, 34, serif, 600, color);
+      text(author, 115, 70, 660, 21, serif, 400, color);
+      mark(919, 17, color);
+      for (const x of [48, 57, 865]) rect(x, 0, 1.8, 100, color);
+    }
+    if (dye === colors.wheat) lettering();
+    else stamp(ctx, lettering);
   },
-  classic({ rect, text, title, author, type, trim, mark }) {
+  classic({ ctx, rect, text, title, author, trim, mark }) {
     rect(0, 0, 24, 100, trim);
     text(author, 66, 29, 660, 26, serif, 'italic');
     text(title, 63, 65, 811, 48, serif, 700);
-    mark(927, 19, trim);
-    rect(884, 17, 1.8, 66, type);
+    stamp(ctx, () => {
+      mark(927, 19, gold);
+      rect(884, 17, 1.8, 66, gold);
+    });
   },
   type({ text, title, author, trim, mark }) {
     text(title, 40, 51, 574, 45, serif, 400);
@@ -152,11 +176,11 @@ const designs = {
     text(author, 204, 74, 650, 23, sans, 500);
     mark(942, 16);
   },
-  jacket({ text, author, title, rect, trim, mark }) {
+  jacket({ ctx, text, author, title, rect, trim, mark }) {
     text(author.toUpperCase(), 43, 30, 531, 27, sans, 700);
     text(title, 42, 65, 795, 49, serif, 'italic bold');
     rect(866, 0, 8, 100, trim);
-    mark(940, 23);
+    stamp(ctx, () => mark(940, 23, gold));
   },
   pulse({ text, rect, caps, author, seed, trim, mark }) {
     for (let i = 0; i < 30; i++) rect(i * 31, 2, 5 + ((seed * i) % 24), 2 + (i % 6), trim);
@@ -219,8 +243,8 @@ function seascape(ctx, book) {
   }
 }
 
-function monogram(ctx, book) {
-  ctx.strokeStyle = book.trim;
+function monogram(ctx) {
+  ctx.strokeStyle = gold;
   ctx.lineWidth = 2.2;
   ctx.strokeRect(17, 16, 166, 268);
   ctx.strokeRect(20, 19, 160, 262);
@@ -231,6 +255,30 @@ function monogram(ctx, book) {
     ctx.arc(100 + 29 * Math.cos(t), 162 + 29 * Math.sin(t), 26, 0, 2 * Math.PI);
     ctx.stroke();
   }
+}
+
+function seal(ctx) {
+  ctx.save();
+  ctx.translate(156, 216);
+  ctx.fillStyle = ink;
+  ctx.beginPath();
+  ctx.arc(0, 0, 21, 0, Math.PI * 2);
+  ctx.fill();
+  stamp(ctx, () => {
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = gold;
+    ctx.beginPath();
+    ctx.arc(0, 0, 18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const r = i % 2 ? 5 : 14;
+      ctx.lineTo(r * Math.cos(i * Math.PI / 8), r * Math.sin(i * Math.PI / 8));
+    }
+    ctx.fillStyle = gold;
+    ctx.fill();
+  });
+  ctx.restore();
 }
 
 function printBlocks(ctx, book) {
@@ -257,7 +305,7 @@ function jacketArt(ctx, book) {
   ctx.beginPath();
   ctx.rect(0, 0, 200, 300);
   ctx.clip();
-  if (book.title === 'The Book of Five Rings') monogram(ctx, book);
+  if (book.title === 'The Book of Five Rings') stamp(ctx, () => monogram(ctx));
   else if (
     ['Kafka on the Shore', 'The Man in the High Castle', 'Zen Mind, Beginner’s Mind'].includes(book.title)
   ) {
@@ -274,6 +322,7 @@ function jacketArt(ctx, book) {
     ctx.arc(100, 158, 14, 0, Math.PI * 2);
     ctx.fill();
   } else printBlocks(ctx, book);
+  if (book.style === 'jacket') seal(ctx);
   ctx.textAlign = 'center';
   ctx.fillStyle = book.type;
   ctx.font = 'bold 14px ' + sans;
@@ -291,7 +340,9 @@ export function printRun(books, width, height, limit) {
   const ratio = Math.min(1, limit / width);
   canvas.width = Math.round(width * ratio);
   canvas.height = Math.round(height * ratio);
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const ctx = canvas.getContext('2d');
+  // Opaque padding prevents spurious foil when distant spines share a mip.
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.scale(canvas.width / width, canvas.height / height);
   ctx.textBaseline = 'middle';
   for (const book of books) {

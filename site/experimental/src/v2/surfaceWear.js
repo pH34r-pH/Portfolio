@@ -88,42 +88,106 @@ export function makeSlabWear() {
   return texture;
 }
 
-// Cylindrical UVs follow the tool marks around the rim and drawer pulls.
-// The worn patches change the width of the highlight, never its colour.
-export function brushedFinish() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  const random = randomSource(74);
-  for (let y = 0; y < canvas.height; y++) {
-    const level = Math.round(194 + 56 * random() + 5 * Math.sin(y * 0.31));
-    ctx.fillStyle = `rgb(${level},${level},${level})`;
-    ctx.fillRect(0, y, canvas.width, 1);
+// Machining wraps around the spindle in U. A few larger oxidized patches
+// wrap across the seam too. Touch polishes down their edges and leaves
+// interrupted print ridges, especially at the lips of the dial housings.
+function bloomField(w, h, random) {
+  const field = new Float32Array(w * h);
+  function stain(x, y, change) {
+    const i = ((y + h) % h) * w + ((x + w) % w);
+    field[i] += change;
   }
-  // Interrupted polished bands on the lips of the turned bezels.
-  for (const y of [87, 111, 352, 405]) {
-    const x = random() * 158;
-    const worn = ctx.createRadialGradient(x, y, 1, x, y, 28);
-    worn.addColorStop(0, 'rgba(76,76,76,.33)');
-    worn.addColorStop(1, 'rgba(76,76,76,0)');
-    ctx.fillStyle = worn;
-    ctx.fillRect(x - 28, y - 28, 56, 56);
-  }
-  ctx.strokeStyle = 'rgba(60,60,60,.49)';
-  ctx.lineWidth = 1.45;
-  for (const [x, y, angle] of [
-    [88, 278, 0.64],
-    [177, 216, -0.38],
-    [135, 149, 0.47],
-  ]) {
-    for (let i = 1; i < 19; i++) {
-      ctx.beginPath();
-      ctx.ellipse(x + i * 0.6, y + i * 0.15, i * 2.8, i * 2.1, angle, random() * 2, 5.5 + random());
-      ctx.stroke();
+  for (let i = 0; i < 720; ++i) {
+    const x = Math.floor(w * random());
+    const y = Math.floor(h * random());
+    const r = Math.floor(3 + 23 * random() ** 3);
+    const gain = random() * 0.83 - 0.31;
+    for (let v = -r; v <= r; v++) {
+      for (let u = -r; u <= r; u++) {
+        const weight = Math.max(0, 1 - (u * u + v * v) / (r * r));
+        stain(x + u, y + v, gain * weight * weight);
+      }
     }
   }
-  const map = new THREE.CanvasTexture(canvas);
-  map.anisotropy = 4;
-  return map;
+  for (const y of [87, 111, 352, 405]) {
+    const x = w * random();
+    const rub = (u, v, delta) => stain(Math.round(x + u * 2700), Math.round(y + v * 2700), delta / 90);
+    transfer(rub, random, 0, 0, random() * Math.PI);
+  }
+  return field;
+}
+
+// One mipmapped lookup. R is patchy oxidation, G is the ordinary Three
+// roughness channel shared with the faucet, B is the cross-grain slope.
+function turningMap() {
+  const w = 256, h = 512;
+  const random = randomSource(74);
+  const field = bloomField(w, h, random);
+  const pixels = new Uint8ClampedArray(4 * w * h);
+  for (let y = 0; y < h; y++) {
+    const tool = random() - 0.5;
+    const tooth = random() - 0.5;
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      const pit = random() - 0.5;
+      const wear = field[i];
+      pixels[i * 4] = 255 * (0.16 + wear + pit * 0.34);
+      pixels[i * 4 + 1] = 202 + 55 * tool + 40 * wear + 20 * pit;
+      pixels[i * 4 + 2] = 128 + 194 * tooth + 48 * pit;
+      pixels[i * 4 + 3] = 255;
+    }
+  }
+  const texture = new THREE.DataTexture(new Uint8Array(pixels.buffer), w, h);
+  texture.name = 'Turned fittings / oxide, roughness, slope';
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+let turning;
+const alloys = {
+  brass: { color: 0xe7b865, roughness: 0.39, anisotropy: 0.27, oxide: 1 },
+  titanium: { color: 0xb2b3b5, roughness: 0.445, anisotropy: 0.42, oxide: 0.065 },
+  aluminium: { color: 0xcfd2d6, roughness: 0.405, anisotropy: 0.33, oxide: 0.12 },
+};
+
+export function brushedFinish(alloy) {
+  const { oxide, ...base } = alloys[alloy];
+  turning ??= turningMap();
+  const material = new THREE.MeshPhysicalMaterial({
+    ...base,
+    metalness: 0.98,
+    roughnessMap: turning,
+    anisotropyRotation: Math.PI / 2,
+  });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.oxideStrength = { value: oxide };
+    shader.fragmentShader = 'uniform float oxideStrength;\n' + shader.fragmentShader
+      .replace('#include <metalnessmap_fragment>', `
+        #include <metalnessmap_fragment>
+        float bloom = texelRoughness.r * oxideStrength;
+        diffuseColor.rgb *= mix(vec3(1.), vec3(.43,.24,.16), bloom);
+        metalnessFactor -= .37 * bloom;
+        roughnessFactor += .15 * bloom * smoothstep(.18,.31,roughnessFactor);
+      `)
+      .replace('#include <normal_fragment_maps>', `
+        #include <normal_fragment_maps>
+        #ifdef USE_ANISOTROPY
+          // Three's derivative frame retains UV aspect ratio. The long
+          // rails and the short bezel steps need unit axes for the BRDF.
+          vec3 tool = tbn[1];
+          if (dot(tool,tool)<1.e-8)
+            tool = cross(normal,abs(normal.y)<.9 ? vec3(0.,1.,0.) : vec3(1.,0.,0.));
+          tool = normalize(tool);
+          normal = normalize(normal + tool * (texelRoughness.b-.5) * .035);
+          tbn[0] = normalize(cross(tool, normal));
+          tbn[1] = cross(normal, tbn[0]);
+        #endif
+      `);
+  };
+  return material;
 }
