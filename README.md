@@ -4,6 +4,12 @@
 
 Portfolio is the publicly shareable portion of my ongoing research project. Its public site is article-centered: reviewed MyST articles explain the work, figures and equations make the reasoning inspectable, and clearly marked teaching cells can run in the browser. The chronological notebooks remain available as source and historical records, with the original code and evidence preserved.
 
+## Start here
+
+- [Read an article and trace its evidence](docs/architecture-guide.md). Follow a worked example from the original notebook to the linked experiment, then check the model locally with Node 22.
+- [Choose a public repository](docs/repository-guide.md). Find the source of a claim, run a local example, or inspect an older project.
+- [Understand a publication build](publication/README.md). Check the locked inputs, what the bundle retains and how to recover a release.
+
 ## Publication model
 
 Each published version of Portfolio is an immutable snapshot of the selected articles, notebooks, and assets, including the exact source revisions used to build it. This keeps published results reproducible as the underlying research continues to change, while allowing new work to be added without modifying previous releases. The public research site at `tyharbin.com` and static experiment catalog at `experiments.tyharbin.com` follow the cross-site publication contract in [`design/cross-site-contract.md`](design/cross-site-contract.md).
@@ -23,7 +29,7 @@ After a passing `ux` job on main, the same workflow's `Public publication candid
 
 The expensive homepage recording is generated once per workflow run and shared with the assembled build using an exact-source receipt and file checksums. PR review runs may restore that recording from a cache only when recording-related site assets, recording scripts, package locks, browser, runner image, and installed package versions match (the unrelated search runtime is excluded); cached bytes and trained-tensor provenance are verified. When the existing main-push qualification requires media, it always renders it fresh; the assembled build validates the source SHA and checksums before use. If a failed-job-only rerun has no artifact for its attempt, it renders fresh media from the exact checkout instead. A scoped or cached PR pass is review evidence, never a substitute for exact-SHA main qualification.
 
-Dependency updates require an explicit change to `publication/public-sources.lock.json`. Review the selected Research Notes revision against the exact article backlinks in the pinned Compiler projection before advancing it; reciprocal article provenance remains mandatory. The initial lock retains Research Notes `bb92366a67d1fb433b979b65b9036ecc26f3795e`, whose articles match the current revision byte for byte; the intervening update changes only its README and adds documentation hero art. Theorem Library remains at the revision selected by the preceding release run. This prevents unrelated upstream changes from silently changing a candidate during qualification.
+The [public source lock](publication/public-sources.lock.json) selects the Research Notes and Theorem Library revisions. Review any update against the exact article backlinks in the [pinned Compiler projection](publication/compiler-projection.lock.json). A change to an upstream README alone can move a commit beyond the backlink set, even if the articles are unchanged. The locks let readers inspect the original inputs as upstream work continues.
 
 `publication.schema.json` version 2 records exactly those three full public source SHAs, article routes, and the hashes of published notebooks. Version 1 remains accepted for existing bundles that also include a Fleet SHA. Fleet's own SHA belongs to its **protected release receipt** for a v2 candidate, because private Fleet code is not a public build input. Before promotion Fleet verifies the exact main `ux` and `bundle` results, each pinned dependency's applicable source checks, the v2 manifest, the requested input revisions, and the downloaded artifact's whole-tree digest. It then deploys those verified bytes and stores a durable rollback copy. A missing or changed source, pending/failed check, or digest mismatch blocks publication and exact-SHA manual retry. The public build does not dispatch private Fleet or publish production. A new candidate is built for each Portfolio main push; publishing a newer dependency alone needs a later exact-input trigger.
 
@@ -149,7 +155,7 @@ For a local publication environment, run `uv sync --locked --no-dev` and `uv run
 - `jupyter-lite.json` configures browser-side notebook execution.
 - `publication.schema.json` defines v1 legacy and v2 public candidate metadata.
 - `scripts/build_portfolio_bundle.py`, `scripts/finish_portfolio_lab.py` and `scripts/digest_bundle.py` assemble and hash a candidate from three pinned public source checkouts.
-- `publication/` contains the generated publication bundle, including notebooks selected for that release.
+- [`publication/`](publication/README.md) holds input locks in this checkout. The build writes the manifest, verified projection and selected notebooks into the output bundle.
 
 ### Exact article experiment references
 
@@ -178,9 +184,8 @@ publication manifest retains the reference, without creating a local catalog or
 copying results. The handoff distinguishes a reference from execution,
 scientific acceptance, package integrity and independent reproduction. Missing
 qualification remains unknown. Tests use a synthetic article relationship and
-the shared public contract fixture; no real article relationship or Muon claim
-is introduced. Real bindings require separately reviewed source-owned backlinks
-and a pinned public projection supplied to the publication build.
+the shared public contract fixture. The [Milestone 005 walkthrough](docs/architecture-guide.md#follow-one-claim)
+illustrates a reviewed relationship and the limits of its interpretation.
 
 The existing `Public publication candidate` job checks out the Compiler commit
 from `publication/compiler-projection.lock.json`, confirms the checkout SHA,
@@ -196,8 +201,9 @@ regenerating its exact projection digest together.
 `publication.json` records this input in optional `compilerProjection` metadata
 (repository, exact commit, projection SHA-256 and projection schema version).
 The existing three `sources` entries and candidate naming remain unchanged;
-the Portfolio source commit pins the Compiler lock file. The projection is not
-republished as a second catalog. Legacy/local builds without either Compiler
+the Portfolio source commit pins the Compiler lock file. The bundle retains
+the verified bytes at `publication/compiler-projection.json` for auditing.
+Compiler owns the catalog and its detail routes. Legacy/local builds without either Compiler
 input remain supported for articles without references. Existing unreferenced
 article bytes stay unchanged. The receipt records input identity, not scientific
 qualification, independent reproduction or deployment authorization.
