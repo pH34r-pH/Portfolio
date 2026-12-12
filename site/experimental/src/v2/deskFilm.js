@@ -16,7 +16,7 @@ const fragmentShader = /* glsl */ `
   ${windowView}
   uniform sampler2D uWetTex;
   uniform float uDayFactor;
-  uniform float uRingLight;
+  uniform float uRingLight, uTaskLight;
   ${worktopLight}
   varying vec3 vWorldPos;
 
@@ -74,7 +74,7 @@ const fragmentShader = /* glsl */ `
     float fresnel = .0204 + .9796 * pow(1. - clamp(dot(v, n), 0., 1.), 5.);
     vec3 lamp = vec3(-1.24, 1.18, -.18) - p;
     float spot = pow(max(0., dot(r, normalize(lamp))), 95.) / dot(lamp, lamp);
-    vec3 light = roomLight(p, r) + vec3(1., .79, .52) * spot * mix(3.6, 1.35, uDayFactor) * throughDesk(p,1);
+    vec3 light = roomLight(p, r) + vec3(1., .79, .52) * spot * uTaskLight * throughDesk(p,1);
     light += vec3(1., .975, .94) * uRingLight * 35. * ringImage(p, r) * throughDesk(p,2);
     // Compress the small emitter peaks before blending over the granite.
     vec3 spec = light * fresnel;
@@ -112,6 +112,7 @@ export function createDeskFilm(deskWetTex) {
       uWetTex: { value: deskWetTex || dryTexture() },
       uDayFactor: { value: 0 },
       uRingLight: { value: 0 },
+      uTaskLight: { value: 0 },
     },
     transparent: true,
     premultipliedAlpha: true,

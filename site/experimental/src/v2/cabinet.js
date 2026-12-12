@@ -139,12 +139,15 @@ function cutSamples(drawers, hero) {
     roughness: 0.09,
     clearcoat: 0.8,
   });
-  for (let i = 0; i < 3; i++) {
-    const gem = part(drawers[2].group, hero.optics.cutGeometry(i), sample, (i - 1) * 0.105, -0.012, -0.184);
+  for (let i = 0; i < hero.optics.cutNames.length; i++) {
+    const x = (i % 3 - 1) * 0.105;
+    const z = -0.119 - Math.floor(i / 3) * 0.115;
+    const gem = part(drawers[2].group, hero.optics.cutGeometry(i), sample, x, 0, z);
     gem.geometry.computeBoundingBox();
     const size = gem.geometry.boundingBox.getSize(new THREE.Vector3());
     gem.scale.setScalar(0.076 / Math.max(size.x, size.y, size.z));
-    gem.rotation.x = Math.PI / 2;
+    gem.rotation.x = -Math.PI / 2;
+    gem.position.y = -0.041 - gem.geometry.boundingBox.min.z * gem.scale.x;
     gem.userData = { kind: 'cut', index: i };
     cuts.push(gem);
   }
@@ -186,20 +189,22 @@ function createStowMotion(desk, hero, cloth, state) {
     for (let i = 0; i < 4; i++) {
       const amount = THREE.MathUtils.lerp(openness[i], i === active ? 1 : 0, open) * (1 - close);
       drawers[i].group.position.z = DESK_Z + 0.37 + 0.36 * ease(amount);
-      drawers[i].plate.material.emissiveIntensity = i === active ? 1.4 - 1.08 * open : 0.32;
+      drawers[i].plate.material.emissiveIntensity = i === active ? .64 - .57 * open : .07;
     }
     const tray = drawers[active].group.position;
     const cross = ease((travel - 0.23) / 0.36);
     const lower = ease((travel - 0.56) / 0.18);
     const scale = 1 - 0.91 * ease((travel - 0.1) / 0.47);
-    path.set(tray.x + (active === 2 ? (cut - 1) * 0.105 : 0), tray.y - 0.01, tray.z - 0.12);
+    path.set(tray.x, tray.y - 0.01, tray.z - 0.12);
+    if (active === 2) path.copy(tray).add(cuts[cut].position);
+    const dockY = path.y;
     const height = THREE.MathUtils.lerp(
       anchor.y,
       Math.max(0.65, anchor.y + 0.09),
       ease((travel - 0.06) / 0.28)
     );
     path.lerpVectors(anchor, path, cross);
-    path.y = THREE.MathUtils.lerp(height, tray.y - 0.01, lower);
+    path.y = THREE.MathUtils.lerp(height, dockY, lower);
     const group = active === 0 ? cloth.group : hero.group;
     group.position.copy(path).addScaledVector(anchor, -scale);
     group.scale.setScalar(scale);
@@ -263,19 +268,21 @@ function moveTrays(state, cloth, dt, finish) {
     openness[i] = clamp(openness[i] + dt * (open ? 2.5 : -2.0));
     drawer.pull.position.z = 0.044 + 0.003 * Math.sin(Math.PI * openness[i]);
     drawer.group.position.z = DESK_Z + 0.37 + 0.36 * ease(openness[i]);
-    drawer.plate.material.emissiveIntensity = active === i ? 1.4 : 0.32;
+    drawer.plate.material.emissiveIntensity = active === i ? .64 : .07;
   }
   origin.copy(drawers[active].group.position);
-  origin.x += active === 2 ? (cut - 1) * 0.105 : 0;
-  origin.z -= active === 2 ? 0.184 : 0.119;
-  origin.y -= 0.04;
+  if (active === 2) origin.add(cuts[cut].position);
+  else {
+    origin.z -= 0.119;
+    origin.y -= 0.04;
+  }
   cloth.group.visible = active === 0;
   if (active === 0) {
     if (mode === 'idle') cloth.update(dt, 1, finish);
     else cloth.setLift(lift, origin);
   }
   cuts.forEach((obj, i) => {
-    obj.visible = active !== 2 || i !== cut;
+    obj.visible = openness[2] > 0 && (active !== 2 || i !== cut);
   });
 }
 
@@ -294,7 +301,7 @@ function createPlacement(hero, state, skins) {
     const cross = ease((lift - 0.24) / 0.76);
     place.copy(origin).lerp(target, cross);
     place.y =
-      THREE.MathUtils.lerp(origin.y + minScale * 0.22, target.y + 0.115, ease(lift / 0.74)) -
+      THREE.MathUtils.lerp(origin.y + (active === 2 ? 0 : minScale * 0.22), target.y + 0.115, ease(lift / 0.74)) -
       0.115 * ease((lift - 0.74) / 0.26);
     place.x += (active === 1 ? 0.045 : -0.045) * Math.sin(cross * Math.PI);
     obj.position.copy(place);
@@ -305,13 +312,14 @@ function createPlacement(hero, state, skins) {
     const { travel, active, lift } = state;
     if (!travel && active === 1) pose(hero.ferroMesh, magnetDock, 0.16);
     if (!travel && active === 2) {
-      pose(hero.prismGroup, prismDock, 0.13);
-      hero.prismGroup.rotation.x += (Math.PI * 0.5 - hero.prismGroup.rotation.x) * (1 - lift);
+      const sample = state.cuts[state.cut];
+      pose(hero.prismGroup, prismDock, sample.scale.x);
+      hero.prismGroup.quaternion.slerp(sample.quaternion, 1 - lift);
     }
     if (!travel && active === 3) pose(hero.incense.group, dock, 0.18);
     for (const skin of skins) {
       const brightness =
-        0.37 + 0.24 * day + 0.135 * ring + 0.073 * ease((skin.parent.position.z + 0.21) / 0.36);
+        0.108 + 0.502 * day + 0.205 * ring + 0.073 * ease((skin.parent.position.z + 0.21) / 0.36);
       skin.recolor.setRGB(brightness, brightness * (0.9 + 0.1 * day), brightness * (0.82 + 0.18 * day));
     }
   };

@@ -1,6 +1,6 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { DESK_Y } from './deskBuilder.js';
-import { BOUNDARY } from './deskOptics.js';
+import { BOUNDARY } from './gemCuts.js';
 
 // Every layer multiplies the direct light left by the previous layer. White
 // clears to full transmission. Min blending in inverse height retains the
@@ -104,7 +104,7 @@ function crystal(source, uniforms) {
         vec3 incident = transpose(mat3(viewMatrix) * uRotation) * ray;
         vec3 n = normalize(vNormal);
         float axial = incident.y * incident.y;
-        float eta = uIndex.g + .5 * uBirefringence * (1. - axial);
+        float eta = uIndex.g + crystalSplit(incident,n);
         vec3 d = refract(incident, n, 1. / eta);
         vec3 outward;
         float path = exitFace(vLocal, d, outward);

@@ -41,6 +41,8 @@ const contacts = /* glsl */ `
     float foot = edgeDistance(offset / scale, vec2(.043,.031), vec2(.94275,.33349));
     light *= mix(1., contactLight(foot, .035), smoothstep(.26, .34, abs(p.x)));
     if (p.x < 0.) {
+      float book = edgeDistance(p - vec2(-.65,-.878),vec2(.095,.073),vec2(.99639,-.08490));
+      light *= contactLight(book, .012);
       float cup = max(0., length(p - vec2(-.64,-.70)) - .026);
       return light * contactLight(cup, .022);
     }
@@ -54,8 +56,7 @@ const stone = /* glsl */ `
   if (P.y > .416) {
     vec3 N = inverseTransformDirection(normal, viewMatrix);
     float ao = deskLight(P.xz);
-    reflectedLight.directDiffuse *= sqrt(ao);
-    reflectedLight.directSpecular *= sqrt(ao);
+    // Preserve direct sources that can see into the contact patch.
     vec2 uv = (P.xz + vec2(.775,.99)) / vec2(1.55,.82);
     reflectedLight.indirectDiffuse *= mix(1.,.56,resolved);
     reflectedLight.indirectDiffuse += diffuseColor.rgb * indirectAt(uv, 4.);
@@ -132,8 +133,8 @@ export function createIndirectLight() {
         row
       );
     },
-    update(sun, sky, lamp, twilight) {
-      uniforms.power.value.set(sun, sky * 0.87 + 0.04, lamp / 3, 0.72);
+    update(sun, sky, lamp, twilight, hall = 2.25) {
+      uniforms.power.value.set(sun, sky * 0.91, lamp / 3, 0.32 * hall);
       uniforms.dusk.value = twilight;
     },
   };

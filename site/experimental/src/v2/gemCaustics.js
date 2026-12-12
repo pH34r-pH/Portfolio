@@ -75,7 +75,7 @@ function projectPhotons(boundary) {
       if (cosI <= 0.0 || dot(light,light) < .0001) return;
       int band = uDetail > .65 ? gl_InstanceID : 1;
       if (uDetail > .65) light *= vec3(equal(ivec3(0,1,2), ivec3(band)));
-      float eta = uIndex[band] + .5 * uBirefringence * (1. - incoming.y * incoming.y);
+      float eta = uIndex[band] + crystalSplit(incoming,normal);
       vec3 d = refract(incoming, normal, 1.0 / eta);
       vec3 p = position;
       float entry = 1. - dielectric(cosI, -dot(d,normal), eta);

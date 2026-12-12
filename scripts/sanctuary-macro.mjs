@@ -87,7 +87,7 @@ export async function inspectDetails(page, shot, out, files) {
   await page.evaluate(() => qa.plant(-1.17, -0.29, 0.51, 0.55, -0.46));
   await capture('moss');
   await page.evaluate(() => qa.plant(-0.47, 0.22, 2.46, 0.77, -0.52));
-  await wait(() => qa.splatRoom.daySplat?.numSplats && qa.splatRoom.daySplat.visible);
+  await wait(() => qa.office.garden.visible && qa.office.sandBed.geometry.attributes.position.count > 1000);
   await capture('garden');
   assert.ok(result.garden.bytes >= result.desk.bytes);
 }

@@ -73,10 +73,12 @@ export function createTextureLibrary(renderer, isMobile = false) {
       normalMap: loadTex(TEX_V3, 'walnut_normal.webp', { repeat: [1.2, 1.2] }),
       roughnessMap: loadTex(TEX_V3, 'walnut_roughness.webp', { repeat: [1.2, 1.2] }),
     },
+    // The concrete shader looks up local patches in a clamped source.
+    // Only the material uses uv1. The lighting atlas stays on uv.
     wall: {
-      map: loadTex(TEX_V3, 'wall_albedo.webp', { srgb: true, repeat: [3.0, 2.5] }),
-      normalMap: loadTex(TEX_V3, 'wall_normal.webp', { repeat: [3.0, 2.5] }),
-      roughnessMap: loadTex(TEX_V3, 'wall_roughness.webp', { repeat: [3.0, 2.5] }),
+      map: loadTex(TEX_V3, 'wall_albedo.webp', { srgb: true, clamp: true }),
+      normalMap: loadTex(TEX_V3, 'wall_normal.webp', { clamp: true }),
+      roughnessMap: loadTex(TEX_V3, 'wall_roughness.webp', { clamp: true }),
     },
     hemp: {
       map: loadTex(TEX_V3, 'hemp_albedo.webp', { srgb: true, repeat: [2.0, 2.0] }),

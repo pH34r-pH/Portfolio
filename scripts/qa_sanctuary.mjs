@@ -6,18 +6,7 @@ import assert from 'node:assert/strict';
 import { compareWeather } from './sanctuary-weather.mjs';
 import { measurePans } from './sanctuary-pans.mjs';
 
-function verifyCrystalFrame() {
-  const crystal = qa.hero.prismGroup.children[0];
-  const positions = crystal.geometry.attributes.position;
-  const point = crystal.position.clone();
-  for (let i = 0; i < positions.count; i++) {
-    point.fromBufferAttribute(positions, i).applyMatrix4(crystal.matrixWorld);
-    const pixel = qa.project(point);
-    if (!pixel || pixel.y < 48 || pixel.y > innerHeight - 150 || pixel.x < 0 || pixel.x > innerWidth)
-      return false;
-  }
-  return true;
-}
+import { verifyCrystalFrame, checkPixelCut } from './sanctuary-crystals.mjs';
 
 async function measureStillDesk() {
   const frame = () => new Promise(requestAnimationFrame);
@@ -135,10 +124,22 @@ try {
   const wait = async (fn) => page.waitForFunction(fn);
   const shot = async (name) => {
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(out, name + '.png') });
+    const png = await page.screenshot({ path: path.join(out, name + '.png') });
     console.log(name, await page.locator('#hud-fps').textContent());
+    return png;
   };
-  if (process.argv.includes('--shadows')) {
+  if (process.argv.includes('--walls')) {
+    const { checkWalls } = await import('./sanctuary-walls.mjs');
+    await checkWalls(page, shot);
+  } else if (process.argv.includes('--pixel')) {
+    await checkPixelCut(page, shot);
+  } else if (process.argv.includes('--exposure')) {
+    const { checkExposure } = await import('./sanctuary-exposure.mjs');
+    await checkExposure(page, shot);
+  } else if (process.argv.includes('--garden')) {
+    const { checkGarden } = await import('./sanctuary-garden.mjs');
+    await checkGarden(page, shot);
+  } else if (process.argv.includes('--shadows')) {
     const { checkShadows } = await import('./sanctuary-shadows.mjs');
     await checkShadows(page, shot);
   } else if (process.argv.includes('--contact')) {
@@ -253,7 +254,7 @@ try {
           fps: Math.round(31000 / (times.at(-1) - times[0])),
           medianMs: intervals[15],
           p95Ms: intervals[29],
-          gardenVisible: qa.splatRoom.group.children.some((m) => m.visible && m.name.startsWith('garden_')),
+          gardenVisible: qa.office.garden.visible,
           treeVisible: qa.splatRoom.group.children.some((m) => m.visible && m.name === 'redwood'),
           splats: qa.splatRoom.spark.display.numSplats,
           active: qa.splatRoom.spark.activeSplats,
@@ -394,7 +395,7 @@ try {
       qa.project(qa.cabinet.cuts[1].getWorldPosition(qa.camera.position.clone()))
     );
     assert.equal(await page.evaluate((p) => qa.raycastScene(p.x, p.y)?.kind, cutSample), 'cut');
-    for (const id of [1, 2]) {
+    for (const id of [1, 2, 3, 4, 5]) {
       const saved = await page.evaluate(() => qa.desk.weirStone.position.x);
       if (id === 1) await page.touchscreen.tap(cutSample.x, cutSample.y);
       else await page.locator('#gem-tray button').nth(id).click();
@@ -416,7 +417,7 @@ try {
     await shot('desk');
     await page.evaluate(() => qa.setTime(14));
     // The rear garden can still be completely outside the desk view.
-    await wait(() => qa.sunLight.intensity > 0.25 && !qa.splatRoom.nightSplat?.visible);
+    await wait(() => qa.sunLight.intensity > 0.25);
     await shot('day');
     // Pass between the desk and the lounge before approaching the shelf.
     const approach = async (x, z, yaw = 0) => {
@@ -460,16 +461,16 @@ try {
     );
     await shot('grove-settled');
     await page.evaluate(() => qa.plant(-0.47, 0.22, 2.46, 0.77, -0.52));
-    await wait(() => qa.splatRoom.daySplat?.visible && !qa.splatRoom.nightSplat?.visible);
-    await wait(() => qa.splatRoom.spark.display.mapping.some(({ node }) => node === qa.splatRoom.daySplat));
+    await wait(() => qa.office.garden.visible && qa.sunLight.intensity > 0.25);
+    await wait(() => qa.office.sandBed.geometry.attributes.position.count > 1000);
     await shot('garden');
     await page.evaluate(() => qa.setTime(23));
-    await wait(() => !qa.splatRoom.daySplat?.visible && qa.splatRoom.nightSplat?.visible);
-    await wait(() => qa.splatRoom.spark.display.mapping.some(({ node }) => node === qa.splatRoom.nightSplat));
+    await wait(() => qa.office.garden.visible && qa.sunLight.intensity < 0.01);
+    await wait(() => qa.office.lanternLight.intensity > .05);
     await page.waitForTimeout(800);
     await shot('garden-night');
     await page.evaluate(() => qa.setTime(13));
-    await wait(() => qa.splatRoom.daySplat?.visible && !qa.splatRoom.nightSplat?.visible);
+    await wait(() => qa.office.garden.visible && qa.sunLight.intensity > 0.25);
     await page.evaluate(() => qa.plant(0.96, -0.99, -1.57));
     await page.waitForTimeout(500);
     await wait(() => qa.splatRoom.group.children.every((m) => !m.numSplats || !m.visible));

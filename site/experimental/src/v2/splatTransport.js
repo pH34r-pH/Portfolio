@@ -43,7 +43,7 @@ vec3 domotoShade(vec3 rgb, vec3 center, int id, sampler2D data, vec4 key, vec4 e
   vec3 toLamp=vec3(-1.24,1.18,-.18)-center;
   vec3 L=normalize(toLamp);
   float cone=dot(-L,normalize(vec3(1.29,-.82,-.4)));
-  float lampPower=.71*energy.z/pow(max(.52,length(toLamp)),1.6);
+  float lampPower=.71*energy.z/pow(max(.52,length(toLamp)),2.);
   // The shade cuts off the beam. Indirect warm spill from the desk and
   // lamp housing still reaches the canopy outside the spot cone.
   vec3 spill=vec3(1.,.56,.25)*lampPower;

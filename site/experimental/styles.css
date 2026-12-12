@@ -1019,6 +1019,15 @@ body {
   background:rgba(20,24,31,.78);backdrop-filter:blur(12px);border:1px solid #d8c59a55;border-radius:22px}
 #gem-tray button {border:none;border-radius:18px;min-height:36px;white-space:nowrap;background:transparent;
   cursor:pointer;color:#efdfbc;font:500 12px system-ui;padding:0 14px}
+#btn-wick {
+  position:fixed; left:50%; bottom:max(30px,env(safe-area-inset-bottom)); transform:translateX(-50%);
+  z-index:12; cursor:pointer; color:#ffe4af; background:#171411da; border:1px solid #dfb56d91;
+  min-height:44px; border-radius:24px; font:500 14px system-ui; padding:0 26px
+}
+@media(max-width:600px) {
+  #gem-tray {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:min(calc(100vw - 16px),360px)}
+  #gem-tray button {padding-inline:4px; min-height:39px}
+}
 #gem-tray button[aria-pressed=true] {color:#111;background:#e8cd98}
 .glass-pane.is-mobile {
   width:min(400px,calc(100% - 24px));left:0;right:0;margin:auto;

@@ -1,7 +1,7 @@
 /**
  * V13 Grounded 3D Acoustic Architectural Props (Always Visible Above Cycles Room!):
  *  1. Minimalist Japanese Audiophile Hi-Fi Monitor Speaker on a Walnut & Brushed-Steel Stand
- *     standing along the left acoustic wall (-1.58, 0, +0.24), angled toward the desk & lounge,
+ *     standing along the left acoustic wall (-1.58, 0, +0.209), angled toward the desk & lounge,
  *     with a live bass-reactive woven woofer cone, silk dome tweeter, and warm amber power LED.
  *  2. Architectural Recessed 4-Way Louvered Ceiling HVAC Supply Diffuser mounted flush on the
  *     ceiling at (+0.36, 2.94, +0.22) so the overhead air vent is physically visible when looking up.
@@ -14,7 +14,7 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createBeveledBox } from './geoUtils.js';
 import { ROOM_H } from './roomBuilder.js';
 
-export const SPEAKER_POS = new THREE.Vector3(-1.58, 0.0, 0.24);
+export const SPEAKER_POS = new THREE.Vector3(-1.58, 0.0, 0.209);
 export const SPEAKER_AUDIO_POS = new THREE.Vector3(-1.46, 0.72, 0.20);
 export const HVAC_VENT_POS = new THREE.Vector3(0.36, ROOM_H - 0.03, 0.22);
 export const HALLWAY_DOOR_AUDIO_POS = new THREE.Vector3(1.96, 1.52, 0.92);

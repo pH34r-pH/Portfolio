@@ -5,7 +5,8 @@ export const N = 25,
   MID = (COUNT - 1) / 2;
 export const SIDE = 0.46,
   DS = SIDE / (N - 1),
-  H = 1 / 120;
+  // At 180 Hz a fast grip moves under half a cell per projection.
+  H = 1 / 180;
 export const PIN_Y = 1.08,
   CENTER_Z = -0.657;
 export const HOLD = 0.37,
@@ -32,25 +33,39 @@ function drape(p) {
 }
 
 function createWeave(p, massInv) {
-  const edges = [];
+  const edges = [],
+    axial = [];
   function seam(a, b, length, compliance) {
+    if (length === 1) axial.push(a, b);
     edges.push(a, b, DS * length, compliance);
   }
   for (let i = 0; i < COUNT; i++) {
     const x = i % N,
       y = Math.floor(i / N);
-    if (x) seam(i, i - 1, 1, 0.006);
-    if (y) seam(i, i - N, 1, 0.006);
+    // Compliance includes the inverse squared time step. Woven yarn resists
+    // extension more strongly than shear on the bias or bending across a fold.
+    if (x) seam(i, i - 1, 1, 0.002);
+    if (y) seam(i, i - N, 1, 0.002);
     if (x && y) {
-      seam(i, i - N - 1, Math.SQRT2, 0.32);
-      seam(i - 1, i - N, Math.SQRT2, 0.32);
+      seam(i, i - N - 1, Math.SQRT2, 0.64);
+      seam(i - 1, i - N, Math.SQRT2, 0.64);
     }
     // Hem is stiffer than the main fabric.
-    if (x >= 2) seam(i, i - 2, 2, y === 0 || y === N - 1 ? 7 : 27);
-    if (y >= 2) seam(i, i - 2 * N, 2, x === 0 || x === N - 1 ? 7 : 27);
+    if (x >= 2) seam(i, i - 2, 2, y === 0 || y === N - 1 ? 12 : 43);
+    if (y >= 2) seam(i, i - 2 * N, 2, x === 0 || x === N - 1 ? 12 : 43);
   }
   const constraints = new Float32Array(edges);
+  const yarn = new Uint16Array(axial);
   const lambda = new Float32Array(edges.length / 4);
+  function displace(i, j, x, y, z, wa, wb) {
+    p[i] += x * wa;
+    p[i + 1] += y * wa;
+    p[i + 2] += z * wa;
+    p[j] -= x * wb;
+    p[j + 1] -= y * wb;
+    p[j + 2] -= z * wb;
+  }
+
   function solve(reverse) {
     const end = reverse ? -4 : constraints.length;
     for (let k = reverse ? constraints.length - 4 : 0; k !== end; k += reverse ? -4 : 4) {
@@ -67,25 +82,42 @@ function createWeave(p, massInv) {
       lambda[k >> 2] += d;
       const wa = (massInv[a] * d) / len,
         wb = (massInv[b] * d) / len;
-      p[i] += x * wa;
-      p[i + 1] += y * wa;
-      p[i + 2] += z * wa;
-      p[j] -= x * wb;
-      p[j + 1] -= y * wb;
-      p[j + 2] -= z * wb;
+      displace(i, j, x, y, z, wa, wb);
     }
   }
-  return { solve, lambda };
+  // Contact separation can stretch a seam after the last weave pass.
+  // Only take up excess length. Pushing a compressed fold open here
+  // creates a visible spring. Leave diagonal shear free to move.
+  function limitStretch() {
+    const limit = DS * 1.04;
+    for (let k = 0; k < yarn.length; k += 2) {
+      const a = yarn[k],
+        b = yarn[k + 1],
+        i = 3 * a,
+        j = 3 * b;
+      const dx = p[j] - p[i],
+        dy = p[j + 1] - p[i + 1],
+        dz = p[j + 2] - p[i + 2];
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 <= limit * limit) continue;
+      const scale = (1 - limit / Math.sqrt(d2)) / (massInv[a] + massInv[b]);
+      displace(i, j, dx, dy, dz, scale * massInv[a], scale * massInv[b]);
+    }
+  }
+
+  return { solve, lambda, limitStretch };
 }
 
-function createSelfContact(p, massInv) {
-  // Separate locally overlapping layers. Hashes can share a bucket because the
-  // actual distance determines contact. Linked lists reuse storage each step.
-  const heads = new Int16Array(4096),
+// The cell width is twice the contact distance, so eight lookups cover
+// each sphere. Distant cells can share a bin as we test actual separation.
+function bucket(x, y, z) {
+  return (x & 31) | ((y & 15) << 5) | ((z & 15) << 9);
+}
+
+function createSelfContact(p, prev, massInv, water) {
+  const heads = new Int16Array(8192),
     links = new Int16Array(COUNT);
-  function bucket(x, y, z) {
-    return ((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) & 4095;
-  }
+
   function processBucket(a, first, distance) {
     const i = a * 3;
     for (let b = first; b !== -1; b = links[b]) {
@@ -99,21 +131,42 @@ function createSelfContact(p, massInv) {
         dz = p[j + 2] - p[i + 2];
       const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 >= distance * distance || d2 < 1e-14) continue;
-      const s = (distance / Math.sqrt(d2) - 1) / (massInv[a] + massInv[b]);
-      const wa = s * massInv[a],
-        wb = s * massInv[b];
-      p[i] -= dx * wa;
-      p[i + 1] -= dy * wa;
-      p[i + 2] -= dz * wa;
-      p[j] += dx * wb;
-      p[j + 1] += dy * wb;
-      p[j + 2] += dz * wb;
+      const d = Math.sqrt(d2);
+      const overlap = distance - d;
+      const ux = prev[j] - prev[i],
+        uy = prev[j + 1] - prev[i + 1],
+        uz = prev[j + 2] - prev[i + 2];
+      // Project previous relative position into the current tangent plane.
+      // This cancels relative travel only, so folded layers can move together.
+      const dot = (dx * ux + dy * uy + dz * uz) / d2;
+      const tx = ux - dot * dx,
+        ty = uy - dot * dy,
+        tz = uz - dot * dz;
+      const slip = Math.sqrt(tx * tx + ty * ty + tz * tz);
+      // Static contact sticks until the Coulomb limit. Sliding fibres retain
+      // kinetic friction and damp yarn grips a little harder.
+      const grip = overlap * (0.4 + 0.08 * (water[a] + water[b]));
+      const friction = slip <= grip ? 1 : (grip * 0.63) / slip;
+      const s = overlap / d;
+      const x = dx * s + tx * friction,
+        y = dy * s + ty * friction,
+        z = dz * s + tz * friction;
+      const wa = massInv[a] / (massInv[a] + massInv[b]),
+        wb = 1 - wa;
+      p[i] -= x * wa;
+      p[i + 1] -= y * wa;
+      p[i + 2] -= z * wa;
+      p[j] += x * wb;
+      p[j + 1] += y * wb;
+      p[j + 2] += z * wb;
     }
   }
 
   function separate() {
     heads.fill(-1);
-    const distance = DS * 1.05,
+    // The cage represents patches, so cover the diagonal gaps as the
+    // folded sheet shears. The rendered hem keeps its own thickness.
+    const distance = DS * 1.065,
       scale = 0.5 / distance;
     for (let a = 0; a < COUNT; a++) {
       const i = a * 3;
@@ -123,12 +176,9 @@ function createSelfContact(p, massInv) {
       const x0 = Math.floor(xx - 0.5),
         y0 = Math.floor(yy - 0.5),
         z0 = Math.floor(zz - 0.5);
-      for (let x = x0; x <= x0 + 1; x++) {
-        for (let y = y0; y <= y0 + 1; y++) {
-          for (let z = z0; z <= z0 + 1; z++) {
-            processBucket(a, heads[bucket(x, y, z)], distance);
-          }
-        }
+      for (let u = 0; u < 8; u++) {
+        const bin = bucket(x0 + (u >> 2), y0 + ((u >> 1) & 1), z0 + (u & 1));
+        if (heads[bin] !== -1) processBucket(a, heads[bin], distance);
       }
       const key = bucket(Math.floor(xx), Math.floor(yy), Math.floor(zz));
       links[a] = heads[key];
@@ -182,7 +232,7 @@ function createGrip(p, avoidProps) {
     const offset = grip * 3;
     for (let j = 0; j < 3; j++) handle[j] = target[j] = p[offset + j];
     for (let i = 0; i < COUNT; i++) {
-      tether[i] = 1.025 * DS * Math.hypot((i % N) - (grip % N), Math.floor(i / N) - Math.floor(grip / N));
+      tether[i] = 1.012 * DS * Math.hypot((i % N) - (grip % N), Math.floor(i / N) - Math.floor(grip / N));
     }
   }
   function release() {
@@ -192,7 +242,7 @@ function createGrip(p, avoidProps) {
     const x = target[0] - handle[0],
       y = target[1] - handle[1],
       z = target[2] - handle[2];
-    const s = Math.min(0.39, (2.2 * H) / (1e-9 + Math.sqrt(x * x + y * y + z * z)));
+    const s = Math.min(0.22, (1.65 * H) / (1e-9 + Math.sqrt(x * x + y * y + z * z)));
     handle[0] += s * x;
     handle[1] += s * y;
     handle[2] += s * z;
@@ -304,7 +354,7 @@ function integrate(p, prev, water, massInv, normal, grip) {
       nz = normal[k + 2];
     const dot = dx * nx + dy * ny + dz * nz;
     const pressure = dot * Math.min(0.6, 14.3 * Math.abs(dot) * weight);
-    const drag = 0.989 - 0.013 * water[i];
+    const drag = 0.99 - 0.008 * water[i];
     prev[k] = p[k];
     prev[k + 1] = p[k + 1];
     prev[k + 2] = p[k + 2];
@@ -339,12 +389,12 @@ export function createClothSolver(floor) {
   const water = new Float32Array(COUNT),
     massInv = new Float32Array(COUNT);
   const normal = new Float32Array(p.length);
-  const { solve, lambda } = createWeave(p, massInv);
-  const separate = createSelfContact(p, massInv);
+  const { solve, lambda, limitStretch } = createWeave(p, massInv);
+  const separate = createSelfContact(p, prev, massInv, water);
   const { contacts, setProps, avoidProps } = createPropContact(p, floor);
   const grip = createGrip(p, avoidProps);
 
-  function step(iterations = 4, captureAir = true) {
+  function step(iterations = 3, captureAir = true) {
     const pinned = grip.index !== -1;
     if (captureAir && !pinned) trappedAir(p, prev, water, floor);
     computeNormals(p, normal);
@@ -360,6 +410,7 @@ export function createClothSolver(floor) {
         (iterations > 6 && (iter === 4 || iter === iterations - 2))
       )
         separate();
+      if (iter === iterations - 1) limitStretch();
       constrainToDesk(p, prev, water, floor, iter === iterations - 1);
     }
     contacts();

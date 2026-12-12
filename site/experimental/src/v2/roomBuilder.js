@@ -1,3 +1,5 @@
+import { carveGranite, stoneFinish, drainGrille } from './gardenStone.js';
+import { createOilLamp } from './oilLamp.js';
 import { bookBinding, shadeBooks } from './bookBinding.js';
 /**
  * Complete 10x10 ft (3.05m x 3.05m x 2.85m) Japanese-Modern Executive Office Builder.
@@ -19,6 +21,7 @@ import { addKotatsuTop } from './kotatsu.js';
 import { addArchitectLamp } from './architectLamp.js';
 import { interimRedwood } from './domotoProxy.js';
 import { addGallery, addNameplate } from './gallery.js';
+import { finishConcrete } from './concrete.js';
 import { applyRoomLighting } from './roomLighting.js';
 import { attachRoomSources } from './roomSources.js';
 import { addKotatsuQuilt } from './kotatsuQuilt.js';
@@ -379,44 +382,7 @@ function buildZenSandGarden(textures) {
   recess.position.y = 0.003;
   garden.add(recess);
 
-  // Outer & inner stainless perimeter rails + slotted transverse grate bars
-  const rails = [
-    [0, 0.013, -gd * 0.5, gw + 0.02, 0.010, 0.014],
-    [0, 0.013,  gd * 0.5, gw + 0.02, 0.010, 0.014],
-    [-gw * 0.5, 0.013, 0, 0.014, 0.010, gd + 0.02],
-    [ gw * 0.5, 0.013, 0, 0.014, 0.010, gd + 0.02],
-    [0, 0.013, -(gd * 0.5 - borderW), gw - borderW * 2 + 0.014, 0.010, 0.012],
-    [0, 0.013,  (gd * 0.5 - borderW), gw - borderW * 2 + 0.014, 0.010, 0.012],
-    [-(gw * 0.5 - borderW), 0.013, 0, 0.012, 0.010, gd - borderW * 2 + 0.014],
-    [ (gw * 0.5 - borderW), 0.013, 0, 0.012, 0.010, gd - borderW * 2 + 0.014],
-  ];
-  for (const [rx, ry, rz, sx, sy, sz] of rails) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), steelMat);
-    m.position.set(rx, ry, rz);
-    m.receiveShadow = true;
-    garden.add(m);
-  }
-
-  // Stainless steel grate slats along all four borders
-  const slatGeoZ = new THREE.BoxGeometry(0.006, 0.009, borderW - 0.006);
-  const slatGeoX = new THREE.BoxGeometry(borderW - 0.006, 0.009, 0.006);
-  const nX = 24, nZ = 30;
-  for (let i = 0; i <= nX; i++) {
-    const px = -gw * 0.5 + (i / nX) * gw;
-    for (const sideZ of [-1, 1]) {
-      const s = new THREE.Mesh(slatGeoZ, steelMat);
-      s.position.set(px, 0.013, sideZ * (gd * 0.5 - borderW * 0.5));
-      garden.add(s);
-    }
-  }
-  for (let i = 0; i <= nZ; i++) {
-    const pz = -gd * 0.5 + (i / nZ) * gd;
-    for (const sideX of [-1, 1]) {
-      const s = new THREE.Mesh(slatGeoX, steelMat);
-      s.position.set(sideX * (gw * 0.5 - borderW * 0.5), 0.013, pz);
-      garden.add(s);
-    }
-  }
+  drainGrille(garden, gw, gd, borderW, steelMat);
 
   // Two sculptural volcanic garden rocks seated in the concentric sand rings
   const rockMat = new THREE.MeshStandardMaterial({
@@ -429,7 +395,7 @@ function buildZenSandGarden(textures) {
 
   const makeGardenRock = (seed, sx, sy, sz) => {
     // Indexed SphereGeometry ensures smooth weathered stone normals (no flat low-poly facets!)
-    const g = new THREE.SphereGeometry(1, 32, 22);
+    const g = new THREE.SphereGeometry(1, 72, 48);
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
@@ -462,9 +428,10 @@ function buildZenSandGarden(textures) {
     normalMap: textures.granite.normalMap,
     normalScale: new THREE.Vector2(0.55, 0.55),
     roughnessMap: textures.granite.roughnessMap,
-    color: 0x8a8d92,
+    color: new THREE.Color(5.2,5.55,5.75),
     roughness: 0.88,
   });
+  lanternMat.onBeforeCompile = stoneFinish;
   const lantern = new THREE.Group();
   lantern.position.set(-0.20, 0.008, 0.26);
 
@@ -485,30 +452,21 @@ function buildZenSandGarden(textures) {
     new THREE.Vector2(0.062, 0.328),
     new THREE.Vector2(0.001, 0.328),
   ];
-  const baseLathe = new THREE.Mesh(new THREE.LatheGeometry(baseProfile, 24), lanternMat);
+  const baseLathe = new THREE.Mesh(carveGranite(baseProfile), lanternMat);
   baseLathe.castShadow = true;
   baseLathe.receiveShadow = true;
   lantern.add(baseLathe);
 
-  // Warm handmade washi-paper glowing core inside carved firebox pillars (calibrated for AgX!)
-  const glowCore = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.043, 0.043, 0.092, 16),
-    new THREE.MeshStandardMaterial({
-      color: 0xffd29a,
-      emissive: new THREE.Color(1.45, 0.86, 0.34),
-      emissiveIntensity: 1.0,
-      roughness: 0.85,
-    })
-  );
-  glowCore.position.y = 0.376;
-  lantern.add(glowCore);
-
   for (let k = 0; k < 6; k++) {
     const a = (k / 6) * Math.PI * 2;
     const pillar = new THREE.Mesh(createBeveledBox(0.015, 0.104, 0.015, 0.002, 1), lanternMat);
+    const uv = pillar.geometry.attributes.uv;
+    for (let v=0;v<uv.count;v++) {
+      uv.setXY(v,(.23+.19*uv.getX(v)+.015*k)/2.2,(.631+.35*uv.getY(v))/2.2);
+    }
     pillar.position.set(Math.cos(a) * 0.058, 0.378, Math.sin(a) * 0.058);
     pillar.rotation.y = -a;
-    pillar.castShadow = true;
+    pillar.castShadow = pillar.receiveShadow = true;
     lantern.add(pillar);
   }
 
@@ -526,18 +484,15 @@ function buildZenSandGarden(textures) {
     new THREE.Vector2(0.018, 0.552),
     new THREE.Vector2(0.001, 0.566),
   ];
-  const roofLathe = new THREE.Mesh(new THREE.LatheGeometry(roofProfile, 24), lanternMat);
+  const roofLathe = new THREE.Mesh(carveGranite(roofProfile), lanternMat);
   roofLathe.castShadow = true;
   roofLathe.receiveShadow = true;
   lantern.add(roofLathe);
 
-  const lanternLight = new THREE.PointLight(0xffaa55, 0.95, 2.2, 2.0);
-  // The emitter must keep illuminating the room after its mesh is hidden.
-  lanternLight.position.copy(garden.position).add(lantern.position).add(glowCore.position);
-
   garden.add(lantern);
-
-  return { garden, lanternLight };
+  for (const material of [lanternMat, sandMat, steelMat, rockMat]) material.userData.garden = true;
+  const oil = createOilLamp(garden, lantern);
+  return { garden, lantern, oil, lanternLight: oil.light, sandBed, rock1, rock2 };
 }
 
 /**
@@ -736,7 +691,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   floor.receiveShadow = true;
   room.add(floor);
 
-  // Dark matte tactile plaster architectural walls & acoustic ceiling (real CC0 grey_plaster_02!)
+  // Matte concrete. The scan supplies fine grain on the walls and ceiling.
   const wallMat = new THREE.MeshStandardMaterial({
     map: textures.wall.map,
     normalMap: textures.wall.normalMap,
@@ -928,7 +883,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   room.add(hMidTransom);
 
   // PERMANENT BRIGHT CORPORATE HALLWAY LIGHT SPILL INTO THE OFFICE!
-  const hallwaySpot = new THREE.SpotLight(0xddeeff, 4.8, 5.8, Math.PI * 0.45, 0.68, 1.35);
+  const hallwaySpot = new THREE.SpotLight(0xddeeff, 4.8, 5.8, Math.PI * 0.45, 0.68, 2);
   hallwaySpot.position.set(HALF_W + 0.22, 2.02, hallZCenter);
   hallwaySpot.target.position.set(-0.35, 0.0, 0.18);
   // The broad etched pane is integrated into the stationary visibility
@@ -936,7 +891,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   room.add(hallwaySpot, hallwaySpot.target);
 
   // Subtle floor light-spill glow gradient on the black corporate carpet directly beneath the frosted window
-  const spillLight = new THREE.PointLight(0xd8ecff, 1.75, 3.4, 1.8);
+  const spillLight = new THREE.PointLight(0xd8ecff, 1.75, 3.4, 2);
   spillLight.position.set(HALF_W - 0.24, 0.98, hallZCenter);
   room.add(spillLight);
 
@@ -1001,6 +956,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   jamb.position.set(HALF_W-.02, doorH*.5, HALF_D-.034);
   room.add(jamb);
   const indirect = applyRoomLighting({ floor, leftWall, rearWall, ceiling });
+  finishConcrete({ leftWall, rearWall, right: [rWallFront, rWallPier, aboveDoor], ceiling });
   indirect.attachProp(addArchitectLamp(room, textures));
   indirect.attachProp(addGallery(room, textures));
   indirect.attachProp(addKotatsuTop(room, textures));
@@ -1014,7 +970,8 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   addNameplate(stand);
   architecture.push(stand);
 
-  const { garden, lanternLight } = buildZenSandGarden(textures);
+  const zen = buildZenSandGarden(textures);
+  const { garden, lanternLight } = zen;
   room.add(garden, lanternLight);
 
   const quilt = addKotatsuQuilt(room, textures, cushionMat);
@@ -1022,7 +979,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   architecture.push(quilt);
   attachRoomSources(room, [floor, leftWall, rearWall]);
 
-  // Keep each solid proxy until its own region reaches the sorted buffer.
+  // Cull the live sand bed while retaining the lamp as a room light.
   function showFallback(tree, sand) {
     bonsai.visible = tree;
     garden.visible = sand;
@@ -1034,7 +991,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     indirect,
     windowGlass,
     windowGlassUniforms,
-    lanternLight,
+    ...zen,
     hallwaySpot,
     spillLight,
     showFallback,

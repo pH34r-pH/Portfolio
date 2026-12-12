@@ -1,3 +1,4 @@
+import { microRelief } from './microRelief.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { sunAperture } from './roomSources.js';
 
@@ -124,6 +125,7 @@ function attach(mat, uniforms, elevated) {
       vec3 worktopLED = throughDesk(worktopPoint,2);
       ` + lighting
       );
+    if (mat.normalMap) microRelief(shader);
   };
   mat.customProgramCacheKey = () => key + (elevated ? '-desk-prop' : '-worktop');
   mat.needsUpdate = true;

@@ -1,3 +1,4 @@
+import { microRelief } from './microRelief.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 // Project the solar disk through both faces of the steel frame. The half-angle
@@ -61,6 +62,21 @@ const emitters = day
     if (roomSource(pointLight.position,vec3(-1.38,.384,1.30))) directLight.color *= roomLight.b;`
   );
 
+// Most light on the sand is reflected from the underside of the roof.
+// Rays escaping past the outer lip still resolve the six upright shadows.
+const garden = day.replace(point, `${point}
+  if (distance(pointLight.position,(viewMatrix*vec4(-1.38,.384,1.30,1.)).xyz)<.002) {
+    vec3 q = cameraPosition - vViewPosition*mat3(viewMatrix)-vec3(-1.38,.384,1.30);
+    float r = length(q.xz);
+    float opening = smoothstep(.10,.28,abs(sin(3.*atan(q.z,q.x))));
+    float pass = smoothstep(1.45,2.9,r/max(.01,-q.y));
+    float spill = .22+.78*pass*opening;
+    if (q.y > -.056 && q.y < .06 && r < .157) spill = 1.;
+    if (q.y > .055 || (q.y < -.056 && r < .103)) spill = 0.;
+    directLight.color *= spill;
+  }
+`);
+
 function plane(shader, uniforms, row) {
   Object.assign(shader.uniforms, uniforms);
   const sample = /* glsl */ `
@@ -90,6 +106,7 @@ function install(material, key, hook) {
     compile.call(this, shader, renderer);
     shader.fragmentShader = sunAperture + shader.fragmentShader;
     hook(shader);
+    if (material.normalMap) microRelief(shader);
   };
   material.customProgramCacheKey = () => prior + '-room-source-' + key;
   material.needsUpdate = true;
@@ -118,8 +135,9 @@ export function attachRoomSources(room, planes, loader = new THREE.TextureLoader
   function shade(material) {
     if (!material?.isMeshStandardMaterial || seen.has(material)) return;
     seen.add(material);
-    install(material, 'window', (shader) => {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', day);
+    const courtyard = material.userData.garden;
+    install(material, courtyard ? 'garden' : 'window', (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', courtyard ? garden : day);
     });
   }
   room.traverse(({ material }) => {

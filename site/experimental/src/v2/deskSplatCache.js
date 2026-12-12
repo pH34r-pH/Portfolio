@@ -85,12 +85,7 @@ function createCapture(renderer, scene, spark, texture, overlay) {
   };
 }
 
-// Reuse only the premultiplied splat pass while the tripod, lighting and
-// drawer fronts are stationary. The window, water, cloth and every other
-// live object continue rendering with their own depth on every frame.
-export function createDeskSplatCache(renderer, scene, room, desk, cabinet, architecture) {
-  const { spark } = room;
-  spark.layers.enable(SPLATS);
+function markReceivers(architecture,desk,cabinet) {
   for (const root of [
     ...architecture,
     desk.deskGroup,
@@ -98,9 +93,20 @@ export function createDeskSplatCache(renderer, scene, room, desk, cabinet, archi
     ...cabinet.drawers.map((d) => d.group),
   ]) {
     root.traverse((m) => {
-      if (m.isMesh && m.material.visible && !m.material.alphaTest) m.layers.enable(DEPTH);
+      if (!m.isMesh) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      if (mats.every(mat => mat.visible && !mat.alphaTest)) m.layers.enable(DEPTH);
     });
   }
+}
+
+// Reuse only the premultiplied splat pass while the tripod, lighting and
+// drawer fronts are stationary. The window, water, cloth and every other
+// live object continue rendering with their own depth on every frame.
+export function createDeskSplatCache(renderer, scene, room, desk, cabinet, architecture) {
+  const { spark } = room;
+  spark.layers.enable(SPLATS);
+  markReceivers(architecture,desk,cabinet);
   const { texture, overlay } = createOverlay();
   overlay.renderOrder = spark.renderOrder;
   scene.add(overlay);

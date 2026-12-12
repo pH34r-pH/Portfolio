@@ -27,7 +27,10 @@ function box(x, y, z, w, h, d, yaw = 0) {
 
 function furniture() {
   box(0, 0.396, -0.58, 1.55, 0.048, 0.82);
-  box(0, 0.2, -0.34, 0.62, 0.284, 0.038);
+  box(0, 0.2, -0.911, 0.62, 0.284, 0.038);
+  box(0, 0.357, -0.917, 0.62, 0.03, 0.055);
+  box(0, 0.047, -0.917, 0.62, 0.022, 0.055);
+  box(-0.65, 0.446, -0.878, 0.19, 0.052, 0.16, 0.08);
   for (const x of [-0.53, 0.53]) {
     box(x, 0.196, -0.58, 0.444, 0.352, 0.74);
     box(x, 0.018, -0.58, 0.48, 0.036, 0.78);
@@ -45,9 +48,9 @@ function furniture() {
     box(x, 0.035, z, 0.43, 0.07, 0.4, yaw);
   }
   box(-1.815, 1.34, 0.92, 0.028, 0.68, 0.54);
-  box(-1.58, 0.696, 0.24, 0.22, 0.36, 0.24, 0.44 * PI);
-  box(-1.58, 0.018, 0.24, 0.26, 0.018, 0.28, 0.44 * PI);
-  for (const z of [0.18, 0.3]) box(-1.58, 0.264, z, 0.03, 0.48, 0.03);
+  box(-1.58, 0.696, 0.209, 0.22, 0.36, 0.24, 0.44 * PI);
+  box(-1.58, 0.018, 0.209, 0.26, 0.018, 0.28, 0.44 * PI);
+  for (const z of [0.149, 0.269]) box(-1.58, 0.264, z, 0.03, 0.48, 0.03);
   box(-1.46, 0.21, -0.18, 0.26, 0.42, 0.26);
   box(-1.32, 0.26, -0.78, 0.64, 0.044, 0.5, 0.33);
   for (const x of [-0.26, 0.26]) {
@@ -68,8 +71,7 @@ function furniture() {
 function garden() {
   box(-1.32, 0.067, 0.86, 0.235, 0.134, 0.185, 0.6);
   box(-1.04, 0.045, 1.1, 0.17, 0.09, 0.15, -0.9);
-  // Kasa and carved firebox platform. Let the warm cylinder shine
-  // between the six pillars, even when the garden has streamed to splats.
+  // Kasa and carved firebox platform. Integrate the wick between the six pillars.
   for (const [y0, r0, y1, r1] of [
     [0.008, 0.106, 0.085, 0.05],
     [0.085, 0.05, 0.266, 0.048],
@@ -182,7 +184,7 @@ function emitter(channel, i) {
       .addScaledVector(e2, r * sin(a))
       .toArray();
   }
-  if (channel === 2) return [-1.38 + 0.043 * cos(a), 0.338 + 0.092 * t, 1.3 + 0.043 * sin(a)];
+  if (channel === 2) return [-1.38 + 0.005 * cos(a), 0.371 + 0.026 * t, 1.3 + 0.005 * sin(a)];
   let x = (s - 0.5) * (3.518 - 0.124);
   if (abs(x) > 1.129) x += 0.062 * Math.sign(x);
   return [x, 0.09 + t * 2.74, -1.83];

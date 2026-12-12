@@ -212,5 +212,6 @@ export function createDeskProjector(renderer, desk, hero, cloth, lamp, ring, mob
     paint(renderer, scene, target, dirty);
   }
   project.uniforms = uniforms;
+  project.view = scene;
   return project;
 }

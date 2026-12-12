@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import sharp from 'sharp';
 import * as THREE from 'three';
+import { finishConcrete } from '../site/experimental/src/v2/concrete.js';
 import { applyRoomLighting } from '../site/experimental/src/v2/roomLighting.js';
 import { attachRoomSources } from '../site/experimental/src/v2/roomSources.js';
 
@@ -25,6 +26,37 @@ try {
 } finally {
   globalThis.fetch = original;
 }
+
+// The side wall, narrow pier and transom must retain one common scale
+// and phase. Their finish must not shift the baked lighting coordinates.
+const wall = new THREE.MeshStandardMaterial();
+const pier = new THREE.Mesh(new THREE.PlaneGeometry(.16, 2.95), wall);
+const transom = new THREE.Mesh(new THREE.PlaneGeometry(.96, .71), wall);
+pier.position.set(1.83, 1.475, .87);
+transom.position.set(1.83, 2.595, 1.35);
+room.add(pier, transom);
+for (const { material } of [leftWall, rearWall, pier, ceiling]) {
+  material.map = new THREE.Texture();
+  material.normalMap = new THREE.Texture();
+}
+finishConcrete({ leftWall, rearWall, right: [pier, transom], ceiling });
+const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-6);
+function limits(mesh) {
+  const {uv, uv1} = mesh.geometry.attributes;
+  assert.equal(mesh.material.map.channel, 1);
+  assert.equal(mesh.material.normalMap.channel, 1);
+  assert.equal(uv.getX(0), 0);
+  assert.equal(uv.getX(1), 1);
+  close(uv1.getX(1) - uv1.getX(0), mesh.geometry.parameters.width);
+  close(uv1.getY(0) - uv1.getY(2), mesh.geometry.parameters.height);
+  return uv1;
+}
+close(limits(transom).getY(2), 2.24);
+close(limits(pier).getX(0), 2.62);
+close(limits(transom).getX(1), limits(rearWall).getX(0));
+close(limits(rearWall).getX(1), limits(leftWall).getX(0));
+assert.ok(limits(ceiling).getY(2) > 2.95);
+assert.equal(rearWall.material.aoMap.channel, 0);
 
 // The loader may finish after the first frame. Shader uniforms must be
 // shared across the three surfaces and stay valid on either side of load.
@@ -54,6 +86,11 @@ function compile(mesh) {
   return shader;
 }
 const variants = planes.map(compile);
+for (const shader of variants.slice(1)) {
+  assert.match(shader.fragmentShader, /textureGrad\(map,uv,du,dv\)/);
+  assert.equal(shader.fragmentShader.split('vec4 ridges =').length, 2);
+  assert.doesNotMatch(shader.fragmentShader, /texture2D\(normalMap,vNormalMapUv/);
+}
 const first = variants[0].uniforms;
 assert.equal(first.roomReady.value, 0);
 assert.equal(first.roomSources.value.flipY, false);
@@ -89,7 +126,9 @@ assert.ok(source(0, 0, -1.2)[3] > source(0, 0, -0.58)[3] * 2);
 // The speaker blocks the hall. The lantern cap interrupts its own
 // light while leaving other illumination on the wall available.
 assert.ok(source(1, 0.24, 0.685)[0] < 10);
-assert.ok(source(1, 1.3, 0.41)[2] > 140);
+// The narrow wick casts a pillar silhouette between two lit openings.
+assert.ok(source(1, 1.3, 0.41)[2] < 5);
+for (const z of [1.13, 1.47]) assert.ok(source(1, z, 0.41)[2] > 230);
 assert.ok(source(1, 1.3, 1.21)[2] < 5);
 assert.ok(source(2, -1.38, 0.38)[2] > 35 && source(2, -1.38, 0.95)[2] < 5);
 

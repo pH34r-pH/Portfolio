@@ -1,4 +1,4 @@
-// Two independently culled subjects. Only the lantern needs a night capture.
+// The living sand bed and oil flame replace both static garden captures.
 import * as THREE from 'three';
 import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
 import { attachSplatTransport } from './splatTransport.js';
@@ -30,7 +30,6 @@ export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, show
   const spark = createRenderer(scene, renderer, isMobile);
   const overlay = createDeskFilm(deskWetTex);
   group.add(overlay);
-  const garden = new Map();
   let tree;
   let ready = false;
   const cull = regionVisibility();
@@ -39,13 +38,12 @@ export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, show
 
   function update(dayFactor, twilight, lightning, ringVal, camera, state) {
     const { coverage } = state;
-    updateFilm(overlay.material.uniforms, dayFactor, ringVal);
+    updateFilm(overlay.material.uniforms, dayFactor, state.weather.ring);
+    overlay.material.uniforms.uTaskLight.value = .68 * state.weather.lamp;
     const visible = cull(camera);
     if (visible.tree && !tree) tree = streamRedwood(group);
     const day = Math.round(dayFactor * 512) / 512;
-    const mix = visible.garden ? twilightBlend(group, garden, day) : 0;
     colorLight(light, day, Math.round(twilight * 512) / 512, lightning, Math.round(ringVal * 512) / 512);
-    lightGarden(garden, visible.garden, mix, day, light);
     if (tree) {
       tree.mesh.visible = tree.ready && visible.tree && coverage < 1;
       if (tree.mesh.visible) {
@@ -59,10 +57,8 @@ export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, show
     // frame after decoding, or a network failure may leave only its mesh.
     const mapped = spark.display?.mapping;
     const needTree = visible.tree && coverage < 1 && !inBuffer(tree, mapped);
-    const needSand = visible.garden && !gardenMapped(garden, mapped);
-    showFallback(needTree, needSand);
-    // An offscreen region is never a loading barrier for the desk.
-    if (!ready) ready = settled(needTree, tree, needSand, garden);
+    showFallback(needTree, visible.garden);
+    if (!needTree || tree?.failed) ready = true;
   }
 
   return {
@@ -70,12 +66,6 @@ export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, show
     spark,
     overlay,
     film: overlay.material.uniforms,
-    get daySplat() {
-      return garden.get('day')?.mesh;
-    },
-    get nightSplat() {
-      return garden.get('night')?.mesh;
-    },
     isReady: () => ready,
     update,
   };
@@ -83,23 +73,6 @@ export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, show
 
 function inBuffer(record, mapped) {
   return record?.ready && record.mesh.visible && mapped?.some(({ node }) => node === record.mesh);
-}
-
-function gardenMapped(garden, mapped) {
-  return inBuffer(garden.get('day'), mapped) || inBuffer(garden.get('night'), mapped);
-}
-
-function settled(needTree, tree, needSand, garden) {
-  if (needTree && !tree?.failed) return false;
-  if (needSand) return [...garden.values()].every(({ failed }) => failed);
-  return true;
-}
-
-function twilightBlend(group, garden, day) {
-  const mix = THREE.MathUtils.smoothstep(day, 0.44, 0.56);
-  if (mix < 1 && !garden.has('night')) garden.set('night', stream(group, 'garden_night'));
-  if (mix > 0 && !garden.has('day')) garden.set('day', stream(group, 'garden_day'));
-  return mix;
 }
 
 function stream(group, name, asset = name) {
@@ -166,24 +139,6 @@ function colorLight(light, day, twilight, lightning, ring) {
       (1 - twilight * 0.16) * (1 + lightning * 0.55)
     )
     .multiplyScalar(boost);
-}
-
-function lightGarden(garden, visible, mix, day, light) {
-  // Keep one exposure opaque throughout twilight, even if streaming the
-  // other takes longer than the user's sweep across the clock face.
-  const night = garden.get('night'),
-    sun = garden.get('day');
-  const blend = !sun?.ready ? 0 : !night?.ready ? 1 : mix;
-  for (const { mesh, ready } of garden.values()) {
-    const isDay = mesh === sun?.mesh;
-    const weight = isDay ? blend : 1 - blend;
-    mesh.visible = visible && ready && weight > 0;
-    if (!mesh.visible) continue;
-    mesh.opacity = Math.min(1, weight * 2);
-    const dusk = 0.84 + 0.16 * THREE.MathUtils.smoothstep(day, 0.56, 0.86);
-    const dawn = 1 + 0.14 * THREE.MathUtils.smoothstep(day, 0.2, 0.48);
-    mesh.recolor.copy(light).multiplyScalar(isDay ? dusk : dawn);
-  }
 }
 
 function updateFilm(uniforms, day, ring) {

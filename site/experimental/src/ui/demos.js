@@ -41,13 +41,13 @@ export const DEMOS = [
     title: 'Gemstones',
     weirLabel: 'Stone',
     defaultParam: 0,
-    subtitle: 'Ten stones, three cuts.',
+    subtitle: 'Ten stones, six cuts.',
     summary:
       'Slide the river stone to change the specimen. Drag the crystal to rotate it. Choose a new cut from the open drawer.',
     whyItMatters:
       'Watch how long paths through the stone deepen its color. The intermediate colors blend between specimens.',
     specs: [],
-    contextualNote: () => 'Rotate the stone against the skyline to follow the reflections inside its facets.',
+    contextualNote: () => 'Turn the stone under the ring light to see flashes of color and tiny inclusions.',
   },
   {
     id: 'incense',
