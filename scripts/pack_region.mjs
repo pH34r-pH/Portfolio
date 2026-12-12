@@ -1,9 +1,13 @@
-// node scripts/pack_region.mjs <Spark module> <Brush PLY> <garden_day|garden_night|redwood>
+// node scripts/pack_region.mjs <Spark module> <Brush PLY> <garden_day|garden_night|redwood> [scratch-output.spz [SH degree] [opacity cutoff]]
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
-const [sparkPath, model, region] = process.argv.slice(2);
+const [sparkPath, model, region, scratch, degree, cutoff] = process.argv.slice(2);
+const maxSh = degree == null ? 2 : Number(degree);
+const opacityThreshold = cutoff == null ? .025 : Number(cutoff);
+if (![0, 1, 2].includes(maxSh) || !(opacityThreshold >= 0 && opacityThreshold < 1))
+  throw new Error('Invalid SH degree or opacity threshold');
 if (!['garden_day', 'garden_night', 'redwood'].includes(region)) throw new Error('Unknown capture');
 const { transcodeSpz, SplatFileType } = await import(pathToFileURL(sparkPath));
 const bytes = fs.readFileSync(model);
@@ -18,16 +22,23 @@ const result = await transcodeSpz({
     },
   ],
   version: 3,
-  maxSh: 2,
+  maxSh,
   fractionalBits: 15,
-  opacityThreshold: 0.025,
+  opacityThreshold,
 });
 const data = gunzipSync(result.fileBytes);
 const count = data.readUInt32LE(8);
-if (!count || count > (region === 'redwood' ? 55000 : 70000)) throw new Error('Unexpected splat count');
+if (!count || (!scratch && count > (region === 'redwood' ? 55000 : 70000))) {
+  throw new Error('Unexpected splat count');
+}
 const base = new URL('../site/experimental/assets/v17_splats/', import.meta.url);
-fs.mkdirSync(base, { recursive: true });
-fs.writeFileSync(new URL(region + '.spz', base), result.fileBytes);
+if (scratch) {
+  if (!scratch.endsWith('.spz')) throw new Error('Specify a new .spz file for the trial');
+  fs.writeFileSync(scratch, result.fileBytes, { flag: 'wx' });
+} else {
+  fs.mkdirSync(base, { recursive: true });
+  fs.writeFileSync(new URL(region + '.spz', base), result.fileBytes);
+}
 console.log(region, count, 'splats', result.fileBytes.length, 'bytes');
 
 // Cycles captures isolated on transparency lack room occlusion and adapt

@@ -1,5 +1,7 @@
 # Sanctuary Ultimate
 
+See [the close-up experiments](sanctuary-close-ups.md) for the subsequent weir contact changes, directional visibility bake and controlled splat trial. The measurements below describe the original Ultimate build.
+
 Ultimate builds on [V18](sanctuary-v18.md). Select a drawer with 1 through 4 and press **Inspect**. The camera menu adds **Inspect bonsai** (5) and **Inspect weir** (6). Pinch or use the wheel to get closer. The weir lens follows the stone from inlet to drain. It holds its position during a direct drag so panning cannot push the picked point under your finger. Use the lower slider for full travel. **Drawers** or **Desk** returns to the cabinet.
 
 ## Close inspection

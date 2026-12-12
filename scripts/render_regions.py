@@ -1,4 +1,7 @@
-"""Isolated Cycles captures. Run with -- <output> <day|night> [garden|redwood]."""
+"""Isolated Cycles captures. Run with -- <output> <day|night> [garden|redwood].
+
+For separate portrait inspection views, use render_redwood_close.py.
+"""
 import math
 from pathlib import Path
 import sys

@@ -1,0 +1,229 @@
+"""Bring a full-resolution Three.js grove export into an isolated Cycles scene."""
+import json
+import math
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Vector
+
+
+def read_batch(directory, entry):
+    """The exporter writes packed world positions, linear RGB, UV and triangle indices."""
+    path = (directory / entry["file"]).resolve()
+    n, t = entry["vertices"], entry["triangles"]
+    if path.parent != directory or min(n, t) <= 0 or path.stat().st_size != 32 * n + 12 * t:
+        raise ValueError(f"Invalid geometry entry {entry}")
+    with path.open("rb") as stream:
+        data = np.fromfile(stream, "<f4", 8 * n)
+        indices = np.fromfile(stream, "<u4", 3 * t)
+    if not np.isfinite(data).all() or indices.max() >= n:
+        raise ValueError(f"Invalid position, colour, UV or triangle index in {path}")
+    xyz, rgb, uv = np.split(data, [3 * n, 6 * n])
+    return xyz.reshape(n, 3), rgb.reshape(n, 3), uv.reshape(n, 2), indices.astype(np.int32)
+
+
+def add_mesh(entry, arrays, material):
+    xyz, rgb, uv, indices = arrays
+    n, t = len(xyz), len(indices) // 3
+    # Proper rotation (x,y,z) -> (x,-z,y) preserves the winding and the metric scale.
+    coords = xyz[:, [0, 2, 1]]
+    coords[:, 1] *= -1
+    mesh = bpy.data.meshes.new(entry["name"])
+    mesh.vertices.add(n)
+    mesh.vertices.foreach_set("co", coords.ravel())
+    mesh.loops.add(3 * t)
+    mesh.loops.foreach_set("vertex_index", indices)
+    mesh.polygons.add(t)
+    mesh.polygons.foreach_set("loop_start", np.arange(0, 3 * t, 3, dtype=np.int32))
+    mesh.polygons.foreach_set("use_smooth", np.ones(t, dtype=bool))
+    mesh.update(calc_edges=True)
+    albedo = mesh.color_attributes.new(name="albedo", type="FLOAT_COLOR", domain="POINT")
+    rgba = np.ones((n, 4), dtype=np.float32)
+    rgba[:, :3] = rgb
+    albedo.data.foreach_set("color", rgba.ravel())
+    if np.any(uv):
+        mesh.uv_layers.new(name="UVMap", do_init=False).data.foreach_set("uv", uv[indices].ravel())
+    mesh.materials.append(material)
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new(entry["name"], mesh))
+
+
+# Aligned bark fibres follow the unwrapped stem UVs. All other grain is in
+# metres, so a fleck on the slate keeps its size across different batches.
+# Each entry specifies frequency, relief in metres, roughness, thin transmission.
+SURFACE = {
+    "bark": ((115, 36, 1), .00065, .79, 0),
+    "slate": ((125, 125, 780), .00041, .66, 0),
+    "soil": ((560, 560, 560), .00065, .9, 0),
+    "litter": ((390, 390, 390), .00014, .68, 0),
+    "needles": ((360, 360, 360), .000035, .48, .18),
+    "moss": ((105, 105, 105), .000085, .64, .14),
+    "spores": ((220, 220, 220), .00003, .55, .06),
+}
+
+
+def grain_maps(tree, kind, bump, color):
+    """Restore fissures below vertex scale without applying the bark tint twice."""
+    assets = Path(__file__).resolve().parents[1] / "site" / "experimental" / "assets"
+    bark = kind == "bark"
+    path = assets / ("textures_v3/bark" if bark else "v4/grey_slate")
+    node, link = tree.nodes.new, tree.links.new
+    uv = node("ShaderNodeVectorMath")
+    uv.operation = "MULTIPLY"
+    uv.inputs[1].default_value = (2, 4, 1) if bark else (2.5, 2.5, 1)
+    link(node("ShaderNodeTexCoord").outputs["UV"], uv.inputs[0])
+
+    def sample(channel):
+        texture = node("ShaderNodeTexImage")
+        texture.image = bpy.data.images.load(f"{path}_{channel}.webp", check_existing=True)
+        if channel == "normal":
+            texture.image.colorspace_settings.name = "Non-Color"
+        link(uv.outputs[0], texture.inputs["Vector"])
+        return texture.outputs[0]
+
+    normal = node("ShaderNodeNormalMap")
+    normal.inputs["Strength"].default_value = .94 if bark else .74
+    link(sample("normal"), normal.inputs["Color"])
+    link(normal.outputs[0], bump.inputs["Normal"])
+    # Normalize the linear luminance of the two local texture sets, bounding
+    # extreme flecks to preserve headroom under grazing light.
+    luma = node("ShaderNodeRGBToBW")
+    link(sample("albedo"), luma.inputs[0])
+    tone = node("ShaderNodeMapRange")
+    tone.inputs["From Max"].default_value = .159 if bark else .049
+    tone.inputs["To Min"].default_value = .24
+    tone.inputs["To Max"].default_value = 1.93
+    link(luma.outputs[0], tone.inputs["Value"])
+    flakes = node("ShaderNodeMixRGB")
+    flakes.blend_type = "MULTIPLY"
+    flakes.inputs[0].default_value = 1
+    link(color, flakes.inputs[1])
+    link(tone.outputs[0], flakes.inputs[2])
+    return flakes.outputs[0]
+
+
+def relief(tree, kind, bsdf):
+    scale, distance, _, _ = SURFACE[kind]
+    node, link = tree.nodes.new, tree.links.new
+    coord = node("ShaderNodeTexCoord")
+    basis = node("ShaderNodeVectorMath")
+    basis.operation = "MULTIPLY"
+    basis.inputs[1].default_value = scale
+    link(coord.outputs["UV" if kind == "bark" else "Object"], basis.inputs[0])
+    grain = node("ShaderNodeTexNoise")
+    grain.inputs["Scale"].default_value = 1
+    grain.inputs["Detail"].default_value = 4
+    grain.inputs["Roughness"].default_value = .6
+    link(basis.outputs[0], grain.inputs["Vector"])
+    bump = node("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = .52
+    bump.inputs["Distance"].default_value = distance
+    link(grain.outputs["Fac"], bump.inputs["Height"])
+    link(bump.outputs[0], bsdf.inputs["Normal"])
+    ramp = node("ShaderNodeValToRGB")
+    dark, light = ramp.color_ramp.elements
+    dark.position, light.position = .27, .73
+    dark.color = (.44, .4, .38, 1) if kind == "bark" else (.73, .8, .77, 1)
+    light.color = (1.34, 1.18, 1.02, 1) if kind == "moss" else (1.2, 1.15, 1.1, 1)
+    link(grain.outputs["Fac"], ramp.inputs[0])
+    if kind in ("bark", "slate"):
+        return grain_maps(tree, kind, bump, ramp.outputs[0])
+    return ramp.outputs[0]
+
+
+def surface(kind):
+    mat = bpy.data.materials.new(kind)
+    mat.use_nodes = True
+    tree = mat.node_tree
+    node, link = tree.nodes.new, tree.links.new
+    bsdf = tree.nodes["Principled BSDF"]
+    _, _, roughness, transmission = SURFACE[kind]
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["IOR"].default_value = 1.42
+    attr = node("ShaderNodeAttribute")
+    attr.attribute_name = "albedo"
+    pigment = node("ShaderNodeMixRGB")
+    pigment.blend_type = "MULTIPLY"
+    pigment.inputs[0].default_value = 1
+    link(attr.outputs["Color"], pigment.inputs[1])
+    link(relief(tree, kind, bsdf), pigment.inputs[2])
+    link(pigment.outputs[0], bsdf.inputs["Base Color"])
+    if transmission:
+        # A small diffuse lobe on the shaded side approximates light through
+        # the interior of each chlorophyll-bearing blade.
+        thin = node("ShaderNodeBsdfTranslucent")
+        link(pigment.outputs[0], thin.inputs["Color"])
+        mix = node("ShaderNodeMixShader")
+        mix.inputs[0].default_value = transmission
+        link(bsdf.outputs[0], mix.inputs[1])
+        link(thin.outputs[0], mix.inputs[2])
+        link(mix.outputs[0], tree.nodes["Material Output"].inputs["Surface"])
+    return mat
+
+
+def daylight(scene):
+    world = bpy.data.worlds.new("Sky")
+    scene.world = world
+    world.use_nodes = True
+    background = world.node_tree.nodes["Background"]
+    background.inputs["Color"].default_value = (.76, .84, 1, 1)
+    background.inputs["Strength"].default_value = .56
+
+    def panel(name, pos, color, watts, width, height):
+        light = bpy.data.lights.new(name, "AREA")
+        light.shape = "RECTANGLE"
+        light.size, light.size_y = width, height
+        light.color, light.energy = color, watts
+        obj = bpy.data.objects.new(name, light)
+        obj.location = pos
+        obj.rotation_euler = (Vector((-1.32, .78, .61)) - obj.location).to_track_quat("-Z", "Y").to_euler()
+        scene.collection.objects.link(obj)
+
+    # The transparent capture omits the office. Supply its three principal
+    # illuminants in Blender coordinates, including the warm desk bounce.
+    panel("Window", (-.36, 1.66, 1.81), (.88, .94, 1), 110, 1.35, 1.2)
+    panel("Room fill", (-1.85, -.13, 1.37), (1, .94, .86), 30, .88, 1.15)
+    panel("Desk bounce", (-1, .05, .37), (1, .84, .69), 5, .93, .45)
+
+
+def write_seeds(path, batches):
+    seeds = np.concatenate(batches)
+    header = (
+        f"ply\nformat binary_little_endian 1.0\nelement vertex {len(seeds)}\n"
+        "property float x\nproperty float y\nproperty float z\n"
+        "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n"
+    )
+    with path.open("wb") as stream:
+        stream.write(header.encode("ascii"))
+        seeds.tofile(stream)
+
+
+def build(regions, directory, root):
+    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    total = sum(batch["vertices"] for batch in manifest)
+    if not total:
+        raise ValueError("Empty grove master")
+    regions.v.clear_scene()
+    regions.v.configure_cycles_cuda()
+    scene = bpy.context.scene
+    scene.render.use_persistent_data = True
+    materials = {kind: surface(kind) for kind in {batch["kind"] for batch in manifest}}
+    # Retain the original Three.js frame in the PLY. Use actual reflectance
+    # instead of the unconnected default values of a shader's input sockets.
+    rng = np.random.default_rng(1391960)
+    seeds = []
+    for entry in manifest:
+        arrays = read_batch(directory, entry)
+        add_mesh(entry, arrays, materials[entry["kind"]])
+        xyz, rgb = arrays[:2]
+        count = min(len(xyz), 1024 + math.ceil(120000 * len(xyz) / total))
+        ids = rng.choice(len(xyz), count, replace=False)
+        sample = np.empty(count, dtype=[("p", "<f4", 3), ("rgb", "u1", 3)])
+        sample["p"] = xyz[ids]
+        linear = np.clip(rgb[ids], 0, 1)
+        srgb = np.where(linear < .0031308, 12.92 * linear, 1.055 * linear ** (1 / 2.4) - .055)
+        sample["rgb"] = np.rint(255 * srgb)
+        seeds.append(sample)
+    write_seeds(root / "points3d.ply", seeds)
+    daylight(scene)
+    print(f"Loaded {total:,} vertices in {len(manifest)} batches", flush=True)
