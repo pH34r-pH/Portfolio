@@ -40,7 +40,7 @@ export function createTextureLibrary(renderer, isMobile = false) {
   function loadTex(base, filename, { srgb = false, repeat = [1, 1], clamp = false } = {}) {
     const key = `${base}${filename}:${srgb}:${repeat[0]}x${repeat[1]}:${clamp}`;
     if (cache.has(key)) return cache.get(key);
-    const onDemand = /^(books_|bark_|frosted_|sand_(albedo|roughness))/.test(filename);
+    const onDemand = /^(books_|bark_|frosted_|sand_albedo)/.test(filename);
     const tex = onDemand ? deferred(base + filename, filename) : loader.load(base + filename);
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
@@ -89,7 +89,6 @@ export function createTextureLibrary(renderer, isMobile = false) {
     sand: {
       map: loadTex(TEX_V3, 'sand_albedo.webp', { srgb: true, clamp: true }),
       normalMap: loadTex(TEX_V3, 'sand_normal.webp', { clamp: true }),
-      roughnessMap: loadTex(TEX_V2, 'sand_roughness.webp', { clamp: true }),
     },
     bark: {
       map: loadTex(TEX_V3, 'bark_albedo.webp', { srgb: true, repeat: [2, 4] }),

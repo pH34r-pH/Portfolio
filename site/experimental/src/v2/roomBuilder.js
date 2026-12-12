@@ -362,13 +362,14 @@ function buildZenSandGarden(textures) {
   const gd = 1.32;
   garden.position.set(gx, 0, gz);
 
-  // Raked white-grey Shirakawa zen sand plane (soft natural crushed-granite relief)
+  // Warm the same shader variant as the sculpted bed. A corner of the
+  // garden can enter the portrait frustum during a drawer transition.
+  // The dynamic albedo and normal maps are still built only on first view.
   const sandMat = new THREE.MeshStandardMaterial({
     map: textures.sand.map,
     normalMap: textures.sand.normalMap,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughnessMap: textures.sand.roughnessMap,
-    color: 0xdad6cc,
+    vertexColors: true,
+    color: 0xf6f4ed,
     roughness: 0.94,
     metalness: 0.0,
   });

@@ -180,11 +180,7 @@ export function createSandRelief(sandBed, field) {
   sandBed.geometry = geometry;
   const material = sandBed.material;
   material.map = crushedGranite();
-  material.roughnessMap = null;
   material.normalMap = normals;
-  material.normalScale.set(1, 1);
-  material.color.setHex(0xf6f4ed);
-  material.vertexColors = true;
   material.needsUpdate = true;
   return () => sculpt(field, geometry, normals, ambient);
 }
