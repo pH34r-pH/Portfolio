@@ -1456,7 +1456,7 @@ async function bootstrap() {
     return [...roomKey, activeDemoIdx, weirSplash.body.index, Math.round(weirX * 2048)].join('/');
   }
   const prepareDrawer = prepareMaterials(renderer, scene, camera, hero, {
-    mirrorView: mirror.view, filters: projectDesk.view, cutSample: cabinet.cuts[0],
+    mirrorView: mirror.view, filters: projectDesk.view, cutSample: cabinet.cuts[0], garden: office.garden,
   });
   let fpsAccum = 0;
   let fpsFrames = 0;

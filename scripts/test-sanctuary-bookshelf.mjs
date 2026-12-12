@@ -88,6 +88,19 @@ const tilted = sample(3, leaning.x, 70);
 assert.ok(tilted[1] > 0 && tilted[2] > tilted[1]);
 assert.ok(sample(1, -520, 100)[3] < sample(1, -110, 15)[3]);
 assert.equal(caseGroup.children.length, 6);
+
+// A pan just above a row touches the broad bounding sphere but not the
+// books. It must not typeset a single jacket or request a texture upload.
+const row = caseGroup.children[0];
+caseGroup.updateMatrixWorld();
+const pan = new THREE.OrthographicCamera(-.7,.7,.08,-.08,.01,4);
+pan.position.set(0,row.position.y+row.geometry.boundingBox.max.y+.12,1);
+pan.updateMatrixWorld();
+const clip = new THREE.Matrix4().multiplyMatrices(pan.projectionMatrix,pan.matrixWorldInverse);
+assert.ok(new THREE.Frustum().setFromProjectionMatrix(clip).intersectsObject(row));
+row.onBeforeRender(null,caseGroup,pan);
+assert.equal(row.material.map.version,0);
+
 let triangles = 0;
 for (const { geometry, material } of caseGroup.children) {
   assert.equal(material.map.image, null, 'do not rasterize unseen shelves');

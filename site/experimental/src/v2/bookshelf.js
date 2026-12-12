@@ -144,7 +144,14 @@ function addRow(group, books, row, y) {
   mesh.castShadow = mesh.receiveShadow = true;
   // Compile with the other visible materials but typeset a shelf only on
   // its first camera pass. Shadow passes do not need the printed jackets.
-  mesh.onBeforeRender = (renderer) => {
+  // Long shelves have loose bounding spheres. During the drawer camera
+  // move the sphere enters frame even when the entire row is offscreen.
+  // Test the tight local bounds before rasterizing or uploading a cover.
+  const clip = new THREE.Matrix4();
+  const frustum = new THREE.Frustum();
+  mesh.onBeforeRender = (renderer, scene, camera) => {
+    clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(mesh.matrixWorld);
+    if (!frustum.setFromProjectionMatrix(clip).intersectsBox(mesh.geometry.boundingBox)) return;
     const touch = globalThis.matchMedia?.('(pointer:coarse)').matches;
     const limit = Math.min(renderer.capabilities.maxTextureSize, touch ? 2048 : Infinity);
     map.image = printRun(books, size.width, size.height, limit);
