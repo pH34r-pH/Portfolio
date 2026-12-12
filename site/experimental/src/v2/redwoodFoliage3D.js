@@ -98,7 +98,7 @@ function populateSprig(sprig, archId) {
     for (const side of [-1, 1]) {
       const d = [side * 0.22 + fb * 0.35 + rRange(-0.1, 0.1), rRange(0.0, 0.22), 0.96];
       const length = side < 0 ? rRange(0.16, 0.28) : rRange(0.15, 0.26);
-      const width = rRange(0.024, 0.036);
+      const width = rRange(0.017, 0.026);
       const curve = [rRange(-0.2, 0.2), 0.03, rRange(-0.04, 0.04)];
       addNeedle(sprig, tip, d, [length, width, 0.013], side < 0 ? 0.94 : 0.96, curve);
     }
@@ -174,7 +174,7 @@ function addNeedle(sprig, origin, axis, dimensions, freshness, curve) {
   const [rollRad, curveBow, curveLat] = curve;
   const { pushVert, pushTri, anatomy, folded, rRange } = sprig;
   const [fx, fy, fz, rx2, ry2, rz2, ux2, uy2, uz2] = rolledFrame(axis, rollRad);
-  const midFrac = 0.44 + rRange(-0.06, 0.08);
+  const midFrac = 0.55 + rRange(-0.08, 0.08);
   const bX = ox,
     bY = oy,
     bZ = oz;
@@ -190,7 +190,7 @@ function addNeedle(sprig, origin, axis, dimensions, freshness, curve) {
   const fMid = isCopper ? 1.25 : Math.min(1.0, freshness * 0.9 + 0.06);
   const fTip = isCopper ? 1.25 : Math.min(1.0, freshness * 1.05 + 0.14);
 
-  const bw = halfW * 0.42;
+  const bw = halfW * 0.57;
   const bt = halfThick * 0.85;
   const bRing = [
     pushVert(bX + ux2 * bt, bY + uy2 * bt, bZ + uz2 * bt, fBase, 0.94, 0.0),
@@ -242,8 +242,8 @@ function addNeedlePair(sprig, archId, i, t, fb, env, base) {
     const lenVar = rRange(0.58, 1.44) * (archId === 2 ? 0.84 : 1.0);
     const widVar = rRange(0.72, 1.36);
     const nLen = (0.22 + 0.26 * env) * lenVar;
-    const nHalfW = (0.024 + 0.013 * env) * widVar;
-    const nHalfT = (0.011 + 0.004 * env) * rRange(0.78, 1.28);
+    const nHalfW = (0.016 + 0.010 * env) * widVar;
+    const nHalfT = (0.006 + 0.003 * env) * rRange(0.78, 1.28);
 
     // Occasional weathered dry copper-brown winter needle near base of gnarled spurs!
     const isCopper = archId === 2 && i < 3 && rand() < 0.24;

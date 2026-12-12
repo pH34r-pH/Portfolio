@@ -42,7 +42,7 @@ async function assemble() {
     assert.equal(requests.length, 0, 'distant and backward views request no geometry');
     pose(1.4, 45, 1);
     for (let tries = 0; !scene.children.length && tries < 150; tries++) await delay(20);
-    assert.deepEqual(requests.sort(), ['moss_tufts.bin', 'redwood_sprigs.bin']);
+    assert.deepEqual(requests.sort(), ['grove_visibility.bin', 'moss_tufts.bin', 'redwood_sprigs.bin']);
     const group = scene.getObjectByName('Redwood | near field');
     assert.ok(group, 'the streamed grove was assembled');
     pose(0.82, 50, 1);
@@ -112,6 +112,27 @@ function checkShoots() {
   }
 }
 checkShoots();
+
+// The offline light field stays registered to plant sockets as the
+// camera switches between folded and solid meshes and changes its crop.
+function lightSamples() {
+  const rows = [];
+  for (const mesh of batches) {
+    const { aLightBase, aLightTip, aBlade } = mesh.geometry.attributes;
+    assert.equal(Boolean(aLightTip), Boolean(aBlade));
+    assert.equal(aLightBase.count, mesh.instanceMatrix.count);
+    for (let i = 0; i < mesh.count; i++) {
+      const transform = mesh.instanceMatrix.array.subarray(16 * i, 16 * i + 15);
+      rows.push([transform.join(','), aLightBase.getX(i), aLightTip?.getX(i)]);
+    }
+  }
+  return rows.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+const referenceLights = lightSamples();
+const changing = referenceLights.filter(([, code]) => (code & 15) !== ((code >> 12) & 15));
+assert.ok(changing.length > 1500, 'morning and afternoon cast different shadows');
+const partial = referenceLights.filter(([, base, tip]) => tip !== undefined && base !== tip);
+assert.ok(partial.length > 1200, 'sprig bases and tips have independent sun and lamp access');
 const full = totals();
 assert.equal(full.instances, 8481 + 2633);
 const versions = batches.map((m) => m.instanceMatrix.version);
@@ -123,6 +144,7 @@ assert.deepEqual(
 );
 pose(0.82, 50, 0);
 const low = totals();
+assert.deepEqual(lightSamples(), referenceLights);
 assert.equal(low.instances, full.instances);
 assert.ok(low.triangles < full.triangles * 0.83);
 pose(0.54, 14, 1);

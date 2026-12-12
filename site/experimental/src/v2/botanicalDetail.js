@@ -1,7 +1,7 @@
 import { edgeBedding } from './groveBedding.js';
 import { staggerShoots, leader, addCrown } from './groveGrowth.js';
 import { createCanopyView } from './canopyView.js';
-import { canopyMaterial } from './canopyLight.js';
+import { canopyMaterial, loadGroveVisibility } from './canopyLight.js';
 // Close-up surfaces for build_v4_cycles_room.py's Domoto redwood grove.
 // All geometry is in Three.js metres. The binaries already use (X,Z,-Y)
 // relative to Blender. Only the parametric surfaces need a table offset.
@@ -112,6 +112,50 @@ function moundBoundary() {
   return radii;
 }
 
+// A few spent redwood needles catch in low pockets of moss. Both
+// ends follow the local slope, with one end lodged in the humus.
+function castNeedles(soil) {
+  for (let i = 0; i < 295; i++) {
+    const x = -0.018 + 0.231 * sin(i * 41.43);
+    const z = 0.136 * cos(i * 31.79);
+    if (weight(x, z) < 0.04 || rootShade(x, z) < 0.32) continue;
+    const angle = 0.13 * i + 1.7 * sin(84 * x + 32 * z);
+    const ca = cos(angle), sa = sin(angle);
+    const length = 0.014 + 0.007 * sin(i * 19.1);
+    const width = 0.00072 + 0.00026 * cos(i * 17.3);
+    const bend = 0.0014 * sin(1.3 * i);
+    const tint = 0.78 + 0.38 * cos(2.4 * i);
+    function point(u, v, lift, shade) {
+      const px = x + u * length * ca - v * sa;
+      const pz = z + u * length * sa + v * ca;
+      const y = mossY(px, pz) + lift;
+      const c = shade * tint;
+      return soil.point(X + px, y, Z + pz, [0.145 * c, 0.057 * c, 0.012 * c], 0, 0);
+    }
+    const base = point(0, 0, -0.0007, 0.28);
+    const left = point(0.45, bend + width, 0.0045, 0.71);
+    const right = point(0.42, bend - width, 0.0043, 0.48);
+    const ridge = point(0.55, bend, 0.0053, 1.1);
+    const tip = point(1, 0, 0.002 + 0.002 * sin(i), 0.64);
+    soil.tri(base, left, ridge);
+    soil.tri(base, ridge, right);
+    soil.tri(left, tip, ridge);
+    soil.tri(ridge, tip, right);
+  }
+}
+
+function cushionPoint(soil, x, z, drop = 0) {
+  // Break up the smooth skirt between the rooted shoots. Small crumbs
+  // deepen to umber on the dry fringe and olive inside the cushion.
+  const fleck = sin(681 * x - 379 * z) * cos(276 * x + 745 * z);
+  const patch = sin(101 * x - 58 * z) * cos(56 * x + 94 * z);
+  const green = smooth(weight(x, z) + patch * 0.09, 0, 0.19);
+  const shade = rootShade(x, z) * (0.87 + 0.31 * patch + 0.32 * fleck) * (drop ? 0.4 : 1);
+  const c = [0.036 - 0.016 * green, 0.022 + 0.028 * green, 0.008 + 0.002 * green];
+  const y = mossY(x, z) + 0.00072 * fleck - drop;
+  return soil.point(X + x, y, Z + z, c.map((v) => shade * v), x, z);
+}
+
 async function ground(textures) {
   const soil = batch(),
     slate = batch();
@@ -127,23 +171,19 @@ async function ground(textures) {
       }
     }
   }
-  const soilPoint = (x, z, drop = 0) => {
-    const shade =
-      rootShade(x, z) * (0.87 + 0.12 * sin(101 * x - 58 * z) * cos(56 * x + 94 * z)) * (drop ? 0.5 : 1);
-    return soil.point(X + x, mossY(x, z) - drop, Z + z, [0.012 * shade, 0.024 * shade, 0.006 * shade], x, z);
-  };
-  let prev = [soilPoint(0, 0)];
+  let prev = [cushionPoint(soil, 0, 0)];
   for (let i = 1; i <= 41; i++) {
     // Denser samples where the mound rounds over.
     const fraction = sin((min(i, 40) * Math.PI) / 80);
     const ring = radii.map((r, k) => {
       const a = (TAU * k) / sides;
-      return soilPoint(r * fraction * cos(a), r * fraction * sin(a), i === 41 ? 0.007 : 0);
+      return cushionPoint(soil, r * fraction * cos(a), r * fraction * sin(a), i === 41 ? 0.007 : 0);
     });
     connect(soil, prev, ring);
     prev = ring;
     if (i % 12 === 0) await yieldFrame();
   }
+  castNeedles(soil);
   edgeBedding(soil, radii, bed, X, Z);
   await yieldFrame();
   // Only the exposed cleft edge is needed, tucked under the organic
@@ -192,7 +232,9 @@ async function ground(textures) {
 
 function barkCleft(a, t, phase) {
   const grain = 13 * a + phase + 1.2 * sin(13 * t + 4 * a) + 0.5 * sin(28 * t + 3 * a);
-  return pow(0.5 + 0.5 * sin(grain), 5);
+  const split = .5 + .5 * cos(6 * a - 34 * t + phase + 1.1 * sin(9 * a + 5 * t));
+  const secondary = sin(2 * grain + 1.6 * sin(19 * a + t * 31));
+  return pow(.5 + .5 * sin(grain), 5) * (.47 + .56 * split) + .42 * split * pow(.5 + .5 * secondary, 4);
 }
 
 function branchBuilder(bark) {
@@ -224,21 +266,21 @@ function branchBuilder(bark) {
         // Deeper, narrow longitudinal clefts have darker exposed fibres.
         // They twist slowly along the bole and split near the root crown.
         const split = trunk ? barkCleft(a, t, phase) : 0.5 * barkCleft(a, t * 0.2, phase);
-        const r = radii[i] * (1 + 0.17 * fissure - 0.072 * split) * (1 + flare);
+        const r = radii[i] * (1 + 0.15 * fissure - 0.096 * split) * (1 + flare);
         const q = p
           .clone()
           .addScaledVector(u, r * cos(a))
           .addScaledVector(v, r * sin(a));
         const shade =
-          (trunk ? 0.64 + 0.26 * smooth(t, 0.02, 0.48) : 0.68) * (0.94 + 0.31 * fissure) * (1 - 0.48 * split);
+          (trunk ? 0.64 + 0.26 * smooth(t, 0.02, 0.48) : 0.68) * (0.94 + 0.31 * fissure) * (1 - 0.59 * split);
         row.push(
           bark.point(
             q.x,
             q.y,
             q.z,
             [shade, 0.81 * shade, 0.7 * shade],
-            (0.5 * s) / n + phase,
-            distance * 1.26 + phase * 0.3
+            s / n + phase + .014 * sin(6 * a + 34 * t + phase),
+            distance * 3.15 + phase * 0.3 + .023 * sin(a * 4 - 11 * t)
           )
         );
         if (last && s) {
@@ -417,7 +459,7 @@ function yieldFrame() {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-export async function loadGrove(textures, uniforms) {
+export async function buildGroveGeometry(textures, uniforms) {
   let layout;
   const [moss, needles] = await Promise.all([
     loadTrue3DKyotoMoss(uniforms, canopyMaterial(uniforms, true), yieldFrame),
@@ -441,6 +483,15 @@ export async function loadGrove(textures, uniforms) {
   const trunks = await wood(textures, layout);
   group.add(trunks, sporeStalks(moss));
   await yieldFrame();
+  return { group, moss, needles, trunks };
+}
+
+export async function loadGrove(textures, uniforms) {
+  const [{ group, moss, needles, trunks }, applyVisibility] = await Promise.all([
+    buildGroveGeometry(textures, uniforms),
+    loadGroveVisibility(),
+  ]);
+  applyVisibility(moss, needles);
   shadeGrove(moss, needles, trunks);
   await yieldFrame();
   const materials = new Set();
