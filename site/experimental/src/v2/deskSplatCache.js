@@ -1,0 +1,137 @@
+import * as THREE from 'three';
+
+function createOverlay() {
+  const texture = new THREE.WebGLRenderTarget(1, 1, {
+    type: THREE.HalfFloatType,
+    depthTexture: new THREE.DepthTexture(1, 1),
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+  });
+  const overlay = new THREE.Mesh(
+    new THREE.PlaneGeometry(2, 2),
+    new THREE.ShaderMaterial({
+      uniforms: {
+        color: { value: texture.texture },
+        zBuffer: { value: texture.depthTexture },
+        roomLimit: { value: 1 },
+      },
+      transparent: true,
+      premultipliedAlpha: true,
+      depthWrite: false,
+      vertexShader: `
+      varying vec2 screen;
+      void main() { screen = uv; gl_Position = vec4(position.xy,0.,1.); }
+    `,
+      fragmentShader: `
+      uniform sampler2D color, zBuffer;
+      uniform float roomLimit;
+      varying vec2 screen;
+      void main() {
+        vec4 c = texture2D(color,screen);
+        if (c.a < .0001) discard;
+        // A splat over the drawer backer passes at its surface depth. A
+        // closer live object (such as the linen) can still obscure it.
+        gl_FragDepth = min(roomLimit,texture2D(zBuffer,screen).r) - .0000003;
+        gl_FragColor = c;
+      }
+    `,
+    })
+  );
+  overlay.frustumCulled = false;
+  overlay.visible = false;
+  return { texture, overlay };
+}
+
+const SPLATS = 2,
+  DEPTH = 3;
+function createCapture(renderer, scene, spark, texture, overlay) {
+  const depth = new THREE.MeshBasicMaterial({ colorWrite: false });
+  const clearColor = new THREE.Color();
+  return function capture(camera, w, h) {
+    texture.setSize(w, h);
+    const mask = camera.layers.mask,
+      clear = renderer.autoClear;
+    const shadows = renderer.shadowMap.autoUpdate,
+      target = renderer.getRenderTarget();
+    const alpha = renderer.getClearAlpha();
+    renderer.getClearColor(clearColor);
+    const override = scene.overrideMaterial;
+    try {
+      renderer.shadowMap.autoUpdate = false;
+      renderer.autoClear = false;
+      renderer.setRenderTarget(texture);
+      renderer.setClearColor(0, 0);
+      renderer.clear();
+      camera.layers.set(DEPTH);
+      scene.overrideMaterial = depth;
+      renderer.render(scene, camera);
+      scene.overrideMaterial = override;
+      camera.layers.set(SPLATS);
+      spark.autoUpdate = false;
+      renderer.render(scene, camera);
+      const { near, far } = camera;
+      // The city begins behind the room, so the backdrop remains visible
+      // through the window and the room still occludes passing aircraft.
+      overlay.material.uniforms.roomLimit.value = (far * (1 - near / 5)) / (far - near);
+    } finally {
+      spark.autoUpdate = true;
+      camera.layers.mask = mask;
+      scene.overrideMaterial = override;
+      renderer.setRenderTarget(target);
+      renderer.setClearColor(clearColor, alpha);
+      renderer.autoClear = clear;
+      renderer.shadowMap.autoUpdate = shadows;
+    }
+  };
+}
+
+// Reuse only the premultiplied splat pass while the tripod, lighting and
+// drawer fronts are stationary. The window, water, cloth and every other
+// live object continue rendering with their own depth on every frame.
+export function createDeskSplatCache(renderer, scene, room, desk, cabinet) {
+  const { spark } = room;
+  spark.layers.enable(SPLATS);
+  for (const root of [desk.deskGroup, ...cabinet.drawers.map((d) => d.group)]) {
+    root.traverse((m) => {
+      if (m.isMesh && m.material.visible && !m.material.alphaTest) m.layers.enable(DEPTH);
+    });
+  }
+  const { texture, overlay } = createOverlay();
+  overlay.renderOrder = spark.renderOrder;
+  scene.add(overlay);
+  const capture = createCapture(renderer, scene, spark, texture, overlay);
+  const position = new THREE.Vector3();
+  const rotation = new THREE.Quaternion();
+  let lastKey = '',
+    stable = 0;
+  return function update(camera, rt, enabled) {
+    const key = [
+      rt.width,
+      rt.height,
+      camera.fov,
+      ...cabinet.drawers.map((d) => d.group.position.z),
+      ...room.group.children
+        .filter((m) => m.visible && m.numSplats)
+        .map((m) => [m.id, m.recolor.r, m.recolor.g, m.recolor.b, m.opacity].join('/')),
+      cabinet.drawers[0].skin?.numSplats,
+    ].join('|');
+    const changed =
+      !enabled ||
+      key !== lastKey ||
+      camera.position.distanceToSquared(position) > 1e-10 ||
+      1 - Math.abs(rotation.dot(camera.quaternion)) > 1e-11;
+    if (changed) {
+      lastKey = key;
+      stable = 0;
+      overlay.visible = false;
+      spark.visible = true;
+      position.copy(camera.position);
+      rotation.copy(camera.quaternion);
+    } else if (!overlay.visible && ++stable >= 4) {
+      capture(camera, rt.width, rt.height);
+      spark.visible = false;
+      overlay.visible = true;
+    }
+    return overlay.visible;
+  };
+}

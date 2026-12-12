@@ -69,7 +69,7 @@ export class GlassPaneController {
     const vatBtn = document.createElement('button');
     vatBtn.type = 'button';
     vatBtn.className = 'fabric-chip fabric-chip--vat';
-    vatBtn.innerHTML = `<span class="fabric-dot" style="background:#1ea4ff;box-shadow:0 0 6px #1ea4ff"></span><span>INSPECT VAT</span>`;
+    vatBtn.innerHTML = `<span class="fabric-dot" style="background:#1ea4ff;box-shadow:0 0 6px #1ea4ff"></span><span>Original cloth recording</span>`;
     vatBtn.title = 'Inspect raw 3W×H grayscale luma Geometry Video stream & UV grid overlay';
     vatBtn.addEventListener('click', () => {
       if (this.onInspectToggle) this.onInspectToggle();
@@ -100,9 +100,9 @@ export class GlassPaneController {
   }
 
   setLayoutMode(isMobile) {
-    this.isMobile = isMobile;
-    this.paneEl.classList.toggle('is-mobile', isMobile);
-    this.paneEl.classList.toggle('is-expanded', isMobile && this.mobileExpanded);
+    this.isMobile = true;
+    this.paneEl.classList.toggle('is-mobile', true);
+    this.paneEl.classList.toggle('is-expanded', this.mobileExpanded);
     if (this.sheetToggleBtn) {
       this.sheetToggleBtn.setAttribute('aria-expanded', this.mobileExpanded ? 'true' : 'false');
     }
@@ -128,7 +128,7 @@ export class GlassPaneController {
       this.slide.target = this.visible ? 1.0 : 0.0;
     }
 
-    this.codeEl.textContent = `DEMO ${demo.code} // HIGH-RISE SANCTUARY`;
+    this.codeEl.textContent = `${demo.code}   /   Sanctuary`;
     this.titleEl.textContent = demo.title;
     this.subtitleEl.textContent = demo.subtitle;
     this.summaryEl.textContent = demo.summary;
@@ -181,7 +181,7 @@ export class GlassPaneController {
   updateContextual(param) {
     if (!this.currentDemo) return;
     const pct = Math.round(param * 100);
-    this.weirReadoutEl.textContent = `${pct.toString().padStart(3, '0')}%`;
+    if(this.currentDemo.id!=='prism') this.weirReadoutEl.textContent = `${pct}%`;
 
     const note = this.currentDemo.contextualNote(param);
     if (note !== this.lastContextText) {

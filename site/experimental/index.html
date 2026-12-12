@@ -10,7 +10,7 @@
   <meta property="og:url" content="https://tyharbin.com/experimental/" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#07090e" />
-  <meta name="description" content="Experimental physical-space portfolio sanctuary by Tyler Harbin-Giuntoli — Geometry Video cloth, inky ferrofluid, refractive crystal prism, shallow-water weir, and live high-rise skyline." />
+  <meta name="description" content="Experimental physical-space portfolio sanctuary by Tyler Harbin-Giuntoli — interactive linen, magnetic ferrofluid, refractive gems, sandalwood incense, a flowing weir, and live high-rise skyline." />
   <title>Experimental Sanctuary // Tyler J.H.G.</title>
   <link rel="stylesheet" href="/experimental/styles.css" />
   <script type="importmap">
@@ -38,12 +38,17 @@
       <span class="hud-divider">|</span>
       <span class="brand-sub">SANCTUARY</span>
     </a>
-    <div class="hud-telemetry">
+    <div class="main-tools">
+      <button class="hud-btn" id="btn-focus" type="button">Inspect</button>
+      <button class="hud-btn" id="btn-walk" type="button">Walk</button>
+      <button id="btn-ring" class="hud-btn" type="button" title="Toggle camera ring light (R)">Ring off</button>
+      <details id="camera-menu">
+      <summary aria-label="Camera and settings" title="Camera and settings">&bull;&bull;&bull;</summary>
+      <div class="hud-telemetry">
       <span id="hud-vat-status" class="hud-pill hud-desktop-only">LOADING VAT…</span>
       <button id="btn-view" class="hud-btn" type="button" title="Switch room camera angle: Desk, Office, Zen Garden, Street (V)">VIEW: DESK</button>
       <button id="btn-weather" class="hud-btn" type="button" title="Sync real local weather via geolocation or cycle barometer (W)">WX: CLEAR</button>
       <button id="btn-feed" class="hud-btn is-active" type="button" title="Switch camera feed mode: LIVE TOKYO remote cam vs HD HYPERREAL (F)">FEED: LIVE TOKYO</button>
-      <button id="btn-ring" class="hud-btn" type="button" title="Toggle camera-mounted LED ring light (R)">RING: OFF</button>
       <button id="btn-camera" class="hud-btn" type="button" title="Switch camera lens & window reflection (C)">CAM: HD CAM</button>
       <button id="btn-labels" class="hud-btn hud-desktop-only" type="button" title="Toggle diegetic 3D control labels: Hover-only vs Always visible (L)">LABELS: HOVER</button>
       <button id="btn-gyro" class="hud-btn" type="button" hidden title="Toggle subtle phone orientation parallax">GYRO: OFF</button>
@@ -52,7 +57,10 @@
       <button id="btn-pane" class="hud-btn is-active hud-desktop-only" type="button" title="Toggle contextual etched glass pane (G)">GLASS: OPEN</button>
       <button id="btn-sound" class="hud-btn is-active" type="button" title="Toggle procedural WebAudio foley">SOUND: ON</button>
     </div>
+      </details>
+    </div>
   </header>
+  <div id="gem-tray" hidden role="group" aria-label="Choose a cut from the gemstone drawer"></div>
 
   <!-- Subtle Mobile Orientation Parallax Permission Prompt -->
   <div id="motion-prompt" class="motion-prompt" role="dialog" aria-label="Enable motion parallax" hidden>
@@ -76,12 +84,12 @@
     <div class="pane-header">
       <span id="pane-code" class="etch-kicker">DEMO 01 // HIGH-RISE SANCTUARY</span>
       <div class="weir-badge">
-        <span id="weir-label" class="weir-badge-k">VEIL PHASE</span>
+        <span id="weir-label" class="weir-badge-k">Drop</span>
         <span id="weir-readout" class="weir-badge-v">042%</span>
       </div>
     </div>
 
-    <h1 id="pane-title" class="etch-title">GEOMETRY VIDEO CLOTH</h1>
+    <h1 id="pane-title" class="etch-title">Handkerchief</h1>
     <p id="pane-subtitle" class="etch-subtitle">3W×H Luma-Packed Cloth VAT · Selectable Organic Weaves</p>
 
     <div id="fabric-row" class="fabric-row" role="group" aria-label="Select fabric finish"></div>

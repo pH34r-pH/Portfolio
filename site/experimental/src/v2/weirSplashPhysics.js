@@ -1,43 +1,30 @@
-/**
- * V10 Responsive Shallow-Water Slosh, Ballistic 3D Splash Droplets & Dynamic Drying Wetness Engine.
- *
- * - Runs a real-time 64x12 2D shallow-water heightfield inside the desk weir trough (1.03m x 0.152m)
- *   with reflective titanium wall boundaries, weir bow-wave displacement, direct tap/swipe splashes,
- *   and subtle phone-tilt sloshing.
- * - Spawns gleaming 3D ballistic water droplets (InstancedMesh, 180 beads) whenever waves crest
- *   the rim or the user swipes/sloshes the weir fast.
- * - Tracks impacts on the Resolute granite desktop, walnut edge, river stones, clock, barometer,
- *   carpet, and front zabuton pillow — painting into a live 128x128 wetness DataTexture (`wetTex`)
- *   that visibly darkens & glosses wet surfaces and organically dries from the edges inward over ~6-12s!
- */
-
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { DESK_Y, DESK_Z, WEIR_Z } from './deskBuilder.js';
+import { addWeirCircuit, INLET_X, INLET_Z, DRAIN_X, DRAIN_Z } from './weirCircuit.js';
+import { SurfaceFilm, createDroplets } from './weirSurface.js';
 
 const NX = 96;
-const NZ = 20;
+const NZ = 16;
 const TROUGH_W = 1.03;
 const TROUGH_D = 0.152;
 const TROUGH_HALF_W = TROUGH_W * 0.5;
 const TROUGH_HALF_D = TROUGH_D * 0.5;
 
-// Wetness map world bounds (must match v4RoomLoader.js shader: X in [-1.15, 1.15], Z in [-1.15, 0.45])
-const WET_RES = 128;
-const WET_MIN_X = -1.15;
-const WET_SPAN_X = 2.30;
-const WET_MIN_Z = -1.15;
-const WET_SPAN_Z = 1.60;
+// Finite volumes. h in metres, face velocities in m/s, all exchanged volumes in cubic metres.
+const cells = NX * NZ;
+const dx = TROUGH_W / NX,
+  dz = TROUGH_D / NZ,
+  area = dx * dz;
+const bed = DESK_Y - 0.04,
+  nominal = 0.025,
+  fixedDt = 1 / 180;
+const xx = Float64Array.from({ length: NX }, (_, i) => (i + 0.5) * dx - TROUGH_HALF_W);
+const zz = Float64Array.from({ length: NZ }, (_, i) => WEIR_Z + (i + 0.5) * dz - TROUGH_HALF_D);
+const clamp = THREE.MathUtils.clamp;
+const col = (x) => clamp(Math.floor((x + TROUGH_HALF_W) / dx), 0, NX - 1);
+const row = (z) => clamp(Math.floor((z - WEIR_Z + TROUGH_HALF_D) / dz), 0, NZ - 1);
 
-const MAX_DROPS = 280;
-
-export function createWeirSplashSystem() {
-  const group = new THREE.Group();
-  group.name = 'v10-weir-splash-physics';
-
-  // 1. 2D Shallow-Water Wave Grid (64x12)
-  const h = new Float32Array(NX * NZ);
-  const v = new Float32Array(NX * NZ);
-  const hNext = new Float32Array(NX * NZ);
+function createWaves() {
   const waveBytes = new Uint8Array(NX * NZ * 4);
   for (let i = 0; i < NX * NZ; i++) {
     waveBytes[i * 4 + 0] = 128;
@@ -51,507 +38,416 @@ export function createWeirSplashSystem() {
   waveTex.wrapS = THREE.ClampToEdgeWrapping;
   waveTex.wrapT = THREE.ClampToEdgeWrapping;
   waveTex.needsUpdate = true;
-  const solidMask = new Uint8Array(NX * NZ);
+  return { waveTex, waveBytes };
+}
 
-  // 2. Live 128x128 Surface Wetness Map (shared by Mat_GraniteTop, Walnut, Carpet, Zabuton, Stones!)
-  const wetGrid = new Float32Array(WET_RES * WET_RES);
-  const wetBytes = new Uint8Array(WET_RES * WET_RES * 4);
-  for (let i = 0; i < WET_RES * WET_RES; i++) {
-    wetBytes[i * 4 + 3] = 255;
-  }
-  const wetTex = new THREE.DataTexture(wetBytes, WET_RES, WET_RES, THREE.RGBAFormat, THREE.UnsignedByteType);
-  wetTex.minFilter = THREE.LinearFilter;
-  wetTex.magFilter = THREE.LinearFilter;
-  wetTex.wrapS = THREE.ClampToEdgeWrapping;
-  wetTex.wrapT = THREE.ClampToEdgeWrapping;
-  wetTex.needsUpdate = true;
-
-  let wetActive = false;
-  let wetUploadTimer = 0;
-
-  // 3. V14 Crystal-Clear High-IOR 3D Ballistic Water Droplets (280 glass-clear Fresnel beads — ZERO clay/milky opacity!)
-  const dropGeo = new THREE.IcosahedronGeometry(0.0046, 1);
-  const dropUniforms = {
-    uDayFactor: { value: 0.0 },
-  };
-  const dropMat = new THREE.ShaderMaterial({
-    uniforms: dropUniforms,
-    transparent: true,
-    depthWrite: false,
-    vertexShader: /* glsl */ `
-      varying vec3 vWorldPos;
-      varying vec3 vWorldNormal;
-      void main() {
-        vec4 instPos = instanceMatrix * vec4(position, 1.0);
-        vec4 wp = modelMatrix * instPos;
-        vWorldPos = wp.xyz;
-        vWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      precision highp float;
-      uniform float uDayFactor;
-      varying vec3 vWorldPos;
-      varying vec3 vWorldNormal;
-      void main() {
-        vec3 N = normalize(vWorldNormal);
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        float ndv = clamp(dot(N, V), 0.0, 1.0);
-        // Physical water IOR 1.333: crystal-transparent interior, crisp gleaming refractive rim + bright pinpoint glints!
-        float fres = pow(1.0 - ndv, 2.8);
-        vec3 lampDir = normalize(vec3(-1.24, 1.18, -0.18) - vWorldPos);
-        vec3 winDir  = normalize(vec3(0.15, 0.55, -0.82));
-        vec3 hallDir = normalize(vec3(1.80, 1.45, 0.20) - vWorldPos);
-        float sLamp = pow(max(dot(N, normalize(V + lampDir)), 0.0), 140.0) * mix(2.8, 0.9, uDayFactor);
-        float sWin  = pow(max(dot(N, normalize(V + winDir)), 0.0), 180.0) * (0.65 + 2.4 * uDayFactor);
-        float sHall = pow(max(dot(N, normalize(V + hallDir)), 0.0), 120.0) * 1.1;
-        // Internal caustic refraction glow near lower hemisphere of droplet
-        float caust = pow(clamp(1.0 - abs(ndv - 0.35), 0.0, 1.0), 3.0) * 0.38;
-        vec3 rimCol = mix(vec3(0.76, 0.86, 0.98), vec3(0.96, 0.99, 1.0), uDayFactor);
-        vec3 col = rimCol * (fres * 0.95 + caust * 0.45)
-                 + vec3(1.0, 0.82, 0.56) * sLamp
-                 + vec3(1.0, 0.99, 0.97) * sWin
-                 + vec3(0.86, 0.94, 1.0) * sHall;
-        float alpha = clamp(0.14 + fres * 0.68 + clamp(sLamp + sWin + sHall, 0.0, 1.0) * 0.85, 0.0, 0.96);
-        gl_FragColor = vec4(col, alpha);
-      }
-    `,
-  });
-  const dropInst = new THREE.InstancedMesh(dropGeo, dropMat, MAX_DROPS);
-  dropInst.name = 'Weir_SplashDroplets';
-  dropInst.frustumCulled = false;
-  dropInst.renderOrder = 8;
-  group.add(dropInst);
-
-  const drops = Array.from({ length: MAX_DROPS }, () => ({
-    active: false,
-    x: 0, y: -10, z: 0,
-    vx: 0, vy: 0, vz: 0,
-    r: 1.0,
-    age: 0,
-  }));
-  let dropCursor = 0;
-  let splashCooldown = 0;
-  let totalSplashEnergy = 0; // Exposed for subtle audio plip feedback!
-
-  const dummyPos = new THREE.Vector3();
-  const dummyQuat = new THREE.Quaternion();
-  const dummyScale = new THREE.Vector3();
-  const dummyMat = new THREE.Matrix4();
-  const upAxis = new THREE.Vector3(0, 1, 0);
-  const velDir = new THREE.Vector3();
-
-  // Initialize hidden offscreen matrices
-  dummyMat.makeScale(0, 0, 0);
-  for (let i = 0; i < MAX_DROPS; i++) {
-    dropInst.setMatrixAt(i, dummyMat);
-  }
-  dropInst.instanceMatrix.needsUpdate = true;
-
-  function worldToWaveGrid(wx, wz) {
-    const gx = ((wx + TROUGH_HALF_W) / TROUGH_W) * (NX - 1);
-    const gz = ((wz - (WEIR_Z - TROUGH_HALF_D)) / TROUGH_D) * (NZ - 1);
-    return [gx, gz];
+class Channel {
+  constructor(random) {
+    this.random = random;
+    this.group = new THREE.Group();
+    this.group.name = 'Recirculating water weir';
+    this.updateFall = addWeirCircuit(this.group);
+    this.h = new Float64Array(cells);
+    this.change = new Float64Array(cells);
+    this.u = new Float32Array(cells);
+    this.w = new Float32Array(cells);
+    this.energy = new Float32Array(cells);
+    this.solidMask = new Uint8Array(cells);
+    this.initial = 0;
+    this.incoming = 0;
+    this.drained = 0;
+    this.spilled = 0;
+    this.stone = null;
+    this.elapsed = 0;
+    this.clock = 0;
+    this.dropCursor = 0;
+    this.splashCooldown = 0;
+    this.totalSplashEnergy = 0;
+    this.waves = createWaves();
+    this.surface = new SurfaceFilm();
+    this.spray = createDroplets(this.group);
+    this.inlet = this.closestWater(INLET_X, INLET_Z);
+    this.drain = this.closestWater(DRAIN_X, DRAIN_Z);
   }
 
-  /** Paints an organic splashed puddle + tiny satellite droplets into the 128x128 wetness buffer. */
-  function addSplash(wx, wz, radiusM = 0.032, amount = 0.85) {
-    const u = (wx - WET_MIN_X) / WET_SPAN_X;
-    const wv = (wz - WET_MIN_Z) / WET_SPAN_Z;
-    if (u < 0.01 || u > 0.99 || wv < 0.01 || wv > 0.99) return;
-    const cx = u * (WET_RES - 1);
-    const cz = wv * (WET_RES - 1);
-    const rx = (radiusM / WET_SPAN_X) * WET_RES;
-    const rz = (radiusM / WET_SPAN_Z) * WET_RES;
-    const x0 = Math.max(1, Math.floor(cx - rx - 1));
-    const x1 = Math.min(WET_RES - 2, Math.ceil(cx + rx + 1));
-    const z0 = Math.max(1, Math.floor(cz - rz - 1));
-    const z1 = Math.min(WET_RES - 2, Math.ceil(cz + rz + 1));
-    for (let iz = z0; iz <= z1; iz++) {
-      const dz = (iz - cz) / Math.max(rz, 0.5);
-      for (let ix = x0; ix <= x1; ix++) {
-        const dx = (ix - cx) / Math.max(rx, 0.5);
-        const r2 = dx * dx + dz * dz;
-        if (r2 < 1.0) {
-          const fall = (1.0 - r2) * (1.0 - r2 * 0.45);
-          const idx = iz * WET_RES + ix;
-          wetGrid[idx] = Math.min(1.0, wetGrid[idx] + amount * fall);
-          wetActive = true;
+  closestWater(x, z) {
+    const { solidMask } = this;
+    const i = col(x);
+    let j = row(z);
+    const direction = z < WEIR_Z ? -1 : 1;
+    while (solidMask[j * NX + i]) j += direction;
+    return j * NX + i;
+  }
+
+  // Update a moving, impermeable ellipse. The fluid displaced by the nose
+  // replenishes cells exposed at the tail. Spread any residual over nearby
+  // open cells (the amount varies as the ellipse crosses cell boundaries).
+  moveStone(next, speed = 0) {
+    const { stone, h, solidMask } = this;
+    if (next === stone) return;
+    const first = stone === null;
+    const start = first ? 0 : col(Math.min(next, stone) - 0.093);
+    const end = first ? NX - 1 : col(Math.max(next, stone) + 0.093);
+    let volume = 0,
+      fluid = 0,
+      open = 0;
+    for (let j = 0; j < NZ; j++) {
+      const side = (zz[j] - WEIR_Z) / 0.045;
+      for (let i = start; i <= end; i++) {
+        const k = j * NX + i;
+        const inside = ((xx[i] - next) / 0.054) ** 2 + side * side < 1;
+        if (first) {
+          h[k] = inside ? 0 : nominal;
+          this.initial += h[k] * area;
+        } else if (inside) {
+          volume += h[k];
+          h[k] = 0;
+        } else {
+          // A provisional depth for the just-exposed wake. Correct below
+          // even if the channel is almost drained after repeated splashes.
+          if (solidMask[k]) {
+            const exposed = nominal * (1 - Math.min(0.65, Math.abs(speed) * 0.32));
+            h[k] = exposed;
+            volume -= exposed;
+          }
+          fluid += h[k];
+          open++;
         }
+        solidMask[k] = inside;
+      }
+    }
+    if (!first) this.displace(next, speed, start, end, volume, fluid, open);
+    this.stone = next;
+  }
+
+  displace(next, speed, start, end, volume, fluid, open) {
+    const { h, solidMask, u, w } = this;
+    const scale = volume < 0 && fluid > 0 ? Math.max(0, 1 + volume / fluid) : 1;
+    const fill = Math.max(0, volume) / open;
+    const push = clamp(speed, -1.8, 1.8);
+    for (let j = 0; j < NZ; j++) {
+      for (let i = start; i <= end; i++) {
+        const k = j * NX + i;
+        if (solidMask[k]) continue;
+        h[k] = h[k] * scale + fill;
+        // Drag along the moving boundary, with stronger pressure on the
+        // leading side. Tangential velocity can flow past the stone.
+        const sx = (xx[i] - next) / 0.054,
+          sz = (zz[j] - WEIR_Z) / 0.045;
+        const impact = Math.max(0, push * sx) * Math.max(0, 1.65 - sx * sx - sz * sz);
+        u[k] += (push * 0.7 - u[k]) * impact * 0.28;
+        w[k] += (sz * Math.abs(push) - w[k]) * impact * 0.2;
       }
     }
   }
 
-  /** Samples current wetness (0..1) at any world (x, z) — used to make stones, clock & barometer wet! */
-  function sampleWetness(wx, wz) {
-    if (!wetActive) return 0.0;
-    const u = (wx - WET_MIN_X) / WET_SPAN_X;
-    const wv = (wz - WET_MIN_Z) / WET_SPAN_Z;
-    if (u <= 0 || u >= 1 || wv <= 0 || wv >= 1) return 0.0;
-    const ix = Math.min(WET_RES - 1, Math.max(0, Math.round(u * (WET_RES - 1))));
-    const iz = Math.min(WET_RES - 1, Math.max(0, Math.round(wv * (WET_RES - 1))));
-    return wetGrid[iz * WET_RES + ix];
-  }
-
-  function spawnDroplet(x, y, z, vx, vy, vz, scale = 1.0) {
-    const d = drops[dropCursor];
-    dropCursor = (dropCursor + 1) % MAX_DROPS;
+  // A droplet carries the exact volume removed from its source cell.
+  eject(k, vx, vy, vz, radius) {
+    const { h, energy } = this;
+    const { drops } = this.spray;
+    if (h[k] < 0.003) return;
+    const d = drops[this.dropCursor];
+    if (d.active) return;
+    const volume = Math.min(((4 * Math.PI) / 3) * radius ** 3, 0.32 * area * h[k]);
     d.active = true;
-    d.x = x; d.y = y; d.z = z;
-    d.vx = vx; d.vy = vy; d.vz = vz;
-    d.r = scale;
+    d.x = xx[k % NX] + dx * (this.random() - 0.5);
+    d.z = zz[Math.floor(k / NX)] + dz * (this.random() - 0.5);
+    d.y = bed + h[k];
+    d.vx = vx;
+    d.vy = vy;
+    d.vz = vz;
+    d.r = Math.cbrt((volume * 3) / (4 * Math.PI)) / 0.0046;
+    d.volume = volume;
     d.age = 0;
+    h[k] -= volume / area;
+    energy[k] = 1;
+    this.dropCursor = (this.dropCursor + 1) % drops.length;
   }
 
-  /** Injects a direct finger tap / swipe splash into the shallow-water trough! */
-  function injectImpulse(wx, wz, vx = 0, vz = 0, strength = 1.0) {
-    const [gx, gz] = worldToWaveGrid(wx, wz);
-    const rad = 2.8;
-    for (let iz = Math.max(1, Math.floor(gz - rad)); iz <= Math.min(NZ - 2, Math.ceil(gz + rad)); iz++) {
-      for (let ix = Math.max(1, Math.floor(gx - rad)); ix <= Math.min(NX - 2, Math.ceil(gx + rad)); ix++) {
-        const d2 = (ix - gx) * (ix - gx) + (iz - gz) * (iz - gz);
-        if (d2 < rad * rad) {
-          const w = Math.exp(-d2 * 0.45);
-          // Displace downward at center + push positive wave ring outward!
-          v[iz * NX + ix] -= strength * 0.24 * w;
-          if (ix + 1 < NX - 1) v[iz * NX + ix + 1] += vx * 0.09 * w;
-          if (ix - 1 > 0)      v[iz * NX + ix - 1] -= vx * 0.09 * w;
-        }
+  injectImpulse(x, z, vx = 0, vz = 0, strength = 1) {
+    const { u, w, energy } = this;
+    if (this.stone === null) return;
+    const power = clamp(strength, 0, 1.6);
+    const speed = Math.min(3, Math.hypot(vx, vz));
+    const radius = 0.024 + 0.012 * power;
+    for (let j = row(z - radius); j <= row(z + radius); j++) {
+      for (let i = col(x - radius); i <= col(x + radius); i++) {
+        const k = j * NX + i;
+        const sx = (xx[i] - x) / radius,
+          sz = (zz[j] - z) / radius;
+        const gain = Math.max(0, 1 - sx * sx - sz * sz) * power;
+        u[k] += gain * (0.9 * (sx + (dx / radius) * 0.5) + vx * 0.22);
+        w[k] += gain * (0.9 * (sz + (dz / radius) * 0.5) + vz * 0.22);
+        energy[k] += gain * 0.72;
       }
     }
-    // Launch a dense, cohesive crown of sparkling plain-water droplets right where the user tapped/swiped!
-    const speed = Math.hypot(vx, vz);
-    const nSpawn = Math.min(28, Math.floor(8 + strength * 10 + speed * 7));
-    for (let k = 0; k < nSpawn; k++) {
-      const ang = Math.random() * Math.PI * 2;
-      const outSpd = 0.18 + Math.random() * 0.54 + speed * 0.34;
-      spawnDroplet(
-        wx + (Math.random() - 0.5) * 0.028,
-        DESK_Y - 0.006,
-        wz + (Math.random() - 0.5) * 0.028,
-        Math.cos(ang) * outSpd + vx * 0.42,
-        0.48 + Math.random() * 0.74 + Math.min(0.6, speed * 0.35),
-        Math.sin(ang) * outSpd + vz * 0.48,
-        0.48 + Math.random() * 1.05
+    this.totalSplashEnergy = Math.min(1, this.totalSplashEnergy + power * 0.45);
+    if (this.splashCooldown > 0) return;
+    this.splashCooldown = 0.032;
+    const burst = Math.floor((6 + speed * 6 + this.random() * 9) * power);
+    const direction = Math.atan2(vz, vx) + (this.random() - 0.5) * 0.7;
+    for (let i = 0; i < burst; i++) {
+      const angle = direction + (this.random() - 0.5) * (6.28 - 1.25 * speed);
+      const ax = Math.cos(angle),
+        az = Math.sin(angle);
+      const k = this.closestWater(x + ax * radius * this.random(), z + az * radius * this.random());
+      const r = 0.0011 + 0.0053 * this.random() ** 1.7;
+      const impulse = (0.22 + 0.5 * this.random()) * (1.3 - 84 * r) * power;
+      this.eject(k, ax * impulse + vx * 0.27, 0.35 + impulse + speed * 0.21, az * impulse + vz * 0.27, r);
+    }
+  }
+
+  exchange(dt) {
+    const { h, u, energy, inlet, drain } = this;
+    // A 52 mL/s feed and a head-dependent drain.
+    const feed = 0.000052 * dt * (1 + 0.036 * Math.sin(12 * this.clock));
+    this.incoming += feed;
+    const mean = (h[drain] + h[drain - 1] + h[drain - NX] + h[drain - NX - 1]) * 0.25;
+    const out = 0.000052 * dt * Math.pow(Math.max(0, (mean - 0.015) / 0.0094), 1.5);
+    for (let n = 0; n < 4; n++) {
+      const a = inlet + (n - 1) * NX;
+      const b = drain - (n & 1) - (n >> 1) * NX;
+      h[a] += (feed * 0.25) / area;
+      u[a] += dt * 0.35;
+      energy[a] = 0.25 + 0.09 * Math.sin(this.clock * 31 + n);
+      const flux = Math.min(h[b] * area * 0.3, out * 0.25);
+      h[b] -= flux / area;
+      this.drained += flux;
+    }
+  }
+
+  transport(dt, tiltX, tiltZ) {
+    const { h, u, w, change, solidMask } = this;
+    change.fill(0);
+    const fric = Math.exp(-dt * 1.9);
+    const gx = (9.81 * dt) / dx,
+      gz = (9.81 * dt) / dz;
+    for (let j = 0; j < NZ; j++) {
+      for (let i = 0; i < NX; i++) {
+        const k = j * NX + i;
+        if (solidMask[k]) {
+          u[k] = 0;
+          w[k] = 0;
+          continue;
+        }
+        // Each face transfers at most 1/4 of its donor volume. Preserve
+        // nonnegative depths at all speeds without ever clipping mass.
+        if (i < NX - 1 && !solidMask[k + 1]) {
+          const vel = (u[k] = clamp((u[k] + gx * (h[k] - h[k + 1]) - dt * tiltX * 0.27) * fric, -0.95, 0.95));
+          const flux = clamp((vel * dt) / dx, -0.24, 0.24) * (vel > 0 ? h[k] : h[k + 1]);
+          change[k] -= flux;
+          change[k + 1] += flux;
+        } else u[k] = 0;
+        if (j < NZ - 1 && !solidMask[k + NX]) {
+          const vel = (w[k] = clamp(
+            (w[k] + gz * (h[k] - h[k + NX]) - dt * tiltZ * 0.27) * fric,
+            -0.95,
+            0.95
+          ));
+          const flux = clamp((vel * dt) / dz, -0.24, 0.24) * (vel > 0 ? h[k] : h[k + NX]);
+          change[k] -= flux;
+          change[k + NX] += flux;
+        } else w[k] = 0;
+      }
+    }
+  }
+
+  overflow(k, i, j) {
+    const { h } = this;
+    const atEdge = !i || i === NX - 1 || !j || j === NZ - 1;
+    if (atEdge && h[k] > 0.045) {
+      const spill = (h[k] - 0.045) * 0.47;
+      h[k] -= spill;
+      this.spilled += spill * area;
+      this.surface.film(
+        xx[i] + (i === 0 ? -0.026 : i === NX - 1 ? 0.026 : 0),
+        zz[j] + (j === 0 ? -0.031 : j === NZ - 1 ? 0.031 : 0),
+        0.023,
+        spill * area
       );
     }
-    totalSplashEnergy = Math.min(1.0, totalSplashEnergy + 0.38 * strength);
   }
 
-  let prevWeirX = 0;
-
-  function step(dt, weirX, weirVel, gyroTiltX = 0, gyroTiltZ = 0, dayFactor = 0.0) {
-    const safeDt = Math.min(dt, 0.033);
-    dropUniforms.uDayFactor.value = dayFactor;
-    splashCooldown = Math.max(0, splashCooldown - safeDt);
-    totalSplashEnergy *= Math.exp(-safeDt * 4.5);
-
-    // 1. Solid Elliptical Weir-Stone Obstacle Mask + Physical Bow-Wave & Flanking Wake!
-    // Precompute solid stone occupancy on the 96x20 wave grid so waves NEVER pass through the stone:
-    // they reflect off its solid rim, build a bow wave on the upstream/leading face, and split cleanly around both flanks!
-    const stoneRx = 0.056;
-    const stoneRz = 0.046;
-    solidMask.fill(0);
-    for (let iz = 0; iz < NZ; iz++) {
-      const wz = (WEIR_Z - TROUGH_HALF_D) + (iz / (NZ - 1)) * TROUGH_D;
-      const dzS = (wz - WEIR_Z) / stoneRz;
-      for (let ix = 0; ix < NX; ix++) {
-        const wx = -TROUGH_HALF_W + (ix / (NX - 1)) * TROUGH_W;
-        const dxS = (wx - weirX) / stoneRx;
-        if (dxS * dxS + dzS * dzS < 0.94) {
-          solidMask[iz * NX + ix] = 1;
-        }
-      }
+  breakCrests(dt, vx) {
+    const { h, change, energy, u, w } = this;
+    for (let k = 0; k < cells; k++) {
+      h[k] += change[k];
+      energy[k] *= 0.966;
+      if (h[k] < 0.033) continue;
+      const i = k % NX,
+        j = (k / NX) | 0;
+      const breaking = (h[k] - 0.033) * 80 + Math.max(0, change[k] / dt) * 0.25;
+      this.overflow(k, i, j);
+      if (change[k] <= 0 || this.random() > Math.min(0.65, breaking * 0.34)) continue;
+      const side = Math.sign(zz[j] - WEIR_Z);
+      const drive = Math.abs(xx[i] - this.stone) < 0.09 ? clamp(vx, -3, 3) : 0;
+      const kick = Math.min(1.6, 0.44 + 0.41 * breaking + 0.23 * Math.abs(drive));
+      const r = Math.min(0.007, 0.0013 + this.random() ** 1.6 * 0.0058 * kick);
+      this.eject(
+        k,
+        u[k] + drive * 0.28 + (this.random() - 0.5) * 0.3,
+        kick * (0.58 + this.random() * 0.63),
+        w[k] + side * (this.random() * 0.58 + 0.1) * kick,
+        r
+      );
     }
+  }
 
-    // Gentle steady ambient stream bow-wave piling up on the upstream (-X) nose & flanking side currents
-    const [gxStone, gzStone] = worldToWaveGrid(weirX, WEIR_Z);
-    const ixUp = Math.min(NX - 2, Math.max(1, Math.round(gxStone - 5.2)));
-    const ixDn = Math.min(NX - 2, Math.max(1, Math.round(gxStone + 5.8)));
-    for (let iz = 2; iz < NZ - 2; iz++) {
-      const dzN = (iz - gzStone) / 5.5;
-      const wNose = Math.exp(-dzN * dzN * 1.4);
-      const wFlank = Math.exp(-Math.pow(Math.abs(dzN) - 1.05, 2) * 3.0);
-      if (!solidMask[iz * NX + ixUp]) v[iz * NX + ixUp] += 0.0045 * wNose;
-      if (!solidMask[iz * NX + ixDn]) v[iz * NX + ixDn] -= 0.0022 * wNose;
-      const ixMid = Math.min(NX - 2, Math.max(1, Math.round(gxStone + 1.0)));
-      if (!solidMask[iz * NX + ixMid]) v[iz * NX + ixMid] += 0.0030 * wFlank;
+  sprayFromStone(vx) {
+    const { u, w } = this;
+    const moving = Math.abs(vx);
+    if (moving > 0.37 && this.splashCooldown <= 0) {
+      const impulse = Math.min(2, (moving - 0.28) * 0.78);
+      const sideBias = this.random();
+      const sign = Math.sign(vx);
+      const count = Math.floor((4 + this.random() * 8) * impulse * clamp(moving / 3, 1, 2.25));
+      for (let i = 0; i < count; i++) {
+        const side = this.random() < sideBias ? 1 : -1;
+        const k = this.closestWater(
+          this.stone + sign * (0.035 + this.random() * 0.026),
+          WEIR_Z + side * (0.028 + this.random() * 0.026)
+        );
+        const r = 0.0014 + this.random() ** 1.4 * (0.0032 + 0.0016 * impulse);
+        const kick = (1.08 - r * 60) * (0.45 + impulse * 0.51);
+        this.eject(
+          k,
+          u[k] + sign * kick * (0.21 + this.random()),
+          kick * (0.39 + 1.14 * this.random()),
+          w[k] + side * kick * (0.22 + this.random() * 0.89),
+          r
+        );
+      }
+      this.splashCooldown = Math.max(0.016, 0.042 - impulse * 0.011);
+      this.totalSplashEnergy = Math.min(1, this.totalSplashEnergy + impulse * 0.21);
     }
+  }
 
-    const absVel = Math.abs(weirVel);
-    if (absVel > 0.02) {
-      const dir = Math.sign(weirVel);
-      // Bounded smooth displacement so whipping fast builds energetic peaked waves without flat-top plateau saturation!
-      const push = Math.tanh(absVel * 0.65) * 0.145;
-      for (let iz = 1; iz < NZ - 1; iz++) {
-        const dz = (iz - gzStone) * 0.35;
-        const wzW = Math.exp(-dz * dz * 0.55);
-        const ixFront = Math.min(NX - 2, Math.max(1, Math.round(gxStone + dir * 5.6)));
-        const ixBack  = Math.min(NX - 2, Math.max(1, Math.round(gxStone - dir * 5.4)));
-        if (!solidMask[iz * NX + ixFront]) v[iz * NX + ixFront] += push * wzW;
-        if (!solidMask[iz * NX + ixBack])  v[iz * NX + ixBack]  -= push * 0.68 * wzW;
-        // Displaced water forced sideways around the stone flanks toward the titanium trough walls!
-        const izSide1 = Math.min(NZ - 2, Math.max(1, iz + 3));
-        const izSide2 = Math.min(NZ - 2, Math.max(1, iz - 3));
-        const ixFlank = Math.min(NX - 2, Math.max(1, Math.round(gxStone + dir * 2.0)));
-        if (!solidMask[izSide1 * NX + ixFlank]) v[izSide1 * NX + ixFlank] += push * 0.48 * wzW;
-        if (!solidMask[izSide2 * NX + ixFlank]) v[izSide2 * NX + ixFlank] += push * 0.48 * wzW;
+  fly(dt) {
+    const { h, u, w, energy } = this;
+    const { drops } = this.spray;
+    for (const d of drops) {
+      if (!d.active) continue;
+      d.age += dt;
+      d.vy -= 9.81 * dt;
+      const drag = Math.exp(-dt * (0.34 + 0.3 / d.r));
+      d.vx *= drag;
+      d.vz *= drag;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.z += d.vz * dt;
+      if (d.vy > 0) continue;
+      const inside = Math.abs(d.x) < TROUGH_HALF_W && Math.abs(d.z - WEIR_Z) < TROUGH_HALF_D;
+      if (inside) {
+        const k = this.closestWater(d.x, d.z);
+        if (d.y > bed + h[k]) continue;
+        h[k] += d.volume / area;
+        u[k] += 0.09 * d.vx * d.r;
+        w[k] += 0.09 * d.vz * d.r;
+        energy[k] = Math.min(1, energy[k] + d.r * 0.35);
+      } else {
+        const desk = Math.abs(d.x) <= 0.78 && Math.abs(d.z - DESK_Z) <= 0.41;
+        if (d.y > (desk ? DESK_Y : 0.065)) continue;
+        this.spilled += d.volume;
+        this.surface.film(d.x, d.z, 0.009 + d.r * 0.017, d.volume * 0.88);
+        this.surface.film(d.x + d.vx * 0.023, d.z + d.vz * 0.023, 0.011, d.volume * 0.12);
       }
-
-      // Fast weir whip throws proportionally sized clear-water droplets (heavy arcs + medium beads + fine mist)!
-      if (absVel > 0.22 && splashCooldown <= 0) {
-        const intensity = Math.min(2.2, (absVel - 0.18) * 0.85);
-        const burst = Math.min(24, Math.floor(4 + intensity * 10));
-        for (let k = 0; k < burst; k++) {
-          const sideSign = Math.random() < 0.55 ? 1 : -1;
-          // Natural droplet size distribution: a few heavier droplets + many medium & fine satellite beads
-          const uSize = Math.random();
-          const dropScale = uSize < 0.20
-            ? (1.05 + Math.random() * 0.55) * Math.min(1.35, 0.75 + intensity * 0.35)
-            : uSize < 0.65
-              ? (0.58 + Math.random() * 0.45)
-              : (0.28 + Math.random() * 0.32);
-          // Smaller droplets launch faster & farther than heavier blobs (real ballistic splash physics!)
-          const massFactor = 1.15 / Math.max(0.55, dropScale);
-          const spreadX = dir * (0.24 + Math.random() * 0.48) * (0.6 + intensity * 0.45) * massFactor + (Math.random() - 0.5) * 0.26;
-          const spreadZ = sideSign * (0.22 + Math.random() * 0.56) * (0.55 + intensity * 0.42) * massFactor;
-          const launchY = (0.42 + Math.random() * 0.64) * (0.55 + intensity * 0.48) * Math.min(1.35, massFactor);
-          spawnDroplet(
-            weirX + dir * 0.058 + (Math.random() - 0.5) * 0.026,
-            DESK_Y - 0.008,
-            WEIR_Z + sideSign * (0.044 + Math.random() * 0.024),
-            spreadX, launchY, spreadZ,
-            dropScale
-          );
-        }
-        splashCooldown = Math.max(0.018, 0.042 - intensity * 0.012);
-        totalSplashEnergy = Math.min(1.0, totalSplashEnergy + Math.min(0.65, absVel * 0.28));
-      }
+      d.active = false;
     }
-    prevWeirX = weirX;
+  }
 
-    // 2. Subtle phone gyro tilt sloshing (tilting S26 Ultra tilts water gently inside the trough!)
-    if (Math.abs(gyroTiltX) > 0.002 || Math.abs(gyroTiltZ) > 0.002) {
-      for (let iz = 1; iz < NZ - 1; iz++) {
-        v[iz * NX + 1]      -= gyroTiltX * 0.14;
-        v[iz * NX + NX - 2] += gyroTiltX * 0.14;
-      }
-      for (let ix = 1; ix < NX - 1; ix++) {
-        v[1 * NX + ix]        -= gyroTiltZ * 0.14;
-        v[(NZ - 2) * NX + ix] += gyroTiltZ * 0.14;
-      }
-    }
-
-    // 3. Step High-Density 96x20 2D Shallow-Water Wave Equation with Neumann Solid-Stone Boundary!
-    // Uses smooth tanh soft-ceiling (ZERO flat-top plateau clamping!) + physical breaking-wave crest shedding!
-    const subDt = safeDt / 3.0;
-    const c2 = 40.0; // Crisp capillary+gravity wave propagation for dense real water!
-    const damp = Math.exp(-subDt * 1.42);
-    for (let stepIdx = 0; stepIdx < 3; stepIdx++) {
-      for (let iz = 0; iz < NZ; iz++) {
-        const zU = Math.max(0, iz - 1);
-        const zD = Math.min(NZ - 1, iz + 1);
-        for (let ix = 0; ix < NX; ix++) {
-          const idx = iz * NX + ix;
-          if (solidMask[idx]) {
-            v[idx] = 0.0;
-            hNext[idx] = 0.0;
-            continue;
-          }
-          const xL = Math.max(0, ix - 1);
-          const xR = Math.min(NX - 1, ix + 1);
-          const hi = h[idx];
-          // Reflect wave cleanly off any neighbor occupied by the solid weir stone (Neumann no-penetration BC!)
-          const hL = solidMask[iz * NX + xL] ? hi : h[iz * NX + xL];
-          const hR = solidMask[iz * NX + xR] ? hi : h[iz * NX + xR];
-          const hU = solidMask[zU * NX + ix] ? hi : h[zU * NX + ix];
-          const hD = solidMask[zD * NX + ix] ? hi : h[zD * NX + ix];
-          const lap = hL + hR + hU + hD - 4.0 * hi;
-          v[idx] = (v[idx] + lap * c2 * subDt) * damp;
-          // Smooth tanh wave-crest saturation prevents artificial flat-top plateau clamping!
-          const rawH = hi + v[idx] * subDt;
-          hNext[idx] = 0.0175 * Math.tanh(rawH / 0.0175);
-        }
-      }
-      h.set(hNext);
-    }
-
-    // 3b. Physical Breaking-Wave Crest Shedding: energetic wave peaks break into proportional 3D droplets
-    // instead of piling up into a stiff plateau!
-    let crestDropsBudget = 14;
-    for (let iz = 1; iz < NZ - 1 && crestDropsBudget > 0; iz += 2) {
-      for (let ix = 2; ix < NX - 2 && crestDropsBudget > 0; ix += 2) {
-        const idx = iz * NX + ix;
-        const hi = h[idx];
-        const vi = v[idx];
-        if (hi > 0.0085 && vi > 0.04) {
-          const excess = hi - 0.0082;
-          // Drain excess crest energy directly into ejected water droplets!
-          h[idx] -= excess * 0.58;
-          v[idx] *= 0.55;
-          if (Math.random() < 0.65) {
-            const wx = -TROUGH_HALF_W + (ix / (NX - 1)) * TROUGH_W;
-            const wz = (WEIR_Z - TROUGH_HALF_D) + (iz / (NZ - 1)) * TROUGH_D;
-            const slopeX = (h[iz * NX + (ix + 1)] - h[iz * NX + (ix - 1)]) * 18.0;
-            const slopeZ = (h[(iz + 1) * NX + ix] - h[(iz - 1) * NX + ix]) * 18.0;
-            const propScale = Math.min(1.45, 0.38 + excess * 120.0 + Math.random() * 0.45);
-            spawnDroplet(
-              wx + (Math.random() - 0.5) * 0.014,
-              DESK_Y - 0.014 + hi,
-              wz + (Math.random() - 0.5) * 0.014,
-              -slopeX + (Math.random() - 0.5) * 0.35 + weirVel * 0.25,
-              0.38 + excess * 68.0 + Math.random() * 0.42,
-              -slopeZ + (Math.random() - 0.5) * 0.42,
-              propScale
-            );
-            crestDropsBudget--;
-          }
-        }
-      }
-    }
-
-    // 4. Rim Slosh Overflow: when waves pile up high against the front/back/end walls, water physically spills over!
-    for (let ix = 2; ix < NX - 2; ix += 2) {
-      const hBack  = h[1 * NX + ix];
-      const hFront = h[(NZ - 2) * NX + ix];
-      const wx = -TROUGH_HALF_W + (ix / (NX - 1)) * TROUGH_W;
-      if (hFront > 0.0082 && Math.random() < 0.35) {
-        // Wave crests over front titanium lip -> spills onto front lip / carpet / zabuton!
-        spawnDroplet(wx, DESK_Y + 0.002, WEIR_Z + TROUGH_HALF_D + 0.008, (Math.random() - 0.5) * 0.18, 0.24 + hFront * 18.0, 0.28 + hFront * 24.0, 0.72 + Math.random() * 0.55);
-        addSplash(wx, WEIR_Z + TROUGH_HALF_D + 0.024, 0.026, 0.55);
-        h[(NZ - 2) * NX + ix] *= 0.72;
-      }
-      if (hBack > 0.0082 && Math.random() < 0.35) {
-        // Wave crests over rear titanium lip -> spills onto Resolute granite desktop toward hero/stones!
-        spawnDroplet(wx, DESK_Y + 0.002, WEIR_Z - TROUGH_HALF_D - 0.008, (Math.random() - 0.5) * 0.18, 0.24 + hBack * 18.0, -(0.28 + hBack * 24.0), 0.72 + Math.random() * 0.55);
-        addSplash(wx, WEIR_Z - TROUGH_HALF_D - 0.026, 0.028, 0.55);
-        h[1 * NX + ix] *= 0.72;
-      }
-    }
-
-    // Encode height + surface slopes + crest foam into waveTex
-    for (let iz = 0; iz < NZ; iz++) {
-      const zU = Math.max(0, iz - 1);
-      const zD = Math.min(NZ - 1, iz + 1);
-      for (let ix = 0; ix < NX; ix++) {
-        const xL = Math.max(0, ix - 1);
-        const xR = Math.min(NX - 1, ix + 1);
-        const idx = iz * NX + ix;
-        const hi = h[idx];
-        const dx = (h[iz * NX + xR] - h[iz * NX + xL]) * 0.5;
-        const dz = (h[zD * NX + ix] - h[zU * NX + ix]) * 0.5;
-        const foam = Math.min(1.0, Math.max(0.0, (Math.abs(hi) - 0.0045) * 95.0 + Math.abs(v[idx]) * 3.8));
-        const p = idx * 4;
-        waveBytes[p + 0] = Math.max(0, Math.min(255, Math.round((hi / 0.024) * 127 + 128)));
-        waveBytes[p + 1] = Math.max(0, Math.min(255, Math.round((dx / 0.010) * 127 + 128)));
-        waveBytes[p + 2] = Math.max(0, Math.min(255, Math.round((dz / 0.010) * 127 + 128)));
-        waveBytes[p + 3] = Math.max(0, Math.min(255, Math.round(foam * 255)));
+  uploadWaves() {
+    const { h, energy, solidMask } = this;
+    const { waveBytes, waveTex } = this.waves;
+    for (let j = 0; j < NZ; j++) {
+      for (let i = 0; i < NX; i++) {
+        const k = j * NX + i;
+        const left = i && !solidMask[k - 1] ? h[k - 1] : h[k];
+        const right = i < NX - 1 && !solidMask[k + 1] ? h[k + 1] : h[k];
+        const back = j && !solidMask[k - NX] ? h[k - NX] : h[k];
+        const front = j < NZ - 1 && !solidMask[k + NX] ? h[k + NX] : h[k];
+        const p = k * 4;
+        const height = solidMask[k] ? nominal : h[k];
+        waveBytes[p] = clamp(Math.round(((height - nominal) * 127) / 0.03 + 128), 0, 255);
+        waveBytes[p + 1] = clamp(Math.round(((right - left) * 63.5) / dx + 128), 0, 255);
+        waveBytes[p + 2] = clamp(Math.round(((front - back) * 63.5) / dz + 128), 0, 255);
+        waveBytes[p + 3] = Math.min(255, Math.round(energy[k] * 255));
       }
     }
     waveTex.needsUpdate = true;
-
-    // 5. Simulate 3D Ballistic Water Droplets & Detect Impacts on Desk / Trough / Floor / Zabuton!
-    let anyDropChanged = false;
-    for (let i = 0; i < MAX_DROPS; i++) {
-      const d = drops[i];
-      if (!d.active) continue;
-      anyDropChanged = true;
-      d.age += safeDt;
-      d.vy -= 9.8 * safeDt;
-      d.vx *= Math.exp(-safeDt * 0.65);
-      d.vz *= Math.exp(-safeDt * 0.65);
-      d.x += d.vx * safeDt;
-      d.y += d.vy * safeDt;
-      d.z += d.vz * safeDt;
-
-      // Check landing on Resolute granite desktop (Y = DESK_Y) vs back inside trough vs floor/zabuton!
-      const inTrough = Math.abs(d.x) < TROUGH_HALF_W - 0.006 && Math.abs(d.z - WEIR_Z) < TROUGH_HALF_D - 0.006;
-      const onDesk = Math.abs(d.x) < 0.785 && d.z > DESK_Z - 0.415 && d.z < DESK_Z + 0.418;
-
-      if (inTrough && d.vy < 0 && d.y <= DESK_Y - 0.014) {
-        // Droplet splashes back into the water trough -> creates a tiny plip ripple!
-        const [gx, gz] = worldToWaveGrid(d.x, d.z);
-        const ix = Math.min(NX - 2, Math.max(1, Math.round(gx)));
-        const iz = Math.min(NZ - 2, Math.max(1, Math.round(gz)));
-        v[iz * NX + ix] -= 0.045 * d.r;
-        d.active = false;
-      } else if (onDesk && !inTrough && d.vy < 0 && d.y <= DESK_Y + 0.002) {
-        // Droplet lands on Resolute honed granite desktop (or stones/clock/barometer) -> PAINTS WET SPLASH!
-        const splatRad = 0.022 + d.r * 0.020;
-        addSplash(d.x, d.z, splatRad, 0.75 + 0.25 * d.r);
-        // 2 tiny micro-splatter beads next to main hit for hyperrealistic splatter shape!
-        addSplash(d.x + (Math.random() - 0.5) * 0.036, d.z + (Math.random() - 0.5) * 0.036, 0.012, 0.52);
-        d.active = false;
-      } else if (!onDesk && d.vy < 0 && d.y <= 0.075) {
-        // Spilled over the front/side edge of the desk -> splashes onto front zabuton pillow or carpet!
-        addSplash(d.x, d.z, 0.034 + d.r * 0.022, 0.82);
-        d.active = false;
-      } else if (d.age > 1.8 || d.y < -0.1) {
-        d.active = false;
-      }
-
-      if (d.active) {
-        dummyPos.set(d.x, d.y, d.z);
-        const spd = Math.hypot(d.vx, d.vy, d.vz);
-        if (spd > 0.08) {
-          velDir.set(d.vx / spd, d.vy / spd, d.vz / spd);
-          dummyQuat.setFromUnitVectors(upAxis, velDir);
-        } else {
-          dummyQuat.identity();
-        }
-        const stretch = 1.0 + Math.min(1.6, spd * 0.72);
-        const rad = d.r * (0.85 + 0.15 * Math.min(1, d.age * 8));
-        dummyScale.set(rad / Math.sqrt(stretch), rad * stretch, rad / Math.sqrt(stretch));
-        dummyMat.compose(dummyPos, dummyQuat, dummyScale);
-        dropInst.setMatrixAt(i, dummyMat);
-      } else {
-        dummyMat.makeScale(0, 0, 0);
-        dropInst.setMatrixAt(i, dummyMat);
-      }
-    }
-    if (anyDropChanged) {
-      dropInst.instanceMatrix.needsUpdate = true;
-    }
-
-    // 6. Natural Capillary Evaporation Drying of Wet Puddles Over ~6–12 Seconds!
-    if (wetActive) {
-      wetUploadTimer += safeDt;
-      if (wetUploadTimer >= 0.033) {
-        const evapDt = wetUploadTimer;
-        wetUploadTimer = 0;
-        let maxWet = 0;
-        for (let i = 0; i < WET_RES * WET_RES; i++) {
-          let w = wetGrid[i];
-          if (w > 0.001) {
-            // Thin outer fringes evaporate faster (~5s), deeper puddle cores dry steadily (~10-12s)!
-            const rate = 0.075 + (1.0 - w) * 0.085;
-            w = Math.max(0.0, w - rate * evapDt);
-            wetGrid[i] = w;
-            if (w > maxWet) maxWet = w;
-          }
-          const byte = Math.min(255, Math.round(w * 255));
-          const p = i * 4;
-          wetBytes[p + 0] = byte;
-          wetBytes[p + 1] = byte;
-          wetBytes[p + 2] = byte;
-        }
-        wetTex.needsUpdate = true;
-        if (maxWet < 0.002) {
-          wetActive = false;
-        }
-      }
-    }
   }
 
+  step(dt, weirX, weirVel, tiltX = 0, tiltZ = 0, day = 0, quiet = false) {
+    const target = clamp(weirX, -0.44, 0.44);
+    if (this.stone === null) this.moveStone(target);
+    const start = this.stone;
+    this.elapsed += clamp(dt, 0, 0.1);
+    const count = Math.floor(this.elapsed / fixedDt);
+    if (!count) return;
+    this.elapsed -= fixedDt * count;
+    // Derive physical speed from the actual swept distance, independent of how
+    // many pointer events or normalized slider increments arrived this frame.
+    // Programmatic changes of demonstration are eased hydraulically so
+    // switching drawers does not douse the desk.
+    const travel = (target - start) / (count * fixedDt);
+    const velocity = quiet ? clamp(travel, -0.24, 0.24) : travel;
+    for (let n = 1; n <= count; n++) {
+      this.clock += fixedDt;
+      this.splashCooldown -= fixedDt;
+      this.totalSplashEnergy *= Math.exp(-fixedDt * 4.5);
+      this.moveStone(start + ((target - start) * n) / count, velocity);
+      this.exchange(fixedDt);
+      this.transport(fixedDt, tiltX, tiltZ);
+      this.breakCrests(fixedDt, velocity);
+      this.sprayFromStone(velocity);
+      this.fly(fixedDt);
+    }
+    this.surface.evaporate(count * fixedDt);
+    this.updateFall(count * fixedDt, this.h[this.inlet], day);
+    this.uploadWaves();
+    this.spray.upload(day);
+  }
+
+  getVolumes() {
+    const { h, solidMask, initial, incoming, drained, spilled } = this;
+    const { evaporated, absorbed } = this.surface;
+    const { drops } = this.spray;
+    // All fields are in cubic metres except meanDepth (m). Spilled includes water that
+    // left the desk. Evaporated and absorbed are subsets of that spill.
+    let basin = 0,
+      airborne = 0,
+      open = 0;
+    for (let k = 0; k < cells; k++) {
+      basin += h[k] * area;
+      if (!solidMask[k]) open++;
+    }
+    for (const d of drops) if (d.active) airborne += d.volume;
+    return {
+      initial,
+      incoming,
+      drained,
+      spilled,
+      airborne,
+      basin,
+      evaporated,
+      absorbed,
+      meanDepth: basin / (open * area || 1),
+    };
+  }
+}
+
+export function createWeirSplashSystem(random = Math.random) {
+  const channel = new Channel(random);
+  const { surface } = channel;
   return {
-    group,
-    waveTex,
-    wetTex,
-    injectImpulse,
-    addSplash,
-    sampleWetness,
-    step,
-    getSplashEnergy: () => totalSplashEnergy,
+    group: channel.group,
+    waveTex: channel.waves.waveTex,
+    wetTex: surface.wetTex,
+    injectImpulse: channel.injectImpulse.bind(channel),
+    addSplash: surface.addSplash.bind(surface),
+    sampleWetness: surface.sampleWetness.bind(surface),
+    wipe: surface.wipe.bind(surface),
+    step: channel.step.bind(channel),
+    getVolumes: channel.getVolumes.bind(channel),
+    getSplashEnergy: () => channel.totalSplashEnergy,
   };
 }

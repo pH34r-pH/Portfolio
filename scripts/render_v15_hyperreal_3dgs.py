@@ -589,7 +589,7 @@ def setup_v15_architectural_lighting(state="night"):
             c_l.rotation_euler = Euler((0, 0, 0), "XYZ")
 
 
-def build_v15_sanctuary():
+def build_v15_sanctuary(include_live_furniture=True):
     v4.clear_scene()
     v4.configure_cycles_cuda()
     # Bump Cycles bounces to 12 for deep multi-bounce architectural GI!
@@ -609,13 +609,15 @@ def build_v15_sanctuary():
         bpy.context.scene.collection.children.link(c)
 
     v4.build_room_architecture(mats, coll_arch)
-    v4.build_resolute_desk(mats, coll_desk)
+    if include_live_furniture:
+        v4.build_resolute_desk(mats, coll_desk)
     v4.add_beveled_box("Lamp_Plinth", (0.26, 0.42, 0.26), (-1.46, 0.21, -0.18), mats["walnut_dark"], 0.005, 2, 1.5, coll=coll_desk)
     v4.import_gltf_model("desk_lamp_arm_01", coll_desk, (-1.46, 0.42, -0.18), scale=0.82, rot_z_deg=-48, decimate_ratio=None, override_mat=mats["frame_metal"])
 
     v4.build_bonsai_and_table(mats, coll_bonsai, coll_foliage)
     v4.build_zen_sand_garden(mats, coll_arch, coll_bonsai)
-    v4.build_bookcase(mats, coll_lounge)
+    if include_live_furniture:
+        v4.build_bookcase(mats, coll_lounge)
 
     v4.add_tufted_zabuton("Zabuton_DeskFront", 0.58, 0.078, 0.54, (0.0, 0.002, v4.DESK_Z + 0.72), 0.04, mats["cushion"], coll=coll_lounge)
     kot_pos = (0.72, 0.0, 1.12)

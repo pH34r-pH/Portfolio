@@ -1,19 +1,4 @@
-/**
- * V14 Hybrid Cycles-to-3DGS Gaussian Splat Sanctuary Loader (SparkJS v2.4.0 WebGL2).
- *
- * Replaces 52 MB of static room geometry, 24 Cycles lightmaps, 68,458 instanced redwood needles,
- * and 12,000 instanced moss tufts (~2.6 GB VRAM!) with TWO ultra-compact Cycles-trained `.spz`
- * Gaussian Splat scenes (`sanctuary_night.spz` + `sanctuary_day.spz`, ~12–18 MB total, ~90 MB VRAM)
- * rendered in 1 draw call at 60–120 FPS on Galaxy S26 Ultra with TRUE Three.js depth-buffer interop!
- *
- * Preserves full interactivity on top of the splat:
- *  - Panoramic window (-Z) trained with Cycles `film_transparent` alpha mask -> live animated
- *    Tokyo skyline, street cars/pedestrians, Cyberpunk AVs, rain/snow & reflective glass shine through!
- *  - Smooth Night <-> Golden Hour <-> Day transitions + real-time Camera Ring Light & Lightning response.
- *  - Flush transparent desktop overlay (`DESK_Y + 0.0025`) renders dynamic splashed water puddles
- *    (`weirSplash.wetTex`) that visibly darken/gloss & dry over 6–12s, plus dynamic hero contact shadow!
- */
-
+// Room lighting variants and a separately culled redwood cluster.
 import * as THREE from 'three';
 import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
 import { DESK_Y, DESK_Z } from './deskBuilder.js';
@@ -24,10 +9,6 @@ export function createSplatSanctuary(scene, renderer, deskWetTex = null, isMobil
   const group = new THREE.Group();
   group.name = 'v14-3dgs-sanctuary';
 
-  // SparkJS GPU-sorted WebGL2 Splat Renderer calibrated for 900k-splat V15 quality-first (30-60 FPS on S26 Ultra!)
-  // NOTE: Skip runtime CPU LoD-tree building (`lod: 'quality'` takes 15-30s per 900k splat on mobile CPU!).
-  // Instead, render our 900k-splat SPZ directly at full crispness + load ONLY the active time-of-day splat
-  // first (lazy-loading the opposite lighting state in the background so startup is 2x faster & ~1/2 VRAM!).
   const spark = new SparkRenderer({
     renderer,
     sortRadial: true,
@@ -38,56 +19,50 @@ export function createSplatSanctuary(scene, renderer, deskWetTex = null, isMobil
   spark.renderOrder = 1;
   scene.add(spark);
 
-  // Determine initial lighting state from local clock so we fetch the right 900k-splat SPZ FIRST!
   const hrNow = new Date().getHours() + new Date().getMinutes() / 60;
   const startInDay = hrNow >= 6.8 && hrNow < 18.2;
-
-  let nightSplat = null;
-  let daySplat = null;
-  let nightReady = false;
-  let dayReady = false;
+  const regions = new Map();
+  const frustum = new THREE.Frustum();
+  const viewProjection = new THREE.Matrix4();
+  // Centre bounds from scripts/split_sanctuary.py plus 6 cm (>3 sigma).
+  const treeBounds = new THREE.Box3(
+    new THREE.Vector3(-1.81, .04, -1.12), new THREE.Vector3(-1.055, 1.32, -.22)
+  );
+  // For a point inside a 6 m sphere the change in its signed distance
+  // is bounded by 6*|delta normal| + |delta constant|. The offline split
+  // leaves 12 cm of margin beyond the entire Gaussian footprint.
+  const portraitPlanes = [-1,1].map(sign => new THREE.Plane(
+    new THREE.Vector3(sign,-.379*.245,-.379*.97), .379*(.97*1.447+.245*.981)
+  ).normalize());
+  function sidesInView() {
+    return portraitPlanes.some((p,i) => {
+      const current = frustum.planes[i];
+      return 6*p.normal.distanceTo(current.normal) + current.constant - p.constant > .075;
+    });
+  }
   let ready = false;
+  let displayed = false;
 
-  function ensureNightSplat() {
-    if (nightSplat) return nightSplat.initialized;
-    nightSplat = new SplatMesh({
-      url: SPLAT_BASE + 'sanctuary_night.spz',
-      maxSplats: 1000000,
+  function load(state) {
+    const mesh = name => new SplatMesh({
+      url: SPLAT_BASE + name + '_' + state + '.spz', raycastable: false,
     });
-    nightSplat.visible = !startInDay;
-    group.add(nightSplat);
-    return nightSplat.initialized.then(() => {
-      nightReady = true;
-      ready = true;
-    });
-  }
-
-  function ensureDaySplat() {
-    if (daySplat) return daySplat.initialized;
-    daySplat = new SplatMesh({
-      url: SPLAT_BASE + 'sanctuary_day.spz',
-      maxSplats: 1000000,
-    });
-    daySplat.visible = startInDay;
-    group.add(daySplat);
-    return daySplat.initialized.then(() => {
-      dayReady = true;
-      ready = true;
+    const room = mesh('sanctuary');
+    const tree = mesh('redwood');
+    const sides = mesh('sides');
+    tree.name = 'redwood';
+    sides.name = 'sides';
+    const region = {room, details:[tree,sides], ready: false};
+    regions.set(state, region);
+    room.visible = tree.visible = sides.visible = false;
+    group.add(room, tree, sides);
+    return Promise.all([room.initialized, tree.initialized, sides.initialized]).then(() => {
+      region.ready = ready = true;
     });
   }
+  // The second lighting variant is only needed when crossing twilight.
+  const loadPromise = load(startInDay ? 'day' : 'night');
 
-  // Load ONLY the active time-of-day 900k splat first for instant 1-2s startup,
-  // then gently warm up the alternate time-of-day splat in the background!
-  const primaryPromise = startInDay ? ensureDaySplat() : ensureNightSplat();
-  const loadPromise = primaryPromise.then(() => {
-    setTimeout(() => {
-      (startInDay ? ensureNightSplat() : ensureDaySplat()).catch(() => {});
-    }, 1800);
-  });
-
-  // Flush Desktop Overlay Plane (Y = DESK_Y + 0.0025):
-  // Renders ONLY dynamic splashed water wetness puddles + dynamic floating hero contact shadow
-  // cleanly on top of the 3DGS splatted satin-matte honed granite desk!
   const fallbackWet = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
   fallbackWet.needsUpdate = true;
 
@@ -177,7 +152,7 @@ export function createSplatSanctuary(scene, renderer, deskWetTex = null, isMobil
   const tmpRecolorNight = new THREE.Color(1, 1, 1);
   const tmpRecolorDay = new THREE.Color(1, 1, 1);
 
-  function update(dayFactor, twilight, lightning, ringVal = 0.0, heroShadow = null) {
+  function update(dayFactor, twilight, lightning, ringVal = 0.0, heroShadow = null, camera = null) {
     overlayUniforms.uDayFactor.value = dayFactor;
     overlayUniforms.uRingLight.value = ringVal;
     if (heroShadow) {
@@ -187,13 +162,16 @@ export function createSplatSanctuary(scene, renderer, deskWetTex = null, isMobil
     }
 
     if (!ready) return;
+    // Sub-visible fluctuations otherwise dirty the complete sorted scene.
+    dayFactor = Math.round(dayFactor*512)/512;
+    twilight = Math.round(twilight*512)/512;
+    ringVal = Math.round(ringVal*512)/512;
 
-    // Trigger lazy load immediately if user drags the clock into the alternate time-of-day early!
-    if (dayFactor < 0.50 && !nightSplat) ensureNightSplat().catch(() => {});
-    if (dayFactor >= 0.44 && !daySplat) ensureDaySplat().catch(() => {});
-
-    // CRITICAL FOR SOLID 3DGS OPACITY:
-    // Always keep the active base splat locked at opacity = 1.0 so surfaces stay 100% solid & opaque!
+    if (dayFactor <= .56 && !regions.has('night')) load('night').catch(console.warn);
+    if (dayFactor >= .44 && !regions.has('day')) load('day').catch(console.warn);
+    const night = regions.get('night'), day = regions.get('day');
+    const nightSplat = night?.room, daySplat = day?.room;
+    const nightReady = night?.ready, dayReady = day?.ready;
     const ringBoost = 1.0 + ringVal * (0.28 - 0.14 * dayFactor);
     const boltBoost = 1.0 + lightning * 0.42;
     const warmR = 1.0 + twilight * 0.18;
@@ -245,15 +223,33 @@ export function createSplatSanctuary(scene, renderer, deskWetTex = null, isMobil
       nightSplat.recolor.copy(tmpRecolorNight);
       daySplat.recolor.copy(tmpRecolorDay);
     }
+    if (camera) {
+      viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(viewProjection);
+    }
+    const showTree = !camera || frustum.intersectsBox(treeBounds);
+    const showSides = !camera || sidesInView();
+    for (const {room, details} of regions.values()) {
+      for (const mesh of details) {
+        mesh.visible = room.visible && (mesh.name === 'redwood' ? showTree : showSides);
+        if (mesh.visible) {
+          mesh.opacity = room.opacity;
+          mesh.recolor.copy(room.recolor);
+        }
+      }
+    }
+    // Decoder completion can precede the first GPU sort by several frames.
+    // Four walnut panels alone never fill a 50k-splat display buffer.
+    displayed ||= (spark.display?.numSplats ?? spark.activeSplats) > 50000;
   }
 
   return {
     group,
     spark,
-    get nightSplat() { return nightSplat; },
-    get daySplat() { return daySplat; },
+    get nightSplat() { return regions.get('night')?.room; },
+    get daySplat() { return regions.get('day')?.room; },
     loadPromise,
-    isReady: () => ready,
+    isReady: () => displayed,
     update,
   };
 }
