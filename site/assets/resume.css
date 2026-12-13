@@ -1,14 +1,127 @@
+.resume {
+  width: min(1020px, calc(100% - 2 * var(--gutter)));
+}
+.resume-intro { padding: clamp(24px, 4vw, 60px) 0 24px; }
+.resume :is(h1, h2, h3, p) { margin: 0; }
+.resume h1 {
+  font: 530 clamp(2.1rem, 7.5vw, 4.75rem)/1.06 var(--display);
+  letter-spacing: -.055em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.resume h1 span { display: inline-block; max-width: 100%; }
+.resume h2 {
+  font: 520 clamp(1.8rem, 3.4vw, 2.6rem)/1.1 var(--display);
+  letter-spacing: -.045em;
+  margin: 14px 0 12px;
+}
+.resume h3 {
+  font: 580 clamp(1.2rem, 2vw, 1.45rem)/1.25 var(--display);
+  letter-spacing: -.03em;
+}
+.resume .lede { margin-top: 12px; max-width: none; }
+.resume address {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.5em;
+  margin-top: 10px;
+  font-style: normal;
+}
+.resume-tools { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; }
+.resume-tools::before {
+  content: "";
+  order: 1;
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--accent) 44px, var(--line) 44px);
+}
+.resume-tools :is(button, noscript) { order: 2; }
+#print-resume {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 18px;
+  background: var(--accent-strong);
+  color: var(--bg);
+  border: none;
+  font: 600 15px/1.3 var(--display);
+  cursor: pointer;
+}
+#print-resume:not(:focus-visible) {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+}
+#print-resume:hover { background: var(--ink); }
+.resume > section {
+  display: grid;
+  grid-template-columns: 28% 1fr;
+  gap: clamp(22px, 5vw, 74px);
+  padding: clamp(30px, 4.2vw, 54px) 0;
+  border-top: 1px solid var(--line);
+}
+.resume section header p:not(.eyebrow) { color: var(--muted); }
+.resume section header .resume-dates { margin-block: 3px 10px; }
+.resume ul { padding-left: 1.15em; margin: 0; }
+.resume li::marker { color: var(--accent); }
+.resume li + li { margin-top: 10px; }
+.resume :is(ul,p) + h3 { margin-top: 1.2em; }
+@media screen {
+  .resume :is(address, h3) a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 48px;
+    gap: .4em;
+    color: var(--accent-strong);
+    text-decoration: none;
+  }
+  .resume :is(address, h3) a:hover { text-decoration: underline; }
+  .resume address span { display: none; }
+  .resume h3 a::after { content: "→"; font: 400 1em/1 system-ui; }
+  .resume h3 { margin-bottom: 6px; }
+  .resume h3:first-child { margin-top: -10px; }
+}
+@media screen and (max-width: 760px) {
+  .resume > section { display: block; }
+  .resume section header { margin-bottom: 20px; }
+  .resume h2 { margin-block: 8px; }
+  .resume .lede { text-wrap: pretty; }
+}
+@media (forced-colors: active) {
+  #print-resume { border: 1px solid ButtonText; clip-path: none; }
+}
+
+/* Keep the text selectable and the contact addresses usable on paper. */
 @media print {
-  @page { margin: 16mm; }
-  html, body { background: white !important; color: black !important; }
-  body { padding: 0; font-size: 10pt; line-height: 1.4; }
-  .topbar, .skip-link, footer, .print-guidance { display: none !important; }
-  main.project-page { width: 100%; max-width: none; margin: 0; }
-  .project-page .project-intro { padding: 0 0 12pt; }
-  .project-page section { padding: 10pt 0; break-inside: avoid; }
-  .project-page h1 { font-size: 28pt; }
-  .project-page h2 { font-size: 17pt; }
-  .project-page h3 { font-size: 12pt; }
-  .project-page .lede, .project-page p, .project-page li { font-size: 10pt; color: black; }
-  a { color: black !important; text-decoration: none; }
+  @page { margin: 15mm 16mm; }
+  html[data-theme], html {
+    --ink: #081b2d;
+    --muted: #203d53;
+    --accent: #004990;
+    --accent-strong: #004990;
+    --line: #8aa7bf;
+    --bg: white;
+    color-scheme: light;
+  }
+  html body {
+    padding: 0;
+    min-height: 0;
+    background: white;
+    font: 11pt/1.4 Arial, sans-serif;
+  }
+  .topbar, .skip-link, footer, .resume-tools { display: none !important; }
+  main.resume { width: 100%; margin: 0; }
+  .resume-intro { padding: 0 0 14pt; }
+  .resume h1 { font-size: 29pt; }
+  .resume .lede { font-size: 11.5pt; line-height: 1.35; margin-top: 5pt; }
+  .resume address { font-size: 9.5pt; gap: 2pt 12pt; margin-top: 8pt; }
+  .resume a { color: var(--accent); text-decoration: none; }
+  .resume > section { display: block; padding: 13pt 0; }
+  .resume .eyebrow { font-size: 8.5pt; margin-bottom: 2pt; }
+  .resume h2 { font-size: 16pt; margin: 0; }
+  .resume section header { margin-bottom: 8pt; }
+  .resume section header p:not(.eyebrow) { display: inline; margin: 0; }
+  .resume section header p + p::before { content: " · "; }
+  .resume h3 { font-size: 12pt; margin-bottom: 3pt; break-after: avoid; }
+  .resume :is(ul,p) + h3 { margin-top: 10pt; }
+  .resume li + li { margin-top: 3pt; }
 }

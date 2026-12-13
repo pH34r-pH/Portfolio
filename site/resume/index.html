@@ -2,27 +2,125 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Tyler Harbin-Giuntoli: software engineer at Microsoft, production systems, reliable agents, and independent research tools.">
+  <meta name="description" content="Tyler Harbin-Giuntoli builds production schedulers and reliable agents at Microsoft. Explore his experience, independent ML research and public software.">
   <title>Résumé — Tyler Harbin-Giuntoli</title>
   <link rel="canonical" href="https://tyharbin.com/resume/">
   <meta property="og:type" content="profile">
   <meta property="og:site_name" content="Tyler J.H.G.">
   <meta property="og:title" content="Résumé — Tyler Harbin-Giuntoli">
-  <meta property="og:description" content="Tyler Harbin-Giuntoli: software engineer at Microsoft, production systems, reliable agents, and independent research tools.">
+  <meta property="og:description" content="Tyler Harbin-Giuntoli builds production schedulers and reliable agents at Microsoft. Explore his experience, independent ML research and public software.">
   <meta property="og:url" content="https://tyharbin.com/resume/">
   <meta property="og:image" content="https://tyharbin.com/assets/images/tyler-harbin-giuntoli.jpg">
   <meta name="twitter:card" content="summary">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/site.css"><link rel="stylesheet" href="/assets/resume.css">
+  <script src="/assets/resume.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to content</a>
-  <header class="topbar"><a class="wordmark" href="/">TJHG <span>/ résumé</span></a><nav class="primary-nav" aria-label="Primary"><a href="/projects/">Projects</a><a href="/research/">Research</a><a href="https://experiments.tyharbin.com/">Experiments ↗</a><a href="/experimental/">Experimental</a><a href="/about/">About</a><a href="/resume/" aria-current="page">Résumé</a></nav><button class="search-toggle" type="button" aria-haspopup="dialog">Search <kbd>⌘K</kbd></button><button class="menu-toggle" aria-expanded="false" aria-controls="site-menu">Menu</button><div id="site-menu" class="site-menu" hidden><nav aria-label="Site"><a href="/projects/">Projects</a><a href="/research/">Research</a><a href="https://experiments.tyharbin.com/">Experiments ↗</a><a href="/experimental/">Experimental</a><a href="/about/">About</a><a href="/resume/" aria-current="page">Résumé</a><a href="https://www.linkedin.com/in/tylerharbin" rel="me">LinkedIn ↗</a><a href="mailto:harbin.giuntoli@gmail.com">Email</a></nav><div class="appearance" role="group" aria-label="Theme"><span class="appearance-label">Theme</span><button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button><button type="button" data-theme-choice="light" aria-pressed="false">Light</button><button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button></div></div><script src="/assets/appearance.js"></script></header>
-  <main id="main-content" class="project-page" data-pagefind-body data-pagefind-meta="type:Page" tabindex="-1">
-    <header class="project-intro"><p class="eyebrow">RÉSUMÉ · PUBLIC EXPERIENCE</p><h1>Tyler Harbin-Giuntoli</h1><p class="lede">Software engineer · production systems · reliable agents · research tools</p><p><a href="mailto:harbin.giuntoli@gmail.com">harbin.giuntoli@gmail.com</a> · <a href="https://www.linkedin.com/in/tylerharbin">LinkedIn</a> · <a href="https://github.com/pH34r-pH">GitHub</a> · <a href="https://tyharbin.com/">tyharbin.com</a></p><p class="print-guidance">Use your browser’s Print command to print this résumé or save it as a PDF.</p></header>
-    <section><h2>Professional experience</h2><h3>Microsoft · Software engineer · 2019–present</h3><p>Joined full-time after three internships. Work spans commerce data pipelines, reconciliation, automation, shared cloud services, durable dependency-aware scheduling, observability, privileged operations, and auditability.</p><ul><li>Shortened a clearing workflow from roughly 35 hours to just over 3.</li><li>Built reporting around a reconciliation process covering about $360 million per month.</li><li>Wrote a production scheduler coordinating workflows handling tens of billions of dollars per month.</li><li>Added same-session agent recovery so failed tool calls can be repaired without ending the job.</li><li>Micro Suite is used across the team and has supported thousands of evaluations, including about 850 in a focused prompt-stabilization pass. These are team-use counts, not individual output totals.</li></ul><p>These are internal professional systems. Public descriptions are available in <a href="/about/#production">About</a>; implementation code is not distributed here.</p></section>
-    <section><h2>Independent public projects</h2><h3><a href="/projects/experiment-compiler/">Experiment Compiler</a></h3><p>Created a public compiler for deterministic experiment packaging, integrity verification, and explicit execution handoff. Preserves source-owned scientific interpretation and immutable artifact identity.</p><h3><a href="/projects/long-haul/">Long Haul</a></h3><p>Developing a topology-aware runtime for heterogeneous inference and persistent agent work, with typed resource contracts, recoverable history, and independent acceptance.</p><h3><a href="/research/">Machine-learning research</a></h3><p>Investigating what compact representations retain and which operations can use that information. Publishes articles, preserved notebooks, and explicitly linked experiment artifacts.</p></section>
-    <section><h2>Working approach</h2><p>Define the claim, build the comparison, inspect the failure case, and preserve evidence. Areas of focus include production reliability, dependency-aware scheduling, agent evaluation and recovery, reproducible research tooling, and constrained inference.</p></section>
+  <header class="topbar">
+    <a class="wordmark" href="/" aria-label="Tyler Harbin-Giuntoli home">TJHG</a>
+    <nav class="primary-nav" aria-label="Primary">
+      <a href="/projects/" class="nav-projects">Projects</a>
+      <a href="/research/" class="nav-research">Research</a>
+      <a href="/about/" class="nav-about">About</a>
+      <a href="/resume/" aria-current="page" class="nav-resume">Résumé</a>
+    </nav>
+    <button class="search-toggle" type="button" aria-haspopup="dialog" aria-label="Search" aria-keyshortcuts="Control+k Meta+k /">Search <kbd>⌘K</kbd></button>
+    <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-menu">Menu</button>
+    <div id="site-menu" class="site-menu" hidden>
+      <nav aria-label="Site">
+        <div>
+          <span>Portfolio</span>
+          <a href="/projects/" data-search="code engineering projects source">Projects</a>
+          <a href="/research/" data-search="machine learning articles notebooks">Research</a>
+          <a href="/about/" data-search="bio Microsoft scheduling agents">About</a>
+          <a href="/resume/" aria-current="page" data-search="cv experience print PDF contact">Résumé</a>
+          <a href="https://experiments.tyharbin.com/">Experiments ↗</a>
+        </div>
+        <div>
+          <span>Open work</span>
+          <a href="/experimental/" data-search="physics Shinjuku zen garden">Sanctuary</a>
+          <a href="https://midi.tyharbin.com/" data-search="music drum machine sequencer MIDI WAV">Pulse ↗</a>
+          <a href="/projects/long-haul/" data-search="runtime inference scheduling">Long Haul</a>
+          <a href="/projects/experiment-compiler/" data-search="Experiment Compiler reproducibility">Compiler</a>
+          <a href="/projects/#arcc" data-search="calling card">ARCC</a>
+        </div>
+        <div class="menu-contact">
+          <a href="mailto:harbin.giuntoli@gmail.com">Email Tyler</a>
+          <a href="https://www.linkedin.com/in/tylerharbin" rel="me">LinkedIn ↗</a>
+          <a href="https://github.com/pH34r-pH" rel="me">GitHub ↗</a>
+        </div>
+      </nav>
+      <div class="appearance" role="group" aria-label="Theme">
+        <span class="appearance-label">Theme</span>
+        <button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button>
+        <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+        <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+      </div>
+    </div>
+    <script src="/assets/appearance.js"></script>
+  </header>
+  <main id="main-content" class="resume" data-pagefind-body data-pagefind-meta="type:Page" tabindex="-1">
+    <header class="resume-intro">
+      <div class="resume-tools" data-pagefind-ignore>
+        <p class="eyebrow">Résumé</p>
+        <button type="button" id="print-resume" hidden>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M5 7V2h10v5M5 14H2V7h16v7h-3M5 11h10v7H5z"/>
+          </svg>
+          Print / Save PDF
+        </button>
+        <noscript>Use your browser’s Print command to save a PDF.</noscript>
+      </div>
+      <h1>Tyler <span>Harbin-Giuntoli</span></h1>
+      <p class="lede">Software engineer at Microsoft and independent machine learning researcher.</p>
+      <address>
+        <a href="mailto:harbin.giuntoli@gmail.com">harbin.giuntoli@gmail.com</a>
+        <a rel="me" href="https://www.linkedin.com/in/tylerharbin">LinkedIn<span>.com/in/tylerharbin</span></a>
+        <a rel="me" href="https://github.com/pH34r-pH">GitHub<span>.com/pH34r-pH</span></a>
+        <a href="https://tyharbin.com/">tyharbin.com</a>
+      </address>
+    </header>
+
+    <section aria-labelledby="experience">
+      <header>
+        <p class="eyebrow">Experience</p>
+        <h2 id="experience">Microsoft</h2>
+        <p>Software engineer</p>
+        <p class="resume-dates"><time datetime="2019">2019</time>–present</p>
+        <p>Three prior internships</p>
+      </header>
+      <div>
+        <h3><a href="/about/#production">Production systems</a></h3>
+        <ul>
+          <li>Wrote a scheduler that tracks job dependencies across shared cloud services. It coordinates workflows handling <strong>tens of billions of dollars each month</strong>.</li>
+          <li>Shortened a clearing workflow from <strong>roughly 35 hours to just over 3 hours</strong>.</li>
+          <li>Built reporting for a reconciliation process covering <strong>about $360 million a month</strong>.</li>
+        </ul>
+        <h3><a href="/about/#agents">Agent recovery and evaluation</a></h3>
+        <ul>
+          <li>Added recovery logic so agents can repair a failed tool call and finish the job in the same session.</li>
+          <li>My team has run <strong>thousands of evaluations</strong> with Micro Suite. About 850 tested which prompt changes each model family and version needed.</li>
+          <li>I’m building a system for agents to triage live incidents and hand off work between teams with different operating policies.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section aria-labelledby="independent">
+      <header>
+        <p class="eyebrow">Independent work</p>
+        <h2 id="independent">Research &amp; software</h2>
+      </header>
+      <div>
+        <h3><a href="/articles/accessible-does-not-imply-used/">What a language model retains but barely uses</a></h3>
+        <p>On one frozen benchmark, I recovered a distinction from the model’s internal state with a small external readout. The model’s own prediction layer barely used it. Whether a different readout improves next-byte prediction remains open.</p>
+        <h3><a href="/projects/experiment-compiler/">Experiment Compiler</a></h3>
+        <p>Built a Python tool that packages experiment code, data and protocols into reproducible archives. Its verifier checks every file offline without running the packaged code.</p>
+        <h3><a href="/projects/long-haul/">Long Haul</a></h3>
+        <p>I’m building a runtime that uses available memory and measured links between devices to schedule local inference. An append-only event log lets agents resume interrupted work across sessions.</p>
+      </div>
+    </section>
     <footer id="provenance">
       <div><strong>Tyler J.H.G.</strong><p>Machine learning · research engineering · systems.</p></div>
       <details><summary>Build provenance <span id="build-id" aria-label="portfolio build revision"></span></summary><pre id="provenance-data">Loading…</pre></details>

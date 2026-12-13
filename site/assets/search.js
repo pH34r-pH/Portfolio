@@ -1,6 +1,6 @@
 const triggers = [...document.querySelectorAll(".search-toggle")];
 
-if (triggers.length) {
+if (triggers.length && location.protocol !== 'file:') {
   let pagefindPromise;
   let sequence = 0;
   let matches = [];
@@ -19,15 +19,16 @@ if (triggers.length) {
     dialog.innerHTML = `
       <div class="search-shell">
         <header>
-          <div><p class="eyebrow">SEARCH / PUBLICATION</p><h2 id="search-title">Find the mechanism.</h2></div>
+          <div><p class="eyebrow">TJHG / Directory</p><h2 id="search-title">Search</h2></div>
           <button type="button" class="search-close" aria-label="Close search">Close</button>
         </header>
         <label for="portfolio-search">Search the résumé, projects, articles, and notebooks</label>
-        <input id="portfolio-search" type="search" autocomplete="off" spellcheck="false" placeholder="résumé, scheduler, hypersphere…">
-        <p class="resume-shortcut" hidden><a>View Tyler Harbin-Giuntoli’s résumé</a></p>
+        <input id="portfolio-search" type="search" autocomplete="off" spellcheck="false" placeholder="Pulse, Sanctuary, hypersphere…">
+        <nav class="quick-links" aria-label="Quick links"></nav>
         <p class="search-status" role="status" aria-live="polite">Type at least two characters.</p>
         <ol class="search-results"></ol>
         <button class="search-more" type="button" hidden>Load more results</button>
+        <p class="search-keys"><kbd>↑</kbd><kbd>↓</kbd> Navigate <kbd>Enter</kbd> Open <kbd>Esc</kbd> Close</p>
       </div>`;
     dialog.setAttribute("aria-labelledby", "search-title");
     document.body.append(dialog);
@@ -48,9 +49,39 @@ if (triggers.length) {
   const status = dialog.querySelector(".search-status");
   const results = dialog.querySelector(".search-results");
   const more = dialog.querySelector('.search-more');
-  const shortcut = dialog.querySelector(".resume-shortcut");
-  const resume = document.querySelector('nav a[href$="/resume/"]');
-  if (resume) shortcut.querySelector("a").href = resume.href;
+  // Direct routes are also available before the full-text index loads.
+  const quick = dialog.querySelector(".quick-links");
+  const routes = [...document.querySelectorAll('#site-menu nav a')];
+  const normalize = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+  function showRoutes(term) {
+    const query = normalize(term);
+    const links = routes.filter(route => query
+      ? normalize(route.textContent + ' ' + (route.dataset.search || '')).includes(query)
+      : route.hasAttribute('data-search')).slice(0, 6);
+    quick.replaceChildren(...links.map(route => {
+      const link = document.createElement('a');
+      link.href = route.href;
+      link.textContent = route.textContent;
+      return link;
+    }));
+    quick.hidden = !links.length;
+  }
+  showRoutes('');
+
+  dialog.addEventListener('keydown', event => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const items = [input, ...quick.querySelectorAll('a'), ...results.querySelectorAll('a')];
+    const index = items.indexOf(event.target);
+    if (index < 0 || items.length === 1) return;
+    event.preventDefault();
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    items[(index + step + items.length) % items.length].focus();
+  });
+  dialog.addEventListener('click', event => {
+    if (event.target.closest('a')) dialog.close();
+  });
 
   function loadPagefind() {
     pagefindPromise ??= import("/pagefind/pagefind.js").then(async (pagefind) => {
@@ -126,7 +157,8 @@ if (triggers.length) {
       if (requestId !== sequence) return;
       results.append(...data.map(resultItem));
       displayed += data.length;
-      status.textContent = matches.length ? `Showing ${displayed} of ${matches.length} results.` : 'No matching pages.';
+      status.textContent = matches.length ? `Showing ${displayed} of ${matches.length} results.`
+        : quick.hidden ? 'No matching pages.' : 'Matching shortcuts above.';
       more.hidden = displayed >= matches.length;
       if (start && data.length) results.children[start].querySelector('a').focus();
     } catch (error) {
@@ -143,7 +175,7 @@ if (triggers.length) {
   input.addEventListener("input", () => {
     clearTimeout(timer);
     const term = input.value.trim();
-    shortcut.hidden = !resume || !/^(?:r[eé]sum[eé]|cv)$/i.test(term);
+    showRoutes(term);
     const requestId = ++sequence;
     more.hidden = true;
     results.replaceChildren();
@@ -152,8 +184,14 @@ if (triggers.length) {
   });
 
   function openSearch() {
+    const openMenu = document.querySelector('.menu-toggle[aria-expanded="true"]');
+    if (openMenu) {
+      openMenu.click();
+      openMenu.focus();
+    }
     if (!dialog.open) dialog.showModal();
-    requestAnimationFrame(() => input.focus());
+    input.focus();
+    input.select();
     loadPagefind().catch(() => {});
   }
 

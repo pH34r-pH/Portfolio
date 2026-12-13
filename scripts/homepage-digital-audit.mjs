@@ -12,6 +12,50 @@ const observation={timeout:RENDERER_OBSERVATION_TIMEOUT_MS};
 let startupDiagnostics;
 const settle=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
 
+async function introduction(page, {local = false, forcedColors = false} = {}) {
+  const intro = page.locator('#introduction');
+  await expect(intro.locator('canvas, button')).toHaveCount(0);
+  const skyline = intro.locator('img.skyline');
+  await expect(skyline).toHaveCount(1);
+  if (forcedColors) {
+    await expect(skyline).toBeHidden();
+  } else {
+    await expect(skyline).toBeVisible();
+    await skyline.evaluate(image => image.decode());
+  }
+  const scene = intro.getByRole('link', {name: /Enter Sanctuary/i});
+  await expect(scene).toHaveAttribute('href', local ? 'https://tyharbin.com/experimental/' : '/experimental/');
+  await expect(scene).toBeVisible();
+  await scene.focus();
+  await expect(scene).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(scene).toBeFocused();
+}
+
+async function localFilePreview() {
+  const page = await browser.newPage();
+  const failures = [];
+  page.on('requestfailed', request => failures.push(request.url()));
+  page.on('pageerror', error => failures.push(error.message));
+  try {
+    await page.goto(new URL('../site/index.html', import.meta.url).href);
+    await introduction(page, {local: true});
+    await expect(page.locator('#introduction')).toHaveCSS('position', 'relative');
+    await expect(page.locator('[data-background-toggle]')).toBeHidden();
+    await page.locator('.intro-links a[href="#projects"]').press('Enter');
+    await expect(page).toHaveURL(/#projects$/);
+    await page.locator('img').evaluateAll(images => Promise.all(images.map(image => {
+      image.loading = 'eager';
+      return image.decode();
+    })));
+    await expect(page.locator('.work-link').first()).toHaveAttribute('href','https://tyharbin.com/experimental/');
+    assert.deepEqual(failures, []);
+  } finally {
+    await page.close();
+  }
+}
+
 async function open(options={}) {
   const context=await browser.newContext({colorScheme:'dark',...options});
   const page=await context.newPage(),errors=[],failedRequests=[];let engineRequests=0;
@@ -28,7 +72,7 @@ async function accessibility(page) {
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)<=1,'no horizontal document overflow');
   const axe=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa','wcag22aa']).analyze();
   assert.deepEqual(axe.violations.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)})),[]);
-  const targets=await page.locator('button,input,select,summary,.actions a,.digital-next').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).map(n=>{
+  const targets=await page.locator('button,input,select,summary,#introduction a,.actions a,.digital-next').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).map(n=>{
     const r=n.getBoundingClientRect();return {tag:n.tagName,text:n.textContent.slice(0,35),width:r.width,height:r.height};
   }));
   assert.ok(targets.every(item=>item.width>=44&&item.height>=44),JSON.stringify(targets.filter(item=>item.width<44||item.height<44)));
@@ -67,13 +111,14 @@ async function palette(page) {
     return Object.fromEntries(['--bg','--panel','--depth','--ink','--muted','--accent','--accent-strong','--line','--signal','--signal-soft'].map(key=>[key,style.getPropertyValue(key).trim()]));
   });
   assert.deepEqual(vars,{
-    '--bg':'#00070d','--panel':'rgba(1,17,29,.78)','--depth':'#001827','--ink':'#f4fbff','--muted':'#9abbd1',
+    '--bg':'#00070d','--panel':'#041526','--depth':'#001827','--ink':'#f4fbff','--muted':'#9abbd1',
     '--accent':'#31a8ff','--accent-strong':'#69c6ff','--line':'rgba(91,190,255,.27)','--signal':'#29a7ff','--signal-soft':'rgba(41,167,255,.14)'
   });
   return vars;
 }
 async function scrollAndNavigate(page) {
   const background=page.locator('.digital-model-background');
+  await page.locator('#model-chapter').evaluate(node=>window.scrollTo(0,node.getBoundingClientRect().top+scrollY));await settle(page);
   const before=await background.evaluate(node=>{const r=node.getBoundingClientRect();return {top:r.top,height:r.height};});
   await page.locator('#research-chapter').scrollIntoViewIfNeeded();await settle(page);
   const after=await background.evaluate(node=>{const r=node.getBoundingClientRect();return {top:r.top,height:r.height};});
@@ -103,6 +148,10 @@ async function normalProfile(name,viewport) {
     assert.equal(manifest.topology,'unit_hypersphere_depth3');assert.equal(manifest.nodes,1668);assert.equal(manifest.displayRoutes,3601);
     assert.equal(manifest.loopStartSeconds,1.8);assert.equal(manifest.durationSeconds,8.4);assert.ok(manifest.bytes>0);
     assert.ok(manifest.width>=1600&&manifest.height>=1600&&manifest.fps>=30,'Production media retains its quality floor');
+    await introduction(page);
+    assert.equal(engineRequests(),0,'The introduction does not boot the model');
+    await expect(page.locator('.work-link[href="https://midi.tyharbin.com/"]')).toContainText('Pulse');
+    await expect(page.locator('.work-link[href="/experimental/"]')).toContainText('Sanctuary');
     await cinematic(page);const colors=await palette(page);await accessibility(page);
     const navigation=await scrollAndNavigate(page);assert.ok(engineRequests()>0,'Native homepage uses the local renderer');
     await page.goto(base,{waitUntil:'networkidle'});await page.screenshot({path:`${out}/${name}.png`,fullPage:false});
@@ -113,6 +162,7 @@ async function normalProfile(name,viewport) {
 async function quietProfile(name,options) {
   const {context,page,errors,engineRequests}=await open({viewport:{width:360,height:800},...options});
   try {
+    await introduction(page, {forcedColors: options.forcedColors === 'active'});
     await cinematic(page,{quiet:true});await accessibility(page);assert.equal(engineRequests(),0);
     await page.screenshot({path:`${out}/${name}.png`,fullPage:false});assert.deepEqual(errors,[]);
     evidence.push({name,quiet:true,engineRequests:engineRequests(),errors});
@@ -120,12 +170,13 @@ async function quietProfile(name,options) {
 }
 
 try {
+  await localFilePreview();
   await normalProfile('desktop-cinematic',{width:1366,height:900});
   await normalProfile('phone-360-cinematic',{width:360,height:800});
   await quietProfile('reduced-motion',{reducedMotion:'reduce'});
   await quietProfile('forced-colors',{forcedColors:'active'});
   await writeFile(`${out}/audit.json`,JSON.stringify({schemaVersion:2,evidence},null,2)+'\n');
-  console.log('Homepage pass: native tensor playback, unloaded video, sticky background, research-blue dark palette, navigation, accessibility and quiet fallbacks passed.');
+  console.log('Homepage pass: still skyline, local preview, native tensor playback, unloaded video, sticky background, research-blue dark palette, navigation, accessibility and quiet fallbacks passed.');
 } catch(error) {
   if(startupDiagnostics) {
     const {page,errors,failedRequests}=startupDiagnostics;

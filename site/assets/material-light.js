@@ -1,5 +1,5 @@
 // Pointer lighting changes the reflection, never the content's position.
-const surfaces = '.digital-pane,.card,.notebook-content,.machine-glass-panel,.topology-detail,.topology-accessible,.standard-card,.article-execution,.experiment-table-wrap';
+const surfaces = '.card,.notebook-content,.machine-glass-panel,.topology-detail,.topology-accessible,.standard-card,.article-execution,.experiment-table-wrap';
 function mountEdges(node) {
   if (!node.matches(surfaces) || node.querySelector(':scope > .material-edge')) return;
   const edge = document.createElement('span');

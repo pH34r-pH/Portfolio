@@ -17,15 +17,111 @@
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to content</a>
-  <header class="topbar"><a class="wordmark" href="/">TJHG <span>/ projects</span></a><nav class="primary-nav" aria-label="Primary"><a href="/projects/" aria-current="location">Projects</a><a href="/research/">Research</a><a href="https://experiments.tyharbin.com/">Experiments ↗</a><a href="/experimental/">Experimental</a><a href="/about/">About</a><a href="/resume/">Résumé</a></nav><button class="search-toggle" type="button" aria-haspopup="dialog">Search <kbd>⌘K</kbd></button><button class="menu-toggle" aria-expanded="false" aria-controls="site-menu">Menu</button><div id="site-menu" class="site-menu" hidden><nav aria-label="Site"><a href="/projects/" aria-current="location">Projects</a><a href="/research/">Research</a><a href="https://experiments.tyharbin.com/">Experiments ↗</a><a href="/experimental/">Experimental</a><a href="/about/">About</a><a href="/resume/">Résumé</a><a href="https://www.linkedin.com/in/tylerharbin" rel="me">LinkedIn ↗</a><a href="mailto:harbin.giuntoli@gmail.com">Email</a></nav><div class="appearance" role="group" aria-label="Theme"><span class="appearance-label">Theme</span><button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button><button type="button" data-theme-choice="light" aria-pressed="false">Light</button><button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button></div></div><script src="/assets/appearance.js"></script></header>
+  <header class="topbar">
+    <a class="wordmark" href="/" aria-label="Tyler Harbin-Giuntoli home">TJHG</a>
+    <nav class="primary-nav" aria-label="Primary">
+      <a href="/projects/" aria-current="location" class="nav-projects">Projects</a>
+      <a href="/research/" class="nav-research">Research</a>
+      <a href="/about/" class="nav-about">About</a>
+      <a href="/resume/" class="nav-resume">Résumé</a>
+    </nav>
+    <button class="search-toggle" type="button" aria-haspopup="dialog" aria-label="Search" aria-keyshortcuts="Control+k Meta+k /">Search <kbd>⌘K</kbd></button>
+    <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-menu">Menu</button>
+    <div id="site-menu" class="site-menu" hidden>
+      <nav aria-label="Site">
+        <div>
+          <span>Portfolio</span>
+          <a href="/projects/" aria-current="location" data-search="code engineering projects source">Projects</a>
+          <a href="/research/" data-search="machine learning articles notebooks">Research</a>
+          <a href="/about/" data-search="bio Microsoft scheduling agents">About</a>
+          <a href="/resume/" data-search="cv experience print PDF contact">Résumé</a>
+          <a href="https://experiments.tyharbin.com/">Experiments ↗</a>
+        </div>
+        <div>
+          <span>Open work</span>
+          <a href="/experimental/" data-search="physics Shinjuku zen garden">Sanctuary</a>
+          <a href="https://midi.tyharbin.com/" data-search="music drum machine sequencer MIDI WAV">Pulse ↗</a>
+          <a href="/projects/long-haul/" data-search="runtime inference scheduling">Long Haul</a>
+          <a href="/projects/experiment-compiler/" data-search="Experiment Compiler reproducibility">Compiler</a>
+          <a href="/projects/#arcc" data-search="calling card">ARCC</a>
+        </div>
+        <div class="menu-contact">
+          <a href="mailto:harbin.giuntoli@gmail.com">Email Tyler</a>
+          <a href="https://www.linkedin.com/in/tylerharbin" rel="me">LinkedIn ↗</a>
+          <a href="https://github.com/pH34r-pH" rel="me">GitHub ↗</a>
+        </div>
+      </nav>
+      <div class="appearance" role="group" aria-label="Theme">
+        <span class="appearance-label">Theme</span>
+        <button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button>
+        <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+        <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+      </div>
+    </div>
+    <script src="/assets/appearance.js"></script>
+  </header>
   <main id="main-content" class="project-page" data-pagefind-body data-pagefind-meta="type:Project" tabindex="-1">
-    <header class="project-intro"><a href="/projects/">← Engineering projects</a><p class="eyebrow">LONG HAUL · INDEPENDENT PROJECT · IN DEVELOPMENT</p><h1>Work that survives its runtime</h1><p class="lede">A machine’s spare memory is not automatically usable capacity. An agent saying “done” is not automatically a completed job. Long Haul makes both constraints explicit.</p></header>
-    <nav class="reader-contents" aria-label="On this page"><a href="#problem">Problem</a><a href="#architecture">Architecture</a><a href="#tradeoffs">Tradeoffs</a><a href="#evidence">Status and evidence</a><a href="#code">Inspect the code</a></nav>
-    <section id="problem"><h2>Problem and contribution</h2><p>I’m building Long Haul as an independent public project for heterogeneous local inference and reliable agent work. My contribution is the runtime and contract design that connects typed hardware resources, scheduling, persistent work identity, and independently checked acceptance. <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/CITATION.cff">Project authorship</a> and the <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/docs/repository-map.md">implementation map</a> make that scope inspectable.</p><p>Hosts have different memory, runtimes, and measured links. Models can change between sessions. A useful system must admit feasible work, retain evidence across interruptions, and distinguish an attempted solution from an accepted one.</p></section>
-    <section id="architecture"><h2>How the parts fit</h2><ol class="architecture-steps"><li><strong>Discover and normalize.</strong> Probes or labeled fixtures become typed vessels, resources, and measured links.</li><li><strong>Validate and plan.</strong> Runtime profiles and compatible evidence constrain scheduler candidates.</li><li><strong>Decide and execute.</strong> Crew positions, authority, and work contracts govern the attempt.</li><li><strong>Record and evaluate.</strong> Append-only events preserve history; independent evidence binds acceptance to an exact candidate.</li></ol><p>Checkpoints can be rebuilt from the event history. A new model session can resume the work contract without treating a conversation transcript as durable memory.</p><p><a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/docs/architecture.md">Read the architecture ↗</a> · <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/src/long_haul/models.py">Inspect the shared domain types ↗</a></p></section>
-    <section id="tradeoffs"><h2>The important tradeoffs</h2><p><strong>Feasibility before optimistic pooling.</strong> Memory is typed by device and placement; pipeline eligibility requires measured topology. This rules out convenient but misleading plans based only on summed RAM or VRAM.</p><p><strong>External acceptance before self-reported completion.</strong> Separating the worker from the evaluator adds identities and evidence bookkeeping, but ties acceptance to the actual candidate and contract predicates.</p><p><strong>Portable public runtime, separate operational control.</strong> The public repository contains runtime code and reference contracts. Concrete private Fleet machines and privileged promotion are outside it. <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/docs/repository-boundary.md">Read the boundary ↗</a>.</p></section>
-    <section id="evidence"><h2>What exists, and what remains a question</h2><p>The public implementation includes typed models, scheduler admission, append-only events, work contracts, checkpoints, and evaluator interfaces with focused tests. That is implementation evidence, not a claim of superior model performance.</p><p>The <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/docs/experiments.md">scheduler experiment plan</a> asks whether a two-member, dissent-preserving scheduler improves on simpler baselines under matched constraints. That research question remains distinct from the implemented mechanisms. The <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/docs/north-star.md">north-star document</a> describes the broader design, not a list of finished capabilities.</p></section>
-    <section id="code"><h2>Start with one inspectable path</h2><p>Follow an exact candidate through independent evaluation: read the <a href="https://github.com/pH34r-pH/long-haul/tree/4a561567dae03dc3fa0b6b163334b6d368742c23/src/long_haul/work/">work contract implementation</a>, then <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/tests/test_evaluator.py">the evaluator tests</a>. The tests expose what is accepted, rejected, and tied to a specific candidate without needing private Fleet access.</p><div class="actions"><a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/docs/repository-map.md">Implementation map</a><a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/CONTRIBUTING.md">Development setup</a><a href="https://github.com/pH34r-pH/long-haul">Source ↗</a></div><p>No browser inference starts on this page. A future Flash demonstration will be a separate, explicit opt-in experience.</p></section>
+    <header class="project-intro">
+      <a href="/projects/">← All projects</a>
+      <p class="eyebrow">Local inference · In development</p>
+      <h1>Long Haul</h1>
+      <p class="lede">I’m building a runtime for agent work that can outlast a model session. It checks whether a machine can run the job and whether the next agent can trust the last one’s results.</p>
+      <div class="actions">
+        <a class="primary" href="#code">Trace a stale test result ↓</a>
+        <a href="https://github.com/pH34r-pH/long-haul">Source on GitHub ↗</a>
+      </div>
+    </header>
+    <nav class="reader-contents" aria-label="On this page">
+      <a href="#problem">The problem</a>
+      <a href="#architecture">Runtime</a>
+      <a href="#tradeoffs">Tradeoffs</a>
+      <a href="#evidence">Open question</a>
+    </nav>
+    <section id="code">
+      <h2>Can a passing test go stale?</h2>
+      <p>Suppose an agent fixes a bug and the test suite passes. Someone edits the patch before the next session starts. Which version did the tests actually cover?</p>
+      <ol class="architecture-steps">
+        <li><strong>Check the first patch.</strong> In the <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/tests/test_evaluator.py#L78-L83">evaluator test</a>, a simulated test run passes for a candidate with fingerprint <code>abc</code>.</li>
+        <li><strong>Change one input.</strong> Give the <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/src/long_haul/work/evaluator.py#L124">same evaluator</a> the original evidence and the new fingerprint <code>def</code>.</li>
+        <li><strong>Read the decision.</strong> The evaluator returns <code>INCOMPLETE</code>. The old result still belongs to <code>abc</code>. Accepting <code>def</code> requires fresh evidence.</li>
+      </ol>
+      <p>Use the <a href="https://github.com/pH34r-pH/long-haul/tree/4a561567dae03dc3fa0b6b163334b6d368742c23">source at revision 4a56156</a> with its <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/pyproject.toml">development dependencies</a>. Run this test from the repository root.</p>
+      <pre tabindex="0" role="region" aria-label="Run the stale evidence test"><code>python -m pytest tests/test_evaluator.py -k changed_candidate</code></pre>
+    </section>
+    <section id="problem">
+      <h2>What survives a restart?</h2>
+      <p>When a session ends, the next agent needs the objective, the files it can change, the remaining constraints and a way to check the result. I put those rules in a <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/src/long_haul/work/contracts.py">work contract</a>. Each attempt leaves a record that a new session can inspect.</p>
+      <p>I also have to decide where to run the model. A pair of GPUs may have enough memory between them, yet still lack a runtime or connection that can split this particular model across both devices.</p>
+    </section>
+    <section id="architecture">
+      <h2>Inside the runtime</h2>
+      <ol class="architecture-steps">
+        <li><strong>Map the hardware.</strong> Probes or labeled test fixtures describe each device, its memory and the measured links between devices.</li>
+        <li><strong>Check placement.</strong> The scheduler matches the model revision, runtime and execution strategy to the available resources. <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/tests/test_scheduler_evidence.py">Scheduler tests</a> show what happens when a benchmark comes from a different configuration.</li>
+        <li><strong>Record the attempt.</strong> Append-only events preserve the history. The runtime can <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/src/long_haul/work/checkpoints.py">rebuild a checkpoint</a> when a session ends.</li>
+        <li><strong>Evaluate the result.</strong> An independent check associates each outcome with the contract and the exact candidate under review.</li>
+      </ol>
+      <div class="actions">
+        <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/docs/architecture.md">Architecture ↗</a>
+        <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/src/long_haul/models.py">Resource types ↗</a>
+        <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/docs/repository-map.md">Implementation map ↗</a>
+      </div>
+    </section>
+    <section id="tradeoffs">
+      <h2>What the checks cost</h2>
+      <p>A cross-machine pipeline needs a measured connection that meets the scheduling policy. That can leave hardware idle while I gather measurements. It also keeps an attractive total memory figure from hiding an unusable route between machines.</p>
+      <p>Tracking evidence per candidate adds bookkeeping and can force another test run after an edit. In return, I can trace an acceptance decision back to the exact change that earned it.</p>
+    </section>
+    <section id="evidence">
+      <h2>Does a second planner help?</h2>
+      <p>The <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/docs/experiments.md">experiment plan</a> compares two agents that make independent judgments and record disagreements against a benchmark lookup, a single planner and a planner with an adviser. The question is whether the pair selects more feasible plans under matched constraints.</p>
+      <p>The tests above cover specific scheduling and evaluation rules. The performance comparison remains open. The <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/docs/repository-boundary.md">public repository</a> includes the runtime and reference contracts. Operational machines and their measurements stay private.</p>
+      <div class="actions">
+        <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/CITATION.cff">Project authorship ↗</a>
+        <a href="https://github.com/pH34r-pH/long-haul/blob/4a561567dae03dc3fa0b6b163334b6d368742c23/CONTRIBUTING.md">Contributing ↗</a>
+        <a href="/projects/experiment-compiler/">Next project · Experiment Compiler →</a>
+      </div>
+    </section>
     <footer id="provenance">
       <div><strong>Tyler J.H.G.</strong><p>Machine learning · research engineering · systems.</p></div>
       <details><summary>Build provenance <span id="build-id" aria-label="portfolio build revision"></span></summary><pre id="provenance-data">Loading…</pre></details>

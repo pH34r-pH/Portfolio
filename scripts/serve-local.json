@@ -1,0 +1,10 @@
+{
+  "directoryListing": false,
+  "rewrites": [
+    { "source": "/card", "destination": "/card.md" }
+  ],
+  "redirects": [
+    { "source": "/articles/:slug", "destination": "https://tyharbin.com/articles/:slug/", "type": 302 },
+    { "source": "/notebooks/:slug", "destination": "https://tyharbin.com/notebooks/:slug/", "type": 302 }
+  ]
+}

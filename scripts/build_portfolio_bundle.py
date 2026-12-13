@@ -12,6 +12,7 @@ from compiler_projection_input import PROJECTION_PATH, load_sources, projection_
 import re
 import shutil
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from nbconvert import HTMLExporter
 from traitlets.config import Config
@@ -28,6 +29,7 @@ SOCIAL_IMAGE_URL = f"{SITE_ORIGIN}/assets/images/tyler-harbin-giuntoli.jpg"
 STATIC_SITEMAP_ROUTES = (
     "/",
     "/about/",
+    "/experimental/",
     "/projects/",
     "/projects/experiment-compiler/",
     "/projects/long-haul/",
@@ -865,7 +867,9 @@ def validate_sources(args: argparse.Namespace) -> None:
 def prepare_output(args: argparse.Namespace) -> tuple[Path, Path]:
     if args.output.exists():
         shutil.rmtree(args.output)
-    shutil.copytree(args.portfolio / "site", args.output)
+    # npm start builds a search index over just the local pages. Publication
+    # builds its own after the complete articles and notebooks are available.
+    shutil.copytree(args.portfolio / "site", args.output, ignore=shutil.ignore_patterns("pagefind"))
     publication = args.output / "publication" / "notebooks"
     publication.mkdir(parents=True)
     reader_root = args.output / "notebooks"
@@ -913,7 +917,8 @@ def _render_notebook(notebook, fallback: list[str]) -> str:
 
 
 def publish_notebook(src: Path, publication: Path, reader_root: Path, navigation,
-                     notebook_paths: set[Path], args: argparse.Namespace) -> dict:
+                     notebook_paths: set[Path], args: argparse.Namespace,
+                     *, articles: Sequence[dict] = ()) -> dict:
     dst = publication / src.name
     shutil.copy2(src, dst)
     notebook = nbformat.read(src, as_version=4)
@@ -950,11 +955,17 @@ def publish_notebook(src: Path, publication: Path, reader_root: Path, navigation
     )
     role_note = ("Preserved historical account with an illustrative browser example. The example is not a reproduction of the research experiment."
                  if metadata.get("exampleKind") == "illustrative" else "Preserved historical notebook. Saved outputs belong to this source snapshot; running it is not independent reproduction.")
+    # Use the declared source relationship. Article and notebook slugs differ.
+    related = ''.join(
+        f'<a href="{html.escape(article["url"], quote=True)}">Read article · '
+        f'{html.escape(article.get("shortTitle") or article["title"])}</a>'
+        for article in articles if article.get('notebookSlug') == slug
+    )
     canonical_url = f"{SITE_ORIGIN}/notebooks/{quote(slug)}/"
     page_title = f"{title} — Tyler J.H.G."
     description = metadata.get("question") or f"{title}. {role_note}"
     social_tags = _social_meta_tags(page_title, description, canonical_url, "article")
-    page = f'''<!doctype html><html lang="en"><head><link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="{html.escape(description, quote=True)}"><title>{html.escape(page_title)}</title><link rel="canonical" href="{html.escape(canonical_url, quote=True)}">{social_tags}<link rel="stylesheet" href="/assets/site.css"></head><body><a class="skip-link" href="#notebook-main">Skip to notebook</a>{navigation}<main id="notebook-main" data-pagefind-body data-pagefind-weight="1" tabindex="-1" class="notebook-reader"><a class="back" href="/research/">← Research index</a><header><p class="eyebrow">RESEARCH NOTEBOOK</p><h1>{html.escape(title)}</h1><p>{role_note}</p><div class="actions"><a href="/lab/lab/?path=notebooks%2F{quote(src.name)}">{lab_label}</a><a href="/publication/notebooks/{quote(src.name)}" download>Download preserved notebook</a></div>
+    page = f'''<!doctype html><html lang="en"><head><link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="{html.escape(description, quote=True)}"><title>{html.escape(page_title)}</title><link rel="canonical" href="{html.escape(canonical_url, quote=True)}">{social_tags}<link rel="stylesheet" href="/assets/site.css"></head><body><a class="skip-link" href="#notebook-main">Skip to notebook</a>{navigation}<main id="notebook-main" data-pagefind-body data-pagefind-weight="1" tabindex="-1" class="notebook-reader"><nav class="reader-contents" aria-label="Notebook navigation"><a href="/research/">← Research index</a>{related}</nav><header><p class="eyebrow">RESEARCH NOTEBOOK</p><h1>{html.escape(title)}</h1><p>{role_note}</p><div class="actions"><a href="/lab/lab/?path=notebooks%2F{quote(src.name)}">{lab_label}</a><a href="/publication/notebooks/{quote(src.name)}" download>Download preserved notebook</a></div>
 <details class="notebook-run-guide"><summary>First time running a notebook?</summary><ol><li>Open Lab. If asked for a kernel, choose <strong>Python (Pyodide)</strong>, then wait for it to finish starting.</li><li>Find the illustrative example’s code cell, select it, and press <strong>Shift+Enter</strong> to run it. A busy indicator means it is still working.</li><li>Edit the example and run it again. Your session output is separate from the historical result and saved source output.</li><li>Use <strong>Return to notebook</strong> in Lab’s top bar to resume reading.</li></ol><p>Python runs in your browser after the runtime loads. Saved edits use this browser’s site storage (usually IndexedDB), not this repository, and may replace the local copy on your next visit. Clearing site data, private browsing, or storage limits can remove that copy. Download any work you want to keep. See <a href="https://jupyterlite.readthedocs.io/en/stable/quickstart/using.html">JupyterLite’s storage guide</a>.</p><p>If the kernel cannot start or a package is unavailable, return here for the readable notebook and preserved download. Execution is optional.</p></details>
 <aside aria-label="Notebook evidence and reproduction"><details><summary>Evidence boundaries and exact provenance</summary><p>{html.escape(evidence_note)}</p><p><a href="{html.escape(source_url, quote=True)}">Exact source revision</a> · <a href="https://experiments.tyharbin.com/">Authoritative experiment catalog</a></p><p>Notebook SHA-256: <code style="overflow-wrap:anywhere">{sha256(dst)}</code></p></details></aside></header><article class="notebook-content">{rendered}</article><p><a class="back" href="/research/">← Research index</a></p></main><script src="/assets/search.js"></script><script src="/assets/site.js"></script></body></html>'''
 
@@ -1086,16 +1097,16 @@ def main() -> None:
     }
     navigation = publication_navigation(args.portfolio)
     source_digests = _source_file_index(args.research_notes)
-    notebooks = [
-        publish_notebook(src, publication, reader_root, navigation, notebook_paths, args)
-        for src in (args.research_notes / "notebooks").glob("*.ipynb")
-    ]
-    notebooks.sort(key=lambda item: (item.get("sequence", 0), item["path"]), reverse=True)
     article_sources = _myst_article_sources(args.research_notes)
     articles = [publish_article(src, navigation, args, source_digests, sequence, article_sources)
                 for sequence, src in enumerate(article_sources, start=1)]
     if not articles:
         raise ValueError("The exact Research Notes source has no canonical articles")
+    notebooks = [
+        publish_notebook(src, publication, reader_root, navigation, notebook_paths, args, articles=articles)
+        for src in (args.research_notes / "notebooks").glob("*.ipynb")
+    ]
+    notebooks.sort(key=lambda item: (item.get("sequence", 0), item["path"]), reverse=True)
     if any(article["browserExecution"] for article in articles):
         copy_thebe_assets(args)
     write_publication_metadata(args, notebooks, articles)

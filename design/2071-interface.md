@@ -1,6 +1,6 @@
 # Portfolio 2071 interface constitution
 
-Status: canonical art direction for the Portfolio redesign.
+This is the canonical art direction for Portfolio. [Shinjuku at night](portfolio-landscape.md) applies it to the public shell, homepage and projects.
 
 ## Thesis
 
