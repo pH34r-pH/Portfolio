@@ -5,8 +5,8 @@
     "method": "WebGL2 canvas native drawing-buffer PNG; one browser context per density; no resize/upscale/transcode before source capture",
     "browser": "Headless Chromium / local software-WebGL observation",
     "sourceBase": "http://127.0.0.1:4173",
-    "sourceCommit": "69e9914bedf0ecf2d0d245aa6d16ba6b8a7b0f22",
-    "sourceTreeSha256": "19c6b220e457a3a872c4f40a9a3c6044c821074f740054e7ff5e5400bfc943b3",
+    "sourceCommit": "90b808d707f5156d058199976075180778bccc19",
+    "sourceTreeSha256": "db94a2d8f88212f7edc01bb855bfe813a00e774fc09e3df27b20a74fac0a7e20",
     "sourceWorkingTreeClean": true,
     "densityVariants": [
       1,
@@ -57,8 +57,8 @@
       "scripts/test-model-startup.mjs": "188e82df0289c7576624b24c25e422e9c235eaeb336324f8ff183898371aa9d6",
       "scripts/model-audit-host.mjs": "2f332d22043f6522f3bc186b9f92f0f502edd21bc11ca44b259dd18e714e3077",
       "scripts/model-visual-audit.mjs": "43fc4f119801bb07a1e3965f2f1a7ed672a33668170293e4047eb52135006db0",
-      "scripts/model-startup-audit.mjs": "dcbbae7bb21f38df7e36400bbe41c3b69c47062b4d95bfd6a6092de3b1b8cb1c",
-      "scripts/model-startup-observation.mjs": "2d9afce22b968db17a67dc6122c9a0b6bdf140f441183441c80cc2a67d123ec0",
+      "scripts/model-startup-audit.mjs": "6f00655a6df96d9d21ce84885b586341c74a9230f1ea4e6a3682b4f7b961025e",
+      "scripts/model-startup-observation.mjs": "f8e4903f4689fc8b8ccae29875a5b4dc6e8105fabf455e9c32ac431ca14938b3",
       "scripts/prepare-model-visual-evidence.mjs": "9675d5b3bd0fe81d3d6b23f49ba702d1b9601aadae25fc6bd374812e027fb1a7",
       "package.json": "a3913e83e1c17de066d40bb7040e236329dc57dc9e6cd8aa9ff3e5ceff74afd4",
       "package-lock.json": "9e36e773d01c66d01980fd65004559ac11e57d13372c12e5be2882fbb3c2dd73"
