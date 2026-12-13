@@ -204,17 +204,17 @@ try {
     evidence.push(await inspectHost(host,[name,width,height,dpr]));
   }
 
-  // No-JavaScript Home still selects a horizontal native poster, by CSS viewport.
+  // The file preview needs relative paths. Verify the lazy poster the browser
+  // actually displays on the hosted page with scripting disabled.
   for(const [name,width,height,dpr] of [['phone',360,800,1],['desktop',1440,1000,2]]) {
-    const context=await browser.newContext({viewport:{width,height},deviceScaleFactor:dpr});
-    await context.addInitScript(()=>{});await context.route('**/*',async(route)=>{
-      if(route.request().resourceType()==='script')return route.abort();
-      return route.continue();
-    });
+    const context=await browser.newContext({viewport:{width,height},deviceScaleFactor:dpr,javaScriptEnabled:false});
     const page=await context.newPage();await page.goto(sourceBase+'/?model-audit=1',{waitUntil:'networkidle'});
     const poster=page.locator('.digital-model-loop-poster');await expect(poster).toBeVisible();
     await expect(page.locator('.digital-machine-audit-surface')).toBeHidden();
-    const source=await poster.getAttribute('src');assert.equal(source,'/assets/homepage-model-loop-poster.webp');
+    await poster.scrollIntoViewIfNeeded();
+    const selected=await poster.evaluate(async image=>{await image.decode();return image.currentSrc;});
+    assert.equal(selected,new URL('/assets/homepage-model-loop-poster.webp',sourceBase).href);
+    const source=new URL(selected).pathname;
     const path=`${out}/home-nojs-${name}.png`;await page.screenshot({path,fullPage:false});
     evidence.push({kind:'nojs-home-cinematic-poster',viewport:{name,width,height,dpr},source,screenshot:path});await context.close();
   }
