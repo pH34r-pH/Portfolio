@@ -13,6 +13,8 @@ const RESOLVE = /* glsl */ `
   uniform sampler2D current, previous, zBuffer;
   uniform vec2 pixel, clipPlanes;
   uniform float retention;
+  uniform mat4 previousClip;
+  uniform bool moving;
   varying vec2 screen;
   float meters(vec2 uv) {
     float z = texture2D(zBuffer, uv).r;
@@ -25,7 +27,19 @@ const RESOLVE = /* glsl */ `
       gl_FragColor = vec4(centre,depth);
       return;
     }
-    vec4 old = texture2D(previous, screen);
+    vec2 uv = screen;
+    float expected = depth;
+    if (moving) {
+      float z = texture2D(zBuffer,screen).r;
+      vec4 last = previousClip * vec4(screen*2.-1.,z*2.-1.,1.);
+      uv = .5+.5*last.xy/max(.001,last.w);
+      expected *= last.w;
+      if (any(greaterThan(abs(uv-.5),vec2(.5)))) {
+        gl_FragColor = vec4(centre,depth);
+        return;
+      }
+    }
+    vec4 old = texture2D(previous,uv);
     vec2 x = vec2(pixel.x,0.);
     vec2 y = vec2(0.,pixel.y);
     vec3 a = texture2D(current,screen-x).rgb;
@@ -35,10 +49,11 @@ const RESOLVE = /* glsl */ `
 
     // Disocclusions reject history. A subpixel silhouette may legitimately
     // alternate between two depths, but only along an existing edge.
-    float dz = abs(depth - old.a);
+    float dz = abs(expected - old.a);
     float tolerance = .002 + min(depth, old.a)*.006;
     float weight = retention;
-    if (dz > tolerance) {
+    if (moving) weight *= 1.-smoothstep(tolerance,3.*tolerance,dz);
+    else if (dz > tolerance) {
       float edge = min(min(abs(meters(screen-x)-old.a),abs(meters(screen+x)-old.a)),
                        min(abs(meters(screen-y)-old.a),abs(meters(screen+y)-old.a)));
       weight *= 1.-smoothstep(tolerance,2.*tolerance,edge);
@@ -72,6 +87,8 @@ function createResolver(sceneTex, depthTex, postCam) {
     pixel: { value: new THREE.Vector2() },
     clipPlanes: { value: new THREE.Vector2() },
     retention: { value: 0 },
+    previousClip: { value: null },
+    moving: { value: false },
   };
   const quad = new THREE.Mesh(
     new THREE.PlaneGeometry(2, 2),
@@ -84,12 +101,14 @@ function createResolver(sceneTex, depthTex, postCam) {
     })
   );
   quad.frustumCulled = false;
-  function resolve(renderer, camera, source, age) {
+  function resolve(renderer, camera, source, age, motion) {
     write.setSize(source.width, source.height);
     uniforms.pixel.value.set(1 / source.width, 1 / source.height);
     uniforms.clipPlanes.value.set(camera.near, camera.far);
     uniforms.previous.value = age > 0 ? read.texture : sceneTex;
-    uniforms.retention.value = Math.min(0.84, age / (age + 1));
+    uniforms.moving.value = motion.speed > 0;
+    uniforms.previousClip.value = motion.transform;
+    uniforms.retention.value = Math.min(motion.speed>0 ? .61 : .84,age/(age+1));
     try {
       renderer.setRenderTarget(write);
       renderer.render(quad, postCam);
@@ -106,7 +125,7 @@ function createResolver(sceneTex, depthTex, postCam) {
     write.setSize(1, 1);
     read.setSize(1, 1);
   }
-  return { resolve, release };
+  return { resolve, release, get prior(){return write.texture;} };
 }
 
 function createStabilityTest() {
@@ -151,30 +170,75 @@ function renderSample(renderer, scene, camera, target, age) {
   }
 }
 
+// Transform current clip coordinates into the preceding exposure. Keeping
+// the unjittered projection here makes a locked tripod completely still.
+export function createMotion() {
+  const last = new THREE.Matrix4(), current = new THREE.Matrix4();
+  const inverse = new THREE.Matrix4(), transform = new THREE.Matrix4();
+  const position = new THREE.Vector3(), rotation = new THREE.Quaternion();
+  let width=0, height=0, fov=0;
+  return {
+    transform, speed:0,
+    update(camera,target,dt) {
+      const angle = rotation.angleTo(camera.quaternion);
+      const travel = position.distanceTo(camera.position);
+      const zoom = Math.abs(camera.fov-fov);
+      const valid = width===target.width && height===target.height && dt>0 && dt<.09 &&
+        travel<.22 && angle<.16 && zoom<5;
+      current.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+      inverse.multiplyMatrices(camera.matrixWorld,camera.projectionMatrixInverse);
+      transform.multiplyMatrices(last,inverse);
+      last.copy(current);
+      width=target.width;
+      height=target.height;
+      fov=camera.fov;
+      rotation.copy(camera.quaternion);
+      position.copy(camera.position);
+      const rate = (angle+.25*travel+zoom*.012)/Math.max(.001,dt);
+      this.speed = valid && rate>.0002 ? Math.min(1,rate*1.9) : 0;
+      return valid;
+    },
+  };
+}
+
 export function createTemporal(sceneTex, depthTex, postCam, uniforms) {
   const stationary = createStabilityTest();
   const history = createResolver(sceneTex, depthTex, postCam);
+  const motion = createMotion();
   let age = 0;
   return {
     enabled: true,
+    trackMotion: false,
+    motion,
     get active() {
       return age > 0;
     },
-    render(renderer, scene, camera) {
+    render(renderer, scene, camera, dt) {
       const target = renderer.getRenderTarget();
       // Bound the two RGBA16F histories to 32 MiB on phones and 64 on desktop.
-      // Moving views skip the extra pass and reset accumulation immediately.
       const limit = uniforms.uMobile.value > 0 ? 2097152 : 4194304;
       const available = this.enabled && target.width * target.height <= limit;
+      const still = stationary(camera,target);
+      const continuous = motion.update(camera,target,dt);
+      uniforms.uPreviousClip.value = motion.transform;
+      const shutter = this.trackMotion && continuous && !uniforms.uClean.value
+        ? Math.min(1.8,(uniforms.uLiveFeed.value ? 1/60 : 1/110)/dt) : 0;
+      uniforms.uShutter.value = motion.speed>0 ? shutter : 0;
+      uniforms.uSubjectExposure.value = 0;
+      uniforms.uPrior.value = sceneTex;
       if (!available) history.release();
-      if (!available || !stationary(camera, target)) {
+      if (!available || !(this.trackMotion ? continuous : still)) {
         age = 0;
         uniforms.uSceneTex.value = sceneTex;
-        renderer.render(scene, camera);
+        renderer.render(scene,camera);
         return;
       }
-      renderSample(renderer, scene, camera, target, age);
-      uniforms.uSceneTex.value = history.resolve(renderer, camera, target, age);
+      renderSample(renderer,scene,camera,target,age);
+      uniforms.uSceneTex.value = history.resolve(renderer,camera,target,age,motion);
+      if (age>0 && shutter>0 && motion.speed===0) {
+        uniforms.uPrior.value = history.prior;
+        uniforms.uSubjectExposure.value = Math.min(.45,.5*shutter);
+      }
       age++;
     },
   };

@@ -2,6 +2,7 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { CITY, landmarkPoint, mapPoint, platePixel } from './cityProjection.js';
 import { BLOCKS } from './shinjukuBlocks.js';
 import { plantAvenue } from './shinjukuPlaza.js';
+import { architecture, parapet } from './shinjukuArchitecture.js';
 
 const GROUND = CITY.eye - CITY.drop;
 const FAR = 3900;
@@ -14,9 +15,12 @@ function batch() {
   const points = [], surfaces = [], indices = [];
   function face(kind, ring, seed = 0, roof = 0, planar = null) {
     const start = points.length / 3;
-    for (const p of ring) {
-      points.push(...p);
-      surfaces.push(kind, seed, roof);
+    for (let i=0; i < ring.length; i++) {
+      points.push(...ring[i]);
+      // Crown corners carry signed extents, reusing the same two scalars
+      // as a roof or facade so the entire district remains one batch.
+      if (kind===7) surfaces.push(kind,i===1||i===2 ? seed : -seed,i > 1 ? 1 : -1);
+      else surfaces.push(kind, seed, roof);
     }
     const triangles = planar ? THREE.ShapeUtils.triangulateShape(planar, []) :
       ring.length===3 ? [[0,1,2]] : [[0,1,2],[0,2,3]];
@@ -49,9 +53,9 @@ function landmarks(face) {
       face(kind, [a,b,d,c]);
     }
   }
-  function silhouette(d, coords, kind=OUTLINE) {
+  function silhouette(d, coords, kind=OUTLINE, seed=0) {
     const ring = coords.map(([x,y]) => pixel(x,y,d));
-    face(kind, ring, 0, 0, coords.map(([x,y]) => new THREE.Vector2(x,y)));
+    face(kind, ring, seed, 0, coords.map(([x,y]) => new THREE.Vector2(x,y)));
   }
   // The original frame runs through the flanks of two towers. Continue
   // their masonry above and around the edge at the measured face angles.
@@ -72,7 +76,7 @@ function landmarks(face) {
   silhouette(180, [[1084,1387],[1126,1364],[1187,1381],[1283,1351],[1384,1389],
     [1372,1422],[1416,1479],[1385,1518],[1093,1404]]);
   silhouette(226, [[1590,1050],[2048,1125],[2140,1137],[2140,1201],
-    [1742,1137],[1738,1161],[1590,1135]]);
+    [1742,1137],[1738,1161],[1590,1135]],OUTLINE,.67);
   silhouette(287, [[930,1166],[1038,1117],[1135,1133],[1133,1178],[974,1222],[937,1210]]);
   // The circular roof is lower than the principal towers but much closer.
   const oval = Array.from({length:48}, (_,i) => {
@@ -108,7 +112,7 @@ function background(strip, silhouette) {
 }
 
 function walls(face, top, kind, seed) {
-  for (let i=0; i<top.length; i++) {
+  for (let i=0; i < top.length; i++) {
     const a = top[i], b = top[(i+1)%top.length];
     const dx = b[0]-a[0], dz = b[2]-a[2];
     // Only cull a rear wall if the whole walkable room is on its inside.
@@ -120,22 +124,24 @@ function walls(face, top, kind, seed) {
 function district(face) {
   for (const [i,[height,...coords]] of BLOCKS.entries()) {
     const top = [];
-    for (let j=0; j<coords.length; j+=2) top.push(mapPoint(coords[j],coords[j+1],height));
+    for (let j=0; j < coords.length; j+=2) top.push(mapPoint(coords[j],coords[j+1],height));
     if (top.every(p => p[2] > CITY.pane+2)) continue;
     const across = top.map(p => platePixel(p)[0]);
     // Taller silhouettes in the photo sector have individual fitted crowns.
     // The surveyed geometry continues around the viewer on both sides.
-    if (top.every(p => p[2] < CITY.pane) && Math.min(...across)<2048 && Math.max(...across)>0 &&
-        (height>96 || i===5 || i===50)) continue;
+    if (top.every(p => p[2] < CITY.pane) && Math.min(...across) < 2048 && Math.max(...across) > 0 &&
+        (height > 96 || i===5 || i===50)) continue;
     const seed = ((i+1)*.618033989)%1;
     walls(face,top,BLOCK,seed);
     face(BLOCK,top,seed,1,top.map(([x,,z])=>new THREE.Vector2(x,z)));
+    if ([0,6,8,13,15,17,34,38].includes(i)) parapet(face,top);
   }
 }
 
 export function districtGeometry() {
   const {face,finish} = batch();
   plantAvenue(face);
+  architecture(face);
   landmarks(face);
   district(face);
   const corners = [[-FAR,-FAR],[FAR,-FAR],[FAR,FAR],[-FAR,FAR]];

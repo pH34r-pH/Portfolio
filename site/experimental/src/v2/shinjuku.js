@@ -6,21 +6,25 @@ import { surfaces } from './shinjukuSurfaces.js';
 import { ground, roofHeights } from './shinjukuGround.js';
 import { distanceEffects } from './shinjukuDistance.js';
 import { canopyMap } from './shinjukuPlaza.js';
+import { details } from './shinjukuDetails.js';
 
 const BASE = new URL('../../assets/v4/', import.meta.url).href;
 const SKY_VERTEX = /* glsl */ `
 in vec3 surface;
 out vec3 vWorld;
+out vec2 vCrown;
 flat out vec3 vSurface;
 void main() {
   vWorld = position;
-  vSurface = surface;
+  vCrown = sign(surface.yz);
+  vSurface = surface.x==7. ? vec3(7.,abs(surface.y),0.) : surface;
   gl_Position = projectionMatrix * viewMatrix * vec4(position,1.);
 }
 `;
 
 const SKY_FRAGMENT = /* glsl */ `
 in vec3 vWorld;
+in vec2 vCrown;
 flat in vec3 vSurface;
 uniform vec3 uSunDir;
 uniform sampler2D uPlateDay, uPlateNight, uClouds;
@@ -35,6 +39,7 @@ ${atmosphere}
 ${ground}
 ${surfaces}
 ${distanceEffects}
+${details}
 
 vec2 project(vec3 v) {
   return CENTER + vec2(v.x,-v.y)*(${CITY.focal}/max(.01,-v.z));
@@ -64,6 +69,7 @@ vec3 district(vec3 ray, float rangeM) {
   if (vSurface.x==7.) return crown(vWorld);
   vec3 n = normalize(cross(dFdx(vWorld),dFdy(vWorld)));
   float sun = streetSun(vWorld,cloudSun(vWorld));
+  if (vSurface.x>=8.) return fitting(vWorld,n,sun);
   vec2 base = project(ray);
   vec2 px = project(vWorld-EYE+(heatRay(ray)-ray)*min(rangeM,800.));
   vec2 p = reveal(px);
@@ -82,7 +88,8 @@ vec3 district(vec3 ray, float rangeM) {
   // the same weather, without wrapping either complete skyline.
   vec3 surfaceColor = vec3(0.);
   if (coverage < 1.) {
-    surfaceColor = vSurface.z>.5 ? aerial(vWorld,sun) : cladding(vWorld,n,sun);
+    if (vSurface.x==2. && vSurface.y>.5) surfaceColor = fitting(vWorld,n,sun);
+    else surfaceColor = vSurface.z>.5 ? aerial(vWorld,sun) : cladding(vWorld,n,sun);
   }
   if (coverage>0.) {
     vec2 uv = p/SIZE;

@@ -92,7 +92,18 @@ vec3 aerial(vec3 world, float sun) {
   vec3 lamps = glow*(.13+.6*luma)*pool*(1.-.86*trees);
   vec3 night = color*vec3(.016,.029,.058) + lamps*(.8+.28*uWet);
   vec3 base = mix(night,lit,uDay*(1.-.72*uTwilight));
-  if (vSurface.x==1. && length(world.xz)<270.) return plazaGround(world,sun,grain,base);
+  if (vSurface.x==1. && length(world.xz)<438.) return plazaGround(world,sun,grain,base);
+  if (vSurface.x==6. && length(world.xz)<255.) {
+    // Neighbouring service roofs carry drainage seams, gravel and
+    // maintenance pads across surfaces the aerial image cannot resolve.
+    vec2 q = world.xz + 64.*vSurface.y;
+    vec2 pitch = abs(fract(q/vec2(2.71,5.42))-.5);
+    float joint = smoothstep(.42,.499,max(pitch.x,pitch.y));
+    float stain = .095*airNoise(q*.61)+.085*grain;
+    vec3 slab = vec3(.19,.195,.20)*(.84+stain-.21*joint);
+    vec3 dayRoof = slab*(vec3(.54,.61,.71)+.78*sun)+.37*uSnow;
+    base=mix(base,mix(night,dayRoof,uDay*(1.-.72*uTwilight)),.69);
+  }
   return base;
 }
 `;

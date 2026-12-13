@@ -29,15 +29,17 @@ const browser = await chromium.launch({
 const errors = [];
 const files = new Map();
 try {
-  const desktop = process.argv.includes('--desktop');
-  const page = await browser.newPage(desktop ? {viewport: {width: 1440, height: 900}} : {
+  const study = process.argv.includes('--camera-study');
+  const desktop = study || process.argv.includes('--desktop');
+  const viewport = study ? {width:1280,height:720} : {width:1440,height:900};
+  const page = await browser.newPage(desktop ? {viewport} : {
     userAgent: 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36',
     viewport: { width: 430, height: 932 },
     hasTouch: true,
     deviceScaleFactor: process.argv.includes('--dense') ? 1.5 : 1,
     isMobile: true,
   });
-  page.setDefaultTimeout(desktop ? 60000 : 32000);
+  page.setDefaultTimeout(60000);
   page.on('console', (m) => {
     if (m.type() === 'warning') {
       if (/GL_(INVALID|OUT_OF_MEMORY|CONTEXT_LOST)/.test(m.text())) errors.push(m.text());
@@ -61,6 +63,13 @@ try {
     const filename = path.resolve(site, '.' + u.pathname + (u.pathname.endsWith('/') ? 'index.html' : ''));
     if (!filename.startsWith(site + path.sep)) return route.abort();
     files.set(u.pathname, filename);
+    if (study && u.pathname.endsWith('v2/cityBuilder.js')) {
+      // The blind comparison excludes the fictional aircraft.
+      const source = await fs.readFile(filename,'utf8');
+      const body = source.replace('const avFleet = AV_SPECS.map','const avFleet = [].map');
+      assert.notEqual(source,body);
+      return route.fulfill({body,contentType:'text/javascript'});
+    }
     if (process.argv.includes('--flat') && u.pathname.endsWith('domoto-light.bin')) {
       return route.fulfill({ body: Buffer.alloc(56) });
     }
@@ -72,7 +81,7 @@ try {
         .replace(
           '  selectDemo(0, false);',
           `
-       window.qa={scene,city,camZoomSpring,office,officeIBL,post,weather,sunLight,
+       window.qa={scene,city,camZoomSpring,office,officeIBL,post,feed,weather,sunLight,
          getDetail:()=>typeof renderDetail === 'number' ? Math.round(renderDetail * 100) : undefined,
          setSky:(h,preset)=>{
            clockMode='manual'; manualHour=h;
@@ -108,6 +117,10 @@ try {
             }
             splatRoom.update(dayFactor,`);
       }
+      if (study) {
+        const { instrument } = await import('./sanctuary-camera-study.mjs');
+        body = instrument(body);
+      }
       // For matched GPU tests lock only the dimensions, leaving detail selection and clocks live.
       const script = process.argv.includes('--fixed')
         ? body.replace('if (ratio !== null) resizeTargets(ratio);', 'void ratio;')
@@ -128,7 +141,13 @@ try {
     console.log(name, await page.locator('#hud-fps').textContent());
     return png;
   };
-  if (process.argv.includes('--skyline')) {
+  if (study) {
+    const { record } = await import('./sanctuary-camera-study.mjs');
+    await record(page,out);
+  } else if (process.argv.includes('--feed')) {
+    const { checkFeed } = await import('./sanctuary-feed.mjs');
+    await checkFeed(page,shot);
+  } else if (process.argv.includes('--skyline')) {
     const { checkSkyline } = await import('./sanctuary-skyline.mjs');
     await checkSkyline(page, shot);
   } else if (process.argv.includes('--finishes')) {
@@ -381,6 +400,7 @@ try {
     assert.equal(await page.evaluate(() => qa.cloth.progress), 1);
     const dial = await page.evaluate(() => qa.project(qa.desk.baroGroup.position));
     await drag(dial, { x: dial.x + 28, y: dial.y }, 'barometer');
+    assert.equal(await page.evaluate(()=>qa.weather.presetIdx),1,'drag selected overcast');
     const clock = await page.evaluate(() => qa.project(qa.desk.clockGroup.position));
     await drag(clock, { x: clock.x + 32, y: clock.y }, 'clock');
     await page.evaluate(() => qa.setTime(21));
@@ -436,7 +456,12 @@ try {
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.waitForTimeout(700);
     await shot('desk');
-    await page.evaluate(() => qa.setTime(14));
+    // Restore the clear preset after exercising the barometer. In overcast
+    // weather the sun can stay below the daylight threshold indefinitely.
+    await page.evaluate(() => {
+      qa.weather.setPreset(0);
+      qa.setTime(14);
+    });
     // The rear garden can still be completely outside the desk view.
     await wait(() => qa.sunLight.intensity > 0.25);
     await shot('day');

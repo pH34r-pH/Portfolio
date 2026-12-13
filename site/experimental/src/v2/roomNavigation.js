@@ -132,8 +132,20 @@ function updateTreeWeather(uniforms, lamp, air, day) {
   uniforms.uTreeAir.value.set((air.time ?? 0) % (20 * Math.PI), 0.00008 * wind);
 }
 
-export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobile = false) {
-  const uniforms = {
+async function prepareTree(renderer, group, camera, scene, target) {
+  // Match the actual HDR render target. Restore the previous binding before
+  // giving control back to the frame loop while linking finishes.
+  const prior = renderer.getRenderTarget();
+  try {
+    renderer.setRenderTarget(target);
+    return renderer.compileAsync(group, camera, scene);
+  } finally {
+    renderer.setRenderTarget(prior);
+  }
+}
+
+function treeUniforms(lamp) {
+  return {
     uCyclesDay: { value: 0 },
     uCyclesTwilight: { value: 0 },
     uCyclesLightning: { value: 0 },
@@ -148,9 +160,15 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
     uTreeLampProfile: { value: new THREE.Vector3() },
     uTreeAir: { value: new THREE.Vector2() },
   };
+}
+
+export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobile = false) {
+  const uniforms = treeUniforms(lamp);
   const fade = createGroveTransition();
   const castIntoRoom = createTreeRoomShadow(scene, renderer, sun, lamp, mobile, uniforms);
   let loading = false,
+    compiling = false,
+    ready = !renderer?.compileAsync,
     shadows,
     group;
   const center = new THREE.Vector3(-1.32, 0.57, -0.78);
@@ -162,6 +180,21 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
   );
   const frustum = new THREE.Frustum();
   const vp = new THREE.Matrix4();
+  function updateShadows(camera, target, coverage, inView) {
+    if (sun) {
+      uniforms.uGroveSun.value.subVectors(sun.position, sun.target.position).normalize();
+      uniforms.uGroveEnergy.value.x = sun.intensity / 5.655;
+    }
+    shadows?.(coverage, inView);
+    // The shadow pass binds receiver materials on first approach. Keep
+    // showing the relightable splat until those final variants are ready.
+    if (inView && !ready && !compiling) {
+      compiling = true;
+      prepareTree(renderer, group, camera, scene, target)
+        .catch(error => console.warn('Tree finishes will compile on first draw', error))
+        .finally(() => { ready = true; });
+    }
+  }
   return (camera, day, twilight, lightning, ring, detail = 1, air = {}) => {
     castIntoRoom();
     const distance = camera.position.distanceTo(center);
@@ -182,14 +215,10 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
         .catch((err) => console.warn('Keeping the baked bonsai', err));
     }
     if (!group) return 0;
-    const coverage = fade(distance, performance.now());
+    const coverage = ready ? fade(distance, performance.now()) : 0;
     const inView = (coverage > 0 || distance < 1.52) && frustum.intersectsBox(approach);
     group.visible = coverage > 0 && inView;
-    if (sun) {
-      uniforms.uGroveSun.value.subVectors(sun.position, sun.target.position).normalize();
-      uniforms.uGroveEnergy.value.x = sun.intensity / 5.655;
-    }
-    shadows?.(coverage, inView);
+    updateShadows(camera, air.target, coverage, inView);
     if (!group.visible) return coverage;
     updateTreeWeather(uniforms, lamp, air, day);
     uniforms.uGroveDetail.value = detail;

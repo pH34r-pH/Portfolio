@@ -55,7 +55,19 @@ vec3 officeLight(vec2 suite, float aperture) {
   float change = mix(cycles.x,cycles.y,smoothstep(.994,1.,fract(clock)));
   float on = smoothstep(.34,.51,seed-.36*late+.19*(change-.5));
   vec3 lamp = mix(vec3(1.,.54,.24),vec3(.61,.85,1.),smoothstep(.13,.87,kelvin));
-  return lamp * aperture * (.017+on*(.34+.76*seed));
+  // On the evening plate the ceiling strips are much brighter than the
+  // occupied floor below them. Desks and roller shades intercept the spill
+  // in individual bays even where all the lamps share a switch.
+  vec2 pane = vec2(suite.x*4.,suite.y);
+  float cover = airNoise(floor(pane)+vec2(19.,37.));
+  float level = airNoise(vec2(35.,floor(suite.y)));
+  vec2 at = fract(pane);
+  float strip = 1.-smoothstep(.035,.125,abs(at.y-(.26+.15*level)));
+  float fixture = strip*smoothstep(.02,.22,min(at.x,1.-at.x));
+  float shade = smoothstep(.22,.77,cover+.28*(at.y-.5));
+  float spread = (.19+.46*level)*(.14+.86*shade);
+  float bulb = fixture*shade*shade*(.36+2.4*level);
+  return lamp * aperture * (.009+on*(spread+bulb)*(.42+.60*seed));
 }
 
 vec3 facade(vec2 p, vec2 base, vec3 day, vec3 night, float field) {
@@ -68,7 +80,13 @@ vec3 facade(vec2 p, vec2 base, vec3 day, vec3 night, float field) {
   float facing = .38;
   float glass = 0.;
   float openSky = 1.-smoothstep(.43,.75,p.y);
-  vec3 lamps = night * mix(vec3(.85,.96,1.12),vec3(.37,.40,.43),smoothstep(.018,.40,dot(night,LUMA)));
+  // Suppress traced white rooflines on the distant plate. Keep a few
+  // high-luminance signs, and preserve the blue skylight on unlit masonry.
+  float intensity = dot(night,LUMA);
+  float zone = airNoise(px*vec2(.034,.093));
+  vec3 lamps = night*mix(vec3(.59,.65,.84),vec3(.15,.14,.16),smoothstep(.009,.30,intensity));
+  lamps *= .24+.85*zone+2.1*smoothstep(.78,.94,zone);
+  lamps += day*vec3(.011,.014,.023)*(.19+.81*openSky);
   if (mitsui || stone) {
     float side = mitsui ? smoothstep(688.,694.,px.x+.005*px.y)
                         : smoothstep(1522.,1527.,px.x+.015*px.y);
@@ -87,7 +105,7 @@ vec3 facade(vec2 p, vec2 base, vec3 day, vec3 night, float field) {
              * (.72+.43*blinds),glass);
     if (uDay < 1. || uTwilight > .001) {
       float aperture = mitsui ? .19+1.62*luma : .89-1.22*luma;
-      vec3 ambient = day*vec3(.022,.032,.055);
+      vec3 ambient = day*vec3(.024,.032,.052) + vec3(.006,.009,.016)*(.19+.81*reflected);
       lamps = ambient + officeLight(grid,glass*max(.08,aperture));
     }
   }
@@ -111,15 +129,21 @@ ${cladding}
 
 float beacon(vec2 delta, float offset) {
   float cycle = fract(uTime*.69+offset);
-  float pulse = .08+.92*(1.-smoothstep(.01,.15,abs(cycle-.27)));
+  float pulse = .36+.64*(1.-smoothstep(.015,.19,abs(cycle-.27)));
   float d = dot(delta,delta);
-  return pulse*(1.85*exp(-.62*d)+.16*exp(-.022*d));
+  return pulse*(3.8*exp(-.33*d)+.19*exp(-.027*d));
 }
 
 vec3 obstructionLights(vec2 px) {
   float red = beacon(px-vec2(750.,24.),.11)+beacon(px-vec2(670.,19.),.11);
   red += beacon(px-vec2(1144.,598.),.52)+beacon(px-vec2(1144.,568.),.52);
   red += beacon(px-vec2(981.,611.),.37)+beacon(px-vec2(1798.,645.),.28);
-  return vec3(1.,.019,.006) * red * (1.-uDay+.7*uTwilight);
+  // Rooftop corners registered to the photographic plate. Keep fittings
+  // on each tower in phase, even across opposite sides of the field.
+  red += beacon(px-vec2(952.,616.),.37)+beacon(px-vec2(1048.,660.),.06);
+  red += beacon(px-vec2(1952.,646.),.28)+beacon(px-vec2(349.,654.),.46);
+  red += beacon(px-vec2(460.,307.),.84)+beacon(px-vec2(1648.,565.),.78);
+  red += beacon(px-vec2(521.,161.),.11)+beacon(px-vec2(901.,143.),.11);
+  return vec3(1.,.012,.003) * red * (1.-uDay+.7*uTwilight);
 }
 `;

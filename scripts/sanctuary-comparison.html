@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shinjuku · Camera study</title>
+<style>
+:root { color-scheme: light dark; font: 15px/1.5 var(--font-sans, system-ui, sans-serif); color:var(--foreground, CanvasText) }
+body { margin: 0 auto; max-width: 1480px }
+p { margin: .4rem 0 }
+button { border: 1px solid var(--border, #929299); background:var(--secondary, ButtonFace); color:var(--secondary-foreground, ButtonText); border-radius:var(--radius, 8px); font:inherit; font-weight:550; padding:.54rem .8rem; cursor:pointer; min-height:44px }
+button:hover { border-color:currentColor }
+button:disabled { cursor:default; opacity:.65 }
+header, footer { display:flex; gap:10px; align-items:center; justify-content:space-between }
+header { margin-bottom:12px }
+header div { display:grid }
+small, aside { font-size:.85rem; color:var(--muted-foreground,inherit) }
+main { display:grid; gap:12px; grid-template-columns:1fr 1fr }
+section { display:grid; gap:8px; min-width:0 }
+video { width:100%; aspect-ratio:16/9; background:var(--card,#222); border-radius:var(--radius,8px) }
+footer { margin-top:12px }
+a { color:inherit }
+@media (max-width:560px) { main { grid-template-columns:1fr } header { align-items:flex-start } }
+</style>
+</head>
+<body>
+<header>
+<div><strong>Which view was filmed in Tokyo?</strong><small id="phase" aria-live="polite"></small></div>
+<button id="pause">Pause</button>
+</header>
+<main>
+<section><video muted playsinline loop aria-label="View A"></video><button data-choice="0">Choose A</button></section>
+<section><video muted playsinline loop aria-label="View B"></video><button data-choice="1">Choose B</button></section>
+</main>
+<footer><small id="note">Both views loop every four seconds. Your choices stay on this page.</small><button id="again" hidden>Restart</button></footer>
+<aside>
+<p>Footage by <a href="https://commons.wikimedia.org/wiki/File%3ATokyo-Metropolitan-Government-Office-South-Observation-Room-video---2022-09-25_001.webm">RuinDig/Yuki Uchida</a> under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Excerpts trimmed, muted and re-encoded at 720p. One view per pair is rendered. Viewpoints differ.</p>
+</aside>
+<script>
+const clips=/* footage */[];
+const screens=Array.from(document.querySelectorAll('video'));
+const choices=Array.from(document.querySelectorAll('[data-choice]'));
+const phase=document.getElementById('phase'), note=document.getElementById('note');
+const toggle=document.getElementById('pause'), restart=document.getElementById('again');
+const names=['Blue hour','Night'];
+let order,answers,round,paused;
+function play(value) {
+  paused=!value;
+  toggle.textContent=value?'Pause':'Play';
+  for (const view of screens) {
+    if (value) view.play().catch(err=>{if (err.name==='NotAllowedError') play(false)});
+    else view.pause();
+  }
+}
+function show() {
+  phase.textContent=names[round]+' · Pair '+(round+1)+' of 2';
+  screens.forEach((view,i)=>{
+    view.src=clips[2*round+Number(i===order[round])];
+    view.muted=true;
+  });
+  play(!matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+function start() {
+  if (!screens[0].canPlayType('video/mp4; codecs="avc1.64001f"')) {
+    phase.textContent='Open this file in a browser with H.264 playback, such as Chrome or Safari.';
+    toggle.hidden=true;
+    document.querySelector('main').style.display='none';
+    note.hidden=true;
+    return;
+  }
+  const random=crypto.getRandomValues(new Uint8Array(2));
+  order=[random[0]%2,random[1]%2];
+  round=0;
+  answers=[];
+  restart.hidden=true;
+  for (const button of choices) button.disabled=false;
+  note.textContent='Both views loop every four seconds. Your choices stay on this page.';
+  show();
+}
+function choose(i) {
+  answers.push(i);
+  if (round===0) { round++; show(); return }
+  const count=answers.filter((v,j)=>v===order[j]).length;
+  phase.textContent='You identified '+count+' of 2 real clips.';
+  for (const button of choices) button.disabled=true;
+  note.textContent='Filmed views — '+names.map((name,j)=>name+' '+('AB'[order[j]])).join(' · ')+'.';
+  restart.hidden=false;
+}
+for (const button of choices) button.onclick=()=>choose(Number(button.dataset.choice));
+toggle.onclick=()=>play(paused);
+restart.onclick=start;
+start();
+</script>
+</body>
+</html>

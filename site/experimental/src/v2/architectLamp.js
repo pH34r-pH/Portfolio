@@ -2,6 +2,8 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createBeveledBox } from './geoUtils.js';
 import { coating, grip } from './hardwareFinish.js';
 import { brushedFinish } from './surfaceWear.js';
+import { veneer } from './casework.js';
+import { fixedParts } from './fixedParts.js';
 
 const vec = (x, y, z) => new THREE.Vector3(x, y, z);
 const up = vec(0, 1, 0);
@@ -22,6 +24,7 @@ const pivot = elbow.clone().sub(shoulder).cross(wrist.clone().sub(shoulder)).nor
 function finishes({ wood }) {
   return {
     walnut: new THREE.MeshPhysicalMaterial({
+      vertexColors: true,
       map: wood.map,
       normalMap: wood.normalMap,
       roughnessMap: wood.roughnessMap,
@@ -47,50 +50,6 @@ function finishes({ wood }) {
   };
 }
 
-// Keep the model in a fixed working pose. Accumulate indexed parts by finish
-// so that even the individual springs, pivots and collars cost five draws.
-function workshop(materials) {
-  const batches = new Map();
-  function add(name, geometry, center, direction = up, tint) {
-    if (center) {
-      const q = new THREE.Quaternion().setFromUnitVectors(up, direction);
-      geometry.applyQuaternion(q).translate(center.x, center.y, center.z);
-    }
-    if (!batches.has(name)) batches.set(name, { position: [], normal: [], uv: [], color: [], index: [] });
-    const dst = batches.get(name);
-    const base = dst.position.length / 3;
-    const count = geometry.attributes.position.count;
-    const index = geometry.index;
-    for (let j = 0; j < (index ? index.count : count); j++) {
-      dst.index.push(base + (index ? index.getX(j) : j));
-    }
-    for (const key of ['position', 'normal', 'uv']) dst[key].push(...geometry.attributes[key].array);
-    if (tint) {
-      for (let j = 0; j < count; j++) dst.color.push(...tint(geometry.attributes.uv.getY(j)));
-    }
-    geometry.dispose();
-  }
-
-  function finish() {
-    const group = new THREE.Group();
-    group.name = 'Counterbalanced architect lamp';
-    for (const [name, batch] of batches) {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setIndex(batch.index);
-      for (const key of ['position', 'normal', 'uv', 'color']) {
-        if (!batch[key].length) continue;
-        geometry.setAttribute(key, new THREE.Float32BufferAttribute(batch[key], key === 'uv' ? 2 : 3));
-      }
-      const mesh = new THREE.Mesh(geometry, materials[name]);
-      mesh.name = 'Architect lamp / ' + name;
-      mesh.castShadow = mesh.receiveShadow = name !== 'diffuser';
-      group.add(mesh);
-    }
-    return group;
-  }
-  return { add, finish };
-}
-
 function box(add, material, center, dimensions, bevel) {
   add(material, createBeveledBox(...dimensions, bevel, 2), center);
 }
@@ -105,12 +64,35 @@ function turn(add, name, center, direction, profile, tint) {
   add(name, new THREE.LatheGeometry(points, 48), center, direction, tint);
 }
 
+// Corner posts frame narrow slats over a dark solid core. Separate boards
+// let the side light reach into the grooves as the camera moves past.
+function lampStand(add) {
+  let cut = 31;
+  function board(x, y, z, size, grain, tone, bevel = 0.002) {
+    const [w, h, d] = size;
+    const blank =
+      w > d ? createBeveledBox(d, h, w, bevel).rotateY(Math.PI / 2) : createBeveledBox(w, h, d, bevel);
+    add('walnut', veneer(blank, grain, ++cut, tone), vec(foot.x + x, y, foot.z + z));
+  }
+  box(add, 'rubber', vec(foot.x, 0.007, foot.z), [0.228, 0.014, 0.228], 0.002);
+  board(0, 0.0305, 0, [0.26, 0.033, 0.26], 'width', 0.8, 0.003);
+  board(0, 0.207, 0, [0.204, 0.32, 0.204], 'upright', 0.27);
+  for (const s of [-1, 1]) {
+    for (const t of [-1, 1]) board(s * 0.112, 0.207, t * 0.112, [0.026, 0.32, 0.026], 'upright', 0.88);
+    for (let i = -4; i <= 4; i++) {
+      const p = i * 0.0215;
+      board(s * 0.1095, 0.207, p, [0.015, 0.32, 0.013], 'upright', 1, 0.0015);
+      board(p, 0.207, s * 0.1095, [0.013, 0.32, 0.015], 'upright', 1, 0.0015);
+    }
+  }
+  board(0, 0.3785, 0, [0.25, 0.023, 0.25], 'width', 0.76);
+  box(add, 'brass', vec(foot.x, 0.391, foot.z), [0.246, 0.002, 0.246], 0.0003);
+  board(0, 0.406, 0, [0.26, 0.028, 0.26], 'width', 1, 0.003);
+}
+
 function plinth(add) {
   const at = (y) => vec(foot.x, y, foot.z);
-  box(add, 'rubber', at(0.007), [0.246, 0.014, 0.246], 0.002);
-  box(add, 'walnut', at(0.203), [0.26, 0.378, 0.26], 0.003);
-  box(add, 'brass', at(0.393), [0.257, 0.002, 0.257], 0.0003);
-  box(add, 'walnut', at(0.407), [0.26, 0.026, 0.26], 0.003);
+  lampStand(add);
   turn(add, 'graphite', foot, up, [
     [0, 0],
     [0.092, 0],
@@ -335,7 +317,7 @@ function mains(add) {
 export function addArchitectLamp(room, textures) {
   const materials = finishes(textures);
   materials.graphite.onBeforeCompile = chippedEnamel;
-  const { add, finish } = workshop(materials);
+  const { add, finish } = fixedParts(materials, 'Architect lamp');
   plinth(add);
   linkage(add, shoulder, elbow, 18, 1);
   linkage(add, elbow, wrist, 16, -1);
@@ -345,6 +327,7 @@ export function addArchitectLamp(room, textures) {
   shade(add);
   mains(add);
   const lamp = finish();
+  lamp.name = 'Counterbalanced architect lamp';
   room.add(lamp);
   return lamp;
 }

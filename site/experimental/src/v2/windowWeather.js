@@ -45,7 +45,10 @@ vec4 runoff(vec2 p, float pixelSize) {
   return vec4(q.x, mix(q.y,0.,step(.01,streak)),film,cleared*trail)*vec4(1.,1.,taper,taper);
 }
 
-void wetGlass(vec2 pane, float size, inout vec3 col, inout float alpha) {
+void wetGlass(vec2 pane, float size, vec3 ray, inout vec3 col, inout float alpha) {
+  // Stagger the pinned beads and break up the alignment of adjacent
+  // runners. This field stays put while the water moves down the glass.
+  pane += vec2(.004,.003)*sin(18.*pane.yx + 6.*pane.xy);
   vec3 drops = bead(pane,33.,size);
   vec3 small = bead(pane+.24,68.,size);
   if (small.z > drops.z) drops = small;
@@ -55,7 +58,7 @@ void wetGlass(vec2 pane, float size, inout vec3 col, inout float alpha) {
   float dry = smoothstep(.02,.32,uFilm)*max(0.,uFilm-uRainAmt);
   float edge = smoothstep(.65,1.,length(drops.xy))*drops.z*dry;
   col += vec3(.064,.059,.053)*edge;
-  alpha = max(alpha,.13*edge);
+  alpha += (1.-alpha)*.13*edge;
   drops.z *= 1.-run.w;
   float neck = min(run.z,drops.z);
   float join = run.z/max(.001,run.z+drops.z);
@@ -65,16 +68,24 @@ void wetGlass(vec2 pane, float size, inout vec3 col, inout float alpha) {
   if (cover < .005) return;
   vec2 uv = gl_FragCoord.xy / max(uResolution,vec2(1.));
   vec2 n = clamp(drops.xy,-1.,1.);
-  vec2 offset = n * vec2(uResolution.y/uResolution.x,1.)*.023;
-  vec3 lens = texture2D(uRefractTex,clamp(uv-offset,.001,.999)).rgb;
+  // Project a deflected ray in the camera basis, so the lens rotates
+  // with each bead and its optical power tracks the zoom of the camera.
   float rim = smoothstep(.36,1.,dot(n,n));
-  vec2 caustic = n-vec2(.10,-.55);
+  vec3 bent = ray - vec3(n,0.)*(.020+.011*rim);
+  vec4 projected = uMirrorVP*vec4(bent,0.);
+  vec2 coord = uv + .5*(projected.xy/projected.w - mirrorPos.xy/mirrorPos.w);
+  vec2 margin = min(coord,1.-coord);
+  vec3 lens = texture2D(uRefractTex,mix(uv,coord,smoothstep(.0,.008,min(margin.x,margin.y)))).rgb;
+  vec2 caustic = n - vec2(.10,-.55) + .28*ray.xy;
   float catchlight = exp(-dot(caustic,caustic)*17.);
-  float sky = mix(1.,.18,uNightVis);
+  float sky = mix(1.,.18,clamp(uNightVis,0.,1.));
   lens *= .83-.66*rim;
   lens += vec3(.93,.98,1.)*sky*(catchlight*1.23+max(0.,-n.y)*.16);
-  col = mix(col,lens,smoothstep(.0,.32,cover));
-  alpha = max(alpha,cover*.86);
+  // Beads are outside the sealed unit. Displace only transmitted light,
+  // retaining the reflection from the dry interior glass over each bead.
+  float transmission = (1.-alpha)*cover*.91;
+  col += lens*transmission;
+  alpha += transmission;
 }
 
 void condensation(vec2 p, inout vec3 col, inout float alpha){
@@ -86,7 +97,8 @@ void condensation(vec2 p, inout vec3 col, inout float alpha){
   float sill = 1.-smoothstep(.0,.088+pattern,p.y);
   float fog = smoothstep(.36,.87,uFogAmt);
   float band = (frost*.37+sill*.28)*uSnowAmt + fog*(.10*frost+.11*sill);
-  col += vec3(.58,.73,.82)*band*(.69+facets*.53)*(1.-.77*uNightVis);
+  band *= 1.-alpha;
+  col += vec3(.58,.73,.82)*band*(.69+facets*.53)*(1.-.77*clamp(uNightVis,0.,1.));
   alpha += band*.69;
 }
 `;

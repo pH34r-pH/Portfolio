@@ -1,21 +1,21 @@
-// Resolve stationary HDR samples before applying lens, exposure and display response.
+// Resolve HDR history before applying lens, exposure and display response.
 // The meter reads the ungraded scene independently of the selected camera profile.
+import { lensGLSL } from './feedLens.js';
 import { createMeter } from './cameraMeter.js';
 import { createTemporal } from './cameraTemporal.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 const POST_VS = /* glsl */ `
-out vec2 vUv;
-uniform vec2 uDrift;
+out vec2 imageUV;
 void main() {
-  vUv = uv + uDrift;
+  imageUV = uv;
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }
 `;
 
 const POST_FS = /* glsl */ `
 precision highp float;
-in vec2 vUv;
+in vec2 imageUV;
 
 uniform sampler2D uSceneTex;
 uniform sampler2D uDepthTex;
@@ -41,6 +41,7 @@ uniform float uRingGlare;
 uniform float uMobile;
 
 out vec4 fragColor;
+${lensGLSL}
 
 float linearizeDepth(float d) {
   float z = d * 2.0 - 1.0;
@@ -116,18 +117,27 @@ float computeContactAO(vec2 uv, float centerZ, vec2 texel) {
 
 void main() {
   vec2 texel = 1.0 / uResolution;
+  vec2 vUv = sourcePoint(imageUV);
   vec2 centered = vUv - 0.5;
   float r2 = dot(centered, centered);
 
   float rawDepth = texture(uDepthTex, vUv).r;
   float z = linearizeDepth(rawDepth);
 
-  // Keep lateral colour below half a pixel even on dense portrait displays.
-  vec2 caOff = centered * r2 * min(vec2(uLensCA * .36), 1.6 * texel);
-  vec3 col;
-  col.r = texture(uSceneTex, vUv + caOff).r;
-  col.g = texture(uSceneTex, vUv).g;
-  col.b = texture(uSceneTex, vUv - caOff).b;
+  if (uClean>.5) {
+    vec3 direct = texture(uSceneTex,vUv).rgb * computeContactAO(vUv,z,texel);
+    fragColor = vec4(agxToneMap(direct*uAutoExposure),1.);
+    return;
+  }
+
+  vec3 col = sensorBase(vUv,texel,r2);
+  if (uSubjectExposure>0.) col = exposeSubject(col,vUv,z);
+  // Small off-axis colour separation retains the area-filtered base.
+  vec2 caOff = centered * r2 * min(vec2(uLensCA*.36),1.6*texel);
+  vec2 centerRB = texture(uSceneTex,vUv).rb;
+  col.rb += .65*(vec2(texture(uSceneTex,vUv+caOff).r,
+                       texture(uSceneTex,vUv-caOff).b)-centerRB);
+  col = max(vec3(0.),col);
 
   // Defocus is proportional to the error in diopters. Hold an in-focus
   // interval across the subject and stop down during room navigation.
@@ -166,6 +176,8 @@ void main() {
     float filterWeight = (1.-smoothstep(.18,.62,edge)) * (1.-acuity);
     col += clamp(band, -.32 * col, .32 * col) * (uLensSharpen*.45*acuity-.66*filterWeight);
   }
+
+  if (uShutter>0.) col = integrateShutter(col,vUv,rawDepth);
 
   // Contact occlusion precedes optical glare.
   float ao = computeContactAO(vUv, z, texel);
@@ -206,14 +218,19 @@ void main() {
   }
 
   // Optical vignetting and white balance precede filmic compression.
-  col *= vec3(1.0 + uLensWarmth, 1.0, 1.0 - uLensWarmth * 0.88);
+  col *= vec3(uBalance.x + uLensWarmth, 1., uBalance.y - uLensWarmth * .88);
   col *= clamp(1.0 - r2 * (uLensVig + uLiveFeed * 0.10), 0.52, 1.0);
   // Roll the lowest sensor values into black without lifting the noise
   // floor on unlit pixels. Keep brighter surfaces on the same AgX curve.
   col *= uLensExposure * uAutoExposure;
   float signal = dot(col,vec3(.2126,.7152,.0722));
   float toe = smoothstep(0.,.007,signal);
-  col = agxToneMap(col)*mix(.72,1.,toe);
+  // Finite full well on the smaller sensor. Strong highlights on the
+  // windows and the ring clip by channel before the tone response.
+  float ceiling = mix(15.8,5.2,uLiveFeed);
+  vec3 charge = min(col,vec3(ceiling));
+  col = agxToneMap(charge)*mix(.72,1.,toe);
+  col += uLiveFeed * .115 * smoothstep(vec3(1.35),vec3(5.2),charge);
   // Subtle Punchy AgX cinema look: crisp shadow anchor & natural photographic saturation
   float lumaOut = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(lumaOut), col, mix(1.12, 1.05, uLiveFeed));
@@ -222,12 +239,15 @@ void main() {
   // Low-level, mostly luminance grain in the remote feed. Keep sensor
   // noise out of the history so stationary details can converge.
   float lumaFinal = dot(col, vec3(.2126, .7152, .0722));
-  float tick = floor(uTime * 29.97);
-  float grain = hashGrain(gl_FragCoord.xy + tick * 17.31) - .5;
-  float gain = .38 + uLiveFeed * (.25 + .82 * uIsoNoise);
-  col = clamp(col + grain * uLensGrain * gain * (1.25 - lumaFinal) * smoothstep(.0,.045,lumaFinal), 0., 1.);
+  float tick = floor(uTime * 60.);
+  vec2 site = gl_FragCoord.xy;
+  float shot = hashGrain(site + tick * 17.31) - .5;
+  float fixedBias = hashGrain(site*.731) - .5;
+  float gain = .27 + uLiveFeed * (.20 + 1.14*uIsoNoise);
+  float noise = (shot + .19*fixedBias) * uLensGrain * gain;
+  col += noise*(1.18-lumaFinal)*smoothstep(.0,.045,lumaFinal);
+  fragColor = vec4(clamp(col,0.,1.), 1.);
 
-  fragColor = vec4(col, 1.0);
 }
 `;
 
@@ -239,7 +259,14 @@ export function createCameraPostPass(sceneTex, depthTex, width, height) {
     uDepthTex: { value: depthTex },
     uResolution: { value: new THREE.Vector2(width, height) },
     uTime: { value: 0 },
-    uDrift: { value: new THREE.Vector2() },
+    uRaster: { value: new THREE.Vector2(width,height) },
+    uBarrel: { value: 0 },
+    uBalance: { value: new THREE.Vector2(1,1) },
+    uClean: { value: 0 },
+    uShutter: { value: 0 },
+    uSubjectExposure: { value: 0 },
+    uPrior: { value: sceneTex },
+    uPreviousClip: { value: new THREE.Matrix4() },
     uNear: { value: 0.05 },
     uFar: { value: 420.0 },
     uFocusDist: { value: 1.85 },
@@ -253,7 +280,6 @@ export function createCameraPostPass(sceneTex, depthTex, width, height) {
     uLensVig: { value: 0.28 },
     uLensExposure: { value: 1.08 },
     uLensWarmth: { value: 0.02 },
-    // V12 defaults: FEED: LIVE TOKYO active!
     uLiveFeed: { value: 1.0 },
     uAutoExposure: { value: 1.0 },
     uIsoNoise: { value: 0.55 },
@@ -274,9 +300,11 @@ export function createCameraPostPass(sceneTex, depthTex, width, height) {
   postScene.add(quad);
   const meter = createMeter(sceneTex, depthTex, postCam, uniforms);
   const temporal = createTemporal(sceneTex, depthTex, postCam, uniforms);
-  function capture(renderer, scene, camera, dt, focus, inspect) {
-    temporal.render(renderer, scene, camera);
-    return meter(renderer, camera, dt, focus, inspect);
+  function capture(renderer, scene, camera, elapsed, focus, inspect) {
+    // The shutter needs real elapsed time to reject a stale exposure after
+    // a tab resumes. Keep metering smooth through a stall.
+    temporal.render(renderer, scene, camera, elapsed);
+    return meter(renderer, camera, Math.min(.05,elapsed), focus, inspect);
   }
   return { postScene, postCam, uniforms, capture, temporal };
 }

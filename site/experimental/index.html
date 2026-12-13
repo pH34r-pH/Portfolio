@@ -54,7 +54,7 @@
       <button id="btn-garden" class="hud-btn" type="button" title="Rake the zen garden (7)">Zen garden</button>
       <button id="btn-view" class="hud-btn" type="button" title="Switch room camera angle: Desk, Bonsai, Office, Zen Garden, Street (V)">VIEW: DESK</button>
       <button id="btn-weather" class="hud-btn" type="button" title="Sync real local weather via geolocation or cycle barometer (W)">WX: CLEAR</button>
-      <button id="btn-feed" class="hud-btn is-active" type="button" title="Switch camera feed mode: LIVE TOKYO remote cam vs HD HYPERREAL (F)">FEED: LIVE TOKYO</button>
+      <button id="btn-feed" class="hud-btn is-active" type="button" title="Cycle Live Tokyo, Professional and Unfiltered (F)" aria-keyshortcuts="F">Feed · Live Tokyo</button>
       <button id="btn-camera" class="hud-btn" type="button" title="Switch camera lens & window reflection (C)">CAM: HD CAM</button>
       <button id="btn-labels" class="hud-btn hud-desktop-only" type="button" title="Toggle diegetic 3D control labels: Hover-only vs Always visible (L)">LABELS: HOVER</button>
       <button id="btn-gyro" class="hud-btn" type="button" hidden title="Toggle subtle phone orientation parallax">GYRO: OFF</button>
@@ -139,10 +139,10 @@
       <span>LIVE · CAM-04 // SHINJUKU-KU 45F</span>
     </div>
     <div class="osd-row osd-row-sub">
-      <span id="osd-jst">--:--:-- JST</span>
+      <span id="osd-jst">--:--:--</span>
       <span>·</span>
       <span id="osd-ae">AE +0.0 EV</span>
-      <span class="osd-desktop-only">· 4:2:0 · 50Hz · 42ms</span>
+      <span id="osd-signal" class="osd-desktop-only"></span>
     </div>
   </div>
 

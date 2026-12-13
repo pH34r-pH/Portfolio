@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createZenGarden } from './zenGarden.js';
+import { aimFrame } from './feedLens.js';
 
 // Fit the near corners inside the usable portion of the screen. The lamp
 // sits at the far side from the landscape viewpoint, clear of the tool rack.
@@ -22,7 +23,7 @@ function gardenPicker(office, camera) {
     pointer = new THREE.Vector2();
   function aim(e) {
     pointer.set((2 * e.clientX) / innerWidth - 1, 1 - (2 * e.clientY) / innerHeight);
-    ray.setFromCamera(pointer, camera);
+    aimFrame(ray,pointer,camera);
   }
   function hitLamp() {
     return ray.intersectObject(office.lantern, true).length > 0;

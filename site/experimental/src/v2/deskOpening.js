@@ -27,7 +27,7 @@ function shadeBase(shader) {
         '#include <lights_physical_fragment>',
         `
       vec3 recess = cameraPosition - vViewPosition*mat3(viewMatrix);
-      bool inside = abs(recess.x)<.314 && recess.y<.374 && recess.z>-.899 && recess.z<-.19;
+      bool inside = abs(recess.x)<.338 && recess.y<.374 && recess.z>-.899 && recess.z<-.19;
       #include <lights_physical_fragment>`
       )
       .replaceAll(
@@ -48,7 +48,9 @@ function shadeBase(shader) {
         // reaches the back. Specular light retains the narrower cone.
         float access = inversesqrt(1.+depth*depth/.095);
         reflectedLight.indirectDiffuse *= access;
-        reflectedLight.indirectSpecular *= access*access;
+        vec3 reflection = reflect(normalize(recess-cameraPosition), inverseTransformDirection(normal,viewMatrix));
+        float opening = deskAperture(recess,reflection);
+        reflectedLight.indirectSpecular *= access*access*mix(.14,1.,opening);
       }
       vec3 totalDiffuse =`
       );
@@ -57,6 +59,7 @@ function shadeBase(shader) {
 
 export function shadeRecess(desk) {
   const materials = new Set([desk.woodTrimMat, desk.graniteMat]);
+  materials.add(desk.pedestals.material);
   const panel = desk.deskGroup.getObjectByName('Window-facing relief');
   materials.add(panel.material[4]);
   for (const mat of materials) {

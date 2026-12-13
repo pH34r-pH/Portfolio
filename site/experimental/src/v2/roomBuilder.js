@@ -18,8 +18,7 @@ import { lightLibrary } from './bookLight.js';
  */
 
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
-import { WINDOW_WEATHER } from './windowWeather.js';
-import { TRIPOD_LENS_POS } from './cameraTripod.js';
+import { WINDOW_GLASS_VS, WINDOW_GLASS_FS } from './windowPane.js';
 import { addKotatsuTop } from './kotatsu.js';
 import { addArchitectLamp } from './architectLamp.js';
 import { interimRedwood } from './domotoProxy.js';
@@ -104,208 +103,6 @@ export const ROOM_D = 3.66; // 12 ft
 export const ROOM_H = 2.95; // 9.7 ft executive high-rise ceiling
 const HALF_W = ROOM_W * 0.5;
 const HALF_D = ROOM_D * 0.5;
-
-const WINDOW_GLASS_VS = /* glsl */ `
-varying vec2 vUv;
-varying vec3 vWorldPos;
-void main() {
-  vUv = uv;
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  vWorldPos = wp.xyz;
-  gl_Position = projectionMatrix * viewMatrix * wp;
-}
-`;
-
-const WINDOW_GLASS_FS = /* glsl */ `
-precision highp float;
-varying vec2 vUv;
-varying vec3 vWorldPos;
-
-uniform float uTime;
-uniform float uNightVis;
-uniform float uRainAmt;
-uniform float uWind;
-uniform float uFilm;
-uniform float uSnowAmt;
-uniform float uFogAmt;
-uniform int uCameraShape;
-uniform float uRingLight;
-uniform vec3 uTripod;
-uniform sampler2D uRefractTex;
-uniform vec2 uResolution;
-
-float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-
-float sdBox2(vec2 p, vec2 b) {
-  vec2 d = abs(p) - b;
-  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
-}
-
-float sdRoundBox2(vec2 p, vec2 b, float r) {
-  return sdBox2(p, b - vec2(r)) - r;
-}
-
-float sdSeg2(vec2 p, vec2 a, vec2 b) {
-  vec2 pa = p - a, ba = b - a;
-  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
-  return length(pa - ba * h);
-}
-
-${WINDOW_WEATHER}
-
-void main() {
-  vec3 col = vec3(0.0);
-  float pixelSize = max(length(dFdx(vWorldPos)),length(dFdy(vWorldPos)));
-  vec3 incoming = normalize(vWorldPos-cameraPosition);
-  vec3 reflected = vec3(incoming.xy,-incoming.z);
-  vec2 dir = reflected.xy / max(.01,reflected.z);
-  vec2 baseP = vWorldPos.xy + dir * (uTripod.z-vWorldPos.z) - uTripod.xy;
-  float fresnel = pow(1.-clamp(reflected.z,0.,1.),5.);
-  float alpha = .023+.19*fresnel;
-
-  // 1. Subtle architectural double-pane nighttime interior reflection + tripod camera/phone ghost
-  if (uNightVis > 0.06) {
-    float nv = smoothstep(0.06, 0.96, uNightVis);
-    // Project the reflected ray onto the architectural light sources.
-    vec2 lampRay = vWorldPos.xy + dir*(-.18-vWorldPos.z) - vec2(-1.24,1.18);
-    float lamp = exp(-dot(lampRay,lampRay)*9.);
-    vec2 hallHit = vWorldPos.yz + reflected.yz*(1.83-vWorldPos.x)/max(.001,reflected.x);
-    float hall = 1.-smoothstep(-.04,.11,sdBox2(hallHit-vec2(1.4,.19),vec2(1.29,.59)));
-    col += vec3(.91,.56,.31) * lamp * .73 * nv;
-    col += vec3(.55,.65,.80) * hall * (.49+.48*fresnel) * nv;
-    alpha += (.044*hall+.054*lamp)*nv;
-
-    // Double-pane ghost reflection of the user's phone/camcorder on a slim carbon tripod
-    for (int pane = 0; pane < 2; pane++) {
-      vec2 cp = baseP - (pane == 0 ? vec2(0.0) : dir * .022);
-      float pw = pane == 0 ? 1.0 : 0.30;
-
-      // Slim tripod legs
-      vec2 mount = vec2(-.42,-.22);
-      float dLegL = sdSeg2(cp, mount, vec2(-.634,-.93)) - .009;
-      float dLegC = sdSeg2(cp, mount, vec2(-.291,-.93) + .338*dir) - .009;
-      float dLegR = sdSeg2(cp, mount, vec2(-.291,-.93) - .338*dir) - .009;
-      float head = sdRoundBox2(cp - vec2(0.,-.082), vec2(.026,.044),.005);
-      float dHead = min(head,sdBox2(cp+vec2(.344,.12),vec2(.36,.016)));
-      float dTrip = min(min(dLegL, dLegR), min(dLegC, dHead));
-      float tripRim = smoothstep(0.007, 0.001, abs(dTrip));
-      vec3 rimCol = mix(vec3(0.35, 0.22, 0.12), vec3(0.20, 0.36, 0.56), smoothstep(-0.08, 0.08, cp.x));
-      col += rimCol * tripRim * 0.14 * pw * nv;
-      alpha += smoothstep(0.006, 0.0, dTrip) * 0.08 * pw * nv;
-
-      float bodyMask = 0.0;
-      float bodyEdge = 0.0;
-      vec3 details = vec3(0.0);
-
-      if (uCameraShape == 0) {
-        // HD Camcorder
-        float dBody = sdRoundBox2(cp - vec2(0.008, 0.004), vec2(0.075, 0.050), 0.011);
-        float dLens = length(cp - vec2(0.012, 0.006)) - 0.032;
-        float dLcd  = sdRoundBox2(cp - vec2(-0.095, 0.008), vec2(0.030, 0.025), 0.004);
-        bodyMask = smoothstep(0.006, 0.0, min(dBody, dLcd));
-        bodyEdge = smoothstep(0.006, 0.001, abs(dBody));
-        details += vec3(0.18, 0.42, 0.72) * smoothstep(0.006, 0.001, abs(dLens)) * 0.34;
-        float recLed = exp(-dot(cp - vec2(0.055, 0.032), cp - vec2(0.055, 0.032)) * 4500.0);
-        details += vec3(1.2, 0.12, 0.08) * recLed * (0.55 + 0.45 * sin(uTime * 3.0)) * 0.55;
-      } else if (uCameraShape == 1) {
-        // Galaxy S26 Ultra
-        float dPhone = sdRoundBox2(cp - vec2(0.0, 0.032), vec2(0.050, 0.098), 0.005);
-        bodyMask = smoothstep(0.006, 0.0, dPhone);
-        bodyEdge = smoothstep(0.006, 0.001, abs(dPhone));
-        vec2 lenses[5];
-        lenses[0] = vec2(-0.022, 0.096);
-        lenses[1] = vec2(-0.022, 0.062);
-        lenses[2] = vec2(-0.022, 0.028);
-        lenses[3] = vec2( 0.010, 0.078);
-        lenses[4] = vec2( 0.010, 0.044);
-        for (int i = 0; i < 5; i++) {
-          float rad = i < 3 ? 0.0115 : 0.0068;
-          float dl = length(cp - lenses[i]) - rad;
-          float glint = exp(-dot(cp - (lenses[i] + vec2(-0.002, 0.002)), cp - (lenses[i] + vec2(-0.002, 0.002))) * 16000.0);
-          details += vec3(0.24, 0.42, 0.68) * smoothstep(0.0045, 0.0008, abs(dl)) * 0.36 + vec3(0.95, 0.78, 0.56) * glint * 0.48;
-        }
-      } else if (uCameraShape == 2) {
-        // iPhone Pro
-        float dPhone = sdRoundBox2(cp - vec2(0.0, 0.030), vec2(0.048, 0.094), 0.016);
-        float dPlat  = sdRoundBox2(cp - vec2(-0.014, 0.078), vec2(0.026, 0.028), 0.006);
-        bodyMask = smoothstep(0.006, 0.0, dPhone);
-        bodyEdge = smoothstep(0.006, 0.001, abs(dPhone)) + smoothstep(0.004, 0.0008, abs(dPlat)) * 0.45;
-        vec2 lenses[3];
-        lenses[0] = vec2(-0.024, 0.090);
-        lenses[1] = vec2(-0.024, 0.064);
-        lenses[2] = vec2(-0.002, 0.077);
-        for (int i = 0; i < 3; i++) {
-          float dl = length(cp - lenses[i]) - 0.0105;
-          details += vec3(0.26, 0.44, 0.68) * smoothstep(0.0045, 0.0008, abs(dl)) * 0.40;
-        }
-      } else {
-        // Pixel Pro
-        float dPhone = sdRoundBox2(cp - vec2(0.0, 0.030), vec2(0.048, 0.094), 0.014);
-        float dVisor = sdRoundBox2(cp - vec2(0.0, 0.078), vec2(0.046, 0.016), 0.009);
-        bodyMask = smoothstep(0.006, 0.0, dPhone);
-        bodyEdge = smoothstep(0.006, 0.001, abs(dPhone));
-        details += vec3(0.32, 0.38, 0.46) * smoothstep(0.004, 0.0005, abs(dVisor)) * 0.46;
-        details += vec3(0.22, 0.46, 0.74) * (
-          smoothstep(0.004, 0.0008, abs(length(cp - vec2(-0.016, 0.078)) - 0.008)) +
-          smoothstep(0.004, 0.0008, abs(length(cp - vec2( 0.014, 0.078)) - 0.008))
-        ) * 0.42;
-      }
-
-      col += (rimCol * bodyEdge * 0.24 + details * 0.42) * pw * nv;
-      alpha += (bodyMask * 0.11 + bodyEdge * 0.16) * pw * nv;
-
-      // V12 Glowing LED Ring Light double-pane reflection right around the camera/phone silhouette!
-      if (uRingLight > 0.01) {
-        vec2 ringCenter = (uCameraShape == 0) ? vec2(0.012, 0.008) : vec2(0.0, 0.064);
-        float ringD = abs(length(cp - ringCenter) - 0.088);
-        float ringCore = smoothstep(0.014, 0.003, ringD);
-        float ringHalo = exp(-ringD * 22.0) * 0.36;
-        vec3 ringCol = vec3(1.18, 1.12, 1.04) * (ringCore * 0.85 + ringHalo) * uRingLight * pw * (0.28 + 0.72 * nv);
-        col += ringCol;
-        alpha += (ringCore * 0.34 + ringHalo * 0.14) * uRingLight * pw * (0.35 + 0.65 * nv);
-      }
-    }
-  } else if (uRingLight > 0.01) {
-    // Even during daytime, a bright camera-mounted LED ring light casts a subtle ghost ring on double-pane glass!
-    vec2 ringCenter = (uCameraShape == 0) ? vec2(0.012, 0.008) : vec2(0.0, 0.064);
-    float ringD = abs(length(baseP - ringCenter) - 0.088);
-    float ringCore = smoothstep(0.014, 0.003, ringD);
-    col += vec3(1.0, 0.96, 0.90) * ringCore * 0.24 * uRingLight;
-    alpha += ringCore * 0.12 * uRingLight;
-  }
-
-  if (uFilm > .02) wetGlass(vWorldPos.xy,pixelSize,col,alpha);
-  if (uSnowAmt > .02 || uFogAmt > .36) condensation(vUv,col,alpha);
-
-  // 4. V10 Subtle Real-World Window Imperfections (faint skin-oil smudges, mineral water spots & squeegee streaks!)
-  // Whisper-subtle straight-on; catches warm lamp glare & grazing Tokyo skyline light naturally!
-  float palmSmudge1 = exp(-dot((vUv - vec2(0.31, 0.44)) * vec2(11.0, 15.0), (vUv - vec2(0.31, 0.44)) * vec2(11.0, 15.0)));
-  float fingerSmudge2 = exp(-dot((vUv - vec2(0.67, 0.36)) * vec2(16.0, 19.0), (vUv - vec2(0.67, 0.36)) * vec2(16.0, 19.0)));
-  float smGrain = 0.65 + 0.35 * sin(vUv.x * 165.0 + sin(vUv.y * 120.0) * 1.4) * cos(vUv.y * 140.0);
-  // Subtle diagonal window-washer squeegee micro-streaks across upper glass
-  float squeegee = pow(0.5 + 0.5 * sin((vUv.x * 2.4 + vUv.y * 0.9) * 38.0 + hash21(floor(vUv * 40.0)) * 0.35), 7.0) * 0.028;
-  // Faint dried mineral water-spot rings near lower glazing sill (vUv.y < 0.18)
-  vec2 spotCell = floor(vUv * vec2(42.0, 26.0));
-  vec2 spotLocal = fract(vUv * vec2(42.0, 26.0)) - 0.5;
-  float spotSeed = hash21(spotCell);
-  float spotRing = (1.-smoothstep(.013,.047,abs(length(spotLocal) - .22)))
-    * step(.84,spotSeed) * (1.-smoothstep(.03,.22,vUv.y));
-  float smudgeMask = (palmSmudge1 * 0.085 + fingerSmudge2 * 0.065) * smGrain + squeegee + spotRing * 0.055;
-  // Residue veils reflected shapes. Make it visible mainly around a
-  // bright reflection or at grazing incidence, and inhibit it under water.
-  float glare = smoothstep(.014,.33,dot(col,vec3(.213,.715,.072)));
-  float veil = smudgeMask * (.12+.88*max(glare,fresnel))*(1.-.7*uFilm);
-  vec3 haze = vec3(.68,.76,.86)*(.24+.51*(1.-uNightVis)+.32*glare);
-  col = mix(col,haze,veil);
-  alpha += veil*.55;
-
-  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.76));
-}
-`;
 
 /**
  * Builds a coast redwood study in a stoneware tray on a low slate plinth.
@@ -719,7 +516,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     room.add(mullion);
   }
 
-  // Physical Glass Pane with Raindrops/Rivulets + Double-Pane Nighttime Tripod Reflection!
+  // The pane adds reflected radiance and attenuates the view beyond it.
   const windowGlassUniforms = {
     uTime: { value: 0 },
     uNightVis: { value: 1.0 },
@@ -730,7 +527,6 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     uFogAmt: { value: 0.0 },
     uCameraShape: { value: 0 },
     uRingLight: { value: 0.0 },
-    uTripod: { value: TRIPOD_LENS_POS },
     uRefractTex: { value: refractTex },
     uResolution: { value: initialResolution.clone() },
   };
@@ -738,6 +534,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     vertexShader: WINDOW_GLASS_VS,
     fragmentShader: WINDOW_GLASS_FS,
     uniforms: windowGlassUniforms,
+    premultipliedAlpha: true,
     transparent: true,
     depthWrite: false,
   });
@@ -815,6 +612,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     `);
   };
   const frostedPane = new THREE.Mesh(new THREE.PlaneGeometry(hallW, ROOM_H - 0.08), frostedMat);
+  frostedPane.name = 'Frosted hallway pane';
   frostedPane.position.set(HALF_W - 0.004, ROOM_H * 0.5, hallZCenter);
   frostedPane.rotation.y = -Math.PI / 2;
   room.add(frostedPane);
@@ -941,6 +739,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     indirect,
     windowGlass,
     windowGlassUniforms,
+    hallwayMap: blurredHallTex,
     ...zen,
     hallwaySpot,
     spillLight,

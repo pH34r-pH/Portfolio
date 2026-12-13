@@ -103,7 +103,7 @@ vec3 cladding(vec3 world, vec3 normal, float sun) {
     atEye = (top-.85)/height;
     grid = vec2(x/(east ? 59.797/56. : 2.646),(below-.85)/height);
   }
-  vec3 photo;
+  vec3 photo = vec3(.0);
   if (island) photo = islandPhoto(world,grid);
   else photo = panelPhoto(grid,seed,atEye,stone);
 
@@ -126,6 +126,27 @@ vec3 cladding(vec3 world, vec3 normal, float sun) {
   vec3 finish = stone ? mix(vec3(.82,.78,.71),vec3(.72,.86,.99),seed)
                       : mix(vec3(.57,.81,1.),vec3(.82,.81,.76),seed);
   vec3 body = island ? photo : photo*finish;
+  // Alternate courses of recessed glazing, end bays and pale piers.
+  // Keep the west concrete wall warm and pitted and the east office
+  // cooler, with roller blinds at different drops on each circuit.
+  float level=airNoise(vec2(seed*47.,floor(grid.y)));
+  float shade = smoothstep(.22,.68,blinds+.24*(level-.5));
+  float down = 1.-smoothstep(.86*shade-w.y,.88*shade+w.y,fract(grid.y));
+  if (!island) {
+    float reveal = smoothstep(-.32,-.15,cell.y)*smoothstep(-.27,-.18,cell.x);
+    if (stone) {
+      vec2 tile = abs(fract(grid*vec2(2.,1.)+vec2(.23,.0))-.5);
+      float seam = smoothstep(.43,.5,max(tile.x,tile.y));
+      body *= (.91+.19*level-.13*seam)*mix(vec3(1.06,.996,.93),vec3(.94,.97,1.),seed);
+      body *= 1.-glass*.63*(1.-reveal);
+    } else {
+      // A steel vertical at each group of four bays catches the sky.
+      float edge = abs(fract(grid.x*.25+.5)-.5);
+      float postLine = 1.-smoothstep(.012,.032+w.x*.07,edge);
+      body *= .64+.39*level+.12*blinds;
+      body += vec3(.051,.059,.075)*postLine;
+    }
+  }
   float frame = max(post,fascia);
   if (frame>0.) {
     // A metal coping catches the sky above a dark seal at the roof line.
@@ -135,9 +156,11 @@ vec3 cladding(vec3 world, vec3 normal, float sun) {
   }
   if (uDay>.001) {
     vec3 opposite = paneReflection(ray,normal,seed,pane,w.y);
-    float reflection = (.22+.42*grazing+.09*uWet)*(1.-.71*uCover);
-    vec3 glassTone = vec3(.56,.76,.98)*(.71+.38*blinds+.16*pane);
-    body = mix(body, mix(body*glassTone,opposite*glassTone,reflection),glass);
+    float reflection = (.19+.53*grazing+.09*uWet)*(1.-.71*uCover);
+    vec3 glassTone = vec3(.62,.77,.92)*(.59+.41*blinds+.19*pane);
+    vec3 inside = body*glassTone;
+    if (!island) inside = mix(inside,vec3(.183,.172,.154)*(.41+.54*level),down*.57);
+    body = mix(body,mix(inside,opposite*glassTone,reflection),glass);
   }
 
   float exposure = island ? .38 : max(0.,dot(normal,uSunDir));
@@ -148,7 +171,7 @@ vec3 cladding(vec3 world, vec3 normal, float sun) {
   float daylight = uDay*(1.-.65*uTwilight);
   vec3 lamps = vec3(0.);
   if (daylight<1.) {
-    float aperture = glass*(.24+.44*blinds)*(.78+.4*pane);
+    float aperture = glass*(.24+.44*blinds)*(.78+.4*pane)*(1.-.47*down);
     lamps = officeLight(suite,aperture)+body*vec3(.018,.026,.047);
   }
   return mix(day,sunset,uTwilight)*max(daylight,.37*uTwilight)+lamps*(1.-daylight)*(1.-daylight);

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SplatMesh } from '@sparkjsdev/spark';
-import { mapStone } from './stoneSlab.js';
+import { createWeirLid } from './stoneSlab.js';
 import { finishDrawer } from './drawerFinish.js';
 import { createBeveledBox } from './geoUtils.js';
 import { DESK_Y, DESK_Z } from './deskBuilder.js';
@@ -162,13 +162,7 @@ function createStowMotion(desk, hero, cloth, state) {
 
   const anchor = new THREE.Vector3();
   const path = new THREE.Vector3();
-  const cover = timber(
-    desk.group,
-    [1.07, 0.009, 0.175],
-    [0, DESK_Y + 0.011, DESK_Z + 0.285],
-    desk.graniteMat
-  );
-  mapStone(cover.geometry, 0.0045, 0.285);
+  const cover = part(desk.group, createWeirLid(), desk.graniteMat, 0, DESK_Y + 0.009, DESK_Z + 0.285);
   cover.visible = false;
   return function park(away, elapsed) {
     const { active, cut } = state;

@@ -17,13 +17,19 @@ const METER = /* glsl */ `
       ev(screen+vec2(p.y,-p.x)) + ev(screen-vec2(p.y,-p.x)));
     float z = texture2D(zBuffer,screen).r;
     float diopters = mix(1./clipPlanes.x, 1./clipPlanes.y, z);
-    gl_FragColor = vec4((average+8.)/11., sqrt(min(1., diopters/4.)), 0., 1.);
+    vec3 rgb = texture2D(radiance,screen).rgb;
+    // Ratios to green are in stops. Ignore black, clipped and intensely
+    // coloured patches so a gemstone cannot recolour the entire room.
+    vec2 channelBias = .5 + log2((rgb.rb+.0001)/(rgb.g+.0001))*.25;
+    if (average< -6.6 || average>1.1 || any(greaterThan(abs(channelBias-.5),vec2(.27)))) channelBias=vec2(0.);
+    gl_FragColor = vec4((average+8.)/11.,sqrt(min(1.,diopters/4.)),channelBias);
   }
 `;
 
 const clamp = THREE.MathUtils.clamp;
 export function meterReadings(samples, focus = 0) {
   const distances = [];
+  let red = 0, blue = 0, neutrals = 0;
   let weighted = 0,
     total = 0;
   for (let i = 0; i < SIZE * SIZE; i++) {
@@ -37,6 +43,11 @@ export function meterReadings(samples, focus = 0) {
     const weight = (0.18 + Math.exp(-14 * r2)) * (0.3 + 0.7 / (1 + 21 * error * error));
     weighted += (samples[4 * i] * (11 / 255) - 8) * weight;
     total += weight;
+    if (samples[4*i+2] && samples[4*i+3]) {
+      red += samples[4*i+2]/255-.5;
+      blue += samples[4*i+3]/255-.5;
+      neutrals++;
+    }
     if (r2 < 0.018) {
       distances.push(1 / Math.max(diopters, 1 / 38));
     }
@@ -47,8 +58,16 @@ export function meterReadings(samples, focus = 0) {
     // Limit compensation so dark interiors remain dark at night.
     ev: clamp((Math.log2(0.055) - luminanceEV) * 0.28, -0.84, 0.48),
     iso: clamp((-luminanceEV - 2.5) / 4.7, 0.12, 1),
+    red: balance(red,neutrals),
+    blue: balance(blue,neutrals),
     depth: distances[distances.length >> 1],
   };
+}
+
+function balance(sum,count) {
+  // Retain warm lamp light and cool moonlight. Fewer than a handful of
+  // neutral samples should make almost no change to the white point.
+  return 2 ** clamp(-1.2*sum/Math.max(40,count),-.13,.13);
 }
 
 function createReader(sceneTex, depthTex, postCam) {
@@ -89,7 +108,7 @@ export function createMeter(sceneTex, depthTex, postCam, uniforms) {
   let pending = false,
     delay = 0,
     ev = 0;
-  let target = { ev: 0, iso: 0.36, depth: 1.9 };
+  let target = { ev: 0, iso: 0.36, depth: 1.9, red: 1, blue: 1 };
   return function meter(renderer, camera, dt, focus, inspect) {
     delay -= dt;
     if (!pending && delay <= 0) {
@@ -107,6 +126,9 @@ export function createMeter(sceneTex, depthTex, postCam, uniforms) {
         });
     }
 
+    const wb = uniforms.uBalance.value;
+    wb.x = THREE.MathUtils.damp(wb.x,target.red,.83,dt);
+    wb.y = THREE.MathUtils.damp(wb.y,target.blue,.83,dt);
     // Exposure adapts faster toward bright windows than into the dark.
     ev = THREE.MathUtils.damp(ev, target.ev, target.ev < ev ? 3.6 : 1.75, dt);
     uniforms.uAutoExposure.value = 2 ** ev;

@@ -44,6 +44,29 @@ function transfer(stamp, random, x, z, angle) {
   }
 }
 
+// Sleeves burnish the stone where wrists rest outside the water channel.
+// Follow a few overlapping sweeps rather than painting an even glossy strip.
+function sleevePolish(stamp, random) {
+  for (const [x, z, width, depth, skew] of [
+    [0.61, 0.31, 0.076, 0.117, -0.19],
+    [0.642, 0.233, 0.047, 0.071, -0.27],
+    [-0.6, 0.345, 0.059, 0.094, 0.23],
+    [-0.286, 0.407, 0.089, 0.019, 0.08],
+    [0.243, 0.404, 0.069, 0.023, -0.05],
+  ]) {
+    for (let j = -1; j < 1; j += 0.00082 / depth) {
+      const row = z + depth * j;
+      if (row > 0.415) break;
+      const centre = x + skew * depth * j + width * 0.13 * j * j;
+      const drag = 0.82 + 0.18 * random();
+      for (let i = -1; i < 1; i += 0.00082 / width) {
+        const pressure = 1 - i * i - j * j;
+        if (pressure > 0) stamp(centre + width * i, row, -drag * (26 + 29 * random()) * pressure * pressure);
+      }
+    }
+  }
+}
+
 // Paint in scan coordinates. Sparse one-channel data and mip filtering keep
 // fine scratches from turning into sparkling white lines as the camera moves.
 export function makeSlabWear() {
@@ -80,6 +103,7 @@ export function makeSlabWear() {
     [-0.51, 0.385, 0.5],
   ])
     transfer(stamp, random, x, z, angle);
+  sleevePolish(stamp, random);
   const texture = new THREE.DataTexture(data, w, h, THREE.RedFormat);
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
