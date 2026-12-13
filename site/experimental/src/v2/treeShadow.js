@@ -161,6 +161,35 @@ function bindReceivers(group, stand, uniforms) {
   materials.forEach((mat) => receiver(mat, uniforms, true));
 }
 
+function createCasterPrecompiler(renderer, casters, sunMap, lampMap, lamp) {
+  let ready = !renderer?.compileAsync;
+  let compiling = false;
+  let generation = 0;
+  return {
+    reset() {
+      generation++;
+      ready = !renderer?.compileAsync;
+      compiling = false;
+    },
+    ensure() {
+      if (ready) return true;
+      if (compiling || !renderer?.compileAsync) return false;
+      compiling = true;
+      const token = generation;
+      const tasks = [renderer.compileAsync(casters, sunMap.camera)];
+      if (lamp) tasks.push(renderer.compileAsync(casters, lampMap.camera));
+      const finish = () => {
+        if (token === generation) {
+          ready = true;
+          compiling = false;
+        }
+      };
+      Promise.all(tasks).then(finish, finish);
+      return false;
+    },
+  };
+}
+
 export function createTreeShadowPass(group, sources, shaders, context) {
   const { scene, renderer, uniforms, mobile, lamp } = context;
   const casters = captureScene(group, sources, shaders);
@@ -176,59 +205,26 @@ export function createTreeShadowPass(group, sources, shaders, context) {
     uTreeMapWeight: uniforms.uTreeMapWeight ?? { value: new THREE.Vector2() },
   });
   let lampReady = false,
-    attached = false,
-    castersReady = !renderer?.compileAsync,
-    castersCompiling = false,
-    generation = 0;
+    attached = false;
+  const precompile = createCasterPrecompiler(renderer, casters, sunMap, lampMap, lamp);
 
-  function ensureCastersCompiled() {
-    if (castersReady) return true;
-    if (castersCompiling || !renderer?.compileAsync) return false;
-    castersCompiling = true;
-    const token = generation;
-    const tasks = [renderer.compileAsync(casters, sunMap.camera)];
-    if (lamp) tasks.push(renderer.compileAsync(casters, lampMap.camera));
-    Promise.all(tasks)
-      .then(() => {
-        if (token === generation) {
-          castersReady = true;
-          castersCompiling = false;
-        }
-      })
-      .catch(() => {
-        if (token === generation) {
-          castersReady = true;
-          castersCompiling = false;
-        }
-      });
-    return false;
-  }
-
-  // A suspended mobile tab can lose the depth attachments even if the
-  // camera never moved. The stand may be visible before the tree returns.
   renderer.domElement?.addEventListener('webglcontextrestored', () => {
-    generation++;
     previous.set(0, 0, 0);
     lampReady = false;
-    castersReady = !renderer?.compileAsync;
-    castersCompiling = false;
+    precompile.reset();
   });
 
-  // Stagger the two uploads across the approach. Keep the entire unculled
-  // tree attached to this private scene while the main view compacts.
   return (coverage, visible) => {
     const weight = uniforms.uTreeMapWeight.value;
     weight.set(0, 0);
     if (!visible && !(attached && previous.lengthSq() === 0)) return attached;
-    if (!ensureCastersCompiled()) return false;
+    if (!precompile.ensure()) return false;
     const W = uniforms.uGroveSun.value;
     if (previous.distanceToSquared(W) > 2.25e-6) {
       uniforms.uTreeSunDepth.value = sunMap.capture(renderer, casters, W);
       uniforms.uTreeSunBlocker.value = sunMap.target.texture;
       previous.copy(W);
       if (!lampReady) {
-        // A sampler2DShadow cannot use the default RGBA placeholder,
-        // even if its weight is zero. Prime both slots with valid depth.
         uniforms.uTreeLampDepth.value = uniforms.uTreeSunDepth.value;
         uniforms.uTreeLampBlocker.value = sunMap.target.texture;
       }

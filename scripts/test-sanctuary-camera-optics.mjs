@@ -100,44 +100,40 @@ function resolveImport(fromRel, specifier) {
   return path.posix.normalize(path.posix.join(path.posix.dirname(fromRel), specifier));
 }
 
-await section('Track B modules parse, link and expose a backward-compatible API', () => {
-  const trackBSet = new Set(TRACK_B);
-  for (const rel of TRACK_B) {
-    const source = read(rel);
-    const ast = parse(rel);
-    assert(!/\bdebugger\b|console\.log/.test(source), `${rel}: no debugging leftovers`);
-    // Every import resolves, and each named import exists in its Track B target.
-    for (const node of ast.body.filter((n) => n.type === 'ImportDeclaration')) {
-      const spec = node.source.value;
-      if (!spec.startsWith('.')) continue;
-      if (/vendor\/three/.test(spec)) {
-        assert(fs.existsSync(path.resolve(path.dirname(path.join(SRC, rel)), spec)), `${rel}: three import`);
-        continue;
-      }
-      const target = resolveImport(rel, spec);
-      assert(fs.existsSync(path.join(SRC, target)), `${rel}: missing ${spec}`);
-      if (!trackBSet.has(target)) continue;
-      const exported = exportsOf(target);
-      for (const s of node.specifiers) {
-        if (s.type === 'ImportSpecifier') assert(exported.has(s.imported.name), `${rel}: ${target} lacks export ${s.imported.name}`);
-      }
+function checkModuleImports(rel, ast, trackBSet) {
+  for (const node of ast.body.filter((n) => n.type === 'ImportDeclaration')) {
+    const spec = node.source.value;
+    if (!spec.startsWith('.')) continue;
+    if (/vendor\/three/.test(spec)) {
+      assert(fs.existsSync(path.resolve(path.dirname(path.join(SRC, rel)), spec)), `${rel}: three import`);
+      continue;
     }
-    // Poor man's no-unused-vars for imports and top-level declarations.
-    const declared = [];
-    for (const node of ast.body) {
-      if (node.type === 'ImportDeclaration') node.specifiers.forEach((s) => declared.push(s.local.name));
-      if (node.type === 'VariableDeclaration') node.declarations.forEach((v) => v.id.name && declared.push(v.id.name));
-      if (node.type === 'FunctionDeclaration') declared.push(node.id.name);
-    }
-    const exported = exportsOf(rel);
-    for (const name of declared) {
-      if (exported.has(name)) continue;
-      const uses = source.match(new RegExp(`(?<![\\w$.])${name.replace('$', '\\$')}(?![\\w$])`, 'g')) ?? [];
-      assert(uses.length >= 2, `${rel}: '${name}' is declared but never used`);
+    const target = resolveImport(rel, spec);
+    assert(fs.existsSync(path.join(SRC, target)), `${rel}: missing ${spec}`);
+    if (!trackBSet.has(target)) continue;
+    const exported = exportsOf(target);
+    for (const s of node.specifiers) {
+      if (s.type === 'ImportSpecifier') assert(exported.has(s.imported.name), `${rel}: ${target} lacks export ${s.imported.name}`);
     }
   }
+}
 
-  // The host (v2 main.js and gardenView.js) must find every name it imports.
+function checkUnusedDecls(rel, ast, source) {
+  const declared = [];
+  for (const node of ast.body) {
+    if (node.type === 'ImportDeclaration') node.specifiers.forEach((s) => declared.push(s.local.name));
+    if (node.type === 'VariableDeclaration') node.declarations.forEach((v) => v.id.name && declared.push(v.id.name));
+    if (node.type === 'FunctionDeclaration') declared.push(node.id.name);
+  }
+  const exported = exportsOf(rel);
+  for (const name of declared) {
+    if (exported.has(name)) continue;
+    const uses = source.match(new RegExp(`(?<![\\w$.])${name.replace('$', '\\$')}(?![\\w$])`, 'g')) ?? [];
+    assert(uses.length >= 2, `${rel}: '${name}' is declared but never used`);
+  }
+}
+
+function checkHostImports(trackBSet) {
   for (const host of ['v2/main.js', 'v2/gardenView.js']) {
     for (const node of parse(host).body.filter((n) => n.type === 'ImportDeclaration')) {
       const target = resolveImport(host, node.source.value);
@@ -148,8 +144,18 @@ await section('Track B modules parse, link and expose a backward-compatible API'
       }
     }
   }
+}
 
-  // Runtime surface used by main.js.
+await section('Track B modules parse, link and expose a backward-compatible API', () => {
+  const trackBSet = new Set(TRACK_B);
+  for (const rel of TRACK_B) {
+    const source = read(rel);
+    const ast = parse(rel);
+    assert(!/\bdebugger\b|console\.log/.test(source), `${rel}: no debugging leftovers`);
+    checkModuleImports(rel, ast, trackBSet);
+    checkUnusedDecls(rel, ast, source);
+  }
+  checkHostImports(trackBSet);
   assert.equal(typeof mod.post.createCameraPostPass, 'function');
   assert.equal(typeof mod.feed.createCameraFeed, 'function');
   assert.deepEqual(
@@ -192,7 +198,11 @@ function glslLiterals(rel) {
   return found;
 }
 
-const stripGlslComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/.*$/gm, ' ');
+const BLOCK_COMMENT_RE = new RegExp('/\\*[\\s\\S]*?\\*/', 'g');
+const LINE_COMMENT_RE = new RegExp('//.*$', 'gm');
+function stripGlslComments(text) {
+  return text.replace(BLOCK_COMMENT_RE, ' ').replace(LINE_COMMENT_RE, ' ');
+}
 
 await section('GLSL ES 3.00 audit: no reserved identifiers, balanced, no duplicate declarations', () => {
   let literals = 0;
@@ -979,9 +989,63 @@ await section('Micro-motion is disabled during dragging, camera motion, reduced 
   }
 });
 
+function sampleMicroMotionPicking(ctx, renderer, W, H, points) {
+  const { camera, post, feed, scene } = ctx;
+  const lensPower = mod.feed.profiles[0].barrel;
+  const raycaster = new THREE.Raycaster();
+  let worstDisplayed = 0, worstStale = 0, maxShift = 0, frames = 0;
+  for (let i = 0; i < 900; i++) {
+    camera.updateMatrixWorld();
+    const before = camera.projectionMatrix.clone();
+    renderer.setRenderTarget(ctx.target);
+    post.capture(renderer, scene, camera, 1 / 60, 0, false);
+    assert(camera.projectionMatrix.equals(before), 'the shifted projection never leaks out of capture()');
+    feed.display(renderer, { now: 8000 + (i * 1000) / 60, hour: 22, local: true });
+    const shifted = camera.clone();
+    shifted.projectionMatrix.elements[8] += post.displayShift.x;
+    shifted.projectionMatrix.elements[9] += post.displayShift.y;
+    shifted.projectionMatrixInverse.copy(shifted.projectionMatrix).invert();
+    maxShift = Math.max(maxShift, Math.hypot(post.displayShift.x * (W / 2), post.displayShift.y * (H / 2)));
+    if (feed.samples === frames) continue;
+    frames = feed.samples;
+    for (const world of points) {
+      const shown = mod.lens.displayPoint(world.clone().project(shifted), lensPower);
+      const picked = mod.lens.projectFrame(world.clone(), camera);
+      worstDisplayed = Math.max(worstDisplayed, Math.hypot((picked.x - shown.x) * (W / 2), (picked.y - shown.y) * (H / 2)));
+      mod.lens.aimFrame(raycaster, shown.clone(), camera);
+      const screen = raycaster.ray.at(world.distanceTo(raycaster.ray.origin), new THREE.Vector3());
+      const back = mod.lens.displayPoint(screen.project(shifted), lensPower);
+      worstDisplayed = Math.max(worstDisplayed, Math.hypot((back.x - shown.x) * (W / 2), (back.y - shown.y) * (H / 2)));
+      const stale = mod.lens.displayPoint(world.clone().project(camera), lensPower);
+      worstStale = Math.max(worstStale, Math.hypot((stale.x - shown.x) * (W / 2), (stale.y - shown.y) * (H / 2)));
+    }
+  }
+  return { worstDisplayed, worstStale, maxShift };
+}
+
+function assertMicroMotionGates(ctx, renderer) {
+  const { camera, post, feed, scene } = ctx;
+  feed.setInteraction({ dragging: true });
+  for (let i = 0; i < 90; i++) {
+    camera.updateMatrixWorld();
+    renderer.setRenderTarget(ctx.target);
+    post.capture(renderer, scene, camera, 1 / 60, 0, false);
+  }
+  assert(Math.hypot(post.displayShift.x, post.displayShift.y) < 1e-6, 'no pose variation while dragging');
+  feed.setInteraction({ dragging: false });
+  feed.select(2);
+  feed.configure(lens('pixelpro'), 0);
+  for (let i = 0; i < 300; i++) {
+    camera.updateMatrixWorld();
+    renderer.setRenderTarget(ctx.target);
+    post.capture(renderer, scene, camera, 1 / 60, 0, false);
+    assert.equal(post.displayShift.x, 0);
+    assert.equal(post.displayShift.y, 0);
+  }
+}
+
 await section('Micro-motion renders into the real pose and picking uses the displayed pose (<= 0.5 CSS px)', async () => {
-  const W = 1440,
-    H = 810; // CSS pixels of the view
+  const W = 1440, H = 810;
   const ctx = makeFeed(W, H);
   const { camera, post, feed, scene, u } = ctx;
   u.uResolution.value.set(W, H);
@@ -1000,48 +1064,12 @@ await section('Micro-motion renders into the real pose and picking uses the disp
   camera.updateProjectionMatrix();
   post.micro.configure({ reducedMotion: false });
   const baseline = camera.projectionMatrix.clone();
-  const raster = u.uRaster.value;
-  assert.deepEqual([raster.x, raster.y], [1280, 720], 'Live output sensor raster');
-
+  assert.deepEqual([u.uRaster.value.x, u.uRaster.value.y], [1280, 720], 'Live output sensor raster');
   const points = [
     new THREE.Vector3(0, 1, 0),
     ...[-0.92, 0, 0.92].flatMap((x) => [-0.92, 0, 0.92].map((y) => new THREE.Vector3(x, y, 0.5).unproject(camera))),
   ];
-  const lensPower = mod.feed.profiles[0].barrel;
-  const raycaster = new THREE.Raycaster();
-  let worstDisplayed = 0,
-    worstStale = 0,
-    maxShift = 0,
-    frames = 0;
-  for (let i = 0; i < 900; i++) {
-    camera.updateMatrixWorld();
-    const before = camera.projectionMatrix.clone();
-    renderer.setRenderTarget(ctx.target);
-    post.capture(renderer, scene, camera, 1 / 60, 0, false);
-    assert(camera.projectionMatrix.equals(before), 'the shifted projection never leaks out of capture()');
-    feed.display(renderer, { now: 8000 + (i * 1000) / 60, hour: 22, local: true });
-    // The exposure that was just presented: ask what the pixels actually show.
-    const shifted = camera.clone();
-    shifted.projectionMatrix.elements[8] += post.displayShift.x;
-    shifted.projectionMatrix.elements[9] += post.displayShift.y;
-    shifted.projectionMatrixInverse.copy(shifted.projectionMatrix).invert();
-    maxShift = Math.max(maxShift, Math.hypot(post.displayShift.x * (W / 2), post.displayShift.y * (H / 2)));
-    if (feed.samples === frames) continue; // presenting an old exposure: pose unchanged
-    frames = feed.samples;
-    for (const world of points) {
-      const shown = mod.lens.displayPoint(world.clone().project(shifted), lensPower);
-      const picked = mod.lens.projectFrame(world.clone(), camera);
-      worstDisplayed = Math.max(worstDisplayed, Math.hypot((picked.x - shown.x) * (W / 2), (picked.y - shown.y) * (H / 2)));
-      // Ray picking: the pointer on the displayed pixel must hit the world point.
-      mod.lens.aimFrame(raycaster, shown.clone(), camera);
-      const screen = raycaster.ray.at(world.distanceTo(raycaster.ray.origin), new THREE.Vector3());
-      const back = mod.lens.displayPoint(screen.project(shifted), lensPower);
-      worstDisplayed = Math.max(worstDisplayed, Math.hypot((back.x - shown.x) * (W / 2), (back.y - shown.y) * (H / 2)));
-      // Negative control: forgetting the shift would be off by about this much.
-      const stale = mod.lens.displayPoint(world.clone().project(camera), lensPower);
-      worstStale = Math.max(worstStale, Math.hypot((stale.x - shown.x) * (W / 2), (stale.y - shown.y) * (H / 2)));
-    }
-  }
+  const { worstDisplayed, worstStale, maxShift } = sampleMicroMotionPicking(ctx, renderer, W, H, points);
   assert(feed.samples >= 440 && feed.samples <= 460, 'Live exposed at 30 Hz');
   assert(maxShift > 0.02, `micro-motion actually moved the pose (${maxShift.toFixed(3)} CSS px)`);
   assert(worstDisplayed <= 0.5, `displayed-pose picking error ${worstDisplayed.toExponential(2)} CSS px`);
@@ -1049,29 +1077,8 @@ await section('Micro-motion renders into the real pose and picking uses the disp
   assert(worstStale > 5 * worstDisplayed || worstStale > 0.02, 'the test would notice a stale pose');
   assert(worstStale <= 0.6, `even a stale pose stays near half a pixel (${worstStale.toFixed(3)})`);
   assert(camera.projectionMatrix.equals(baseline));
-  // The jittered samples average out: a still scene has no net drift in projection.
   assert(rendered.length > 0);
-
-  // Dragging closes the gate; the displayed shift follows to zero, so picking stays exact.
-  feed.setInteraction({ dragging: true });
-  for (let i = 0; i < 90; i++) {
-    camera.updateMatrixWorld();
-    renderer.setRenderTarget(ctx.target);
-    post.capture(renderer, scene, camera, 1 / 60, 0, false);
-  }
-  assert(Math.hypot(post.displayShift.x, post.displayShift.y) < 1e-6, 'no pose variation while dragging');
-
-  // Unfiltered: exactly the physical projection, even for a handheld profile.
-  feed.setInteraction({ dragging: false });
-  feed.select(2);
-  feed.configure(lens('pixelpro'), 0);
-  for (let i = 0; i < 300; i++) {
-    camera.updateMatrixWorld();
-    renderer.setRenderTarget(ctx.target);
-    post.capture(renderer, scene, camera, 1 / 60, 0, false);
-    assert.equal(post.displayShift.x, 0);
-    assert.equal(post.displayShift.y, 0);
-  }
+  assertMicroMotionGates(ctx, renderer);
 });
 
 await section('Projection shift helper restores the physical lens even when rendering throws', () => {
