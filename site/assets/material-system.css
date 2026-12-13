@@ -171,8 +171,9 @@ html body .article-model-machine .machine-glass-label {
   .material-edge { display:none; }
   /* Replace the complete local optical palette together. Descendant labels and
      data fields consume these variables even when the system replaces paint. */
+  html body .article-model-machine,
   html body .model-machine-replay .machine-stage,
-  html body .article-model-machine .machine-glass-panel {
+  html body .article-model-machine.model-machine-replay .machine-glass-panel {
     --bg:Canvas; --ink:CanvasText; --muted:CanvasText; --accent:LinkText; --accent-strong:LinkText;
     --panel:Canvas; --line:CanvasText; --signal:Highlight; --signal-soft:Canvas;
     --material-glass-face:Canvas; --material-glass-edge:CanvasText; --material-glass-controls:ButtonFace;
@@ -206,15 +207,19 @@ html body .article-model-machine .machine-glass-label {
   html[data-theme=light] body.digital-home .digital-visual {
     background:radial-gradient(ellipse at 70% 38%,#d7edfc 0%,#edf6fc 62%,#f4f9fd 100%);
   }
-  html[data-theme=light] body .article-model-machine .machine-glass-panel {
+  /* The document uses light surfaces before a theme is selected. Keep the
+     panel, labels and controls on the same palette during that interval. */
+  html:not([data-theme=dark]) body .article-model-machine .machine-glass-panel {
     --bg:#f4f9fd; --ink:#041a2e; --muted:#41617a; --accent:#0066b3; --accent-strong:#005b9f;
     --panel:#eef6fc; --line:#9bb2c3; --material-glass-face:rgba(244,249,253,.94);
     --material-glass-controls:#e8f3fb; --material-glass-edge:#91b6cf;
     --material-glass-reflection:rgba(255,255,255,.6); --material-glass-shadow:rgba(3,35,55,.15);
     color:var(--ink); text-shadow:none;
   }
-  html[data-theme=light] body .article-model-machine .machine-glass-panel h3 { text-shadow:none; }
-  html[data-theme=light] body .article-model-machine.model-machine-replay .machine-glass-panel button {
+  html:not([data-theme=dark]) body .article-model-machine .machine-glass-panel :is(h3,.machine-glass-label) {
+    color:var(--ink); text-shadow:none;
+  }
+  html:not([data-theme=dark]) body .article-model-machine.model-machine-replay .machine-glass-panel button {
     color:var(--ink); background:var(--material-glass-controls); border-color:var(--line);
   }
 }

@@ -24,6 +24,13 @@ const startupState=state=>({schemaVersion:STARTUP_SCHEMA_VERSION,started:state.s
   ignitionComplete:state.ignitionComplete,elapsedActiveMs:state.elapsedActiveMs,
   topologyVersion:'unit_hypersphere_depth3',styleVersion:'leaf01-blue-horizontal-native-resolution'});
 
+async function visitHome(page,path,{javaScriptEnabled=true}={}) {
+  await page.goto(base+path,{waitUntil:'domcontentloaded'});
+  // A full navigation creates a new controller via dynamic imports after DOMContentLoaded.
+  if(javaScriptEnabled)await expect.poll(()=>page.evaluate(()=>Boolean(window.PortfolioModelStartup)),
+    {timeout:RENDERER_READINESS_TIMEOUT_MS}).toBe(true);
+}
+
 async function open(options={},setup,path=homePath,browserInstance=browser) {
   const context=await browserInstance.newContext({colorScheme:'dark',viewport:{width:1440,height:1000},...options});
   const page=await context.newPage(),errors=[];
@@ -52,8 +59,7 @@ async function open(options={},setup,path=homePath,browserInstance=browser) {
     addEventListener('pageshow',event=>sessionStorage.setItem('__portfolioAuditPageShowPersisted',String(event.persisted)));
   },PREPARATION_TIMEOUT_MS);
   page.on('pageerror',error=>errors.push(error.message));if(setup)await setup(page);
-  await page.goto(base+path,{waitUntil:'domcontentloaded'});
-  if(options.javaScriptEnabled!==false)await expect.poll(()=>page.evaluate(()=>Boolean(window.PortfolioModelStartup)),{timeout:RENDERER_READINESS_TIMEOUT_MS}).toBe(true);
+  await visitHome(page,path,options);
   return {context,page,errors};
 }
 
@@ -325,7 +331,7 @@ async function restoredVisit() {
     assert.equal(await page.evaluate(()=>sessionStorage.getItem('__portfolioAuditWebglContexts')),'1');
 
     await page.goto(base+'/about/',{waitUntil:'domcontentloaded'});
-    await page.goto(homeUrl,{waitUntil:'domcontentloaded'});
+    await visitHome(page,homePath);
     await expect.poll(async()=>(await snapshot(page)).phase,{timeout:RENDERER_READINESS_TIMEOUT_MS}).toBe('ready');
     const second=await snapshot(page);
     assert.equal(second.started,true);assert.equal(second.ignitionComplete,true);
