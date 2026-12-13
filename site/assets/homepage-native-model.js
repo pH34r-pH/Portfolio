@@ -58,12 +58,16 @@ export async function createNativeBackground(journey, fail, {current=()=>true}={
       instruments,
       { rendering },
     );
-    scene.glass.architecture = new EnergyArchitecture(rendering.T, scene.scene, journey, surface);
+    // Keep the illuminated frame study available alongside the forced stage.
+    if (new URLSearchParams(location.search).get("stage") === "on") {
+      scene.glass.architecture = new EnergyArchitecture(rendering.T, scene.scene, journey, surface);
+      scene.glass.architecture.paneFrames = false;
+    }
     if (physicalStageEnabled(scene.quality.driver)) {
       scene.glass.stage = new PhysicalStage(rendering.T, scene, journey, {lightweight: scene.quality.lightweight, onSlow: () => {
-        scene.glass.stage = null; scene.glass.architecture.paneFrames = true;
+        scene.glass.stage = null;
+        if (scene.glass.architecture) scene.glass.architecture.paneFrames = true;
       }});
-      scene.glass.architecture.paneFrames = false;
     }
     scene.render(true);
     await scene.renderer.compileAsync(scene.scene, scene.camera);

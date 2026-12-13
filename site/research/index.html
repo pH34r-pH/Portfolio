@@ -1,30 +1,113 @@
-<!doctype html><html lang="en"><head><link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Research — Tyler J.H.G.</title><meta name="description" content="A field guide to Tyler J.H.G.’s machine-learning research, with linked articles, reproducible experiments, and evidence-led explanations."><link rel="canonical" href="https://tyharbin.com/research/"><meta property="og:type" content="website"><meta property="og:site_name" content="Tyler J.H.G."><meta property="og:title" content="Research — Tyler J.H.G."><meta property="og:description" content="A field guide to Tyler J.H.G.’s machine-learning research, with linked articles, reproducible experiments, and evidence-led explanations."><meta property="og:url" content="https://tyharbin.com/research/"><meta property="og:image" content="https://tyharbin.com/assets/images/tyler-harbin-giuntoli.jpg"><meta name="twitter:card" content="summary"><link rel="preload" href="/assets/fonts/long-measure/NimbusSansNarrow-Regular.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/assets/site.css"></head><body><a class="skip-link" href="#main-content">Skip to content</a><header class="topbar"><a class="wordmark" href="/">TJHG <span>/ research</span></a><nav class="primary-nav" aria-label="Primary"><a href="/projects/">Projects</a><a aria-current="page" href="/research/">Research</a><a href="https://experiments.tyharbin.com/">Experiments ↗</a><a href="/experimental/">Experimental</a><a href="/about/">About</a><a href="/resume/">Résumé</a></nav><button class="search-toggle" type="button" aria-haspopup="dialog">Search <kbd>⌘K</kbd></button><button class="menu-toggle" aria-expanded="false" aria-controls="site-menu">Menu</button><div id="site-menu" class="site-menu" hidden><nav aria-label="Site"><a href="/projects/">Projects</a><a href="/research/">Research</a><a href="https://experiments.tyharbin.com/">Experiments ↗</a><a href="/experimental/">Experimental</a><a href="/about/">About</a><a href="/resume/">Résumé</a><a href="https://www.linkedin.com/in/tylerharbin" rel="me">LinkedIn ↗</a><a href="mailto:harbin.giuntoli@gmail.com">Email</a></nav><div class="appearance" role="group" aria-label="Theme"><span class="appearance-label">Theme</span><button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button><button type="button" data-theme-choice="light" aria-pressed="false">Light</button><button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button></div></div><script src="/assets/appearance.js"></script></header><main id="main-content" data-pagefind-body tabindex="-1" class="index-page research-index">
-  <header>
-    <p class="eyebrow">RESEARCH / READING GUIDE</p>
-    <h1 class="page-title">What does a model keep, and what can it use?</h1>
-    <p class="lede">This investigation follows the gap between information stored in a model and information used to make a prediction.</p>
-    <nav class="research-entry" aria-label="Choose a reading path">
-      <a href="/articles/001-text-as-signal/"><strong>Start here</strong><span>What if text were a signal? The question that began the investigation.</span></a>
-      <a href="/articles/accessible-does-not-imply-used/"><strong>Current result</strong><span>Accessible does not imply used. Read the finding and its limits.</span></a>
-      <a href="#articles-heading"><strong>Read in order</strong><span>Follow the investigation from the first milestone onward.</span></a>
+<!doctype html><html lang="en"><head><link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Research — Tyler J.H.G.</title><meta name="description" content="Tyler Harbin-Giuntoli’s experiments on language models. Compare two readouts of the same frozen state, check the controls and explore the original notebooks."><link rel="canonical" href="https://tyharbin.com/research/"><meta property="og:type" content="website"><meta property="og:site_name" content="Tyler J.H.G."><meta property="og:title" content="Research — Tyler J.H.G."><meta property="og:description" content="Tyler Harbin-Giuntoli’s experiments on language models. Compare two readouts of the same frozen state, check the controls and explore the original notebooks."><meta property="og:url" content="https://tyharbin.com/research/"><meta property="og:image" content="https://tyharbin.com/assets/images/tyler-harbin-giuntoli.jpg"><meta name="twitter:card" content="summary"><link rel="preload" href="/assets/fonts/space-grotesk/space-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/assets/site.css"><link rel="stylesheet" href="/assets/research-path.css"></head><body><a class="skip-link" href="#main-content">Skip to content</a><header class="topbar">
+    <a class="wordmark" href="/" aria-label="Tyler Harbin-Giuntoli home">TJHG</a>
+    <nav class="primary-nav" aria-label="Primary">
+      <a href="/projects/" class="nav-projects">Projects</a>
+      <a href="/research/" aria-current="page" class="nav-research">Research</a>
+      <a href="/about/" class="nav-about">About</a>
+      <a href="/resume/" class="nav-resume">Résumé</a>
     </nav>
-    <p><strong>Current finding:</strong> On one frozen revision-branch benchmark, a small external readout recovered a distinction that the model’s own prediction layer barely used. This does not yet show that replacing that layer improves general next-byte prediction.</p>
-    <p><strong>Open question:</strong> Can a small replacement consumer turn that available information into better predictions? Here, “consumer” means the operation that reads the model’s internal state and produces its output.</p>
-    <p class="research-evidence-note">These are the author’s research accounts; publication checks are not peer review or independent reproduction. Each article separates its research period, publication date, evidence, and limitations.</p>
-    <p class="research-jumps"><a href="#research-map">Explore conceptual dependencies</a> · <a href="#notebook-archive">Preserved notebook archive</a></p>
+    <button class="search-toggle" type="button" aria-haspopup="dialog" aria-label="Search" aria-keyshortcuts="Control+k Meta+k /">Search <kbd>⌘K</kbd></button>
+    <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-menu">Menu</button>
+    <div id="site-menu" class="site-menu" hidden>
+      <nav aria-label="Site">
+        <div>
+          <span>Portfolio</span>
+          <a href="/projects/" data-search="code engineering projects source">Projects</a>
+          <a href="/research/" aria-current="page" data-search="machine learning articles notebooks">Research</a>
+          <a href="/about/" data-search="bio Microsoft scheduling agents">About</a>
+          <a href="/resume/" data-search="cv experience print PDF contact">Résumé</a>
+          <a href="https://experiments.tyharbin.com/">Experiments ↗</a>
+        </div>
+        <div>
+          <span>Open work</span>
+          <a href="/experimental/" data-search="physics Shinjuku zen garden">Sanctuary</a>
+          <a href="https://midi.tyharbin.com/" data-search="music drum machine sequencer MIDI WAV">Pulse ↗</a>
+          <a href="/projects/long-haul/" data-search="runtime inference scheduling">Long Haul</a>
+          <a href="/projects/experiment-compiler/" data-search="Experiment Compiler reproducibility">Compiler</a>
+          <a href="/projects/#arcc" data-search="calling card">ARCC</a>
+        </div>
+        <div class="menu-contact">
+          <a href="mailto:harbin.giuntoli@gmail.com">Email Tyler</a>
+          <a href="https://www.linkedin.com/in/tylerharbin" rel="me">LinkedIn ↗</a>
+          <a href="https://github.com/pH34r-pH" rel="me">GitHub ↗</a>
+        </div>
+      </nav>
+      <div class="appearance" role="group" aria-label="Theme">
+        <span class="appearance-label">Theme</span>
+        <button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button>
+        <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+        <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+      </div>
+    </div>
+    <script src="/assets/appearance.js"></script>
+  </header><main id="main-content" data-pagefind-body tabindex="-1" class="index-page research-index">
+  <header class="research-lead" id="probe-result">
+    <div class="probe-study">
+      <div>
+        <p class="eyebrow">Machine learning / Milestone 013</p>
+        <h1 class="page-title">What does a model keep, and what can it use?</h1>
+        <p class="lede">Two revisions of a Wikipedia article can share a passage, then diverge. I froze a language model and tested two ways to read the same internal state. Could either tell the continuations apart?</p>
+        <div class="actions">
+          <a class="primary" href="/articles/accessible-does-not-imply-used/">Read the study <span aria-hidden="true">→</span></a>
+          <a href="/notebooks/013_accessible_not_used/">Notebook 013</a>
+        </div>
+      </div>
+      <figure class="probe-chart">
+        <figcaption>
+          <span class="eyebrow">Held-out revisions</span>
+          <strong>Log-loss gain over a constant baseline</strong>
+        </figcaption>
+        <div class="probe-row" data-metric="affine-probe-gain">
+          <p>Affine-softmax probe <span>0.737664 nat</span></p>
+          <svg viewBox="0 0 0.8 1" preserveAspectRatio="none" aria-hidden="true"><rect width="0.737664" height="1"/></svg>
+        </div>
+        <div class="probe-row" data-metric="native-consumer-gain">
+          <p>Original readout <span>0.006446 nat</span></p>
+          <svg viewBox="0 0 0.8 1" preserveAspectRatio="none" aria-hidden="true"><rect width="0.006446" height="1"/></svg>
+        </div>
+        <div class="probe-scale" aria-hidden="true"><span>0</span><span>0.4</span><span>0.8 nat</span></div>
+        <p>The small probe I trained could recover the distinction. The model’s own readout barely beat the baseline. Whether that signal helps predict the next byte remains open.</p>
+      </figure>
+    </div>
+    <details class="probe-method">
+      <summary>Controls, limits and the next test</summary>
+      <dl>
+        <dt>Controls</dt>
+        <dd>I grouped revisions by page and checked for shortcuts with shuffled labels, shuffled states and matched random features. Repeating the analysis in tangent coordinates gave the same qualitative result, which weakens the case that the probe relied on vector length.</dd>
+        <dt>Evidence</dt>
+        <dd>The <a href="/data/atlas-evidence.json">reported gains (JSON)</a> and <a href="/notebooks/013_accessible_not_used/">original notebook</a> document the comparison. The public record omits exact splits, seeds and a replay package. The article’s runnable example uses synthetic data.</dd>
+        <dt>Next test</dt>
+        <dd>Keep the internal states fixed, train small replacement readouts and compare their loss across all 256 possible next bytes. <a href="/articles/can-a-small-consumer-use-the-state/">Read the proposed experiment</a>.</dd>
+      </dl>
+    </details>
+    <nav class="research-entry" aria-label="Choose a reading path">
+      <a href="/articles/005-unit-hypersphere-anomaly/">
+        <strong>Inspect a training run</strong>
+        <span>At update 128, fixing the state’s length looked promising. See the original observation and a later, separate experiment.</span>
+      </a>
+      <a href="/articles/006-endpoint-can-mislead/">
+        <strong>See why the ranking flipped</strong>
+        <span>When I applied the same checkpoint rule to each model, shared recurrence achieved lower loss with less compute.</span>
+      </a>
+      <a href="/articles/when-a-run-is-interrupted/">
+        <strong>Trace an interrupted run</strong>
+        <span>When the controller stops, the workload may keep running. See how I record the attempt and identify what survived.</span>
+      </a>
+    </nav>
+    <p class="research-jumps"><a href="/articles/001-text-as-signal/">First article</a><a href="#articles-heading">All articles</a><a href="#topology-heading">Dependency map</a><a href="#notebook-archive">Notebook archive</a></p>
   </header>
   <section aria-labelledby="articles-heading">
     <h2 id="articles-heading">Research articles</h2>
-    <p>Investigation order, earliest first. Milestone numbers identify the original research sequence; later essays and work in progress are labeled separately. Dates below are article publication dates, not the dates of the experiments.</p>
+    <p>Milestones follow the investigation in order. Dates mark publication. Each article gives the research period and the limits of the evidence. These are my own accounts. Independent review and replication are separate from the publication checks.</p>
     <div id="article-list" class="grid"><p class="loading">Loading article catalog… <a href="/articles/001-text-as-signal/">Start with the first article</a> or <a href="/articles/accessible-does-not-imply-used/">read the current result</a>.</p></div>
   </section>
   <details id="research-map" class="research-map-disclosure" data-topology-disclosure>
     <summary>Explore the research dependency map</summary>
-<section class="research-topology" data-pagefind-ignore aria-labelledby="topology-heading"><div class="topology-heading"><div><p class="eyebrow">RESEARCH TOPOLOGY</p><h2 id="topology-heading">Follow the argument</h2></div><p>The map is generated from each article’s declared dependencies. Edges mean conceptual prerequisites, not simply the next article in time. Separate roots start a different argument; the frontier lists observations, open questions, and proposed next tests.</p></div><div class="topology-instrument"><div class="topology-viewport" data-research-topology role="region" aria-label="Interactive map of research article dependencies"><svg class="topology-edges" data-topology-edges aria-hidden="true"></svg><div class="topology-nodes" data-topology-nodes></div></div><div class="topology-detail" data-topology-detail role="region" aria-label="Selected research milestone" aria-live="polite"><p class="eyebrow">SELECT A NODE</p><p>Choose a research milestone to inspect its question, dependencies, and current frontier.</p></div></div><details class="topology-accessible"><summary>Research map as a list</summary><ol data-topology-list></ol></details></section>
+<section class="research-topology" data-pagefind-ignore aria-labelledby="topology-heading"><div class="topology-heading"><div><p class="eyebrow">RESEARCH TOPOLOGY</p><h2 id="topology-heading">Follow the argument</h2></div><p>Select an article to see which earlier ideas it depends on, what I observed and which questions remain open. Lines connect each article to its prerequisites.</p></div><div class="topology-instrument"><div class="topology-viewport" data-research-topology role="region" aria-label="Interactive map of research article dependencies"><svg class="topology-edges" data-topology-edges aria-hidden="true"></svg><div class="topology-nodes" data-topology-nodes></div></div><div class="topology-detail" data-topology-detail role="region" aria-label="Selected research milestone" aria-live="polite"><p class="eyebrow">SELECT A NODE</p><p>Choose a research milestone to inspect its question, dependencies, and current frontier.</p></div></div><details class="topology-accessible"><summary>Research map as a list</summary><ol data-topology-list></ol></details></section>
   </details>
   <section id="notebook-archive" aria-labelledby="notebooks-heading">
     <h2 id="notebooks-heading">Preserved notebooks</h2>
-    <p>The articles above are the main reading path. Their associated notebooks preserve the original code, saved outputs, and chronology. Notebook examples are illustrative unless the source explicitly states otherwise; running one is not independent reproduction.</p>
+    <p>Read the original code and saved outputs, or open a working copy in the browser. Check the source before interpreting a run. Many cells illustrate a mechanism with toy data.</p>
     <details class="notebook-archive"><summary>Browse the notebook archive — earliest first</summary><div id="notebook-list" class="grid"><p class="loading">Loading notebook catalog… <a href="https://github.com/pH34r-pH/research-notes/tree/main/notebooks">Read the source archive ↗</a>.</p></div></details>
     <p><a href="https://github.com/pH34r-pH/research-notes/blob/main/PUBLICATION-DISPOSITIONS.md">How the articles relate to their source records ↗</a></p>
   </section>

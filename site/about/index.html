@@ -19,66 +19,111 @@
 <body>
   <a class="skip-link" href="#main-content">Skip to content</a>
   <div class="moire" aria-hidden="true"></div>
-  <header class="topbar"><a class="wordmark" href="/">TJHG <span>/ about</span></a><nav class="primary-nav" aria-label="Primary"><a href="/projects/">Projects</a><a href="/research/">Research</a><a href="https://experiments.tyharbin.com/">Experiments ↗</a><a href="/experimental/">Experimental</a><a href="/about/" aria-current="page">About</a><a href="/resume/">Résumé</a></nav><button class="search-toggle" type="button" aria-haspopup="dialog">Search <kbd>⌘K</kbd></button><button class="menu-toggle" aria-expanded="false" aria-controls="site-menu">Menu</button><div id="site-menu" class="site-menu" hidden><nav aria-label="Site"><a href="/projects/">Projects</a><a href="/research/">Research</a><a href="https://experiments.tyharbin.com/">Experiments ↗</a><a href="/experimental/">Experimental</a><a href="/about/" aria-current="page">About</a><a href="/resume/">Résumé</a><a href="https://www.linkedin.com/in/tylerharbin" rel="me">LinkedIn ↗</a><a href="mailto:harbin.giuntoli@gmail.com">Email</a></nav><div class="appearance" role="group" aria-label="Theme"><span class="appearance-label">Theme</span><button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button><button type="button" data-theme-choice="light" aria-pressed="false">Light</button><button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button></div></div><script src="/assets/appearance.js"></script></header>
+  <header class="topbar">
+    <a class="wordmark" href="/" aria-label="Tyler Harbin-Giuntoli home">TJHG</a>
+    <nav class="primary-nav" aria-label="Primary">
+      <a href="/projects/" class="nav-projects">Projects</a>
+      <a href="/research/" class="nav-research">Research</a>
+      <a href="/about/" aria-current="page" class="nav-about">About</a>
+      <a href="/resume/" class="nav-resume">Résumé</a>
+    </nav>
+    <button class="search-toggle" type="button" aria-haspopup="dialog" aria-label="Search" aria-keyshortcuts="Control+k Meta+k /">Search <kbd>⌘K</kbd></button>
+    <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-menu">Menu</button>
+    <div id="site-menu" class="site-menu" hidden>
+      <nav aria-label="Site">
+        <div>
+          <span>Portfolio</span>
+          <a href="/projects/" data-search="code engineering projects source">Projects</a>
+          <a href="/research/" data-search="machine learning articles notebooks">Research</a>
+          <a href="/about/" aria-current="page" data-search="bio Microsoft scheduling agents">About</a>
+          <a href="/resume/" data-search="cv experience print PDF contact">Résumé</a>
+          <a href="https://experiments.tyharbin.com/">Experiments ↗</a>
+        </div>
+        <div>
+          <span>Open work</span>
+          <a href="/experimental/" data-search="physics Shinjuku zen garden">Sanctuary</a>
+          <a href="https://midi.tyharbin.com/" data-search="music drum machine sequencer MIDI WAV">Pulse ↗</a>
+          <a href="/projects/long-haul/" data-search="runtime inference scheduling">Long Haul</a>
+          <a href="/projects/experiment-compiler/" data-search="Experiment Compiler reproducibility">Compiler</a>
+          <a href="/projects/#arcc" data-search="calling card">ARCC</a>
+        </div>
+        <div class="menu-contact">
+          <a href="mailto:harbin.giuntoli@gmail.com">Email Tyler</a>
+          <a href="https://www.linkedin.com/in/tylerharbin" rel="me">LinkedIn ↗</a>
+          <a href="https://github.com/pH34r-pH" rel="me">GitHub ↗</a>
+        </div>
+      </nav>
+      <div class="appearance" role="group" aria-label="Theme">
+        <span class="appearance-label">Theme</span>
+        <button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button>
+        <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+        <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+      </div>
+    </div>
+    <script src="/assets/appearance.js"></script>
+  </header>
   <main id="main-content" data-pagefind-body tabindex="-1" class="about-page">
     <header class="about-hero">
-      <p class="eyebrow">ABOUT / TYLER J.H.G.</p>
+      <p class="eyebrow">About / Tyler Harbin-Giuntoli</p>
       <h1 class="page-title"><span class="title-line">I build systems,</span> <span class="title-line title-accent">then try to break</span> <span class="title-line">the explanation.</span></h1>
       <div class="person-intro"><figure class="portrait-optic"><img class="profile-portrait" src="/assets/images/tyler-harbin-giuntoli.jpg" alt="Tyler Harbin-Giuntoli" width="400" height="400" decoding="async"><span aria-hidden="true"></span></figure><div>
-        <p class="lede">I’m Tyler James Harbin-Giuntoli, a software engineer at Microsoft and an independent machine-learning researcher. I care about systems that keep working when the clean example stops being clean.</p>
-        <p class="about-intro">That means production schedulers, agents that recover from broken tools, experiments designed to attack the reason I think something worked, and small models pushed until the hardware tells me no.</p>
+        <p class="lede">I’m Tyler James Harbin-Giuntoli. I’ve worked as a software engineer at Microsoft since 2019, first in commerce and now on agents and evaluation.</p>
+        <p class="about-intro">My independent research asks what a language model can recover from its internal state, and how much of that signal it actually uses.</p>
       </div></div>
       <div class="professional-summary">
-        <p><strong>Microsoft · Software engineer · 2019–present</strong><br>Three prior internships. Production scheduling, agent recovery and evaluation, and independent ML research tools.</p>
-        <div class="actions"><a href="/resume/">Résumé / print or save as PDF</a><a href="/projects/">Public projects</a><a href="https://www.linkedin.com/in/tylerharbin" rel="me">LinkedIn ↗</a><a href="mailto:harbin.giuntoli@gmail.com">Email</a></div>
+        <div class="actions"><a class="primary" href="/resume/">View résumé →</a><a href="mailto:harbin.giuntoli@gmail.com">Email me</a><a href="https://www.linkedin.com/in/tylerharbin" rel="me">LinkedIn ↗</a><a href="/projects/">Public projects</a></div>
       </div>
     </header>
     <section class="impact-rail" aria-label="Selected engineering scale">
-      <article><strong>Tens of billions</strong><span>monthly value flowing through work coordinated by a production scheduler I wrote</span></article>
-      <article><strong>35 → 3 hours</strong><span>a clearing workflow I shortened from roughly 35 hours to just over 3</span></article>
-      <article><strong>Thousands</strong><span>of evaluations run through Micro Suite; about 850 were the focused prompt-stabilization pass</span></article>
+      <article><strong>35 → 3+ hours</strong><span>Clearing time before and after I changed the workflow.</span><a href="#production">Commerce systems ↓</a></article>
+      <article><strong>$360M / month</strong><span>Value covered by the reconciliation process I built reporting for.</span><a href="#production">Reporting scope ↓</a></article>
+      <article><strong>~850 runs</strong><span>One prompt stabilization study within thousands of team evaluations.</span><a href="#agents">Agent evaluation ↓</a></article>
     </section>
     <div class="about-sections">
       <section aria-labelledby="production">
         <p class="eyebrow">MICROSOFT / PRODUCTION SYSTEMS</p>
-        <h2 id="production">I learned engineering where being wrong is expensive.</h2>
-        <p>I joined Microsoft full-time in 2019 after three internships, initially working on commerce data pipelines, reconciliation, and automation. A late job, a bad join, or a plausible-looking number could have real downstream consequences.</p>
-        <p>I cut one clearing workflow from roughly 35 hours to just over 3 and built reporting around a reconciliation process covering about $360 million a month. The work later moved into shared cloud services, durable dependency-aware scheduling, observability, privileged operations, and auditability. Today, a scheduler I wrote coordinates workflows handling value measured in <strong>tens of billions of dollars per month</strong>.</p>
-        <p class="engineering-target"><strong>Future target:</strong> We are working toward a one-hour end-to-end SLA for the scheduling system. This is a target, not a reported achieved SLA.</p>
-        <p>That scale is useful training. “It usually works” stops sounding like an engineering argument very quickly.</p>
+        <h2 id="production">When one job runs late, what else has to wait?</h2>
+        <p>I joined Microsoft full-time after three internships. In commerce, I shortened a clearing workflow from roughly 35 hours to just over three. I also built reporting for a separate reconciliation process covering about $360 million a month.</p>
+        <p>In shared cloud services I wrote a scheduler that tracks which jobs depend on each other. It now coordinates workflows handling <strong>tens of billions of dollars per month</strong>. My work also covered how operators observe a run, perform privileged actions and audit what changed.</p>
+        <p class="engineering-target">The scheduling team is working toward a one-hour end-to-end service target. That goal is separate from the clearing time above.</p>
       </section>
       <section aria-labelledby="agents">
-        <p class="eyebrow">MICROSOFT / AGENTS AND EVALUATION</p>
-        <h2 id="agents">The agent has to survive the part after the demo.</h2>
-        <p>This is internal professional work at Microsoft; the implementation is not distributed on this site. My recent work is increasingly agent-shaped. Micro Suite is used across my team and has been through <strong>thousands of evaluations</strong>. About 850 of those were a focused stabilization pass to determine which prompt changes each model family and version actually required; that is one slice of the evaluation history, not the total.</p>
-        <p>I added same-session recovery so a failed tool call can be repaired instead of ending the job. Auto Research starts from a repository, an objective, and a measurable notion of improvement, then works through papers, experiment proposals, tests, and proofs of concept. I’m also building multi-agent livesite triage where the interesting problem is not merely automatic classification, but a reliable warm handoff between agents operating under different teams’ policies.</p>
-        <p>Completion is the easy screenshot. I care more about whether the system notices that reality diverged from the plan, repairs the state, and leaves evidence explaining what happened.</p>
+        <p class="eyebrow">Microsoft / Agents and evaluation</p>
+        <h2 id="agents">A tool call fails halfway through a job.</h2>
+        <p>I added same-session recovery so the agent can repair the failed call and finish the job without starting over. A related problem I’m working on is incident triage. When agents on different teams have different permissions, what context can one safely hand to the next?</p>
+        <p>My team has run <strong>thousands of evaluations</strong> through Micro Suite. About 850 of those runs addressed one question. Which prompt changes did each model family and version actually need?</p>
+        <p>Another internal project, Auto Research, starts with a repository, an objective and a measure of improvement. It works through papers, experiment proposals, tests and proofs of concept.</p>
+        <p class="engineering-target">These Microsoft systems are internal. The code and experiments linked below come from my independent work.</p>
       </section>
       <section aria-labelledby="why-this-work">
         <p class="eyebrow">THE PIVOT</p>
         <h2 id="why-this-work">My daughter changed the accounting.</h2>
-        <p>I had a safe trajectory. I had also become a parent, which made the fact that time is finite substantially less abstract. I stopped being willing to spend most of that time simply staying on the safest path because it was already working.</p>
-        <p>I wanted the work to matter to me. That pushed me harder toward agents, machine learning, robotics, and research: places where I could use the production-engineering habits I already had, but aim them at questions I actually wanted answered.</p>
-        <p>The independent work on this site is not a separate academic persona. It is what happened when I started applying the same standard outside production: <strong>define the claim, build the comparison, look for the failure case, and keep attacking the explanation until the weak version stops surviving.</strong></p>
+        <p>Becoming a parent made the fact that time is finite substantially less abstract. I wanted to spend more of mine on the questions I kept coming back to after work.</p>
+        <p>That pulled me toward machine learning, robotics and research. The habit I brought with me from production was to ask what would break my explanation, then build a test for it.</p>
       </section>
       <section aria-labelledby="research-method">
         <p class="eyebrow">RESEARCH / METHOD</p>
         <h2 id="research-method">I try to break my own idea first.</h2>
-        <p>A result gets more interesting when the explanation becomes harder to defend. If an endpoint looks dramatic, I want the trajectory. If a representation looks expressive, I want to know whether the consumer can use it. If a mechanism sounds plausible, I want the control that would make it fail.</p>
-        <p>I use small examples when they expose the whole mechanism, then vary the task, data, architecture, or hardware and see what survives. Proofs are useful when they can kill an empirical branch before another training run; experiments are useful when the theorem’s assumptions stop matching the thing we actually built.</p>
-        <p>The articles are the readable argument. The notebooks preserve the sequence and saved computational record. <a href="https://experiments.tyharbin.com/">Compiled Experiments</a> bind code, artifacts, environment, and run identity. <a href="https://github.com/pH34r-pH/theorem-library">Theorem Library</a> makes formal assumptions inspectable. I want disagreement to have somewhere concrete to land.</p>
+        <p>When a model looks like it has lost a distinction, I want to know where the information went. Can a different operation still recover it? Could a shortcut in the data explain the difference?</p>
+        <p>In <a href="/articles/accessible-does-not-imply-used/">Accessible does not imply used</a>, I held the model fixed, trained a separate readout, then checked what happened when I shuffled the labels or the representations. The <a href="/research/#probe-result">comparison and its limits</a> show why I’m still cautious about what the result means for prediction.</p>
+        <p>I keep the <a href="/research/#notebook-archive">notebooks</a> alongside the articles so readers can inspect the original record. For experiments with a reproducible package, <a href="/projects/experiment-compiler/">Experiment Compiler</a> ties the code to artifacts and run identity.</p>
       </section>
       <section aria-labelledby="constraints">
         <p class="eyebrow">CONSTRAINTS / MACHINES</p>
         <h2 id="constraints">The hardware gets a vote.</h2>
-        <p>I’m interested in models and agents that operate under real constraints, which is why so much of the surrounding work ends up touching heterogeneous local inference, old GPUs, small shared-memory devices, and reproducible experiment packaging.</p>
+        <p>I like trying to make old GPUs and small shared-memory devices useful together. <a href="/projects/long-haul/">Long Haul</a> grew out of a practical question. Given several very different machines, which one can actually run the next job?</p>
         <p>Away from the screen, I work on my 1987 Toyota MR2 or go birdwatching. Designing an active-aero component, tracing a model failure, and repairing an old machine scratch a similar itch: understand the mechanism well enough that a change has a reason to work.</p>
-        <p>Machine learning, robotics, and philosophy keep pulling me toward the same questions: what information is actually present, what a system can do with it, what the constraints remove, and how much confidence the evidence has earned.</p>
+      </section>
+      <section aria-labelledby="calling-card">
+        <p class="eyebrow">ARCC / Agent-Readable Calling Card</p>
+        <h2 id="calling-card">How the calling card works.</h2>
+        <p>Look closely at the fine line on my <a href="/projects/#arcc">calling card</a>. The microprint points a compatible assistant to a <a href="/card.md">plain-text profile recipe</a>. The recipe lists public sources, starting with this portfolio and my <a href="/resume/">résumé</a>. I can update those pages without replacing the image.</p>
+        <p>The card works as an ordinary image, too. The <a href="https://github.com/pH34r-pH/agent-readable-calling-card">open-source toolkit ↗</a> includes a local card designer and a renderer for making your own.</p>
       </section>
       <section aria-labelledby="find-my-work">
         <p class="eyebrow">CONTINUE</p>
         <h2 id="find-my-work">Take the work apart.</h2>
-        <p>The <a href="/research/">research map and articles</a> follow the current investigation. <a href="https://experiments.tyharbin.com/">Compiled Experiments</a> are the reproduction surface.</p>
+        <p>Follow the <a href="/research/">research map</a> to a claim, or open the <a href="https://experiments.tyharbin.com/">experiment catalog ↗</a> to inspect a published package.</p>
         <div class="actions"><a class="primary" href="/projects/">Public projects</a><a href="/research/">Research</a><a href="https://www.linkedin.com/in/tylerharbin" rel="me">LinkedIn ↗</a><a href="https://github.com/pH34r-pH" rel="me">GitHub ↗</a><a href="mailto:harbin.giuntoli@gmail.com">Email</a></div>
       </section>
     </div>

@@ -12,8 +12,16 @@ Prefer current first-party material. The ARCC card recipe is the machine-readabl
 ## Site
 
 - [Portfolio](https://tyharbin.com/): Current public identity, overview, and featured work.
+- [Résumé](https://tyharbin.com/resume/) with role, dates, outcomes and contact links.
+- [Production systems](https://tyharbin.com/about/#production) and [agent evaluation](https://tyharbin.com/about/#agents) at Microsoft.
 - [About](https://tyharbin.com/about/): Public biography and professional context.
+- [Projects](https://tyharbin.com/projects/): Independent side projects and research tools.
+- [Long Haul](https://tyharbin.com/projects/long-haul/) and [Experiment Compiler](https://tyharbin.com/projects/experiment-compiler/) with design decisions and implementation links.
+- [ARCC card and toolkit](https://tyharbin.com/projects/#arcc) with the original Flight PNG and reading tests.
+- [Pulse](https://midi.tyharbin.com/): Browser drum machine with 16 pads, loop recording, and WAV and MIDI export.
+- [Sanctuary](https://tyharbin.com/experimental/): Interactive room above Shinjuku with a sand garden and simulated water flow.
 - [Research](https://tyharbin.com/research/): Current research directions, articles, and argument structure.
+- [Accessible does not imply used](https://tyharbin.com/articles/accessible-does-not-imply-used/) with the reported comparison, controls and limits on replay.
 - [Compiled Experiments](https://experiments.tyharbin.com/): Published experiment artifacts and reproducibility records.
 
 ## Public source

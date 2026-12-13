@@ -6,6 +6,16 @@ Portfolio is the publicly shareable portion of my ongoing research project. Its 
 
 ## Start here
 
+To preview the interactive homepage locally, run `npm ci` once and `npm start`
+from the repository root, then open [the local site](http://127.0.0.1:4173/).
+On Windows PowerShell, use `npm.cmd` if scripts are disabled. Opening
+`site/index.html` directly gives a static preview with links to the published
+pages. Starting the server indexes local pages for search and routes article and
+notebook links to their published versions. Restart after editing searchable text.
+For navigation changes, edit the header in `site/index.html` and run
+`node scripts/sync-navigation.mjs` to update the other static pages. Generated
+readers take their header from the research index.
+
 - [Read an article and trace its evidence](docs/architecture-guide.md). Follow a worked example from the original notebook to the linked experiment, then check the model locally with Node 22.
 - [Choose a public repository](docs/repository-guide.md). Find the source of a claim, run a local example, or inspect an older project.
 - [Understand a publication build](publication/README.md). Check the locked inputs, what the bundle retains and how to recover a release.
