@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import * as THREE from 'three';
 import {
-  REFLECTANCE, SUN_SAMPLES, luminance, majorSunShadow, solarDirection, windowSun,
+  REFLECTANCE, SUN_SAMPLES, blockerCorners, luminance, majorSunShadow, solarDirection, windowSun,
 } from '../site/experimental/src/v2/roomGeometrySpec.js';
 
 const n = 256,
@@ -20,16 +20,9 @@ const { cos, sin, abs, min, max, sqrt, PI } = Math;
 const solids = [];
 const boxes = [];
 function box(x, y, z, w, h, d, yaw = 0) {
-  boxes.push({ centre: [x, y, z], size: [w, h, d], yaw });
-  const points = [];
-  for (const a of [-w / 2, w / 2]) {
-    for (const b of [-d / 2, d / 2]) {
-      const u = x + a * cos(yaw) + b * sin(yaw),
-        v = z + b * cos(yaw) - a * sin(yaw);
-      points.push([u, y - h / 2, v], [u, y + h / 2, v]);
-    }
-  }
-  solids.push(points);
+  const entry = { centre: [x, y, z], size: [w, h, d], yaw };
+  boxes.push(entry);
+  solids.push(blockerCorners(entry));
 }
 
 function furniture() {
