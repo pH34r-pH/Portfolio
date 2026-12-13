@@ -1,7 +1,15 @@
 """Blender 4.2: bake indirect diffuse transport for four independently dimmable light groups.
 Run from repository root with blender -b -t 8 --factory-startup -P scripts/bake_sanctuary_light.py
+Optional arguments after `--`:
+  --size 128                 receiver island resolution (the runtime accepts 80 or 128)
+  --calibrated-reflectance   use REFLECTANCE.bake from roomGeometrySpec.js instead of the
+                             legacy art-tuned albedos (darkens the bounce; review exposure)
+Static blockers come from site/experimental/src/v2/roomGeometrySpec.js (bakeInputs()), so
+the Cycles boxes match the rendered furniture and the JavaScript visibility/probe bakes.
 """
+import json
 import math
+import subprocess
 import sys
 from pathlib import Path
 
@@ -11,8 +19,22 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_v4_cycles_room import configure_cycles_cuda, t2b
 
-SIZE = 80
+ARGS = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+SIZE = int(ARGS[ARGS.index('--size') + 1]) if '--size' in ARGS else 80
+CALIBRATED = '--calibrated-reflectance' in ARGS
 COUNT = 5
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = ROOT / 'site/experimental/src/v2/roomGeometrySpec.js'
+
+
+def bake_inputs():
+    """Evaluate roomGeometrySpec.bakeInputs() with Node. The spec has no imports."""
+    code = 'import(process.argv[1]).then(m => process.stdout.write(JSON.stringify(m.bakeInputs())))'
+    out = subprocess.run(['node', '-e', code, SPEC.as_uri()], check=True, capture_output=True, text=True)
+    return json.loads(out.stdout)
+
+
+INPUTS = bake_inputs()
 OUTPUT = Path(__file__).resolve().parents[1] / 'site/experimental/assets/v4/indirect.rgba'
 bpy.ops.wm.read_factory_settings(use_empty=True)
 configure_cycles_cuda()
@@ -37,17 +59,33 @@ def surface(name, color):
     return mat
 
 
-plaster = surface('Plaster', (.56, .50, .43))
-oak = surface('Walnut', (.19, .09, .045))
-fabric = surface('Carpet', (.22, .19, .16))
-slate = surface('Slate', (.115, .13, .136))
-leaf = surface('Foliage', (.05, .107, .03))
+LEGACY = {
+    'plaster': (.56, .50, .43), 'walnut': (.19, .09, .045), 'carpet': (.22, .19, .16),
+    'slate': (.115, .13, .136), 'foliage': (.05, .107, .03), 'quilt': (.22, .19, .16),
+    'sand': (.22, .19, .16), 'steel': (.19, .09, .045), 'granite': (.115, .13, .136),
+}
+ALBEDO = INPUTS['reflectance'] if CALIBRATED else LEGACY
+MATERIALS = {}
 
 
-def box(at, size, mat=oak):
+def finish(name):
+    if name not in MATERIALS:
+        MATERIALS[name] = surface(name.title(), tuple(ALBEDO.get(name, LEGACY['plaster'])))
+    return MATERIALS[name]
+
+
+plaster = finish('plaster')
+oak = finish('walnut')
+fabric = finish('carpet')
+slate = finish('slate')
+
+
+def box(at, size, mat=oak, yaw=0.0):
     bpy.ops.mesh.primitive_cube_add(size=1, location=t2b(*at))
     obj = bpy.context.object
     obj.scale = size[0], size[2], size[1]
+    # Three's yaw about +y is a rotation about Blender's +z (t2b maps -z to +y).
+    obj.rotation_euler = (0, 0, yaw)
     obj.data.materials.append(mat)
 
 
@@ -56,15 +94,8 @@ for z, span in ((-1.125, 1.41), (1.315, 1.03)):
     box((1.87, 1.475, z), (.08, 2.95, span), plaster)
 for x in (-1.79, -1.16, 1.16, 1.79):
     box((x, 1.47, -1.8), (.046, 2.95, .065))
-box((1.66, 1.12, -1.12), (.30, 2.24, 1.12))
-box((.72, .19, 1.12), (1.05, .38, 1.05))
-box((-1.18, .06, 1.04), (1.075, .12, 1.335), fabric)
-box((-1.32, .37, -.78), (.68, .07, .51))
-box((-1.32, .7, -.78), (.41, .59, .39), leaf)
-for x in (-.53, .53):
-    box((x, .188, -.58), (.48, .376, .78))
-box((0, .397, -.58), (1.55, .044, .82), slate)
-box((0, .056, .14), (.55, .112, .51), fabric)
+for blocker in INPUTS['blockers']:
+    box(blocker['centre'], blocker['size'], finish(blocker['rho']), blocker['yaw'])
 
 # Consistent world-space UVs, inward normals. Atlas rows: floor, left, rear, ceiling, worktop.
 vertices, faces, uvs, materials = [], [], [], []

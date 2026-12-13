@@ -1,5 +1,6 @@
 import { shadeRecess } from './deskOpening.js';
 import { sourceBalance } from './sourceBalance.js';
+import { createRoomAir } from './roomAir.js';
 /**
  * Sanctuary. Mesh architecture and interactive subjects share a linear HDR
  * scene with the streamed botanical captures and rigid drawer panels.
@@ -7,7 +8,8 @@ import { sourceBalance } from './sourceBalance.js';
  */
 import { createShadowRefresh } from './shadowRefresh.js';
 import { createDeskProjector } from './deskProjector.js';
-import { createRenderBudget, renderRatio } from './renderBudget.js';
+import { allocationPlan, createRenderBudget, renderRatio, hdrAvailable,
+  createRenderInstrumentation, instrumentShadows } from './renderBudget.js';
 import { prepareMaterials } from './prepareMaterials.js';
 import { createWeirTray } from './weirTray.js';
 import { createHandkerchiefTray } from './handkerchiefTray.js';
@@ -22,7 +24,7 @@ import { createCabinet } from './cabinet.js';
 import { addDeskProps } from './workspaceProps.js';
 import { constrainCamera, createBotanicalDetail } from './roomNavigation.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
-import { createTextureLibrary, DynamicOfficeIBL } from './pbrTextures.js';
+import { createTextureLibrary, DynamicOfficeIBL, materialBytes } from './pbrTextures.js';
 import { buildResoluteSittingDesk, DESK_Y, DESK_Z, WEIR_MIN_X, WEIR_MAX_X, WEIR_Z } from './deskBuilder.js';
 import { buildExecutiveOfficeRoom } from './roomBuilder.js';
 import { gardenControls, gardenPose } from './gardenView.js';
@@ -120,6 +122,12 @@ async function bootstrap() {
 
   const isMobileGPU = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || (navigator.maxTouchPoints > 1 && Math.min(window.innerWidth, window.innerHeight) < 900);
 
+  const plan = allocationPlan(isMobileGPU, { deviceMemory: navigator.deviceMemory,
+    maxTextures: renderer.capabilities.maxTextures, maxTextureSize: renderer.capabilities.maxTextureSize,
+    materialBytes: materialBytes(isMobileGPU) });
+  const instrumentation = createRenderInstrumentation(renderer);
+  instrumentShadows(renderer, instrumentation);
+
   // A single-sample HDR target allows the water to sample scene depth.
   const rtParams = {
     type: THREE.HalfFloatType,
@@ -133,6 +141,14 @@ async function bootstrap() {
     samples: 0,
     depthTexture: sceneDepthTex,
   });
+  if (!hdrAvailable(renderer, sceneRT)) {
+    const fallback = document.getElementById('fallback-msg');
+    fallback.hidden = false;
+    fallback.querySelector('p').textContent = 'This room requires WebGL2 with renderable half-float textures.';
+    sceneRT.dispose();
+    renderer.dispose();
+    return;
+  }
   // Copy the scene once before its first transmissive surface. A second
   // full render would sort and shade every room splat twice per frame.
   const refraction = new THREE.FramebufferTexture(1,1);
@@ -149,13 +165,15 @@ async function bootstrap() {
   const textures = createTextureLibrary(renderer, isMobileGPU);
   const officeIBL = new DynamicOfficeIBL(renderer);
 
+  officeIBL.instrumentation = instrumentation;
   const initRes = new THREE.Vector2(window.innerWidth, window.innerHeight);
 
   // Build world: Resolute Sitting Desk + 12x12 Office + 3D Downtown City + Weather + Hero Showcase
-  const desk = buildResoluteSittingDesk(textures);
+  const build = fn => instrumentation.measure('geometryGeneration', fn);
+  const desk = build(() => buildResoluteSittingDesk(textures));
   scene.add(desk.group);
 
-  const office = buildExecutiveOfficeRoom(textures, desk.cushionMat, refraction, initRes);
+  const office = build(() => buildExecutiveOfficeRoom(textures, desk.cushionMat, refraction, initRes));
   scene.add(office.room);
 
   const weirSplash = createWeirSplashSystem(Math.random, desk.brassMat.roughnessMap);
@@ -167,7 +185,7 @@ async function bootstrap() {
 
   const detailPlate = !isMobileGPU && renderer.capabilities.maxTextureSize >= 4096 &&
     !navigator.connection?.saveData && (navigator.deviceMemory ?? 8) >= 6;
-  const city = buildDowntownCity(textures, detailPlate);
+  const city = build(() => buildDowntownCity(textures, detailPlate));
   scene.add(city.group);
   const windowProbe = createWindowProbe(city.sky);
   office.indirect.attachDesk(desk.graniteMat, windowProbe.texture);
@@ -176,7 +194,7 @@ async function bootstrap() {
   const weather = new WeatherSystem();
   scene.add(weather.group);
 
-  const hero = createHeroShowcase(textures, refraction, initRes);
+  const hero = build(() => createHeroShowcase(textures, refraction, initRes));
   hero.ferroUniforms.uWindowMap.value = windowProbe.texture;
   hero.waterUniforms.uWaveTex.value = weirSplash.waveTex;
   hero.waterUniforms.uLandings.value = weirSplash.impacts;
@@ -217,7 +235,7 @@ async function bootstrap() {
   // PHYSICAL OFFICE & EXTERIOR LIGHTING RIG
   // =========================================================================
   // 1. Panoramic Window Daylight / Moonlight Directional Key Light (1024px on mobile / 2048px on desktop!)
-  const shadowRes = isMobileGPU ? 1024 : 2048;
+  const shadowRes = plan.shadowSize;
   const sunLight = new THREE.DirectionalLight(0xfffaf2, 2.2);
   sunLight.position.set(1.96, 3.42, -5.02);
   sunLight.target.position.set(-0.15, 0.35, -0.35);
@@ -271,90 +289,12 @@ async function bootstrap() {
   Object.assign(splatRoom.film, projectDesk.uniforms);
   Object.assign(hero.waterUniforms, projectDesk.uniforms);
 
-  // 8. V12 Airborne Sunlit & Lamp-Lit Office Dust Motes (140 soft bokeh motes drifting lazily in 3D!)
-  const dustCount = 140;
-  const dustPos = new Float32Array(dustCount * 3);
-  const dustSeed = new Float32Array(dustCount * 3);
-  for (let i = 0; i < dustCount; i++) {
-    dustPos[i * 3 + 0] = (Math.random() - 0.5) * 3.1;
-    dustPos[i * 3 + 1] = 0.18 + Math.random() * 2.15;
-    dustPos[i * 3 + 2] = -1.55 + Math.random() * 2.85;
-    dustSeed[i * 3 + 0] = Math.random() * Math.PI * 2;
-    dustSeed[i * 3 + 1] = 0.4 + Math.random() * 0.9;
-    dustSeed[i * 3 + 2] = 0.6 + Math.random() * 1.1;
-  }
-  const dustGeo = new THREE.BufferGeometry();
-  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
-  dustGeo.setAttribute('aSeed', new THREE.BufferAttribute(dustSeed, 3));
-  const dustUniforms = {
-    uTime: { value: 0 },
-    uDayFactor: { value: 0 },
-    uTwilight: { value: 0 },
-    uRingLight: { value: 0 },
-    uCamPos: { value: new THREE.Vector3() },
-    uCamFwd: { value: new THREE.Vector3(0, 0, -1) },
-    uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2.0) },
-  };
-  const dustMat = new THREE.ShaderMaterial({
-    uniforms: dustUniforms,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    vertexShader: /* glsl */ `
-      attribute vec3 aSeed;
-      uniform float uTime;
-      uniform float uDayFactor;
-      uniform float uTwilight;
-      uniform float uRingLight;
-      uniform vec3 uCamPos;
-      uniform vec3 uCamFwd;
-      uniform float uPixelRatio;
-      varying float vAlpha;
-      varying vec3 vTint;
-      void main() {
-        vec3 p = position;
-        float t = uTime * 0.14 * aSeed.y;
-        p.x += sin(t + aSeed.x) * 0.14 + cos(t * 0.6 + aSeed.z * 4.0) * 0.06;
-        p.y += sin(t * 0.75 + aSeed.x * 1.7) * 0.09;
-        p.z += cos(t * 0.85 + aSeed.x * 0.9) * 0.12;
-
-        // Motes catch light ONLY inside the daytime/golden window beam, warm architect lamp cone, or active Ring Light!
-        float winBeam = smoothstep(0.45, -1.45, p.z) * (uDayFactor * 0.78 + uTwilight * 0.95);
-        float lampDist = length(p - vec3(-0.62, 0.72, -0.34));
-        float lampBeam = exp(-lampDist * lampDist * 1.45) * (0.95 - uDayFactor * 0.45);
-        vec3 toMote = p - uCamPos;
-        float camD = length(toMote);
-        float ringCone = smoothstep(0.68, 0.96, dot(normalize(toMote + 1e-5), uCamFwd)) * exp(-camD * 0.85) * uRingLight * 1.15;
-
-        float sparkle = 0.55 + 0.45 * sin(uTime * 1.8 * aSeed.y + aSeed.x * 5.0);
-        float lit = clamp(winBeam + lampBeam + ringCone, 0.0, 1.35);
-        vAlpha = lit * sparkle * 0.24 * smoothstep(0.22, 0.65, camD);
-        vec3 dayCol = mix(vec3(0.95, 0.97, 1.0), vec3(1.0, 0.78, 0.50), uTwilight * 0.85);
-        vec3 lampCol = vec3(1.0, 0.82, 0.58);
-        vTint = mix(lampCol, dayCol, clamp(winBeam / max(lit, 0.01), 0.0, 1.0));
-        vTint = mix(vTint, vec3(1.0, 0.97, 0.93), clamp(ringCone * 0.75, 0.0, 1.0));
-
-        vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
-        gl_Position = projectionMatrix * mvPos;
-        gl_PointSize = clamp((2.6 * aSeed.z * uPixelRatio) / max(-mvPos.z, 0.35), 1.2, 6.5);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      precision highp float;
-      varying float vAlpha;
-      varying vec3 vTint;
-      void main() {
-        float d = length(gl_PointCoord - 0.5);
-        float a = smoothstep(0.5, 0.06, d) * vAlpha;
-        if (a < 0.004) discard;
-        gl_FragColor = vec4(vTint, a);
-      }
-    `,
+  // 8. Track A Physically Coupled Airborne Dust Motes & Sun-Beam Scattering
+  const air = createRoomAir({
+    mobile: isMobileGPU,
+    pixelRatio: Math.min(window.devicePixelRatio || 1, 2.0),
   });
-  const dustPoints = new THREE.Points(dustGeo, dustMat);
-  dustPoints.frustumCulled = false;
-  dustPoints.renderOrder = 8;
-  scene.add(dustPoints);
+  scene.add(air.group);
 
   // =========================================================================
   // AUDIO, GYRO, GLASS PANE, GEOMETRY VIDEO & CAMERA PROFILE CONTROLLERS
@@ -704,7 +644,7 @@ async function bootstrap() {
   function resizeTargets(dpr) {
     renderer.setPixelRatio(dpr);
     renderer.setSize(vpWidth, vpHeight, false);
-    dustUniforms.uPixelRatio.value = dpr;
+    air.setPixelRatio(dpr);
 
     const w = Math.max(1, Math.floor(vpWidth * dpr));
     const h = Math.max(1, Math.floor(vpHeight * dpr));
@@ -724,8 +664,9 @@ async function bootstrap() {
     vpWidth = window.innerWidth;
     vpHeight = window.innerHeight;
     isPortrait = vpHeight > vpWidth * 1.05;
-    const dpr = renderRatio(vpWidth, vpHeight, window.devicePixelRatio || 1, isMobileGPU);
-    sampleBudget = createRenderBudget(vpWidth, vpHeight, dpr);
+    const dpr = renderRatio(vpWidth, vpHeight, window.devicePixelRatio || 1, isMobileGPU, plan);
+    sampleBudget = createRenderBudget(vpWidth, vpHeight, dpr, plan);
+    renderDetail = sampleBudget.detail;
     resizeTargets(dpr);
 
     camera.aspect = vpWidth / vpHeight;
@@ -1456,8 +1397,25 @@ async function bootstrap() {
     return [...roomKey, activeDemoIdx, weirSplash.body.index, Math.round(weirX * 2048)].join('/');
   }
   const prepareView = prepareMaterials(renderer, scene, camera, hero, {
+    instrumentation, textures, target: sceneRT, postScene: post.postScene, postCam: post.postCam,
+    desk: desk.group, cloth: cloth.group, city: city.group, weather: weather.group,
     room: office.room, speaker: acousticProps.group, tripod: tripod.group,
     mirrorView: mirror.view, filters: projectDesk.view, cutSample: cabinet.cuts[0], garden: office.garden,
+  });
+  let contextLost = false, frameIndex = 0;
+  canvas.addEventListener('webglcontextlost', event => {
+    event.preventDefault();
+    contextLost = true;
+    prepareView.onContextLost();
+    botanicalDetail.invalidate();
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    instrumentShadows(renderer, instrumentation);
+    officeIBL.lastKey = '';
+    post.temporal.reset();
+    feed.select(feed.mode);
+    prepareView.invalidate();
+    contextLost = false;
   });
   let fpsAccum = 0;
   let fpsFrames = 0;
@@ -1466,6 +1424,7 @@ async function bootstrap() {
 
   function animate(now) {
     requestAnimationFrame(animate);
+    if (contextLost) return;
     const elapsed = Math.max(0,(now-lastTime)*.001);
     const dt = Math.min(elapsed, .05);
     lastTime = now;
@@ -1476,7 +1435,8 @@ async function bootstrap() {
     if (fpsAccum >= 0.45) {
       fpsEl.textContent = `${Math.round(fpsFrames / fpsAccum)} FPS`;
       const idle = !document.hidden && dragMode === 'none' && (!cabinet.busy || cabinet.parked);
-      const ratio = sampleBudget(fpsFrames / fpsAccum, idle && usingSplatRoom && fpsAccum < .75);
+      const ratio = sampleBudget(fpsFrames / fpsAccum, idle && usingSplatRoom && fpsAccum < .75,
+        instrumentation.gpuPressure());
       if (ratio !== null) resizeTargets(ratio);
       fpsAccum = 0;
       fpsFrames = 0;
@@ -1532,13 +1492,14 @@ async function bootstrap() {
     const overcast = THREE.MathUtils.smoothstep(wx.cloudCover, .16, .98);
     const lights = sourceBalance(dayFactor,twilight,overcast);
     lights.sun *= cloudShadow(wx, wx.sunDir, time, sunLight.target.position);
+    office.updateLighting?.(lights);
     const { sky } = lights;
     const sun = lights.sun / 5.655;
-    scene.environmentIntensity = .086 + .624 * sky;
+    scene.environmentIntensity = lights.environment;
     sunLight.intensity = lights.sun;
     sunLight.color.setRGB(1, .84 - twilight * .36, .65 - twilight * .46);
     deskLamp.intensity = lights.lamp;
-    hemiLight.intensity = .004 + .079 * sky + .13 * dayFactor * overcast;
+    hemiLight.intensity = lights.hemisphere;
     office.hallwaySpot.intensity = lights.hall;
     office.spillLight.intensity = lights.spill;
     office.oil.update(dt,time,lights.oil);
@@ -1673,6 +1634,8 @@ async function bootstrap() {
 
     const camProf = CAMERA_PROFILES[activeCamId] || CAMERA_PROFILES.camcorder;
     const ringVal = Math.max(0, Math.min(1, ringLightSpring.step(dt)));
+    feed.setInteraction?.({ dragging: dragMode !== 'none' });
+    feed.setResidualAo?.(lights.residualAoStrength);
     feed.configure(camProf.lens,ringVal);
 
     constrainCamera(lastSafePosition,camera.position,walkMode,cabinet.drawers,cameraCandidate);
@@ -1693,7 +1656,7 @@ async function bootstrap() {
     weather.group.visible = city.group.visible;
     renderDetail = THREE.MathUtils.damp(renderDetail, sampleBudget.detail, 5, dt);
     const groveCoverage = botanicalDetail(camera, dayFactor, twilight, wx.lightning, ringVal, renderDetail,
-      { wind: wx.wind, time, sky, target: sceneRT });
+      { wind: wx.wind, time, sky, prepareView, instrumentation, walkMode });
     cloth.setDetail(renderDetail);
     hero.incense.setDetail(renderDetail);
     hero.optics.setDetail(renderDetail);
@@ -1718,13 +1681,8 @@ async function bootstrap() {
     ringFillLight.position.copy(camera.position);
     ringFillLight.intensity = ringVal * ringPower * .096;
 
-    // Update 140 Airborne Sunlit / Lamp-Lit / Ring-Lit Dust Motes!
-    dustUniforms.uTime.value = time;
-    dustUniforms.uDayFactor.value = dayFactor;
-    dustUniforms.uTwilight.value = twilight;
-    dustUniforms.uRingLight.value = ringVal;
-    dustUniforms.uCamPos.value.copy(camera.position);
-    dustUniforms.uCamFwd.value.copy(camFwdVec);
+    // Update Track A physically coupled airborne dust motes & sun-beam scattering
+    air.update({ time, camera, toSun: wx.sunDir, lights, cloud: overcast, twilight, ring: ringVal });
 
     tripod.setCameraShape(camProf.shapeId);
     tripod.update(time, camera.position);
@@ -1796,10 +1754,10 @@ async function bootstrap() {
     }
 
     splatRoom.overlay.visible = weirSplash.wet;
-    splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, camera, {
+    instrumentation.measure('sparkPreparation', () => splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, camera, {
       coverage: groveCoverage,
       weather: {direction: hero.waterUniforms.uSunDir.value, sun, sky, hour: solarHour, lamp: deskLamp.intensity, ring: ringSpotLight.intensity / 6.8}
-    });
+    }));
     garden.update(dt);
     updateDeskCache(camera,sceneRT,splatReady && !cabinet.busy && !walkMode && viewIdx===0
       && Math.abs(activeYaw)<.05 && camera.position.z>.25 && activePitch>.1 && activePitch<.7);
@@ -1812,11 +1770,13 @@ async function bootstrap() {
       !cabinet.parked || worktopView.intersectsBox(deskBounds));
     refreshShadows(nextPose, Math.round(solarHour * 120));
     renderer.setRenderTarget(sceneRT);
-    if (splatReady && dragMode==='none') prepareView(!away && (activeDemoIdx===0 || !cabinet.busy));
+    prepareView(!away && !cabinet.busy && dragMode === 'none', camFwdVec, dt);
     mirror.render(renderer, camera, paused || weirView ? -1 : activeDemoIdx, cabinet.lift, renderDetail);
     const focus = walkMode ? 0 : focusDistSpring.step(dt) + .94*reveal;
-    post.capture(renderer,scene,camera,elapsed,focus,closeUp || CAMERA_VIEWS[viewIdx]?.id==='bonsai');
-    feed.display(renderer,{now,hour:activeHour,local:clockMode==='local'});
+    instrumentation.measure('frame', () => {
+      post.capture(renderer,scene,camera,elapsed,focus,closeUp || CAMERA_VIEWS[viewIdx]?.id==='bonsai');
+      feed.display(renderer,{now,hour:activeHour,local:clockMode==='local'});
+    }, frameIndex++ % 20 === 0);
 
     // 8. Update Etched Glass Pane & 3D-Projected Diegetic Labels (hover-peek in clean camera mode!)
     glassUI.updateContextual(weirParam);

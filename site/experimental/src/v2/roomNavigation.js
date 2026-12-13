@@ -17,6 +17,7 @@ export const furniture = [
   [-0.7, -0.58, -0.76, -0.64, 0.5, 0.41],
   [-1.745, -1.415, 0.049, 0.37, 0.885, 0],
 ];
+
 // These narrow parts obstruct the lens only at their own height. The
 // removable head is hidden within the docking radius at the desk.
 export const tripodHulls = [
@@ -25,8 +26,10 @@ export const tripodHulls = [
   [-0.436, -0.264, 1.114, 1.446, 0.78, 0.47, true],
   [-0.626, -0.15, 1.233, 1.327, 0.867, 0.773, true],
 ];
+
 const fixed = furniture.concat(tripodHulls);
 const empty = new THREE.Vector3();
+
 function drawerHull({ group }) {
   const { x, y, z } = group.position;
   return [x - 0.184, x + 0.184, z - 0.48, z + 0.05, y + 0.063, y - 0.063];
@@ -132,18 +135,6 @@ function updateTreeWeather(uniforms, lamp, air, day) {
   uniforms.uTreeAir.value.set((air.time ?? 0) % (20 * Math.PI), 0.00008 * wind);
 }
 
-async function prepareTree(renderer, group, camera, scene, target) {
-  // Match the actual HDR render target. Restore the previous binding before
-  // giving control back to the frame loop while linking finishes.
-  const prior = renderer.getRenderTarget();
-  try {
-    renderer.setRenderTarget(target);
-    return renderer.compileAsync(group, camera, scene);
-  } finally {
-    renderer.setRenderTarget(prior);
-  }
-}
-
 function treeUniforms(lamp) {
   return {
     uCyclesDay: { value: 0 },
@@ -162,63 +153,112 @@ function treeUniforms(lamp) {
   };
 }
 
-export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobile = false) {
-  const uniforms = treeUniforms(lamp);
-  const fade = createGroveTransition();
-  const castIntoRoom = createTreeRoomShadow(scene, renderer, sun, lamp, mobile, uniforms);
-  let loading = false,
-    compiling = false,
-    ready = !renderer?.compileAsync,
-    shadows,
-    group;
+export function isSweptApproachImminent(camera, prevState, center, sweptBox, frustum) {
+  const distance = camera.position.distanceTo(center);
+  if (!prevState.initialized) {
+    prevState.initialized = true;
+    prevState.pos.copy(camera.position);
+    prevState.distance = distance;
+    return false;
+  }
+  const closing = prevState.distance - distance;
+  const stepDist = prevState.pos.distanceTo(camera.position);
+  prevState.pos.copy(camera.position);
+  prevState.distance = distance;
+  // Require genuine continuous walk progress (not an instant teleport or distant view)
+  // while facing toward the bonsai quadrant so backward/distant poses stay quiet.
+  if (distance >= 2.35 || closing < 0.002 || stepDist > 0.65) return false;
+  camera.getWorldDirection(prevState.fwd);
+  prevState.toCenter.subVectors(center, camera.position).normalize();
+  if (prevState.fwd.dot(prevState.toCenter) < 0.35) return false;
+  return frustum.intersectsBox(sweptBox);
+}
+
+function approachTest() {
   const center = new THREE.Vector3(-1.32, 0.57, -0.78);
-  // The guard band starts the fetch just before the first branch enters
-  // the image. Keep the splat until every replacement mesh is ready.
   const approach = new THREE.Box3(
     new THREE.Vector3(-1.84, 0.11, -1.23),
     new THREE.Vector3(-0.82, 1.23, -0.38)
   );
+  const sweptApproach = new THREE.Box3(
+    new THREE.Vector3(-2.05, 0.0, -1.45),
+    new THREE.Vector3(-0.58, 1.45, -0.12)
+  );
+  const prevState = {
+    initialized: false,
+    pos: new THREE.Vector3(),
+    fwd: new THREE.Vector3(),
+    toCenter: new THREE.Vector3(),
+    distance: Infinity,
+  };
   const frustum = new THREE.Frustum();
   const vp = new THREE.Matrix4();
-  function updateShadows(camera, target, coverage, inView) {
+
+  return function evaluate(camera) {
+    const distance = camera.position.distanceTo(center);
+    frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const imminent = isSweptApproachImminent(camera, prevState, center, sweptApproach, frustum);
+    const visible = frustum.intersectsBox(approach);
+    return { distance, imminent, visible, frustum, start: imminent || (distance < 1.52 && visible) };
+  };
+}
+
+export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobile = false) {
+  const uniforms = treeUniforms(lamp);
+  const fade = createGroveTransition();
+  const castIntoRoom = createTreeRoomShadow(scene, renderer, sun, lamp, mobile, uniforms);
+  let revision = 0, loading = false,
+    compiling = false,
+    ready = !renderer?.compileAsync,
+    shadows,
+    group;
+  const approach = approachTest();
+
+  function updateShadowsAndWarm(air, coverage, inView, imminent) {
     if (sun) {
       uniforms.uGroveSun.value.subVectors(sun.position, sun.target.position).normalize();
       uniforms.uGroveEnergy.value.x = sun.intensity / 5.655;
     }
-    shadows?.(coverage, inView);
-    // The shadow pass binds receiver materials on first approach. Keep
-    // showing the relightable splat until those final variants are ready.
-    if (inView && !ready && !compiling) {
-      compiling = true;
-      prepareTree(renderer, group, camera, scene, target)
-        .catch(error => console.warn('Tree finishes will compile on first draw', error))
-        .finally(() => { ready = true; });
-    }
+    // Compile private caster shaders asynchronously and capture depth maps
+    // across staggered frames before enumerating/warming receiver shaders.
+    const shadowsReady = shadows ? shadows(coverage, inView || imminent || !ready) : true;
+    if (!shadowsReady || ready || compiling || !air.prepareView) return;
+    compiling = true;
+    const token = revision;
+    const stand = scene.getObjectByName('Redwood display stand');
+    air.prepareView.prioritize([group, stand]).then(() => {
+      if (token === revision) ready = true;
+    }).catch(error => {
+      if (token === revision) console.warn('Keeping the baked bonsai', error);
+    });
   }
-  return (camera, day, twilight, lightning, ring, detail = 1, air = {}) => {
+
+  function startLoading(air) {
+    loading = true;
+    textures.prioritize?.('botany');
+    const start = performance.now();
+    import('./botanicalDetail.js')
+      .then(({ loadGrove }) => loadGrove(textures, uniforms))
+      .then(built => {
+        air.instrumentation?.recordGroveLoad(performance.now() - start);
+        if (renderer) shadows = built.userData.setupShadows({ scene, renderer, uniforms, mobile, lamp });
+        group = built;
+        group.visible = false;
+        scene.add(group);
+      })
+      .catch(err => console.warn('Keeping the baked bonsai', err));
+  }
+
+  function stepBotanical(camera, day, twilight, lightning, ring, detail = 1, air = {}) {
     castIntoRoom();
-    const distance = camera.position.distanceTo(center);
-    if (!group && (loading || distance >= 1.52)) return 0;
-    frustum.setFromProjectionMatrix(
-      vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    );
-    if (!loading && frustum.intersectsBox(approach)) {
-      loading = true;
-      import('./botanicalDetail.js')
-        .then(({ loadGrove }) => loadGrove(textures, uniforms))
-        .then((detail) => {
-          if (renderer) shadows = detail.userData.setupShadows({ scene, renderer, uniforms, mobile, lamp });
-          group = detail;
-          group.visible = false;
-          scene.add(group);
-        })
-        .catch((err) => console.warn('Keeping the baked bonsai', err));
-    }
+    const { distance, imminent, visible, frustum, start } = approach(camera);
+    const walkWarm = Boolean(air.walkMode && !mobile);
+    if (!loading && (start || walkWarm)) startLoading(air);
     if (!group) return 0;
     const coverage = ready ? fade(distance, performance.now()) : 0;
-    const inView = (coverage > 0 || distance < 1.52) && frustum.intersectsBox(approach);
+    const inView = (coverage > 0 || distance < 1.52) && visible;
     group.visible = coverage > 0 && inView;
-    updateShadows(camera, air.target, coverage, inView);
+    updateShadowsAndWarm(air, coverage, inView, imminent || walkWarm);
     if (!group.visible) return coverage;
     updateTreeWeather(uniforms, lamp, air, day);
     uniforms.uGroveDetail.value = detail;
@@ -229,5 +269,13 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
     uniforms.uGroveCoverage.value = coverage;
     group.userData.updateView(camera, frustum, detail);
     return coverage;
+  }
+
+  stepBotanical.invalidate = () => {
+    revision++;
+    ready = !renderer?.compileAsync;
+    compiling = false;
   };
+
+  return stepBotanical;
 }

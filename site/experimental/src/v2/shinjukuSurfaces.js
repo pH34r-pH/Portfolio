@@ -1,8 +1,40 @@
 import { cladding } from './shinjukuCladding.js';
+import { exposureGLSL } from './sourceBalance.js';
+
+// Correlated wetting. Rain does not wet a facade or a pane uniformly:
+// sheltered bays stay dry, ledges collect water and runoff follows the
+// same columns down a building. A low-frequency field sets where water
+// adheres, a column term carries it downward, and evaporation retreats
+// from the exposed edges first as uWet falls. airNoise is the shared
+// value noise of shinjukuAir.js. Also usable by the glazing shaders
+// (windowWeather) to cluster drops: wetCluster(p) in [0,1].
+export const wettingGLSL = /* glsl */ `
+float wetCluster(vec2 p) {
+  float broad = airNoise(p * vec2(.0061, .0023));
+  float detail = airNoise(p * vec2(.023, .011) + 17.);
+  return clamp(.68 * broad + .32 * detail, 0., 1.);
+}
+// p in plate pixels (y down), wet in [0,1]. Returns coverage in [0,1].
+float wetField(vec2 p, float wet) {
+  float adhesion = wetCluster(p);
+  // Runoff columns: narrow in x, long in y, seeded at the wet bays above.
+  float column = airNoise(vec2(p.x * .09, p.y * .0042 + floor(p.x * .09) * 3.1));
+  float runoff = smoothstep(.55, .85, column) * smoothstep(.35, .65, wetCluster(p - vec2(0., 60.)));
+  float coverage = max(adhesion, .8 * runoff);
+  // Drying retreats toward the most adhesive areas.
+  return smoothstep(1. - wet, 1.08 - .6 * wet, coverage) * step(.001, wet);
+}
+`;
 
 // Scene-linear daylight and registered night exposures, including the
 // neighbouring streets outside the photograph's 71-degree horizontal field.
 export const surfaces = /* glsl */ `
+// The plate shares the room's pre-exposure (sourceBalance.js). Skylight on
+// the interior and the sky seen through the glass use one gain, so a bright
+// exterior genuinely out-exposes the charcoal room instead of being dimmed
+// on its own curve.
+${exposureGLSL}
+${wettingGLSL}
 // Fit to the mullions on the 2048x1536 plate. Each floor has a different
 // screen-space pitch on either side of the Mitsui corner. Keep emitters in
 // facade coordinates so the lights stick to the glass during parallax.
@@ -120,8 +152,16 @@ vec3 facade(vec2 p, vec2 base, vec3 day, vec3 night, float field) {
   float floors = vSurface.z*smoothstep(.70,.93,p.y);
   // Wet asphalt retains a cool sky reflection around the warmer sodium lamps.
   col += floors * (vec3(.09,.13,.16)*uWet + vec3(.28,.31,.36)*uSnow);
+  // Wet masonry darkens where water adheres and glass gains a sky sheen.
+  // Night catchlights brighten the same clusters, so streaks read as one
+  // body of water by day and night.
+  float wetting = wetField(px, uWet);
+  col *= 1. - .26 * wetting * (1. - glass);
+  col += wetting * glass * openSky * tint * day * .18;
   float lightLevel = (1.-daylight)*(1.-daylight);
-  return col*max(daylight,.37*uTwilight) + lamps * lightLevel;
+  lamps *= 1. + .45 * wetting;
+  float exposure = exteriorExposure(uDay, uTwilight, overcast);
+  return col*max(daylight,.37*uTwilight)*exposure + lamps * lightLevel;
 }
 
 

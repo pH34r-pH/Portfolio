@@ -1,5 +1,9 @@
 import { createSignal } from './feedSignal.js';
 import { rememberLens } from './feedLens.js';
+import { opticsOf } from '../sim/cameraProfiles.js';
+import { sensorModel } from './cameraSensor.js';
+import { cornerPixels } from './cameraOptics.js';
+import { FULL_WELL, displayWhite } from './cameraTone.js';
 
 export const profiles = [
   {name:'Live Tokyo', long:1280, short:720, barrel:.009, rate:30},
@@ -59,21 +63,37 @@ function telemetry() {
   };
 }
 
+// Calibrated tone response at each sensor's full well.
+const WHITE_OUT = { live: displayWhite(FULL_WELL.live), standard: displayWhite(FULL_WELL.standard) };
+
+function sensor(u,l,live) {
+  const model = sensorModel(l.grain,live);
+  u.uShotScale.value=model.shotScale;
+  u.uReadVar.value=model.readVariance;
+  u.uWhite.value=live ? FULL_WELL.live : FULL_WELL.standard;
+  u.uWhiteOut.value=live ? WHITE_OUT.live : WHITE_OUT.standard;
+}
+
 function optics(u,lens,mode,ring) {
   const clean = mode===2, live = mode===0;
+  const l = opticsOf(lens);
   u.uLiveFeed.value=Number(live);
   u.uClean.value=Number(clean);
   u.uBarrel.value=profiles[mode].barrel;
-  u.uLensCA.value=lens.ca;
-  u.uLensBloom.value=lens.bloom*(live ? .74 : .92);
-  u.uAnamorphic.value=live?0:lens.anamorphic;
-  u.uLensGrain.value=lens.grain*(live ? .72 : .32);
-  u.uLensSharpen.value=lens.sharpen+(live ? .12 : 0);
-  u.uLensDof.value=lens.dof*(live ? .82 : 1.);
-  u.uLensVig.value=lens.vig*(live ? .55 : .85);
-  u.uLensWarmth.value=lens.warmth;
-  u.uLensExposure.value=lens.exposure;
+  u.uLensCA.value=cornerPixels(l.ca);
+  u.uLensBloom.value=l.bloom*(live ? .74 : .92);
+  u.uScatter.value=l.scatter*(live ? 1.2 : 1);
+  u.uPsfSigma.value=l.psf*(live ? 1.18 : 1);
+  u.uPsfEdge.value=live ? 1.1 : .8;
+  u.uAnamorphic.value=live?0:l.anamorphic;
+  u.uLensGrain.value=l.grain*(live ? .72 : .32);
+  u.uLensSharpen.value=l.sharpen+(live ? .12 : 0);
+  u.uLensDof.value=l.dof*(live ? .82 : 1.);
+  u.uLensVig.value=l.vig*(live ? .55 : .85);
+  u.uLensWarmth.value=l.warmth;
+  u.uLensExposure.value=l.exposure;
   u.uRingGlare.value=ring;
+  sensor(u,l,live);
 }
 
 // A close focus pull narrows the field slightly. Apply it to the actual
@@ -90,21 +110,30 @@ export function createCameraFeed(post,camera) {
   let mode=0, invalid=true, width=0, height=0;
   let motion = 0, samples=0;
   post.temporal.trackMotion=true;
+  // Drop the accumulated exposure and micro-motion state, so nothing from the
+  // previous view, size or profile is retained.
+  function restart() {
+    invalid=true;
+    post.temporal.reset();
+    post.micro.reset();
+    if (mode===2) post.scatter.release();
+  }
   function select(index) {
     mode=index;
-    invalid=true;
+    restart();
   }
   function configure(lens,ring) {
     const res = u.uResolution.value;
     if (invalid || width!==res.x || height!==res.y) {
       width=res.x;
       height=res.y;
-      invalid=true;
+      restart();
       const [w,h]=rasterSize(width,height,profiles[mode]);
       u.uRaster.value.set(w,h);
       signal.size(mode===2 ? 1:w,mode===2 ? 1:h,mode===0);
     }
     optics(u,lens,mode,ring);
+    post.micro.configure({rms:opticsOf(lens).shake});
   }
   function display(renderer,info) {
     const profile=profiles[mode];
@@ -112,13 +141,17 @@ export function createCameraFeed(post,camera) {
     motion=Math.max(motion,post.temporal.motion.speed);
     if (expose) {
       u.uTime.value=info.now*.001;
+      u.uNoiseSeed.value=samples+1;
       u.uNear.value=camera.near;
       u.uFar.value=camera.far;
       if (mode===2) {
         renderer.setRenderTarget(null);
         renderer.render(post.postScene,post.postCam);
-      } else signal.expose(renderer,post,mode===0,motion);
-      rememberLens(camera,profile.barrel);
+      } else {
+        post.prepare(renderer);
+        signal.expose(renderer,post,mode===0,motion);
+      }
+      rememberLens(camera,profile.barrel,post.displayShift);
       motion=0;
       samples++;
     }
@@ -126,5 +159,8 @@ export function createCameraFeed(post,camera) {
     if (mode===0) report(info,u.uAutoExposure.value,u.uRaster.value.x,u.uRaster.value.y,expose,invalid);
     invalid=false;
   }
-  return {configure,display,select,get mode(){return mode;},get samples(){return samples;}};
+  // Optional hooks for the host. Both are safe to leave uncalled.
+  const setInteraction = ({dragging=false}={}) => post.micro.configure({dragging});
+  const setResidualAo = strength => post.setResidualAoStrength(strength);
+  return {configure,display,select,setInteraction,setResidualAo,get mode(){return mode;},get samples(){return samples;}};
 }

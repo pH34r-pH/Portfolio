@@ -176,13 +176,42 @@ export function createTreeShadowPass(group, sources, shaders, context) {
     uTreeMapWeight: uniforms.uTreeMapWeight ?? { value: new THREE.Vector2() },
   });
   let lampReady = false,
-    attached = false;
+    attached = false,
+    castersReady = !renderer?.compileAsync,
+    castersCompiling = false,
+    generation = 0;
+
+  function ensureCastersCompiled() {
+    if (castersReady) return true;
+    if (castersCompiling || !renderer?.compileAsync) return false;
+    castersCompiling = true;
+    const token = generation;
+    const tasks = [renderer.compileAsync(casters, sunMap.camera)];
+    if (lamp) tasks.push(renderer.compileAsync(casters, lampMap.camera));
+    Promise.all(tasks)
+      .then(() => {
+        if (token === generation) {
+          castersReady = true;
+          castersCompiling = false;
+        }
+      })
+      .catch(() => {
+        if (token === generation) {
+          castersReady = true;
+          castersCompiling = false;
+        }
+      });
+    return false;
+  }
 
   // A suspended mobile tab can lose the depth attachments even if the
   // camera never moved. The stand may be visible before the tree returns.
   renderer.domElement?.addEventListener('webglcontextrestored', () => {
+    generation++;
     previous.set(0, 0, 0);
     lampReady = false;
+    castersReady = !renderer?.compileAsync;
+    castersCompiling = false;
   });
 
   // Stagger the two uploads across the approach. Keep the entire unculled
@@ -190,7 +219,8 @@ export function createTreeShadowPass(group, sources, shaders, context) {
   return (coverage, visible) => {
     const weight = uniforms.uTreeMapWeight.value;
     weight.set(0, 0);
-    if (!visible && !(attached && previous.lengthSq() === 0)) return;
+    if (!visible && !(attached && previous.lengthSq() === 0)) return attached;
+    if (!ensureCastersCompiled()) return false;
     const W = uniforms.uGroveSun.value;
     if (previous.distanceToSquared(W) > 2.25e-6) {
       uniforms.uTreeSunDepth.value = sunMap.capture(renderer, casters, W);
@@ -212,5 +242,6 @@ export function createTreeShadowPass(group, sources, shaders, context) {
       lampReady = true;
     }
     if (visible) weight.set(coverage, lampReady ? coverage : 0);
+    return attached && (!lamp || lampReady);
   };
 }

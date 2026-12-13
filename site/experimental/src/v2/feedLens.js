@@ -25,7 +25,9 @@ export function displayPoint(ndc, power) {
   return ndc;
 }
 
-export function rememberLens(camera, power) {
+// `shift` is the principal-point offset (NDC) that was applied to the render
+// pose for this exposure, so picking uses exactly the pose that is displayed.
+export function rememberLens(camera, power, shift) {
   let lens = lenses.get(camera);
   if (!lens) {
     lens = { pose:new THREE.PerspectiveCamera(), power:0, pointer:new THREE.Vector2() };
@@ -36,6 +38,11 @@ export function rememberLens(camera, power) {
   pose.matrixWorldInverse.copy(camera.matrixWorldInverse);
   pose.projectionMatrix.copy(camera.projectionMatrix);
   pose.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+  if (shift && (shift.x || shift.y)) {
+    pose.projectionMatrix.elements[8] += shift.x;
+    pose.projectionMatrix.elements[9] += shift.y;
+    pose.projectionMatrixInverse.copy(pose.projectionMatrix).invert();
+  }
   lens.power = power;
 }
 
@@ -105,15 +112,26 @@ vec2 sourcePoint(vec2 p) {
   return .5+.5*q*(1.+uBarrel*(dot(q,q)-2.));
 }
 
-// Integrate the sensor footprint before decimation. Preserve the centre
-// of focus and let the lens lose some contrast toward the corners.
-vec3 sensorBase(vec2 uv, vec2 texel, float r2) {
-  vec2 span = max(vec2(0.), 1./uRaster-texel);
-  float edge = smoothstep(.055,.48,r2);
-  vec2 stepUV = .44*span + texel*edge*(.18+.29*uLiveFeed);
-  if (max(stepUV.x,stepUV.y)<.00003) return texture(uSceneTex,uv).rgb;
-  vec2 flip = vec2(-stepUV.x,stepUV.y);
-  return .25*(texture(uSceneTex,uv+stepUV).rgb+texture(uSceneTex,uv-stepUV).rgb+
-              texture(uSceneTex,uv+flip).rgb+texture(uSceneTex,uv-flip).rgb);
+// Optical point-spread core in output sensor pixels, so the image keeps the
+// same edge response across device pixel ratios. A 3x3 Gaussian with weights
+// (a, 1-2a, a) per axis and spacing 1.7 sigma has variance sigma^2 and sums to
+// exactly one. Sigma grows toward the corners as the lens loses contrast.
+// The ring output is the mean of the surrounding taps for display sharpening.
+uniform float uPsfSigma;
+uniform float uPsfEdge;
+vec3 sensorBase(vec2 uv, vec2 texel, float r2, out vec3 ring) {
+  float sigma = uPsfSigma * (1. + uPsfEdge * smoothstep(.055,.48,r2));
+  vec2 h = 1.7 * sigma / uRaster;
+  vec3 c = texture(uSceneTex,uv).rgb;
+  vec3 axis = texture(uSceneTex,uv+vec2(h.x,0.)).rgb + texture(uSceneTex,uv-vec2(h.x,0.)).rgb +
+              texture(uSceneTex,uv+vec2(0.,h.y)).rgb + texture(uSceneTex,uv-vec2(0.,h.y)).rgb;
+  if (uMobile>.5) {
+    ring = .25*axis;
+    return .308*c + .173*axis;
+  }
+  vec3 corner = texture(uSceneTex,uv+h).rgb + texture(uSceneTex,uv-h).rgb +
+                texture(uSceneTex,uv+vec2(h.x,-h.y)).rgb + texture(uSceneTex,uv+vec2(-h.x,h.y)).rgb;
+  ring = .125*(axis+corner);
+  return .42772*c + .11314*axis + .02993*corner;
 }
 `;

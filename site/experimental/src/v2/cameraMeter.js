@@ -1,4 +1,6 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { createHistogram, addSample, mean, median, percentile, fractionAbove } from './cameraHistogram.js';
+import { createExposureAdapter, createWhiteBalanceAdapter, EXPOSURE } from './cameraExposure.js';
 
 // Sparse readings in scene-linear space. One 1 KiB transfer at a time.
 // The log response caps the influence of the lamp, sun and passing lights.
@@ -26,48 +28,121 @@ const METER = /* glsl */ `
   }
 `;
 
+// Metering constants, all in stops of scene-linear luminance.
+export const METER_LAW = {
+  target: Math.log2(0.055), // mid-grey the camera aims for
+  gain: 0.28, // partial compensation keeps dark rooms dark at night
+  nearLimit: 5.2, // metres: beyond this a pixel is the distant window or sky
+  clipEv: 1.6, // radiance that will saturate the sensor at nominal exposure
+  highLimit: 2.6, // highlight percentile beyond which exposure backs off
+  highPercentile: 0.92,
+};
+
 const clamp = THREE.MathUtils.clamp;
-export function meterReadings(samples, focus = 0) {
-  const distances = [];
-  let red = 0, blue = 0, neutrals = 0;
-  let weighted = 0,
-    total = 0;
-  for (let i = 0; i < SIZE * SIZE; i++) {
-    const dx = ((i % SIZE) + 0.5) / SIZE - 0.5;
-    const dy = (Math.floor(i / SIZE) + 0.5) / SIZE - 0.5;
-    const r2 = dx * dx + dy * dy;
-    const diopters = 4 * (samples[4 * i + 1] / 255) ** 2;
-    // In a locked inspection view, meter the subject more strongly than
-    // the visible window or wall. The wide field still protects highlights.
-    const error = focus > 0 ? diopters * focus - 1 : 0;
-    const weight = (0.18 + Math.exp(-14 * r2)) * (0.3 + 0.7 / (1 + 21 * error * error));
-    weighted += (samples[4 * i] * (11 / 255) - 8) * weight;
-    total += weight;
-    if (samples[4*i+2] && samples[4*i+3]) {
-      red += samples[4*i+2]/255-.5;
-      blue += samples[4*i+3]/255-.5;
-      neutrals++;
-    }
-    if (r2 < 0.018) {
-      distances.push(1 / Math.max(diopters, 1 / 38));
-    }
-  }
-  distances.sort((a, b) => a - b);
-  const luminanceEV = weighted / total;
+const smooth = THREE.MathUtils.smoothstep;
+const luminanceOf = (code) => code * (11 / 255) - 8;
+
+function decodeSample(samples, i, focus) {
+  const dx = ((i % SIZE) + 0.5) / SIZE - 0.5;
+  const dy = (Math.floor(i / SIZE) + 0.5) / SIZE - 0.5;
+  const r2 = dx * dx + dy * dy;
+  const diopters = 4 * (samples[4 * i + 1] / 255) ** 2;
+  const distance = 1 / Math.max(diopters, 1 / 38);
+  // In a locked inspection view, meter the subject more strongly than
+  // the visible window or wall. The wide field still protects highlights.
+  const error = focus > 0 ? diopters * focus - 1 : 0;
   return {
-    // Limit compensation so dark interiors remain dark at night.
-    ev: clamp((Math.log2(0.055) - luminanceEV) * 0.28, -0.84, 0.48),
-    iso: clamp((-luminanceEV - 2.5) / 4.7, 0.12, 1),
-    red: balance(red,neutrals),
-    blue: balance(blue,neutrals),
-    depth: distances[distances.length >> 1],
+    ev: luminanceOf(samples[4 * i]),
+    weight: (0.18 + Math.exp(-14 * r2)) * (0.3 + 0.7 / (1 + 21 * error * error)),
+    near: distance < METER_LAW.nearLimit,
+    distance,
+    r2,
+    red: samples[4 * i + 2] / 255 - 0.5,
+    blue: samples[4 * i + 3] / 255 - 0.5,
+    neutral: Boolean(samples[4 * i + 2] && samples[4 * i + 3]),
   };
 }
 
-function balance(sum,count) {
-  // Retain warm lamp light and cool moonlight. Fewer than a handful of
-  // neutral samples should make almost no change to the white point.
-  return 2 ** clamp(-1.2*sum/Math.max(40,count),-.13,.13);
+// Weighted neutral-patch statistics for the white point.
+function createNeutralAccumulator() {
+  const sums = { count: 0, weight: 0, red: 0, blue: 0, red2: 0, blue2: 0 };
+  return {
+    add(s) {
+      if (!s.neutral) return;
+      // The distant window carries the sky, not the room's illuminant.
+      const w = s.weight * (s.near ? 1 : 0.4);
+      sums.count++;
+      sums.weight += w;
+      sums.red += w * s.red;
+      sums.blue += w * s.blue;
+      sums.red2 += w * s.red * s.red;
+      sums.blue2 += w * s.blue * s.blue;
+    },
+    result(totalWeight) {
+      if (!sums.weight) return { red: 1, blue: 1, confidence: 0 };
+      const mr = sums.red / sums.weight;
+      const mb = sums.blue / sums.weight;
+      const spread = Math.max(0, sums.red2 / sums.weight - mr * mr) + Math.max(0, sums.blue2 / sums.weight - mb * mb);
+      // Many agreeing neutral patches give confidence. A few, or a patch set
+      // that disagrees with itself, leaves the previous white point in place.
+      const coverage = smooth(sums.weight / totalWeight, 0.03, 0.2) * smooth(sums.count, 8, 48);
+      const consistency = 1 / (1 + spread / 0.012);
+      const shrink = Math.min(1, sums.count / 40) * consistency;
+      return {
+        red: 2 ** clamp(-1.2 * mr * shrink, -0.13, 0.13),
+        blue: 2 ** clamp(-1.2 * mb * shrink, -0.13, 0.13),
+        confidence: coverage * consistency,
+      };
+    },
+  };
+}
+
+function robustLevel(hist) {
+  return hist.total > 0 ? 0.6 * median(hist) + 0.4 * mean(hist) : 0;
+}
+
+/**
+ * Exposure compensation in stops for the metered scene. The subject level
+ * drives it; the highlight percentile and clipped fraction can only reduce it.
+ */
+export function compensation(subject, high, clip) {
+  const base = (METER_LAW.target - subject) * METER_LAW.gain;
+  const over = Math.max(0, high + base - METER_LAW.highLimit);
+  const protect = Math.min(0.9, over * 0.22 + smooth(clip, 0.04, 0.4) * 0.25);
+  return clamp(base - protect, EXPOSURE.min, EXPOSURE.max);
+}
+
+export function meterReadings(samples, focus = 0) {
+  const all = createHistogram();
+  const near = createHistogram();
+  const neutral = createNeutralAccumulator();
+  const distances = [];
+  for (let i = 0; i < SIZE * SIZE; i++) {
+    const s = decodeSample(samples, i, focus);
+    addSample(all, s.ev, s.weight);
+    if (s.near) addSample(near, s.ev, s.weight);
+    neutral.add(s);
+    if (s.r2 < 0.018) distances.push(s.distance);
+  }
+  distances.sort((a, b) => a - b);
+  // Near interior surfaces set the exposure, with the whole field as the fallback.
+  const nearFraction = near.total / all.total;
+  const subject = THREE.MathUtils.lerp(robustLevel(all), robustLevel(near), smooth(nearFraction, 0.06, 0.25));
+  const high = percentile(all, METER_LAW.highPercentile);
+  const clip = fractionAbove(all, METER_LAW.clipEv);
+  const white = neutral.result(all.total);
+  return {
+    ev: compensation(subject, high, clip),
+    iso: clamp((-subject - 2.5) / 4.7, 0.12, 1),
+    red: white.red,
+    blue: white.blue,
+    confidence: white.confidence,
+    depth: distances[distances.length >> 1],
+    subject,
+    high,
+    clip,
+    nearFraction,
+  };
 }
 
 function createReader(sceneTex, depthTex, postCam) {
@@ -105,43 +180,59 @@ function createReader(sceneTex, depthTex, postCam) {
 
 export function createMeter(sceneTex, depthTex, postCam, uniforms) {
   const read = createReader(sceneTex, depthTex, postCam);
+  const exposure = createExposureAdapter();
+  const whiteBalance = createWhiteBalanceAdapter();
   let pending = false,
-    delay = 0,
-    ev = 0;
-  let target = { ev: 0, iso: 0.36, depth: 1.9, red: 1, blue: 1 };
-  return function meter(renderer, camera, dt, focus, inspect) {
-    delay -= dt;
-    if (!pending && delay <= 0) {
-      pending = true;
-      delay = 0.15;
-      read(renderer, camera, inspect ? focus : 0)
-        .then((next) => {
-          target = next;
-        })
-        .catch(() => {
-          delay = 5;
-        }) // Keep the last valid setting on context loss.
-        .finally(() => {
-          pending = false;
-        });
-    }
+    delay = 0;
+  let target = { ev: 0, iso: 0.36, depth: 1.9, red: 1, blue: 1, confidence: 0 };
 
+  function request(renderer, camera, focus, inspect) {
+    pending = true;
+    delay = 0.15;
+    read(renderer, camera, inspect ? focus : 0)
+      .then((next) => {
+        target = next;
+      })
+      .catch(() => {
+        delay = 5;
+      }) // Keep the last valid setting on context loss.
+      .finally(() => {
+        pending = false;
+      });
+  }
+
+  function adapt(dt) {
     const wb = uniforms.uBalance.value;
-    wb.x = THREE.MathUtils.damp(wb.x,target.red,.83,dt);
-    wb.y = THREE.MathUtils.damp(wb.y,target.blue,.83,dt);
-    // Exposure adapts faster toward bright windows than into the dark.
-    ev = THREE.MathUtils.damp(ev, target.ev, target.ev < ev ? 3.6 : 1.75, dt);
-    uniforms.uAutoExposure.value = 2 ** ev;
+    const white = whiteBalance.update(target, dt);
+    wb.x = white.red;
+    wb.y = white.blue;
+    uniforms.uAutoExposure.value = 2 ** exposure.update(target.ev, dt);
     uniforms.uIsoNoise.value = THREE.MathUtils.damp(uniforms.uIsoNoise.value, target.iso, 2, dt);
+  }
 
-    // Rack in optical power. Tripod views hold a subject lock when a
-    // transparent sample or a passing handkerchief crosses the centre.
+  // Rack in optical power. Tripod views hold a subject lock when a
+  // transparent sample or a passing handkerchief crosses the centre.
+  function refocus(dt, focus, inspect) {
     const distance = focus > 0 ? focus : target.depth;
     const power = 1 / Math.max(distance, 0.27);
     const previous = 1 / uniforms.uFocusDist.value;
     uniforms.uFocusDist.value = 1 / THREE.MathUtils.damp(previous, power, focus > 0 ? 12 : 5, dt);
     const aperture = focus <= 0 ? 0.15 : inspect ? 1 : 0.38;
     uniforms.uAperture.value = THREE.MathUtils.damp(uniforms.uAperture.value, aperture, 6, dt);
+  }
+
+  function meter(renderer, camera, dt, focus, inspect) {
+    delay -= dt;
+    if (!pending && delay <= 0) request(renderer, camera, focus, inspect);
+    adapt(dt);
+    refocus(dt, focus, inspect);
     return uniforms.uAutoExposure.value;
+  }
+  meter.exposure = exposure;
+  meter.whiteBalance = whiteBalance;
+  meter.reset = () => {
+    exposure.reset(Math.log2(uniforms.uAutoExposure.value));
+    whiteBalance.reset();
   };
+  return meter;
 }

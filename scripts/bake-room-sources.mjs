@@ -1,10 +1,15 @@
-// node scripts/bake-room-sources.mjs
+// node scripts/bake-room-sources.mjs              (stationary visibility)
+// node scripts/bake-room-sources.mjs --sun-bounce (directional sun bounce)
 // Integrate stationary emitters once. Each sample rasterizes the union of
 // blocker silhouettes into receiver coordinates. Project at the sampled
 // emitter point, so blockers in contact stay sharp at every light size.
-import { fileURLToPath } from 'node:url';
+import { writeFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import * as THREE from 'three';
+import {
+  REFLECTANCE, SUN_SAMPLES, luminance, majorSunShadow, solarDirection, windowSun,
+} from '../site/experimental/src/v2/roomGeometrySpec.js';
 
 const n = 256,
   samples = 1536;
@@ -13,7 +18,9 @@ const { cos, sin, abs, min, max, sqrt, PI } = Math;
 // All blockers are convex parts in metres. Keep the room's animated
 // subjects, the live redwood and the camera out of these stationary maps.
 const solids = [];
+const boxes = [];
 function box(x, y, z, w, h, d, yaw = 0) {
+  boxes.push({ centre: [x, y, z], size: [w, h, d], yaw });
   const points = [];
   for (const a of [-w / 2, w / 2]) {
     for (const b of [-d / 2, d / 2]) {
@@ -36,7 +43,7 @@ function furniture() {
     box(x, 0.018, -0.58, 0.48, 0.036, 0.78);
   }
   box(0, 0.045, 0.14, 0.51, 0.09, 0.47, 0.04);
-  box(1.66, 1.258, -1.12, 0.3, 2.428, 1.12);
+  box(1.66, 1.258, -1.12, 0.3, 2.444, 1.12);
   for (const z of [-1.662, -0.578]) box(1.66, 0.025, z, 0.3, 0.05, 0.036);
   box(0.72, 0.19, 1.12, 1.044, 0.38, 1.044);
   box(0.72, 0.066, 1.12, 1.19, 0.132, 1.19);
@@ -238,13 +245,163 @@ function projectedDistance(channel, row, dx, dy, z) {
   return row === 1 ? -dx : z;
 }
 
-furniture();
-garden();
-for (let r = 0; r < 3; r++) {
-  for (let c = 0; c < 4; c++) expose(r, c);
+// The boxes rasterized by this bake, for the geometry agreement test
+// against roomGeometrySpec.js (scripts/test-sanctuary-lighting.mjs).
+export function visibilityBoxes() {
+  solids.length = boxes.length = 0;
+  furniture();
+  garden();
+  return boxes.slice();
 }
-const output = new URL('../site/experimental/assets/v4/room-sources.webp', import.meta.url);
-const info = await sharp(sheet, { raw: { width: n, height: 4 * n, channels: 3 } })
-  .webp({ lossless: true, effort: 6 })
-  .toFile(fileURLToPath(output));
-console.log('Office visibility texture', info.size, 'bytes');
+
+// ---------------------------------------------------------------------------
+// Directional sun bounce. The Cycles transport (bake_sanctuary_light.py) has
+// one sun, at 13:00. For each SUN_SAMPLES direction and for that reference,
+// find the sunlit patches through the window frame and the major blockers
+// (the same windowSun and penumbra twins as the shaders), reflect them with
+// the calibrated bake reflectance and gather one bounce onto the five
+// transport islands. Store sample / reference, so the runtime keeps the
+// Cycles calibration and only redistributes it as the sun moves. The bounce
+// leg is unoccluded, which largely cancels in the ratio.
+export const SUN_ISLAND = 80;
+const SUN_GATHER = 40;
+const CYCLES_SUN_HOUR = 13;
+const RATIO_RANGE = 4;
+
+const rho = (name) => luminance(REFLECTANCE[name].bake);
+function sunPatches() {
+  const patches = [];
+  const step = 0.06;
+  function plane(origin, a, b, spanA, spanB, normal, reflectance) {
+    const na = Math.max(1, Math.round(spanA / step)),
+      nb = Math.max(1, Math.round(spanB / step));
+    const area = (spanA / na) * (spanB / nb);
+    for (let i = 0; i < na; i++) {
+      for (let j = 0; j < nb; j++) {
+        const s = (i + 0.5) / na - 0.5,
+          t = (j + 0.5) / nb - 0.5;
+        const p = origin.map((o, k) => o + a[k] * s * spanA + b[k] * t * spanB);
+        const r = typeof reflectance === 'function' ? reflectance(p) : reflectance;
+        if (r > 0) patches.push({ p, n: normal, area, rho: r });
+      }
+    }
+  }
+  const X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1];
+  plane([0, 0.001, 0], X, Z, 3.66, 3.66, Y, rho('carpet'));
+  plane([0, 0.421, -0.58], X, Z, 1.55, 0.82, Y, rho('slate'));
+  plane([0.72, 0.381, 1.12], X, Z, 1.044, 1.044, Y, rho('quilt'));
+  plane([-1.829, 1.475, 0], Z, Y, 3.66, 2.95, X, rho('plaster'));
+  plane([0, 1.475, 1.829], X, Y, 3.66, 2.95, [0, 0, -1], rho('plaster'));
+  // East wall: walnut bookcase face, glass hall pane (no diffuse bounce).
+  plane([1.829, 1.475, 0], Z, Y, 3.66, 2.95, [-1, 0, 0], ([, y, z]) =>
+    z > -1.68 && z < -0.56 && y < 2.48 ? rho('walnut') : z > -0.42 && z < 0.8 ? 0 : rho('plaster'));
+  return patches;
+}
+
+function sunlit(patches, toSun) {
+  return patches
+    .map((q) => {
+      const cos = q.n[0] * toSun[0] + q.n[1] * toSun[1] + q.n[2] * toSun[2];
+      if (cos <= 0) return null;
+      const open = windowSun(q.p, toSun);
+      if (open <= 0) return null;
+      const [visible] = majorSunShadow(q.p, toSun);
+      const radiosity = q.rho * cos * open * visible * q.area;
+      return radiosity > 0 ? { p: q.p, n: q.n, w: radiosity } : null;
+    })
+    .filter(Boolean);
+}
+
+// Receiver point and normal for island `row` at island coordinates (u, v),
+// matching indirectLight.js attachPlane() and the desk worktop mapping.
+export function islandPoint(row, u, v) {
+  if (row === 0) return [[(u - 0.5) * 3.66, 0, (v - 0.5) * 3.66], [0, 1, 0]];
+  if (row === 1) return [[-1.83, v * 2.95, (u - 0.5) * 3.66], [1, 0, 0]];
+  if (row === 2) return [[(u - 0.5) * 3.66, v * 2.95, 1.83], [0, 0, -1]];
+  if (row === 3) return [[(u - 0.5) * 3.66, 2.95, (v - 0.5) * 3.66], [0, -1, 0]];
+  return [[u * 1.55 - 0.775, 0.42, v * 0.82 - 0.99], [0, 1, 0]];
+}
+
+function gather(row, emitters) {
+  const out = new Float64Array(SUN_GATHER * SUN_GATHER);
+  for (let j = 0; j < SUN_GATHER; j++) {
+    for (let i = 0; i < SUN_GATHER; i++) {
+      const [P, N] = islandPoint(row, (i + 0.5) / SUN_GATHER, (j + 0.5) / SUN_GATHER);
+      let E = 0;
+      for (const { p, n, w } of emitters) {
+        const dx = p[0] - P[0], dy = p[1] - P[1], dz = p[2] - P[2];
+        const r2 = Math.max(0.01, dx * dx + dy * dy + dz * dz);
+        const r = Math.sqrt(r2);
+        const cr = (N[0] * dx + N[1] * dy + N[2] * dz) / r;
+        const ce = -(n[0] * dx + n[1] * dy + n[2] * dz) / r;
+        if (cr > 0 && ce > 0) E += (w * cr * ce) / (PI * r2);
+      }
+      out[j * SUN_GATHER + i] = E;
+    }
+  }
+  return out;
+}
+
+function upsample(field, to) {
+  const from = SUN_GATHER,
+    out = new Float64Array(to * to);
+  for (let j = 0; j < to; j++) {
+    const y = Math.min(from - 1, Math.max(0, ((j + 0.5) * from) / to - 0.5));
+    const y0 = Math.floor(y), y1 = Math.min(from - 1, y0 + 1), ty = y - y0;
+    for (let i = 0; i < to; i++) {
+      const x = Math.min(from - 1, Math.max(0, ((i + 0.5) * from) / to - 0.5));
+      const x0 = Math.floor(x), x1 = Math.min(from - 1, x0 + 1), tx = x - x0;
+      const a = field[y0 * from + x0] * (1 - tx) + field[y0 * from + x1] * tx;
+      const b = field[y1 * from + x0] * (1 - tx) + field[y1 * from + x1] * tx;
+      out[j * to + i] = a * (1 - ty) + b * ty;
+    }
+  }
+  return out;
+}
+
+export function bakeSunBounce(size = SUN_ISLAND) {
+  const patches = sunPatches();
+  const reference = sunlit(patches, solarDirection(CYCLES_SUN_HOUR));
+  const samples = SUN_SAMPLES.map(({ direction }) => sunlit(patches, direction));
+  const bytes = new Uint8Array(5 * size * size * 4);
+  const stats = [];
+  for (let row = 0; row < 5; row++) {
+    const ref = upsample(gather(row, reference), size);
+    let mean = 0;
+    for (const v of ref) mean += v / ref.length;
+    const eps = 0.05 * mean + 1e-9;
+    const ratios = samples.map((emitters) => upsample(gather(row, emitters), size));
+    const island = row * size * size * 4;
+    const rowStats = [0, 0, 0, 0];
+    for (let k = 0; k < size * size; k++) {
+      for (let c = 0; c < 4; c++) {
+        const ratio = Math.min(RATIO_RANGE, Math.max(0, (ratios[c][k] + eps) / (ref[k] + eps)));
+        bytes[island + 4 * k + c] = Math.min(255, Math.round((ratio / RATIO_RANGE) * 255));
+        rowStats[c] += ratio / (size * size);
+      }
+    }
+    stats.push(rowStats);
+  }
+  return { bytes, stats, sunlit: [reference.length, ...samples.map((s) => s.length)] };
+}
+
+const direct = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (direct && process.argv.includes('--sun-bounce')) {
+  const { bytes, stats, sunlit: counts } = bakeSunBounce();
+  const output = new URL('../site/experimental/assets/v4/indirect-sun.rgba', import.meta.url);
+  writeFileSync(output, bytes);
+  console.log('Sunlit patches (13:00 reference, then samples)', counts.join(' '));
+  stats.forEach((row, i) => console.log('Island', i, 'mean ratio', row.map((v) => v.toFixed(3)).join(' ')));
+  console.log('Directional sun bounce', bytes.length, 'bytes');
+} else if (direct) {
+  furniture();
+  garden();
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 4; c++) expose(r, c);
+  }
+  const output = new URL('../site/experimental/assets/v4/room-sources.webp', import.meta.url);
+  const info = await sharp(sheet, { raw: { width: n, height: 4 * n, channels: 3 } })
+    .webp({ lossless: true, effort: 6 })
+    .toFile(fileURLToPath(output));
+  console.log('Office visibility texture', info.size, 'bytes');
+}

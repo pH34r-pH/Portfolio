@@ -173,23 +173,90 @@ function overhead(map) {
   shadow(map, [1.66, -1.12, 0.3, 1.12], 0.49, 0.15);
 }
 
+// Indirect diffuse on the room planes is composed exactly once:
+//
+//   indirectDiffuse = contactVisibility * (
+//       residualEnvironment                         // Three's IBL + hemisphere
+//     + albedo * (visibleWindow + bakedIndirect + localColoredBounce))
+//
+// Every stored term (Cycles transport, window aperture, analytic bounce) is
+// irradiance divided by pi, so each is multiplied by the diffuse albedo once
+// and never by BRDF_Lambert. The residual environment is Three's own term,
+// already albedo/pi weighted and occluded by the stationary ambient channel
+// (aoMap.r). The baked and aperture terms carry their own visibility, so
+// neither is multiplied by that ambient channel again. Contact visibility
+// (aoMap.a) is a short-range residual applied to the sum and to specular.
+// Direct light is never touched here: roomSources resolves it per emitter.
+export const ROOM_LIGHTING = Object.freeze({
+  // Visible transmittance of the tinted, double-glazed curtain wall.
+  glazingTransmittance: 0.5,
+  // Share of the environment replaced by the explicit window aperture,
+  // per unit of the sky power, and by the resolved Cycles transport.
+  windowShare: 0.32,
+  transportShare: 0.34,
+  // The analytic coloured bounce stands in for the transport until loaded.
+  analyticBounceResolved: 0.29,
+  warm: [1, 0.64, 0.35],
+  cool: [0.65, 0.83, 1],
+});
+
+const g = (v) => {
+  const s = Number(v).toPrecision(6);
+  return s.includes('.') || s.includes('e') ? s : s + '.';
+};
+const rgb = (c) => `vec3(${c.map(g).join(',')})`;
+
+// JS twin of the composition, for tests and offline calibration.
+export function composeIndirect(input) {
+  const { environment, albedo, fill, window = [0, 0, 0], baked = [0, 0, 0] } = input;
+  const { ambient = 1, sky = 0, roomReady = 1, resolved = 1 } = input;
+  const L = ROOM_LIGHTING;
+  const [warm, cool, contact] = fill;
+  const residual = 1 - L.windowShare * roomReady * sky;
+  const share = 1 - L.transportShare * resolved;
+  const bounceGain = 1 - (1 - L.analyticBounceResolved) * resolved;
+  return environment.map((e, k) => {
+    const bounce = (warm * L.warm[k] + cool * L.cool[k]) * bounceGain;
+    const explicit = L.glazingTransmittance * window[k] + baked[k] + bounce;
+    return contact * (e * ambient * residual * share + albedo[k] * explicit);
+  });
+}
+
 // Use the existing aoMap coordinate transform. Original albedo, normal and
 // roughness maps retain their own repeats. The second sample uses the same
 // coordinates as Three's ambient occlusion chunk, requiring no extra sampler.
+// indirectLight writes roomBaked, roomSources writes roomWindowIrradiance.
+export const roomCompose = /* glsl */ `
+    #ifdef USE_AOMAP
+    {
+      vec3 fill = texture2D(aoMap, vAoMapUv).gba;
+      // Residual environment: only the part not represented explicitly.
+      float roomResidual = 1. - ${g(ROOM_LIGHTING.transportShare)} * resolved;
+      vec3 roomExplicit = roomBaked;
+      #ifdef ROOM_WINDOW_TERM
+        roomResidual *= 1. - ${g(ROOM_LIGHTING.windowShare)} * roomReady * power.g;
+        roomExplicit += ${g(ROOM_LIGHTING.glazingTransmittance)} * roomWindowIrradiance;
+      #endif
+      vec3 roomBounce = fill.r * ${rgb(ROOM_LIGHTING.warm)} + fill.g * ${rgb(ROOM_LIGHTING.cool)};
+      roomExplicit += roomBounce * (1. - ${g(1 - ROOM_LIGHTING.analyticBounceResolved)} * resolved);
+      reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * roomResidual
+        + diffuseColor.rgb * roomExplicit;
+      // Contact visibility, once, on the summed indirect terms. Direct
+      // shadows are evaluated per light in roomSources.
+      reflectedLight.indirectDiffuse *= fill.b;
+      reflectedLight.indirectSpecular *= fill.b;
+    }
+    #endif
+`;
+
 function lightShader(shader) {
   shader.fragmentShader = shader.fragmentShader.replace(
     '#include <aomap_fragment>',
     `
+    #define ROOM_COMPOSE
+    vec3 roomBaked = vec3(0.);
     #include <aomap_fragment>
-    #ifdef USE_AOMAP
-      vec3 fill = texture2D(aoMap, vAoMapUv).gba;
-      vec3 bounce = fill.r * vec3(1., .64, .35) + fill.g * vec3(.65, .83, 1.);
-      reflectedLight.indirectDiffuse += diffuseColor.rgb * ambientOcclusion * bounce * (1. - .71 * resolved);
-      // Contact crevices occlude the remaining ambient term. Direct
-      // shadows are evaluated per light in roomSources.
-      reflectedLight.indirectDiffuse *= fill.b;
-      reflectedLight.indirectSpecular *= fill.b;
-    #endif
+    ${roomCompose}
   `
   );
 }

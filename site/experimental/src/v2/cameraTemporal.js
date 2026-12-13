@@ -20,6 +20,29 @@ const RESOLVE = /* glsl */ `
     float z = texture2D(zBuffer, uv).r;
     return 1. / mix(1./clipPlanes.x, 1./clipPlanes.y, z);
   }
+  // Five-tap Catmull-Rom. The weights sum to one, so energy is conserved.
+  vec3 sharpHistory(vec2 uv) {
+    vec2 size = 1. / pixel;
+    vec2 position = uv * size;
+    vec2 centre = floor(position - .5) + .5;
+    vec2 f = position - centre;
+    vec2 f2 = f * f, f3 = f2 * f;
+    vec2 w0 = -.5 * f3 + f2 - .5 * f;
+    vec2 w1 = 1.5 * f3 - 2.5 * f2 + 1.;
+    vec2 w3 = .5 * f3 - .5 * f2;
+    vec2 w2 = 1. - w0 - w1 - w3;
+    vec2 w12 = w1 + w2;
+    vec2 t0 = (centre - 1.) * pixel;
+    vec2 t3 = (centre + 2.) * pixel;
+    vec2 t12 = (centre + w2 / w12) * pixel;
+    vec3 sum = texture2D(previous, vec2(t12.x, t0.y)).rgb * (w12.x * w0.y)
+             + texture2D(previous, vec2(t0.x, t12.y)).rgb * (w0.x * w12.y)
+             + texture2D(previous, t12).rgb * (w12.x * w12.y)
+             + texture2D(previous, vec2(t3.x, t12.y)).rgb * (w3.x * w12.y)
+             + texture2D(previous, vec2(t12.x, t3.y)).rgb * (w12.x * w3.y);
+    float norm = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    return max(sum / norm, vec3(0.));
+  }
   void main() {
     vec3 centre = texture2D(current,screen).rgb;
     float depth = meters(screen);
@@ -40,6 +63,10 @@ const RESOLVE = /* glsl */ `
       }
     }
     vec4 old = texture2D(previous,uv);
+    // Repeated bilinear reprojection would soften a still scene under
+    // sub-pixel micro-motion. Fetch colour with a Catmull-Rom kernel; depth
+    // stays bilinear because it must not ring across a silhouette.
+    if (moving) old.rgb = sharpHistory(uv);
     vec2 x = vec2(pixel.x,0.);
     vec2 y = vec2(0.,pixel.y);
     vec3 a = texture2D(current,screen-x).rgb;
@@ -106,7 +133,9 @@ function createResolver(sceneTex, depthTex, postCam) {
     uniforms.pixel.value.set(1 / source.width, 1 / source.height);
     uniforms.clipPlanes.value.set(camera.near, camera.far);
     uniforms.previous.value = age > 0 ? read.texture : sceneTex;
-    uniforms.moving.value = motion.speed > 0;
+    // A principal-point shift (camera micro-motion) must be reprojected even
+    // though the pose is still, or the history would blur between frames.
+    uniforms.moving.value = motion.speed > 0 || motion.shifted;
     uniforms.previousClip.value = motion.transform;
     uniforms.retention.value = Math.min(motion.speed>0 ? .61 : .84,age/(age+1));
     try {
@@ -176,10 +205,14 @@ export function createMotion() {
   const last = new THREE.Matrix4(), current = new THREE.Matrix4();
   const inverse = new THREE.Matrix4(), transform = new THREE.Matrix4();
   const position = new THREE.Vector3(), rotation = new THREE.Quaternion();
-  let width=0, height=0, fov=0;
+  let width=0, height=0, fov=0, shiftX=0, shiftY=0;
   return {
-    transform, speed:0,
+    transform, speed:0, shifted:false,
     update(camera,target,dt) {
+      const e = camera.projectionMatrix.elements;
+      this.shifted = Math.abs(e[8]-shiftX)+Math.abs(e[9]-shiftY) > 1e-9;
+      shiftX = e[8];
+      shiftY = e[9];
       const angle = rotation.angleTo(camera.quaternion);
       const travel = position.distanceTo(camera.position);
       const zoom = Math.abs(camera.fov-fov);
@@ -212,6 +245,10 @@ export function createTemporal(sceneTex, depthTex, postCam, uniforms) {
     motion,
     get active() {
       return age > 0;
+    },
+    // Forget the accumulated exposure after a cut, resize or suspension.
+    reset() {
+      age = 0;
     },
     render(renderer, scene, camera, dt) {
       const target = renderer.getRenderTarget();

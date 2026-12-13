@@ -11,6 +11,19 @@ void main() {
 }
 `;
 
+// Receiver constants, in 8-bit luma levels. They stay small on purpose: the
+// decoder should flatten low-contrast texture a little, never posterise it.
+export const RECEIVER = {
+  step: 1.15,
+  motionStep: 2.35,
+  deadZone: 0.22,
+  soften: 0.06,
+  motionSoften: 0.26,
+  protectLow: 0.016,
+  protectHigh: 0.112,
+  detail: 0.085,
+};
+
 const signal = `
 varying vec2 p;
 uniform sampler2D frame;
@@ -26,6 +39,11 @@ void main() {
 }
 `;
 
+// The decoder predicts each luma sample from a smooth local ring, then
+// quantises only the residual with a dead zone: low-contrast texture flattens
+// a little while edges and small lettering keep their contrast. The loop
+// filter softens fine moving detail. There is no block grid, so no repeating
+// 8x8 pattern appears.
 const receiver = signal + `
 uniform sampler2D chromaPlane;
 uniform float motion;
@@ -33,20 +51,24 @@ uniform vec2 pitch;
 void main() {
   float y = luma(p);
   vec2 cbcr = texture2D(chromaPlane,p).rg - 128./255.;
-  // An edge-preserving loop filter takes contrast out of fine moving
-  // detail. Keep residual quantisation small on still frames and signs.
   vec2 x = vec2(pitch.x,0.), v = vec2(0.,pitch.y);
   float avg = .25*(luma(p+x)+luma(p-x)+luma(p+v)+luma(p-v));
+  // Local prediction: eight taps on a ring about two pixels out.
+  vec2 a = 2.*x, b = 2.*v, d = 1.5*pitch;
+  float predicted = .125*(luma(p+a)+luma(p-a)+luma(p+b)+luma(p-b) +
+                          luma(p+d)+luma(p-d)+luma(p+vec2(d.x,-d.y))+luma(p+vec2(-d.x,d.y)));
   float residual = y-avg;
-  float protect = smoothstep(.016,.112,abs(residual));
-  float block = luma((floor(p/(pitch*8.))*8.+4.)*pitch);
-  float stepY = (1.35+2.65*motion)/255.;
-  float encoded = block+floor((y-block)/stepY+.5)*stepY;
-  float soft = mix(encoded,avg,.075+.28*motion);
-  y = mix(soft,y+.085*residual,protect);
-  float b = y+cbcr.x*1.8556;
+  float protect = smoothstep(${RECEIVER.protectLow},${RECEIVER.protectHigh},abs(residual));
+  float stepY = (${RECEIVER.step}+${RECEIVER.motionStep}*motion)/255.;
+  float delta = y-predicted;
+  // Dead-zone quantiser: residuals under about one step collapse to the prediction.
+  float level = floor(abs(delta)/stepY+.5-${RECEIVER.deadZone});
+  float encoded = predicted+sign(delta)*max(level,0.)*stepY;
+  float soft = mix(encoded,avg,${RECEIVER.soften}+${RECEIVER.motionSoften}*motion);
+  y = mix(soft,y+${RECEIVER.detail}*residual,protect);
+  float b2 = y+cbcr.x*1.8556;
   float r = y+cbcr.y*1.5748;
-  gl_FragColor = vec4(r,(y-Y.x*r-Y.z*b)/Y.y,b,1.);
+  gl_FragColor = vec4(r,(y-Y.x*r-Y.z*b2)/Y.y,b2,1.);
 }
 `;
 

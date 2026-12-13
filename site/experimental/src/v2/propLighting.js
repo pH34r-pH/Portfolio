@@ -34,19 +34,47 @@ export const glassResponse =
   }
 `;
 
+// Diffuse fill on props: the residual share of Three's global environment
+// plus the local probe irradiance (stored as irradiance / pi, multiplied by
+// the diffuse albedo once). Polished reflections and direct light are kept.
+export const PROBE_FILL = Object.freeze({ environmentResidual: 0.5, probeGain: 0.6 });
+
+// Supported probe grids (cells along x, y, z). Four SH islands lie side by
+// side along x, so the texture is 4 * x wide. The 24x19x24 grid is the
+// higher-density upgrade; the shipped 16x13x16 grid stays valid.
+export const PROBE_GRIDS = Object.freeze([
+  [16, 13, 16],
+  [24, 19, 24],
+]);
+export function probeGrid(byteLength) {
+  return PROBE_GRIDS.find(([x, y, z]) => 4 * x * y * z * 4 === byteLength) || null;
+}
+
+const g = (v) => {
+  const s = Number(v).toPrecision(6);
+  return s.includes('.') || s.includes('e') ? s : s + '.';
+};
+
 // Store the four first-order spherical harmonic coefficients side by side.
 // Clamp to the outer cell centres before addressing the islands, so a book
 // or a lamp against a wall cannot interpolate into another coefficient.
+// Visibility-aware lookup: probes inside furniture or behind a wall are
+// invalid, so step the lookup half a cell off the surface along the normal
+// (and keep it inside the room shell) before interpolating.
 const probe = /* glsl */ `
   uniform highp sampler3D officeVolume;
   uniform float probeReady;
+  uniform vec3 probeCells;
 
   vec4 signedMoment(vec3 q, float offsetX) {
     return (texture(officeVolume, q + vec3(offsetX,0.,0.)) * 255. - 128.) / 127.;
   }
   vec3 irradianceAt(vec3 p, vec3 n) {
-    vec3 uv = (p + vec3(1.83,0.,1.83)) / vec3(3.66,2.95,3.66);
-    vec3 edge = .5 / vec3(16.,13.,16.);
+    vec3 cell = vec3(3.66,2.95,3.66) / probeCells;
+    vec3 lookup = p + n * (.5 * dot(abs(n), cell));
+    lookup = clamp(lookup, vec3(-1.83,0.,-1.83) + .5*cell, vec3(1.83,2.95,1.83) - .5*cell);
+    vec3 uv = (lookup + vec3(1.83,0.,1.83)) / vec3(3.66,2.95,3.66);
+    vec3 edge = .5 / probeCells;
     vec3 q = clamp(uv, edge, 1.-edge) * vec3(.25,1.,1.);
     vec4 energy = texture(officeVolume, q)
       + n.x * signedMoment(q,.25) + n.y * signedMoment(q,.50) + n.z * signedMoment(q,.75);
@@ -66,35 +94,48 @@ const localBounce = /* glsl */ `
     #endif
     // Replace part of the global diffuse fill. Preserve the environment
     // reflection on polished metal and all direct shadows.
-    reflectedLight.indirectDiffuse *= 1. - .42 * probeReady;
-    reflectedLight.indirectDiffuse += .55 * probeReady * material.diffuseContribution * incoming;
+    reflectedLight.indirectDiffuse *= 1. - ${g(1 - PROBE_FILL.environmentResidual)} * probeReady;
+    reflectedLight.indirectDiffuse += ${g(PROBE_FILL.probeGain)} * probeReady * material.diffuseContribution * incoming;
     #ifdef OFFICE_REFLECTION
       reflectedLight.indirectSpecular += .76 * glassLight(p, n, material.specularColorBlended, material.roughness);
     #endif
   }
 `;
 
-function fetchVolume(ready) {
-  const data = new Uint8Array(64 * 13 * 16 * 4);
-  const volume = new THREE.Data3DTexture(data, 64, 13, 16);
+function volumeTexture(grid) {
+  const [x, y, z] = grid;
+  const volume = new THREE.Data3DTexture(new Uint8Array(4 * x * y * z * 4), 4 * x, y, z);
   volume.name = 'Office diffuse irradiance';
   volume.minFilter = volume.magFilter = THREE.LinearFilter;
   volume.needsUpdate = true;
+  return volume;
+}
+
+function fetchVolume(officeVolume, probeCells, ready) {
+  officeVolume.value = volumeTexture(PROBE_GRIDS[0]);
   fetch(new URL('../../assets/v4/office-irradiance.rgba', import.meta.url))
     .then(async (response) => {
       const array = await response.arrayBuffer();
-      if (!response.ok || array.byteLength !== data.length) throw new Error('Invalid office volume');
-      data.set(new Uint8Array(array));
+      const grid = response.ok && probeGrid(array.byteLength);
+      if (!grid) throw new Error('Invalid office volume');
+      let volume = officeVolume.value;
+      if (volume.image.width !== 4 * grid[0]) {
+        volume.dispose();
+        volume = officeVolume.value = volumeTexture(grid);
+      }
+      volume.image.data.set(new Uint8Array(array));
       volume.needsUpdate = true;
+      probeCells.value.set(...grid);
       ready.value = 1;
     })
     .catch((err) => console.warn('Using hemispheric fill on office props', err));
-  return volume;
 }
 
 export function createPropLighting({ power, dusk, uWindowMap }) {
   const probeReady = { value: 0 };
-  const officeVolume = { value: fetchVolume(probeReady) };
+  const officeVolume = { value: null };
+  const probeCells = { value: new THREE.Vector3(...PROBE_GRIDS[0]) };
+  fetchVolume(officeVolume, probeCells, probeReady);
   const applied = new WeakSet();
   function attach(mat) {
     if (!mat.isMeshStandardMaterial || applied.has(mat)) return;
@@ -106,7 +147,7 @@ export function createPropLighting({ power, dusk, uWindowMap }) {
     const previous = mat.onBeforeCompile;
     mat.onBeforeCompile = function (shader, renderer) {
       previous.call(this, shader, renderer);
-      Object.assign(shader.uniforms, { officeVolume, probeReady, power, dusk, uWindowMap });
+      Object.assign(shader.uniforms, { officeVolume, probeReady, probeCells, power, dusk, uWindowMap });
       shader.fragmentShader =
         prefix +
         sources +

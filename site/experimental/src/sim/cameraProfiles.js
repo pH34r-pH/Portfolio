@@ -1,8 +1,25 @@
 /**
  * Device-Aware Camera Detection & Optical Lens Profiles.
  * Matches both the physical camera/phone silhouette reflected in the high-rise night window
- * AND the HD post-processing optical pipeline (sharpness, bloom, flare, CA, grain, tone).
+ * AND the HD post-processing optical pipeline (sharpness, scatter, flare, CA, grain, tone).
+ *
+ * Optional optical fields on `lens` (defaults supplied by `opticsOf`):
+ *   scatter  broad veiling-glare fraction, 0.3-2% (derived from bloom if absent)
+ *   psf      core point-spread sigma in output sensor pixels
+ *   shake    camera micro-motion RMS in output pixels (small for tripod)
  */
+
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+
+/** Complete optical description for a lens, filling any field a profile omits. */
+export function opticsOf(lens) {
+  return {
+    ...lens,
+    scatter: lens.scatter ?? clamp(0.003 + lens.bloom * 0.015, 0.003, 0.02),
+    psf: lens.psf ?? 0.55,
+    shake: lens.shake ?? 0.03,
+  };
+}
 
 export const CAMERA_PROFILES = {
   camcorder: {
@@ -21,6 +38,9 @@ export const CAMERA_PROFILES = {
       vig: 0.48,
       exposure: 1.06,
       warmth: 0.015,
+      scatter: 0.009, // broad veiling-glare fraction (energy-conserving)
+      psf: 0.56, // optical core sigma in output pixels
+      shake: 0.03, // micro-motion RMS in output pixels (tripod vs handheld)
     },
   },
   s26ultra: {
@@ -39,6 +59,9 @@ export const CAMERA_PROFILES = {
       vig: 0.28,
       exposure: 1.15,
       warmth: 0.0,
+      scatter: 0.0045, // broad veiling-glare fraction (energy-conserving)
+      psf: 0.5, // optical core sigma in output pixels
+      shake: 0.14, // micro-motion RMS in output pixels (tripod vs handheld)
     },
   },
   iphonepro: {
@@ -57,6 +80,9 @@ export const CAMERA_PROFILES = {
       vig: 0.34,
       exposure: 1.10,
       warmth: 0.042,
+      scatter: 0.0055, // broad veiling-glare fraction (energy-conserving)
+      psf: 0.52, // optical core sigma in output pixels
+      shake: 0.16, // micro-motion RMS in output pixels (tripod vs handheld)
     },
   },
   pixelpro: {
@@ -75,6 +101,9 @@ export const CAMERA_PROFILES = {
       vig: 0.36,
       exposure: 1.09,
       warmth: -0.02,
+      scatter: 0.005, // broad veiling-glare fraction (energy-conserving)
+      psf: 0.5, // optical core sigma in output pixels
+      shake: 0.18, // micro-motion RMS in output pixels (tripod vs handheld)
     },
   },
 };

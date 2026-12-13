@@ -10,38 +10,136 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 const TEX_V2 = new URL('../../assets/textures/', import.meta.url).href;
 const TEX_V3 = new URL('../../assets/textures_v3/', import.meta.url).href;
 
+export function mipBytes(width, height) {
+  let bytes = 0;
+  while (true) {
+    bytes += width * height * 4;
+    if (width === 1 && height === 1) return bytes;
+    width = Math.max(1, width >> 1);
+    height = Math.max(1, height >> 1);
+  }
+}
+
+export function materialBytes(mobile) {
+  const edge = mobile ? 1024 : 2048;
+  return 12 * mipBytes(edge, edge);
+}
+
+const standardSet = /^(carpet|grey_slate|walnut|hemp)_/;
+const regions = { books: 'library', bark: 'botany', frosted: 'library', sand: 'garden' };
+
+function placeholder(filename) {
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = 1;
+  const ctx = tile.getContext('2d');
+  ctx.fillStyle = filename.includes('normal') ? '#8080ff' : '#a59a91';
+  ctx.fillRect(0, 0, 1, 1);
+  return new THREE.CanvasTexture(tile);
+}
+
+// Keep the exact original UVs, channel packing, orientation and colour space.
+// Never assign the large source to the mobile texture, even for one frame.
+export function fitMap(image, mobile) {
+  const scale = 1024 / Math.max(image.width, image.height);
+  if (!mobile || scale >= 1) return image;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(image.width * scale));
+  canvas.height = Math.max(1, Math.round(image.height * scale));
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+function memoryStats(entries, mobile) {
+  let bytes = 0, standardBytes = 0, uploaded = 0;
+  for (const { tex, state, filename } of entries) {
+    if (state !== 'uploaded') continue;
+    const size = mipBytes(tex.image.width, tex.image.height);
+    bytes += size;
+    if (standardSet.test(filename)) standardBytes += size;
+    uploaded++;
+  }
+  return { uploaded, total: entries.length, bytes, standardBytes,
+    plannedStandardBytes: materialBytes(mobile), failed: entries.filter(e => e.state === 'failed').length };
+}
+
+function textureQueue(renderer, mobile) {
+  const loader = new THREE.ImageLoader();
+  const entries = [];
+  let active = 0, priority = '', lost = false;
+  function enqueue(url, filename) {
+    const tex = placeholder(filename);
+    const region = regions[filename.split('_')[0]] || 'desk';
+    entries.push({ tex, filename, url, region, state: 'waiting' });
+    return tex;
+  }
+  function fail(item) {
+    item.state = 'failed';
+    console.warn('Using neutral texture for', item.filename);
+  }
+  function decode(item) {
+    active++;
+    item.state = 'loading';
+    loader.load(item.url, image => {
+      const ready = () => {
+        active--;
+        item.image = image;
+        item.state = 'ready';
+      };
+      if (image.decode) image.decode().then(ready, () => { active--; fail(item); });
+      else ready();
+    }, undefined, () => { active--; fail(item); });
+  }
+  function upload(item) {
+    const { tex } = item;
+    if (item.image) {
+      const image = fitMap(item.image, mobile);
+      // Release immutable one-texel storage before changing dimensions.
+      tex.dispose();
+      tex.image = image;
+      item.image = null;
+    }
+    tex.needsUpdate = true;
+    renderer.initTexture(tex);
+    item.state = 'uploaded';
+  }
+  function warmBatch({ maxDecode = 2, maxUpload = 1, instrumentation } = {}) {
+    if (lost) return;
+    const remaining = entries.filter(e => e.state === 'ready' || e.state === 'waiting');
+    // Bound both in-flight decodes and decoded images waiting for upload.
+    let slots = Math.min(maxDecode, 4 - active - remaining.filter(e => e.state === 'ready').length);
+    remaining.sort((a, b) => Number(b.region === priority) - Number(a.region === priority));
+    for (const item of remaining) {
+      if (item.state === 'waiting' && slots-- > 0) decode(item);
+      if (item.state !== 'ready' || maxUpload-- <= 0) continue;
+      try {
+        if (instrumentation) instrumentation.measure('textureUploads', () => upload(item), true);
+        else upload(item);
+      } catch (error) {
+        item.image = null;
+        fail(item);
+        console.warn(error);
+      }
+    }
+  }
+  function invalidate() {
+    lost = false;
+    for (const e of entries) if (e.state === 'uploaded') e.state = 'ready';
+  }
+  return { enqueue, warmBatch, getMemoryStats: () => memoryStats(entries, mobile), invalidate, onContextLost() { lost = true; },
+    prioritize(region) { priority = region; } };
+}
+
 export function createTextureLibrary(renderer, isMobile = false) {
-  const loader = new THREE.TextureLoader();
   const maxAniso = Math.min(isMobile ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
   const cache = new Map();
-
-  // These maps belong to side views or solid streaming fallbacks. The
-  // renderer uploads the neutral texel only on first use, after culling.
-  function deferred(url, filename) {
-    const tile = document.createElement('canvas');
-    tile.width = tile.height = 1;
-    const ctx = tile.getContext('2d');
-    ctx.fillStyle = filename.includes('normal') ? '#8080ff' : '#a59a91';
-    ctx.fillRect(0, 0, 1, 1);
-    const texture = new THREE.CanvasTexture(tile);
-    texture.onUpdate = () => {
-      texture.onUpdate = null;
-      new THREE.ImageLoader().load(url, (image) => {
-        // WebGL allocates immutable storage on the first upload. Release
-        // the one-pixel allocation before installing the full dimensions.
-        texture.dispose();
-        texture.image = image;
-        texture.needsUpdate = true;
-      });
-    };
-    return texture;
-  }
+  const queue = textureQueue(renderer, isMobile);
 
   function loadTex(base, filename, { srgb = false, repeat = [1, 1], clamp = false } = {}) {
     const key = `${base}${filename}:${srgb}:${repeat[0]}x${repeat[1]}:${clamp}`;
     if (cache.has(key)) return cache.get(key);
-    const onDemand = /^(books_|bark_|frosted_|sand_albedo)/.test(filename);
-    const tex = onDemand ? deferred(base + filename, filename) : loader.load(base + filename);
+    const tex = queue.enqueue(base + filename, filename);
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
     tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
@@ -52,6 +150,10 @@ export function createTextureLibrary(renderer, isMobile = false) {
     return tex;
   }
 
+  return { ...queue, ...materialSets(loadTex) };
+}
+
+function materialSets(loadTex) {
   return {
     // --- REAL CC0 SCANNED PHOTOGRAMMETRY PBR MATERIALS (textures_v3/) ---
     carpet: {
@@ -263,6 +365,11 @@ export class DynamicOfficeIBL {
     if (key === this.lastKey && this.currentRT) return this.currentRT.texture;
     this.lastKey = key;
 
+    const generate = () => this.generate(useCyclesIbl, dayFactor, twilight, cloudCover, lightning);
+    return this.instrumentation ? this.instrumentation.measure('pmremUpdates', generate, true) : generate();
+  }
+
+  generate(useCyclesIbl, dayFactor, twilight, cloudCover, lightning) {
     let nextRT;
     if (useCyclesIbl) {
       this.iblUniforms.uDayFactor.value = dayFactor;
