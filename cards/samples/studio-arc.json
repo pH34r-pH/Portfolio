@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "template": "arc",
+  "canvas": {
+    "width": 2100,
+    "height": 1200,
+    "cornerRadius": 48
+  },
+  "identity": {
+    "name": "TYLER J.H.G.",
+    "role": "Software Engineer · Researcher",
+    "organization": "Systems · ML · Agent Infrastructure",
+    "tagline": "Following the arc",
+    "details": [
+      "tyharbin.com",
+      "github.com/pH34r-pH"
+    ],
+    "monogram": "",
+    "emblem": "monogram",
+    "label": "ARCC · AGENT-READABLE CALLING CARD"
+  },
+  "recipeUrl": "https://tyharbin.com/card.md",
+  "theme": {
+    "background": "#06222b",
+    "foreground": "#eefaf8",
+    "muted": "#a9d3d0",
+    "accent": "#49c6b8",
+    "display": "sans",
+    "text": "sans"
+  },
+  "microprint": {
+    "size": 12,
+    "tracking": 0.14,
+    "ink": "#052027",
+    "bar": "#a6e1da",
+    "copies": 1
+  },
+  "arc": {
+    "start": [
+      170,
+      905
+    ],
+    "c1": [
+      560,
+      640
+    ],
+    "c2": [
+      1450,
+      640
+    ],
+    "end": [
+      1930,
+      290
+    ]
+  },
+  "art": {
+    "motif": "constellation",
+    "seed": 2718,
+    "intensity": 0.45
+  }
+}

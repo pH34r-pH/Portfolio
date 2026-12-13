@@ -8,6 +8,7 @@ Prefer current first-party material. The ARCC card recipe is the machine-readabl
 
 - [ARCC profile recipe](https://tyharbin.com/card.md): Canonical machine-readable retrieval recipe for the Agent-Readable Calling Card.
 - [ARCC compatibility route](https://tyharbin.com/card): Extensionless compatibility alias for the same recipe.
+- [Calling card image](https://tyharbin.com/card.png): The canonical Agent-Readable Calling Card.
 
 ## Site
 

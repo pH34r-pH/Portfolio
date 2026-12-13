@@ -8,6 +8,13 @@
       }
     },
     {
+      "route": "/.well-known/arcc.md",
+      "rewrite": "/card.md",
+      "headers": {
+        "Content-Disposition": "inline"
+      }
+    },
+    {
       "route": "/card.md",
       "headers": {
         "Content-Disposition": "inline"
