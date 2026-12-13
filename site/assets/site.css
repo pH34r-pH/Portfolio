@@ -487,11 +487,10 @@ section {
   border-color: var(--line);
 }
 
-/* Transient authored emphasis: semantic strong/em remain intact in the DOM. */
+/* Change foreground and background together so theme switches preserve contrast. */
 .transient-reading strong,
 .transient-reading em {
   transition:
-    color var(--2071-speed) linear,
     font-weight var(--2071-speed) var(--2071-ease-mechanical),
     text-shadow var(--2071-speed) linear;
 }
@@ -1807,7 +1806,7 @@ html body .about-sections h2 { max-width:25ch; font-size:clamp(2rem,3.6vw,3.25re
     min-height:48px;
     padding:10px 16px;
     gap:10px;
-    transition:background var(--2071-speed-fast),border-color var(--2071-speed-fast);
+    transition:border-color var(--2071-speed-fast);
   }
   html body:not(.digital-home) .actions a.primary { background:var(--accent-strong); color:var(--bg); }
   html body .actions a:hover { background:var(--signal-soft); border-color:var(--accent); }
