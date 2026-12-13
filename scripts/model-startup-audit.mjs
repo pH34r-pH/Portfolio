@@ -4,7 +4,7 @@ import {chromium,expect} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import {IGNITION_DURATION_MS,PREPARATION_TIMEOUT_MS,STARTUP_SCHEMA_VERSION,STARTUP_STATE_KEY} from '../site/assets/model-startup.js';
 import {articleHost,assertUnstartedArticle,startArticleModel,auditArticleQuietModeRestore,RENDERER_OBSERVATION_TIMEOUT_MS} from './model-audit-host.mjs';
-import {observeQuietMedia,resumedImportArmed,resumedImportObservation} from './model-startup-observation.mjs';
+import {observeStartup,observeQuietMedia,resumedImportArmed,resumedImportObservation} from './model-startup-observation.mjs';
 
 const base=process.env.PORTFOLIO_AUDIT_URL||'http://127.0.0.1:4173';
 const homePath='/?model-audit=1',homeUrl=base+homePath;
@@ -34,30 +34,7 @@ async function visitHome(page,path,{javaScriptEnabled=true}={}) {
 async function open(options={},setup,path=homePath,browserInstance=browser) {
   const context=await browserInstance.newContext({colorScheme:'dark',viewport:{width:1440,height:1000},...options});
   const page=await context.newPage(),errors=[];
-  await page.addInitScript(preparationTimeoutMs=>{
-    window.portfolioStartupPhases=[];window.portfolioStartupDeadlines=[];
-    const phases=new MutationObserver(records=>records.forEach(record=>{
-      if(record.target.matches?.('[data-model-startup]'))window.portfolioStartupPhases.push(record.target.dataset.startup);
-    }));
-    phases.observe(document,{subtree:true,attributes:true,attributeFilter:['data-startup']});
-    const nativeTimeout=window.setTimeout.bind(window);
-    window.setTimeout=(callback,delay,...args)=>{
-      if(delay===preparationTimeoutMs)window.portfolioStartupDeadlines.push(callback);
-      return nativeTimeout(callback,delay,...args);
-    };
-    const nativeContext=HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext=function(type,...args){
-      // Count the model's contexts; the separate carved UI renderer owns its
-      // own context and must not be mistaken for a duplicate model startup.
-      if(typeof type==='string'&&type.startsWith('webgl')&&this.hasAttribute('data-machine-canvas')) {
-        const count=Number(sessionStorage.getItem('__portfolioAuditWebglContexts')||0)+1;
-        sessionStorage.setItem('__portfolioAuditWebglContexts',String(count));
-      }
-      return nativeContext.call(this,type,...args);
-    };
-    addEventListener('pagehide',event=>sessionStorage.setItem('__portfolioAuditPageHidePersisted',String(event.persisted)));
-    addEventListener('pageshow',event=>sessionStorage.setItem('__portfolioAuditPageShowPersisted',String(event.persisted)));
-  },PREPARATION_TIMEOUT_MS);
+  await page.addInitScript(observeStartup,PREPARATION_TIMEOUT_MS);
   page.on('pageerror',error=>errors.push(error.message));if(setup)await setup(page);
   await visitHome(page,path,options);
   return {context,page,errors};
