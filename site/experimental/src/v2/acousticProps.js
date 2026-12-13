@@ -15,25 +15,39 @@ import { createBeveledBox } from './geoUtils.js';
 import { ROOM_H } from './roomBuilder.js';
 import { coating, grip, weave } from './hardwareFinish.js';
 import { brushedFinish } from './surfaceWear.js';
+import { veneer } from './casework.js';
+import { fixedParts } from './fixedParts.js';
 
 export const SPEAKER_POS = new THREE.Vector3(-1.58, 0.0, 0.209);
-export const SPEAKER_AUDIO_POS = new THREE.Vector3(-1.46, 0.72, 0.20);
+export const SPEAKER_AUDIO_POS = new THREE.Vector3(-1.46, 0.72, 0.2);
 export const HVAC_VENT_POS = new THREE.Vector3(0.36, ROOM_H - 0.03, 0.22);
 export const HALLWAY_DOOR_AUDIO_POS = new THREE.Vector3(1.96, 1.52, 0.92);
 
 const wooferOffset = -0.048;
+const cabCenterY = 0.696;
+const portOffset = -0.138;
+const vec = (x, y, z) => new THREE.Vector3(x, y, z);
+const forward = vec(0, 0, 1);
 
 // The moving diaphragm sits behind both front faces. Replace their flat
 // triangles with a matching aperture hidden just under the rubber roll.
 // Preserve the outer bevels, the rear panel and the original UV scale.
 function boredPanel(w, h, d, bevel, segments) {
   const box = createBeveledBox(w, h, d, bevel, segments);
-  const x = w / 2 - bevel, y = h / 2 - bevel;
+  const x = w / 2 - bevel,
+    y = h / 2 - bevel;
   const outline = new THREE.Shape();
   outline.moveTo(-x, -y).lineTo(x, -y).lineTo(x, y).lineTo(-x, y);
   const bore = new THREE.Path();
   bore.absarc(0, wooferOffset, 0.052, 0, Math.PI * 2, true);
-  outline.holes.push(bore);
+  const port = new THREE.Path();
+  port
+    .moveTo(-0.055, portOffset - 0.007)
+    .lineTo(-0.055, portOffset + 0.007)
+    .lineTo(0.055, portOffset + 0.007)
+    .lineTo(0.055, portOffset - 0.007)
+    .closePath();
+  outline.holes.push(bore, port);
   const plate = new THREE.ShapeGeometry(outline, 24).translate(0, 0, d / 2);
   const { normal } = box.attributes;
   const { uv, position } = plate.attributes;
@@ -63,19 +77,19 @@ function diaphragm() {
   for (let i = 0; i < uv.count; i++) {
     uv.setXY(i, position.getX(i) * 125, position.getZ(i) * 125);
   }
-  return new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
-    side: THREE.BackSide,
-    color: 0x302a2b,
-    roughness: 0.61,
-    normalMap: weave,
-    normalScale: new THREE.Vector2(0.39, 0.39),
-  }));
+  return new THREE.Mesh(
+    geometry,
+    new THREE.MeshStandardMaterial({
+      side: THREE.BackSide,
+      color: 0x302a2b,
+      roughness: 0.61,
+      normalMap: weave,
+      normalScale: new THREE.Vector2(0.39, 0.39),
+    })
+  );
 }
 
-export function buildAcousticProps(textures) {
-  const group = new THREE.Group();
-  group.name = 'v13-grounded-acoustic-props';
-
+function speakerFinishes(textures) {
   const darkMetalMat = new THREE.MeshStandardMaterial({
     color: 0x23252a,
     roughness: 0.61,
@@ -83,13 +97,15 @@ export function buildAcousticProps(textures) {
     metalness: 0.12,
   });
   const brushedAlumMat = brushedFinish('aluminium');
+  brushedAlumMat.color.multiplyScalar(0.56);
   const brassMat = brushedFinish('brass');
   const walnutMat = new THREE.MeshPhysicalMaterial({
     map: textures?.wood?.map || null,
     normalMap: textures?.wood?.normalMap || null,
     normalScale: new THREE.Vector2(0.24, 0.24),
     roughnessMap: textures?.wood?.roughnessMap || null,
-    color: 0x4b3324,
+    color: 0x6b4932,
+    vertexColors: true,
     roughness: 0.46,
     metalness: 0.02,
     clearcoat: 0.16,
@@ -109,69 +125,112 @@ export function buildAcousticProps(textures) {
     sheenRoughness: 0.52,
   });
   const ledMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.85, 1.10, 0.42),
+    color: new THREE.Color(1.85, 1.1, 0.42),
   });
 
-  // =========================================================================
-  // 1. MINIMALIST JAPANESE HI-FI STUDIO MONITOR ON FLOOR STAND (Jazz Source!)
-  // =========================================================================
-  const speakerRoot = new THREE.Group();
-  speakerRoot.position.copy(SPEAKER_POS);
-  // Angled inward toward the desk & kotatsu seating zone
-  speakerRoot.rotation.y = Math.PI * 0.44;
-  group.add(speakerRoot);
+  return {
+    steel: darkMetalMat,
+    trim: brushedAlumMat,
+    brass: brassMat,
+    cabinet: walnutMat,
+    baffle: baffleMat,
+    dome: domeMat,
+    led: ledMat,
+    rubber: grip(),
+  };
+}
 
-  // Weighted floor plinth + 4 machined brass isolation spikes
-  const basePlate = new THREE.Mesh(createBeveledBox(0.26, 0.016, 0.28, 0.003, 2), darkMetalMat);
-  basePlate.position.y = 0.018;
-  basePlate.castShadow = true;
-  basePlate.receiveShadow = true;
-  speakerRoot.add(basePlate);
-
-  for (const sx of [-0.105, 0.105]) {
-    for (const sz of [-0.115, 0.115]) {
-      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.014, 10), brassMat);
-      spike.rotation.x = Math.PI;
-      spike.position.set(sx, 0.007, sz);
-      speakerRoot.add(spike);
+function speakerStand(add) {
+  add('steel', createBeveledBox(0.26, 0.016, 0.28, 0.003, 2), vec(0, 0.018, 0));
+  for (const x of [-0.105, 0.105]) {
+    for (const z of [-0.115, 0.115]) {
+      add('brass', new THREE.ConeGeometry(0.009, 0.014, 10).rotateX(Math.PI), vec(x, 0.007, z));
     }
   }
-
-  // Twin acoustic-damped dark steel stand pillars + top isolation plate
-  for (const px of [-0.048, 0.048]) {
-    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.016, 0.48, 16), darkMetalMat);
-    pillar.position.set(px, 0.264, -0.01);
-    pillar.castShadow = true;
-    pillar.receiveShadow = true;
-    speakerRoot.add(pillar);
+  for (const x of [-0.048, 0.048]) {
+    add('steel', new THREE.CylinderGeometry(0.015, 0.016, 0.48, 20), vec(x, 0.264, -0.01));
+    for (const y of [0.031, 0.497]) {
+      add('steel', new THREE.CylinderGeometry(0.022, 0.022, 0.01, 24), vec(x, y, -0.01));
+      add('trim', new THREE.CylinderGeometry(0.0223, 0.0223, 0.0012, 24), vec(x, y, -0.01));
+    }
   }
-  const topPlate = new THREE.Mesh(createBeveledBox(0.21, 0.012, 0.23, 0.002, 1), darkMetalMat);
-  topPlate.position.set(0, 0.508, 0);
-  topPlate.castShadow = true;
-  speakerRoot.add(topPlate);
+  add('steel', createBeveledBox(0.21, 0.012, 0.23, 0.002, 1), vec(0, 0.508, 0));
+  add('rubber', new THREE.BoxGeometry(0.194, 0.002, 0.214), vec(0, 0.515, 0));
+  // The signal cable bends down to feed into the hollow rear of the stand.
+  const cable = new THREE.CatmullRomCurve3([
+    vec(-0.048, 0.588, -0.12),
+    vec(-0.048, 0.588, -0.144),
+    vec(-0.046, 0.557, -0.157),
+    vec(-0.042, 0.504, -0.151),
+    vec(-0.041, 0.471, -0.115),
+    vec(-0.048, 0.465, -0.024),
+  ]);
+  add('rubber', new THREE.TubeGeometry(cable, 20, 0.0032, 7, false));
+  add('steel', new THREE.CylinderGeometry(0.006, 0.007, 0.016, 12), vec(-0.048, 0.588, -0.128), forward);
+}
 
-  // Hand-finished walnut monitor cabinet (0.22m W x 0.36m H x 0.24m D, bottom at Y = 0.514m)
-  const cabCenterY = 0.696;
-  const cabinet = new THREE.Mesh(boredPanel(0.22, 0.36, 0.24, 0.008, 3), walnutMat);
-  cabinet.position.set(0, cabCenterY, 0);
-  cabinet.castShadow = true;
-  cabinet.receiveShadow = true;
-  speakerRoot.add(cabinet);
+// Face the turned parts outwards along +Z. Profiles proceed from the rim
+// inward, with the lip of each flange just above the matte front plate.
+function flange(add, y, profile) {
+  const curve = profile.map(([r, z]) => new THREE.Vector2(r, z));
+  add('steel', new THREE.LatheGeometry(curve, 52), vec(0, y, 0), forward);
+}
 
-  // Recessed matte charcoal front acoustic baffle (+Z face)
-  const baffle = new THREE.Mesh(boredPanel(0.194, 0.332, 0.012, 0.003, 1), baffleMat);
-  baffle.position.set(0, cabCenterY, 0.116);
-  speakerRoot.add(baffle);
+function driverBolts(add, y, radius, count) {
+  for (let i = 0; i < count; i++) {
+    const a = ((i + 0.5) * 2 * Math.PI) / count;
+    const x = radius * Math.cos(a),
+      h = y + radius * Math.sin(a);
+    add('trim', new THREE.CylinderGeometry(0.0029, 0.0033, 0.0009, 12), vec(x, h, 0.12545), forward);
+    add('rubber', new THREE.CylinderGeometry(0.00165, 0.00165, 0.0003, 6), vec(x, h, 0.126), forward);
+  }
+}
 
-  // 5.25" Mid-Woofer assembly (with live bass-excursion cone!)
+function drivers(add) {
+  const y = cabCenterY + wooferOffset;
+  flange(add, y, [
+    [0.078, 0.122],
+    [0.077, 0.125],
+    [0.066, 0.125],
+    [0.061, 0.123],
+  ]);
+  driverBolts(add, y, 0.071, 6);
+  add('trim', new THREE.TorusGeometry(0.064, 0.0016, 8, 56), vec(0, y, 0.125));
+  add('rubber', new THREE.TorusGeometry(0.056, 0.0075, 12, 48), vec(0, y, 0.122));
+
+  const t = cabCenterY + 0.088;
+  flange(add, t, [
+    [0.048, 0.122],
+    [0.047, 0.125],
+    [0.037, 0.125],
+    [0.033, 0.129],
+    [0.029, 0.129],
+    [0.025, 0.126],
+    [0.021, 0.124],
+    [0.013, 0.123],
+  ]);
+  driverBolts(add, t, 0.041, 4);
+  add('trim', new THREE.TorusGeometry(0.032, 0.00125, 8, 40), vec(0, t, 0.129));
+  add('dome', new THREE.SphereGeometry(0.014, 24, 14).scale(1, 1, 0.55), vec(0, t, 0.123));
+}
+
+function speakerCase(add) {
+  const shell = boredPanel(0.22, 0.36, 0.24, 0.008, 3);
+  add('cabinet', veneer(shell, 'upright', 9), vec(0, cabCenterY, 0));
+  add('baffle', boredPanel(0.194, 0.332, 0.012, 0.003, 1), vec(0, cabCenterY, 0.116));
+  // A lined slot behind both apertures stays dark from oblique angles.
+  const y = cabCenterY + portOffset;
+  for (const s of [-1, 1]) {
+    add('baffle', new THREE.BoxGeometry(0.11, 0.002, 0.0279), vec(0, y + s * 0.008, 0.10795));
+    add('baffle', new THREE.BoxGeometry(0.002, 0.014, 0.0279), vec(s * 0.056, y, 0.10795));
+  }
+  add('rubber', new THREE.BoxGeometry(0.11, 0.014, 0.002), vec(0, y, 0.093));
+  add('led', new THREE.SphereGeometry(0.0032, 8, 6), vec(0.072, y, 0.124));
+  add('brass', createBeveledBox(0.034, 0.008, 0.003, 0.0005), vec(-0.074, y, 0.1235));
+}
+
+function movingCone(domeMat) {
   const wooferY = cabCenterY + wooferOffset;
-  const wooferTrim = new THREE.Mesh(new THREE.TorusGeometry(0.064, 0.0055, 14, 36), brushedAlumMat);
-  wooferTrim.position.set(0, wooferY, 0.123);
-  speakerRoot.add(wooferTrim);
-
-  const wooferSurround = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.0075, 12, 48), grip());
-  wooferSurround.position.set(0, wooferY, 0.122);
-  speakerRoot.add(wooferSurround);
 
   // Inverted concave woven woofer cone + dust cap
   const wooferCone = new THREE.Group();
@@ -179,88 +238,64 @@ export function buildAcousticProps(textures) {
   const coneMesh = diaphragm();
   coneMesh.rotation.x = -Math.PI / 2;
   coneMesh.position.z = -0.006;
-  const dustCap = new THREE.Mesh(new THREE.SphereGeometry(0.018, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), domeMat);
+  const dustCap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.018, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    domeMat
+  );
   dustCap.rotation.x = Math.PI / 2;
   dustCap.position.z = -0.008;
   wooferCone.add(coneMesh, dustCap);
-  speakerRoot.add(wooferCone);
+  return wooferCone;
+}
 
-  // 1" Silk-dome Tweeter + recessed waveguide
-  const tweeterY = cabCenterY + 0.088;
-  const tweeterRing = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.004, 12, 28), brushedAlumMat);
-  tweeterRing.position.set(0, tweeterY, 0.123);
-  const tweeterDome = new THREE.Mesh(new THREE.SphereGeometry(0.014, 16, 12), domeMat);
-  tweeterDome.scale.set(1, 1, 0.55);
-  tweeterDome.position.set(0, tweeterY, 0.122);
-  speakerRoot.add(tweeterRing, tweeterDome);
-
-  // Slotted front bass-reflex acoustic port + tiny warm amber power indicator LED + brass badge
-  const bassPort = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.014, 0.012), new THREE.MeshBasicMaterial({ color: 0x050608 }));
-  bassPort.position.set(0, cabCenterY - 0.138, 0.118);
-  const powerLed = new THREE.Mesh(new THREE.SphereGeometry(0.0032, 8, 6), ledMat);
-  powerLed.position.set(0.072, cabCenterY - 0.138, 0.124);
-  const badge = new THREE.Mesh(createBeveledBox(0.034, 0.008, 0.003, 0.0005), brassMat);
-  badge.position.set(-0.074, cabCenterY - 0.138, 0.1235);
-  speakerRoot.add(bassPort, powerLed, badge);
-
-  // =========================================================================
-  // 2. ARCHITECTURAL RECESSED CEILING HVAC SUPPLY DIFFUSER (Overhead Air Vent!)
-  // =========================================================================
-  const ventRoot = new THREE.Group();
-  ventRoot.position.set(HVAC_VENT_POS.x, ROOM_H - 0.008, HVAC_VENT_POS.z);
-  group.add(ventRoot);
-
-  // Dark plenum recess backing behind louvers
-  const plenumMat = new THREE.MeshBasicMaterial({ color: 0x07090d });
-  const plenum = new THREE.Mesh(new THREE.PlaneGeometry(0.50, 0.50), plenumMat);
-  plenum.rotation.x = Math.PI / 2;
-  plenum.position.y = 0.004;
-  ventRoot.add(plenum);
-
-  // Outer flush beveled anodized aluminum ceiling trim frame (0.56m x 0.56m)
-  const ventFrameMat = new THREE.MeshStandardMaterial({
-    color: 0x262b33,
-    roughness: 0.44,
-    metalness: 0.72,
-  });
-  const borderT = 0.032;
-  const frameN = new THREE.Mesh(createBeveledBox(0.56, 0.014, borderT, 0.002, 1), ventFrameMat);
-  frameN.position.set(0, -0.004, -0.264);
-  const frameS = frameN.clone();
-  frameS.position.set(0, -0.004, 0.264);
-  const frameW = new THREE.Mesh(createBeveledBox(borderT, 0.014, 0.50, 0.002, 1), ventFrameMat);
-  frameW.position.set(-0.264, -0.004, 0);
-  const frameE = frameW.clone();
-  frameE.position.set(0.264, -0.004, 0);
-  ventRoot.add(frameN, frameS, frameW, frameE);
-
-  // Concentric 3-tier angled architectural supply diffuser louvers (4-way commercial office style!)
-  for (const tierSize of [0.42, 0.29, 0.16]) {
-    const tBar = 0.016;
-    const lN = new THREE.Mesh(new THREE.BoxGeometry(tierSize, 0.010, tBar), ventFrameMat);
-    lN.position.set(0, -0.007, -tierSize * 0.5 + tBar * 0.5);
-    lN.rotation.x = 0.32;
-    const lS = new THREE.Mesh(new THREE.BoxGeometry(tierSize, 0.010, tBar), ventFrameMat);
-    lS.position.set(0, -0.007, tierSize * 0.5 - tBar * 0.5);
-    lS.rotation.x = -0.32;
-    const lW = new THREE.Mesh(new THREE.BoxGeometry(tBar, 0.010, tierSize - tBar * 1.5), ventFrameMat);
-    lW.position.set(-tierSize * 0.5 + tBar * 0.5, -0.007, 0);
-    lW.rotation.z = -0.32;
-    const lE = new THREE.Mesh(new THREE.BoxGeometry(tBar, 0.010, tierSize - tBar * 1.5), ventFrameMat);
-    lE.position.set(tierSize * 0.5 - tBar * 0.5, -0.007, 0);
-    lE.rotation.z = 0.32;
-    ventRoot.add(lN, lS, lW, lE);
+function ceilingDiffuser() {
+  const trim = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.44, metalness: 0.72 });
+  const plenum = new THREE.MeshBasicMaterial({ color: 0x07090d });
+  const { add, finish } = fixedParts({ trim, plenum }, 'Ceiling diffuser');
+  add('plenum', new THREE.PlaneGeometry(0.5, 0.5).rotateX(Math.PI / 2), vec(0, 0.004, 0));
+  for (const s of [-1, 1]) {
+    add('trim', createBeveledBox(0.56, 0.014, 0.032, 0.002, 1), vec(0, -0.004, 0.264 * s));
+    add('trim', createBeveledBox(0.032, 0.014, 0.496, 0.002, 1), vec(0.264 * s, -0.004, 0));
+    for (const width of [0.42, 0.29, 0.16]) {
+      const edge = s * (width - 0.016) * 0.5;
+      const ns = createBeveledBox(width, 0.01, 0.016, 0.001, 1).rotateX(-s * 0.32);
+      const we = createBeveledBox(width - 0.034, 0.01, 0.016, 0.001, 1)
+        .rotateY(Math.PI / 2)
+        .rotateZ(s * 0.32);
+      add('trim', ns, vec(0, -0.007, edge));
+      add('trim', we, vec(edge, -0.007, 0));
+    }
   }
-  const centerCap = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.009, 0.068), ventFrameMat);
-  centerCap.position.y = -0.009;
-  ventRoot.add(centerCap);
+  add('trim', createBeveledBox(0.068, 0.009, 0.068, 0.002, 1), vec(0, -0.009, 0));
+  const vent = finish();
+  vent.position.set(HVAC_VENT_POS.x, ROOM_H - 0.008, HVAC_VENT_POS.z);
+  for (const mesh of vent.children) mesh.castShadow = false;
+  return vent;
+}
+
+export function buildAcousticProps(textures) {
+  const group = new THREE.Group();
+  group.name = 'v13-grounded-acoustic-props';
+  const materials = speakerFinishes(textures);
+  const { add, finish } = fixedParts(materials, 'Studio monitor');
+  speakerStand(add);
+  speakerCase(add);
+  drivers(add);
+  const speakerRoot = finish();
+  speakerRoot.position.copy(SPEAKER_POS);
+  speakerRoot.rotation.y = Math.PI * 0.44;
+  const wooferCone = movingCone(materials.dome);
+  speakerRoot.add(wooferCone);
+  const ledMat = materials.led;
+  const ventRoot = ceilingDiffuser();
+  group.add(speakerRoot, ventRoot);
 
   // Subtle live woofer excursion pulse driven by the playing jazz rhythm!
   function update(time, isMuted, bassPulse = 0) {
-    const exc = isMuted ? 0 : (Math.sin(time * 9.5) * 0.0005 + bassPulse * 0.0024);
+    const exc = isMuted ? 0 : Math.sin(time * 9.5) * 0.0005 + bassPulse * 0.0024;
     wooferCone.position.z = 0.121 + exc;
-    const glow = isMuted ? 0.18 : (0.88 + 0.12 * Math.sin(time * 2.2));
-    ledMat.color.setRGB(1.85 * glow, 1.10 * glow, 0.42 * glow);
+    const glow = isMuted ? 0.18 : 0.88 + 0.12 * Math.sin(time * 2.2);
+    ledMat.color.setRGB(1.85 * glow, 1.1 * glow, 0.42 * glow);
   }
 
   return {

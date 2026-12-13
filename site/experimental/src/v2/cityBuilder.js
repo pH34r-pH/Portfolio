@@ -1,8 +1,11 @@
 import { aircraftLight } from './aircraftLight.js';
 import { addLedge } from './facadeLedge.js';
-/** Registered Shinjuku photography with moving traffic, beacons and aircraft. */
-import { createSkyline, plateToWorld, STREET_RADIUS } from './shinjuku.js';
+import { createSkyline } from './shinjuku.js';
+import { createTraffic } from './cityTraffic.js';
+import { extinction } from './shinjukuAir.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+
+export { createStreetVisibility } from './cityTraffic.js';
 
 export const AV_SPECS = [
   { type: 'exec', x: -12.0, y: 2.35, z: -10.6, speed:  1.95, dir:  1, scale: 0.70 },
@@ -20,271 +23,34 @@ export function flightX(x, speed, elapsed, limit) {
   return next - Math.floor((next+limit)/(2*limit))*2*limit;
 }
 
-/**
- * Procedural top-3/4 miniature urban vehicle sprite with soft contact shadow underneath,
- * tinted windshield, roof catch-light, and crisp silhouette (re-tinted per vehicle via instanceColor).
- */
-function createVehicleSpriteTexture() {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 64;
-  const ctx = c.getContext('2d');
-
-  // Soft dark ground contact shadow oval directly beneath the chassis
-  ctx.save();
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-  ctx.filter = 'blur(5px)';
-  ctx.beginPath();
-  ctx.ellipse(64, 41, 46, 15, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // Main painted vehicle chassis (neutral bright value so instanceColor tints cleanly!)
-  const bodyGrad = ctx.createLinearGradient(20, 14, 108, 42);
-  bodyGrad.addColorStop(0.0, '#d8dde6');
-  bodyGrad.addColorStop(0.45, '#ffffff');
-  bodyGrad.addColorStop(1.0, '#8d96a6');
-  ctx.fillStyle = bodyGrad;
-  ctx.beginPath();
-  ctx.roundRect(18, 17, 92, 26, 9);
-  ctx.fill();
-
-  // Dark tinted front & rear glass greenhouse + cabin pillars
-  ctx.fillStyle = 'rgba(18, 24, 34, 0.88)';
-  ctx.beginPath();
-  ctx.roundRect(38, 20, 50, 20, 5);
-  ctx.fill();
-
-  // Painted roof panel catching sky/streetlamp sheen
-  ctx.fillStyle = 'rgba(235, 242, 250, 0.92)';
-  ctx.beginPath();
-  ctx.roundRect(50, 22, 28, 16, 3);
-  ctx.fill();
-
-  // Subtle hood specular line
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(24, 21);
-  ctx.lineTo(102, 21);
-  ctx.stroke();
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-/**
- * Procedural tiny walking pedestrian dark silhouette sprite + soft feet ground shadow.
- */
-function createPedestrianSpriteTexture() {
-  const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
-  const ctx = c.getContext('2d');
-
-  // Soft ground shadow oval at feet
-  ctx.save();
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-  ctx.filter = 'blur(3px)';
-  ctx.beginPath();
-  ctx.ellipse(32, 54, 12, 4.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // Head
-  ctx.fillStyle = '#141820';
-  ctx.beginPath();
-  ctx.arc(32, 16, 6.2, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Coat / torso silhouette
-  ctx.fillStyle = '#181d26';
-  ctx.beginPath();
-  ctx.roundRect(24, 23, 16, 20, 5);
-  ctx.fill();
-
-  // Striding legs
-  ctx.strokeStyle = '#12161e';
-  ctx.lineWidth = 4.2;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(28, 41);
-  ctx.lineTo(24, 53);
-  ctx.moveTo(36, 41);
-  ctx.lineTo(40, 53);
-  ctx.stroke();
-
-  // Subtle shoulder rim catch so figures read subtly in daylight too
-  ctx.strokeStyle = 'rgba(170, 185, 205, 0.25)';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.arc(32, 25, 7, Math.PI * 1.15, Math.PI * 1.85);
-  ctx.stroke();
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-// Keep the clocks running for hidden paths, but do not rebuild GPU
-// transforms or draw sprites outside the window and the current frustum.
-export function createStreetVisibility(paths) {
-  const window = new THREE.Box3(
-    new THREE.Vector3(-1.87, -.04, -1.88),
-    new THREE.Vector3(1.87, 3.0, -1.78)
-  );
-  const frustum = new THREE.Frustum();
-  const projection = new THREE.Matrix4();
-  const point = new THREE.Vector3();
-  for (const path of paths) {
-    path.bounds = new THREE.Box3();
-    for (let i = 0; i <= 24; i++) {
-      const { x, y, z } = plateToWorld(
-        THREE.MathUtils.lerp(path.x0, path.x1, i / 24),
-        THREE.MathUtils.lerp(path.y0, path.y1, i / 24)
-      );
-      path.bounds.expandByPoint(point.set(x, y, z));
-    }
-    path.bounds.expandByScalar(5);
+// The aircraft sample the same column of air as the towers. Replace
+// Three's screen-depth Exp2 fog, which otherwise changes with head yaw.
+function flightMaterials(fleet, sigma) {
+  function install(shader) {
+    shader.uniforms.avExtinction = sigma;
+    shader.vertexShader = 'varying float slantRange;\n' + shader.vertexShader.replace(
+      '#include <fog_vertex>', 'slantRange = length(mvPosition.xyz);'
+    );
+    shader.fragmentShader = 'uniform float avExtinction;\nvarying float slantRange;\n' +
+      shader.fragmentShader.replace('#include <fog_fragment>', `
+        #ifdef USE_FOG
+          gl_FragColor.rgb = mix(fogColor,gl_FragColor.rgb,exp(-slantRange*avExtinction));
+        #endif`);
   }
-  return (camera) => {
-    if (camera) frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    const visible = !camera || frustum.intersectsBox(window);
-    for (const path of paths) path.visible = visible && (!camera || frustum.intersectsBox(path.bounds));
-    return visible;
-  };
+  for (const { mesh } of fleet) mesh.traverse(part => {
+    const { material } = part;
+    if (material?.transparent) part.renderOrder = 7;
+    if (material?.fog && !material.isShaderMaterial) material.onBeforeCompile = install;
+  });
 }
 
-export function buildDowntownCity(textures) {
+export function buildDowntownCity(textures, detailPlate = false) {
   const cityGroup = new THREE.Group();
   cityGroup.name = 'Shinjuku';
   const updateLedge = addLedge(cityGroup, textures.slate);
-  const { sky, updateSky } = createSkyline(cityGroup);
-  const trafficScale = STREET_RADIUS / 25.5;
-
-  // =========================================================================
-  // 2. LIVING STREET VEHICLE SPRITES ALONG THE 3 CLEANED SHINJUKU AVENUES!
-  //    (Perspective-scaled chassis + ground shadow + day/night lighting +
-  //     headlights/taillights + exponential depth weather fade!)
-  // =========================================================================
-  let seed = 42077;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-
-  // Exact normalized image-space road lanes matching cleaned `shinjuku_day.webp`
-  const ROAD_LANES = [
-    // Right foreground Shinjuku boulevard (largest perspective scale, closest!)
-    { x0: 0.950, y0: 0.772, x1: 0.858, y1: 0.985, scaleMin: 0.42, scaleMax: 0.96, depthM: 75, speed: 0.055 },
-    { x0: 0.968, y0: 0.778, x1: 0.888, y1: 0.988, scaleMin: 0.42, scaleMax: 0.96, depthM: 75, speed: 0.068 },
-    { x0: 0.922, y0: 0.988, x1: 0.988, y1: 0.788, scaleMin: 0.96, scaleMax: 0.42, depthM: 75, speed: 0.062 },
-    // Center diagonal Shinjuku street canyon
-    { x0: 0.582, y0: 0.758, x1: 0.376, y1: 0.878, scaleMin: 0.30, scaleMax: 0.62, depthM: 120, speed: 0.048 },
-    { x0: 0.392, y0: 0.896, x1: 0.594, y1: 0.774, scaleMin: 0.62, scaleMax: 0.30, depthM: 120, speed: 0.054 },
-    // Left distant Shinjuku avenue
-    { x0: 0.188, y0: 0.665, x1: 0.118, y1: 0.752, scaleMin: 0.20, scaleMax: 0.34, depthM: 210, speed: 0.042 },
-    { x0: 0.132, y0: 0.760, x1: 0.200, y1: 0.672, scaleMin: 0.34, scaleMax: 0.20, depthM: 210, speed: 0.045 },
-  ];
-
-  const VEHICLE_PALETTE = [
-    new THREE.Color(0xe6ebf2), // Pearl white sedan
-    new THREE.Color(0x1f242d), // Obsidian executive black car
-    new THREE.Color(0x9aa4b4), // Metallic silver
-    new THREE.Color(0x3b4454), // Gunmetal grey
-    new THREE.Color(0xd8b43c), // Tokyo taxi yellow
-    new THREE.Color(0x2d4a6e), // Deep navy sedan
-    new THREE.Color(0x883834), // Deep burgundy
-  ];
-
-  const CAR_COUNT = 34;
-  const cars = [];
-  for (let i = 0; i < CAR_COUNT; i++) {
-    const laneIdx = i % ROAD_LANES.length;
-    const lane = ROAD_LANES[laneIdx];
-    const baseCol = VEHICLE_PALETTE[Math.floor(rand() * VEHICLE_PALETTE.length)];
-    cars.push({
-      lane,
-      t: (Math.floor(i / ROAD_LANES.length) + rand() * 0.65) / Math.ceil(CAR_COUNT / ROAD_LANES.length),
-      speed: lane.speed * (0.82 + rand() * 0.36),
-      baseCol,
-      lenMul: 0.88 + rand() * 0.34,
-    });
-  }
-
-  const carTex = createVehicleSpriteTexture();
-  const carBodyMat = new THREE.MeshBasicMaterial({
-    map: carTex,
-    transparent: true,
-    opacity: 0.96,
-    depthWrite: false,
-  });
-  const carBodyInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.0, 0.52), carBodyMat, CAR_COUNT);
-  carBodyInst.renderOrder = -3;
-
-  const carHeadMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(2.8, 2.45, 1.85),
-    transparent: true,
-    opacity: 0.9,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const carTailMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(2.7, 0.22, 0.14),
-    transparent: true,
-    opacity: 0.9,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const lightDotGeo = new THREE.PlaneGeometry(0.20, 0.14);
-  const carHeadInst = new THREE.InstancedMesh(lightDotGeo, carHeadMat, CAR_COUNT);
-  const carTailInst = new THREE.InstancedMesh(lightDotGeo, carTailMat, CAR_COUNT);
-  carHeadInst.renderOrder = -2;
-  carTailInst.renderOrder = -2;
-  cityGroup.add(carBodyInst, carHeadInst, carTailInst);
-
-  // =========================================================================
-  // 3. LIVING WALKING PEDESTRIAN SILHOUETTES (SIDEWALKS, PLAZA & SKYBRIDGE!)
-  // =========================================================================
-  const WALK_PATHS = [
-    // Right avenue inner sidewalk
-    { x0: 0.935, y0: 0.774, x1: 0.835, y1: 0.975, scaleMin: 0.17, scaleMax: 0.34, depthM: 72 },
-    // Right avenue outer sidewalk
-    { x0: 0.992, y0: 0.810, x1: 0.942, y1: 0.985, scaleMin: 0.18, scaleMax: 0.34, depthM: 72 },
-    // Elevated pedestrian skybridge (right mid-ground!)
-    { x0: 0.805, y0: 0.674, x1: 0.982, y1: 0.692, scaleMin: 0.14, scaleMax: 0.18, depthM: 115 },
-    // Center Shinjuku plaza & crosswalk
-    { x0: 0.560, y0: 0.885, x1: 0.745, y1: 0.945, scaleMin: 0.22, scaleMax: 0.30, depthM: 88 },
-    // Center avenue north sidewalk
-    { x0: 0.365, y0: 0.865, x1: 0.565, y1: 0.745, scaleMin: 0.24, scaleMax: 0.15, depthM: 122 },
-  ];
-
-  const PED_COUNT = 28;
-  const peds = [];
-  for (let i = 0; i < PED_COUNT; i++) {
-    const path = WALK_PATHS[i % WALK_PATHS.length];
-    peds.push({
-      path,
-      t: rand(),
-      dir: rand() > 0.5 ? 1 : -1,
-      speed: 0.008 + rand() * 0.011,
-      phase: rand() * Math.PI * 2,
-      stride: 0.85 + rand() * 0.30,
-    });
-  }
-
-  const pedTex = createPedestrianSpriteTexture();
-  const pedMat = new THREE.MeshBasicMaterial({
-    map: pedTex,
-    transparent: true,
-    opacity: 0.90,
-    depthWrite: false,
-  });
-  const pedInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.0, 1.0), pedMat, PED_COUNT);
-  pedInst.renderOrder = -2;
-  cityGroup.add(pedInst);
+  const { sky, updateSky } = createSkyline(cityGroup, detailPlate);
+  const updateTraffic = createTraffic(cityGroup);
+  const extinctionM = { value: 0 };
 
   // =========================================================================
   // 4. V14 CYBERPUNK 2077-STYLE HIGH-DETAIL CORPO & TACTICAL AERODYNES (AVs)
@@ -421,6 +187,7 @@ export function buildDowntownCity(textures) {
   const avFlameUniforms = {
     uTime: { value: 0 },
     uNightVis: { value: 1.0 },
+    uAirLoss: extinctionM,
   };
   const avFlameMat = new THREE.ShaderMaterial({
     uniforms: avFlameUniforms,
@@ -436,7 +203,7 @@ export function buildDowntownCity(textures) {
         vUv = uv;
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vNormal = normalize(mat3(modelMatrix) * normal);
-        vViewDir = normalize(cameraPosition - wp.xyz);
+        vViewDir = cameraPosition - wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -444,6 +211,7 @@ export function buildDowntownCity(textures) {
       precision highp float;
       uniform float uTime;
       uniform float uNightVis;
+      uniform float uAirLoss;
       varying vec2 vUv;
       varying vec3 vNormal;
       varying vec3 vViewDir;
@@ -465,8 +233,8 @@ export function buildDowntownCity(textures) {
         vec3 col = mix(amberTail, blueCore, smoothstep(0.18, 0.74, axial));
         col = mix(col, whiteHot, clamp(hotBase * 0.85 + mach * 0.75, 0.0, 1.0));
         float alpha = clamp((core * 0.78 + mach * 0.32 + hotBase * 0.35) * flick * (0.55 + 0.65 * uNightVis), 0.0, 1.0);
-        alpha *= smoothstep(0.0, 0.16, axial) * smoothstep(1.0, 0.92, axial);
-        gl_FragColor = vec4(col * alpha * 1.45, alpha);
+        alpha *= smoothstep(0.0, 0.16, axial) * (1.0 - smoothstep(0.92, 1.0, axial));
+        gl_FragColor = vec4(col * alpha * 1.45 * exp(-uAirLoss*length(vViewDir)), alpha);
       }
     `,
   });
@@ -490,9 +258,10 @@ export function buildDowntownCity(textures) {
     return geo;
   }
 
-  function addVectoredJetPod(parent, px, py, pz, sx, sy, sz, hullMat, flameScale = 1.0) {
+  function addVectoredJetPod(parent, location, size, hullMat, flameScale = 1.0) {
+    const [sx, sy, sz] = size;
     const podGrp = new THREE.Group();
-    podGrp.position.set(px, py, pz);
+    podGrp.position.fromArray(location);
 
     // Sculpted chamfered thruster cowling + front intake scoop
     const cowlGeo = createBeveledProfileGeo([
@@ -552,10 +321,10 @@ export function buildDowntownCity(textures) {
     ship.add(hull, canopy, splitter);
 
     // 4 Sculpted Vectored VTOL Jet Nacelles with Mach-diamond flame plumes!
-    addVectoredJetPod(ship,  0.64, -0.06,  0.58, 0.56, 0.26, 0.28, avHullExecMat, 0.95);
-    addVectoredJetPod(ship,  0.64, -0.06, -0.58, 0.56, 0.26, 0.28, avHullExecMat, 0.95);
-    addVectoredJetPod(ship, -0.78, -0.02,  0.68, 0.72, 0.30, 0.32, avHullExecMat, 1.15);
-    addVectoredJetPod(ship, -0.78, -0.02, -0.68, 0.72, 0.30, 0.32, avHullExecMat, 1.15);
+    addVectoredJetPod(ship, [ 0.64, -0.06,  0.58], [0.56, 0.26, 0.28], avHullExecMat, 0.95);
+    addVectoredJetPod(ship, [ 0.64, -0.06, -0.58], [0.56, 0.26, 0.28], avHullExecMat, 0.95);
+    addVectoredJetPod(ship, [-0.78, -0.02,  0.68], [0.72, 0.30, 0.32], avHullExecMat, 1.15);
+    addVectoredJetPod(ship, [-0.78, -0.02, -0.68], [0.72, 0.30, 0.32], avHullExecMat, 1.15);
 
     // Forward laser headlights, full-width crimson tailbar, wingtip green/red nav lights & strobe
     for (const lz of [-0.26, 0.26]) {
@@ -603,10 +372,10 @@ export function buildDowntownCity(textures) {
     strutR.position.set(-0.74, 0.06, 0);
     ship.add(hull, visor, radome, flir, strutF, strutR);
 
-    addVectoredJetPod(ship,  0.58, -0.02,  0.82, 0.68, 0.34, 0.36, avHullTactMat, 1.20);
-    addVectoredJetPod(ship,  0.58, -0.02, -0.82, 0.68, 0.34, 0.36, avHullTactMat, 1.20);
-    addVectoredJetPod(ship, -0.74,  0.00,  0.88, 0.76, 0.36, 0.38, avHullTactMat, 1.32);
-    addVectoredJetPod(ship, -0.74,  0.00, -0.88, 0.76, 0.36, 0.38, avHullTactMat, 1.32);
+    addVectoredJetPod(ship, [ 0.58, -0.02,  0.82], [0.68, 0.34, 0.36], avHullTactMat, 1.20);
+    addVectoredJetPod(ship, [ 0.58, -0.02, -0.82], [0.68, 0.34, 0.36], avHullTactMat, 1.20);
+    addVectoredJetPod(ship, [-0.74,  0.00,  0.88], [0.76, 0.36, 0.38], avHullTactMat, 1.32);
+    addVectoredJetPod(ship, [-0.74,  0.00, -0.88], [0.76, 0.36, 0.38], avHullTactMat, 1.32);
 
     // Twin nose floodlights, crimson tailbars, nav lights, beacon & subtle volumetric searchlight!
     for (const lz of [-0.30, 0.30]) {
@@ -642,150 +411,20 @@ export function buildDowntownCity(textures) {
     };
   });
 
-  // Blinking red aviation beacons locked to the exact pixel-locked Shinjuku rooftop crowns!
-  const beaconMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 0.14, 0.10) });
-  const beaconImgCoords = [
-    [0.343, 0.021, STREET_RADIUS],
-    [0.64, 0.015, 48],
-    [0.558, 0.365, 285], // Docomo distant spire
-    [0.92, 0.42, 285],
-  ];
-  beaconImgCoords.forEach(([bx, by, radius]) => {
-    const p = plateToWorld(bx, by, radius);
-    const m = new THREE.Mesh(new THREE.SphereGeometry(radius * .0013, 8, 6), beaconMat);
-    m.position.set(p.x, p.y, p.z);
-    cityGroup.add(m);
-  });
-
-  // Reusable math scratch objects (zero per-frame GC!)
-  const dummy = new THREE.Object3D();
-  const pCur = new THREE.Vector3();
-  const pNext = new THREE.Vector3();
-  const tangent = new THREE.Vector3();
-  const normal = new THREE.Vector3();
-  const binormal = new THREE.Vector3();
-  const rotMat = new THREE.Matrix4();
-  const tmpCol = new THREE.Color();
-  const fogColTmp = new THREE.Color();
-
-  const visibility = createStreetVisibility([...ROAD_LANES, ...WALK_PATHS]);
-  const traffic = [carBodyInst, carHeadInst, carTailInst];
-  // Three's automatic bound would describe only the first visible subset.
-  for (const batch of [...traffic, pedInst]) batch.frustumCulled = false;
+  flightMaterials(avFleet, extinctionM);
+  let seconds = 0;
   function update(dt, time, dayFactor, twilight, weatherState, elapsed = dt, camera = null) {
-    cityGroup.visible = visibility(camera);
+    seconds += elapsed;
+    const nightVis = Math.max(0.08, 1.0 - dayFactor * 0.88 + twilight * 0.45);
+    extinctionM.value = extinction(weatherState);
+    cityGroup.visible = updateTraffic(seconds, camera, dayFactor, nightVis, weatherState);
     updateLedge(weatherState);
     updateSky(time, dayFactor, twilight, weatherState);
-    const nightVis = Math.max(0.08, 1.0 - dayFactor * 0.88 + twilight * 0.45);
     avFlameUniforms.uTime.value = time;
     avFlameUniforms.uNightVis.value = nightVis;
     searchCone.material.uniforms.intensity.value =
-      nightVis*(.34 + weatherState.fogDensity*.42 + weatherState.rain*.28);
-    carHeadMat.opacity = Math.max(0.16, nightVis * 0.92);
-    carTailMat.opacity = Math.max(0.22, nightVis * 0.94);
-
-    const blink = Math.pow(Math.sin(time * 2.0) * 0.5 + 0.5, 5.0) * (1 - weatherState.fogDensity);
-    beaconMat.color.setRGB(2.6 * blink * nightVis, 0.12 * blink * nightVis, 0.08 * blink * nightVis);
-
-    // Atmospheric extinction for traffic along the thoroughfares.
-    const sigma = 0.0003 + weatherState.fogDensity * 0.0118 + weatherState.rain * 0.0040 + weatherState.snow * 0.0066;
-    fogColTmp.setRGB(
-      THREE.MathUtils.lerp(0.035, 0.70, dayFactor),
-      THREE.MathUtils.lerp(0.046, 0.76, dayFactor),
-      THREE.MathUtils.lerp(0.072, 0.84, dayFactor)
-    );
-
-    animateCars(dt, dayFactor, weatherState, sigma);
-    animatePedestrians(dt, time, weatherState);
+      nightVis * (.34 + weatherState.fogDensity*.42 + weatherState.rain*.28);
     return fly(elapsed, time);
-  }
-
-  function animateCars(dt, dayFactor, weatherState, sigma) {
-    let active = 0;
-    const shadeMul = THREE.MathUtils.lerp(0.32, 1.05 - weatherState.cloudCover * 0.22, dayFactor);
-    for (let i = 0; i < CAR_COUNT; i++) {
-      const car = cars[i];
-      car.t = (car.t + car.speed * dt) % 1.0;
-      const t = car.t;
-      const lane = car.lane;
-      if (!lane.visible) continue;
-      const xImg = THREE.MathUtils.lerp(lane.x0, lane.x1, t);
-      const yImg = THREE.MathUtils.lerp(lane.y0, lane.y1, t);
-      const xImg2 = THREE.MathUtils.lerp(lane.x0, lane.x1, Math.min(1.0, t + 0.02));
-      const yImg2 = THREE.MathUtils.lerp(lane.y0, lane.y1, Math.min(1.0, t + 0.02));
-
-      const w0 = plateToWorld(xImg, yImg);
-      const w1 = plateToWorld(xImg2, yImg2);
-      pCur.set(w0.x, w0.y, w0.z);
-      pNext.set(w1.x, w1.y, w1.z);
-
-      // Build tangent frame lying flush on the curved cylinder surface aligned to travel direction!
-      tangent.subVectors(pNext, pCur).normalize();
-      normal.set(-Math.sin(w0.theta), 0, -Math.cos(w0.theta)).normalize(); // points inward toward room
-      binormal.crossVectors(normal, tangent).normalize();
-      tangent.crossVectors(binormal, normal).normalize();
-      rotMat.makeBasis(tangent, binormal, normal);
-
-      const sc = trafficScale * THREE.MathUtils.lerp(lane.scaleMin, lane.scaleMax, t);
-      const fogF = 1.0 - Math.exp(-lane.depthM * sigma);
-
-      // Chassis sprite + soft contact shadow
-      dummy.position.copy(pCur);
-      dummy.quaternion.setFromRotationMatrix(rotMat);
-      dummy.scale.set(sc * car.lenMul, sc, 1);
-      dummy.updateMatrix();
-      carBodyInst.setMatrixAt(active, dummy.matrix);
-
-      tmpCol.copy(car.baseCol).multiplyScalar(shadeMul).lerp(fogColTmp, fogF * 0.85);
-      carBodyInst.setColorAt(active, tmpCol);
-
-      // Front headlights + rear crimson taillights offset along travel tangent
-      const lightScale = sc * (1.0 - fogF * 0.65);
-      dummy.position.copy(pCur).addScaledVector(tangent, sc * 0.42 * car.lenMul).addScaledVector(normal, 0.05);
-      dummy.scale.set(lightScale, lightScale, 1);
-      dummy.updateMatrix();
-      carHeadInst.setMatrixAt(active, dummy.matrix);
-
-      dummy.position.copy(pCur).addScaledVector(tangent, -sc * 0.42 * car.lenMul).addScaledVector(normal, 0.05);
-      dummy.scale.set(lightScale, lightScale, 1);
-      dummy.updateMatrix();
-      carTailInst.setMatrixAt(active++, dummy.matrix);
-    }
-    for (const batch of traffic) batch.count = active;
-    if (!active) return;
-    carBodyInst.instanceMatrix.needsUpdate = true;
-    if (carBodyInst.instanceColor) carBodyInst.instanceColor.needsUpdate = true;
-    carHeadInst.instanceMatrix.needsUpdate = true;
-    carTailInst.instanceMatrix.needsUpdate = true;
-
-  }
-
-  function animatePedestrians(dt, time, weatherState) {
-    let active = 0;
-    pedMat.opacity = Math.max(0.18, 0.88 * (1.0 - Math.min(0.75, weatherState.fogDensity * 0.65)));
-    for (let i = 0; i < PED_COUNT; i++) {
-      const ped = peds[i];
-      ped.t += ped.speed * ped.dir * dt;
-      if (ped.t > 1.0) { ped.t = 1.0; ped.dir = -1; }
-      if (ped.t < 0.0) { ped.t = 0.0; ped.dir = 1; }
-      const path = ped.path;
-      if (!path.visible) continue;
-      const xImg = THREE.MathUtils.lerp(path.x0, path.x1, ped.t);
-      const yImg = THREE.MathUtils.lerp(path.y0, path.y1, ped.t);
-      const w0 = plateToWorld(xImg, yImg);
-      const sc = trafficScale * THREE.MathUtils.lerp(path.scaleMin, path.scaleMax, ped.t) * ped.stride;
-      const bob = Math.abs(Math.sin(time * 5.8 + ped.phase)) * sc * 0.07;
-
-      dummy.position.set(w0.x, w0.y + bob, w0.z);
-      // Face inward toward room center
-      dummy.rotation.set(0, w0.theta + Math.PI, 0);
-      dummy.scale.set(sc * 0.72, sc, 1);
-      dummy.updateMatrix();
-      pedInst.setMatrixAt(active++, dummy.matrix);
-    }
-    pedInst.count = active;
-    if (active) pedInst.instanceMatrix.needsUpdate = true;
-
   }
 
   function fly(elapsed,time) {

@@ -51,7 +51,7 @@ function makeProjector(camera, height, coverage) {
     }
     return target.depthTexture ?? target.texture;
   }
-  return { matrix, target, capture };
+  return { camera, matrix, target, capture };
 }
 
 // Both levels share the same light-space footprint, including through

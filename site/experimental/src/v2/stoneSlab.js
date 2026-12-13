@@ -21,9 +21,12 @@ export function mapStone(geometry, height, offsetZ = 0) {
   return geometry;
 }
 
-function roundedPath(shape, left, right, bottom, top, radius) {
+function roundedPath(shape, left, right, bottom, top, radius, flecks = []) {
   const r = radius;
   shape.moveTo(left + r, bottom);
+  for (const [x, width] of flecks) {
+    for (const t of [-1, -0.46, 0, 0.35, 1]) shape.lineTo(x + width * t, bottom);
+  }
   shape.lineTo(right - r, bottom);
   shape.absarc(right - r, bottom + r, r, -Math.PI / 2, 0);
   shape.lineTo(right, top - r);
@@ -40,9 +43,40 @@ export function createSlab() {
   // One continuous solid around the weir. ExtrudeGeometry grows the outside
   // by the bevel radius and contracts the cutout by the same amount.
   const bevel = 0.003;
-  const shape = roundedPath(new THREE.Shape(), -0.777, 0.777, -0.413, 0.407, 0.006);
+  const flecks = [
+    [-0.582, 0.0048, 0.0012],
+    [0.349, 0.007, 0.00175],
+    [0.3567, 0.0006, 0.00042],
+  ];
+  const shape = roundedPath(new THREE.Shape(), -0.777, 0.777, -0.413, 0.407, 0.006, flecks);
   shape.holes.push(roundedPath(new THREE.Path(), -0.523, 0.523, -0.368, -0.202, 0.007));
-  const depth = 2 * (halfThickness - bevel);
+  const stone = cutStone(shape, halfThickness, bevel, 0);
+  // Two small conchoidal chips catch light on the sitter's edge. Only
+  // deform the bevel, leaving the work surface completely planar.
+  const p = stone.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    if (p.getZ(i) < 0.4131 || p.getY(i) < 0.02099) continue;
+    for (const [x, width, depth] of flecks) {
+      const t = (p.getX(i) - x) / width;
+      if (Math.abs(t) >= 1) continue;
+      const flake = depth * (1 - t * t) * (t < 0 ? 0.66 : 1);
+      p.setZ(i, p.getZ(i) - flake * 0.65);
+      p.setY(i, p.getY(i) - flake);
+    }
+  }
+  stone.computeVertexNormals();
+  return stone;
+}
+
+// The removable lid sits on the 5 mm titanium rim. Its eased corners
+// leave the adjacent brass graduations uncovered.
+export function createWeirLid() {
+  const shape = roundedPath(new THREE.Shape(), -0.5335, 0.5335, -0.086, 0.086, 0.006);
+  return cutStone(shape, 0.004, 0.0015, 0.285);
+}
+
+function cutStone(shape, halfHeight, bevel, centre) {
+  const depth = 2 * (halfHeight - bevel);
   const geometry = new THREE.ExtrudeGeometry(shape, {
     depth,
     bevelSegments: 3,
@@ -52,7 +86,7 @@ export function createSlab() {
   });
   geometry.translate(0, 0, -depth / 2);
   geometry.rotateX(-Math.PI / 2);
-  return mapStone(geometry, halfThickness);
+  return mapStone(geometry, halfHeight, centre);
 }
 
 // A few compressed crevices decode below the tangent plane. A honed

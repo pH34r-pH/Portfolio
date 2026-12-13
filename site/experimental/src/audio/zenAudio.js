@@ -678,6 +678,42 @@ export class ZenAudioEngine {
     }
   }
 
+  // The flash is immediate. The first low-frequency crack reaches the
+  // pane at range / 343, followed by a more diffuse roll from the canyon.
+  // Schedule on the audio clock so a frame-rate dip cannot delay the sound.
+  playThunder(strike, listener) {
+    if (!this.initialized || this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    const range = strike.distanceTo(listener);
+    const arrival = this.ctx.currentTime + range / 343;
+    const emitter = this._createSpatialPanner(strike, {
+      refDistance: 450, maxDistance: 3200, rolloffFactor: .72,
+    });
+    emitter.connect(this.master);
+    const length = 2.2 + range * .00086;
+    const low = this.ctx.createBiquadFilter();
+    low.type = 'lowpass';
+    low.frequency.setValueAtTime(425 / (1 + .00094 * range), arrival);
+    low.frequency.exponentialRampToValueAtTime(66, arrival + length);
+    const roll = this.ctx.createGain();
+    const peak = arrival + .045 + range * .000057;
+    const echo = peak + .37 + .21 * Math.random();
+    roll.gain.setValueAtTime(0, arrival);
+    roll.gain.linearRampToValueAtTime(.41, peak);
+    roll.gain.exponentialRampToValueAtTime(.093, peak + .27);
+    roll.gain.linearRampToValueAtTime(.22, echo);
+    roll.gain.exponentialRampToValueAtTime(.0001, arrival + length);
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuf;
+    noise.loop = true;
+    noise.playbackRate.value = .67 + .17 * Math.random();
+    noise.connect(low);
+    low.connect(roll);
+    roll.connect(emitter);
+    noise.onended = () => emitter.disconnect();
+    noise.start(arrival, Math.random() * this.noiseBuf.duration);
+    noise.stop(arrival + length);
+  }
+
   // Camera/viewpoint foley stays head-locked directly to `this.master` (close to the camera!)
   playRingSwitch(isOn) {
     if (!this.initialized || !this.ctx || this.muted) return;

@@ -36,6 +36,24 @@ async function sweep([x, z, h, y, p]) {
   };
 }
 
+// A steady pan can run smoothly even when rounding a corner for the
+// first time stalls on new shader programs or texture uploads.
+async function reveal([x,z,h,y,p]) {
+  const programs = qa.renderer.info.programs;
+  const before = programs.length;
+  const start = performance.now();
+  qa.plant(x,z,y,h,p);
+  const samples = [];
+  let previous = start;
+  for (let i=0; i<30; ++i) {
+    await new Promise(requestAnimationFrame);
+    const now = performance.now();
+    samples.push(now-previous);
+    previous=now;
+  }
+  return {worstRevealMs: Math.round(Math.max(...samples)), programsAdded: programs.length-before};
+}
+
 export async function measurePans(page, shot, out) {
   await page.waitForFunction(
     () => window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy && qa.cloth.progress === 1
@@ -46,10 +64,10 @@ export async function measurePans(page, shot, out) {
   await page.waitForFunction(() => qa.cabinet.parked);
   const results = {};
   for (const [key, pose] of Object.entries(poses)) {
-    await page.evaluate(([x, z, h, y, p]) => qa.plant(x, z, y, h, p), pose);
-    await page.waitForTimeout(key === 'bonsai' ? 1800 : 535);
+    const onset = await page.evaluate(reveal,pose);
+    if (key === 'bonsai') await page.waitForTimeout(1300);
     await shot(key);
-    results[key] = await page.evaluate(sweep, pose);
+    results[key] = {...onset,...await page.evaluate(sweep, pose)};
     console.log(key, JSON.stringify(results[key]));
     await fs.writeFile(path.join(out, 'results.json'), JSON.stringify(results, null, 2));
   }

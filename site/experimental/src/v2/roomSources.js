@@ -1,20 +1,28 @@
 import { microRelief } from './microRelief.js';
+import { PHOTOMETRY } from './sourceBalance.js';
+import { HALL, LAMP, OIL, windowSunGLSL, majorShadowGLSL, hallAreaGLSL } from './roomGeometrySpec.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 // Project the solar disk through both faces of the steel frame. The half-angle
 // is 0.266 degrees. Grazing incidence stretches the disk across the window.
-export const sunAperture = /* glsl */ `
-  float windowSun(vec3 P, vec3 toSun) {
-    if (toSun.z >= -.001) return 0.;
-    vec2 slope = toSun.xy / -toSun.z;
-    float distanceToGlass = max(0., P.z + 1.81);
-    vec2 ray = P.xy + slope * distanceToGlass;
-    vec2 jamb = abs(ray - vec2(0.,1.46)) + abs(slope) * vec2(.055,.070);
-    vec2 edge = vec2(1.759,1.37) - jamb;
-    vec2 disk = max(vec2(.0008), .00465 * distanceToGlass / -toSun.z * sqrt(1.+slope*slope));
-    edge.x = min(edge.x, abs(abs(ray.x)-1.16) - .031 - .055*abs(slope.x));
-    vec2 light = smoothstep(-disk, disk, edge);
-    return light.x * light.y;
+// Generated from roomGeometrySpec.js, so the bakes and dust share the frame.
+export const sunAperture = windowSunGLSL();
+
+const glsl = (v) => {
+  const s = Number(v).toPrecision(7);
+  return s.includes('.') ? s : s + '.';
+};
+const vec3 = (p) => `vec3(${p.map(glsl).join(',')})`;
+const HALL_AREA = HALL.width * (HALL.top - HALL.bottom);
+
+// Shared by every room material: emitter identification, the major-blocker
+// solar penumbra and the extended hallway emitter.
+const common =
+  majorShadowGLSL() +
+  hallAreaGLSL() +
+  /* glsl */ `
+  bool roomSource(vec3 source, vec3 position) {
+    return distance(source,(viewMatrix * vec4(position,1.)).xyz) < .002;
   }
 `;
 
@@ -22,11 +30,80 @@ const sunlight = 'getDirectionalLightInfo( directionalLight, directLight );';
 const spot = 'getSpotLightInfo( spotLight, geometryPosition, directLight );';
 const point = 'getPointLightInfo( pointLight, geometryPosition, directLight );';
 const spotShadow = 'spotLightShadow = spotLightShadows[ i ];';
-const day = THREE.ShaderChunk.lights_fragment_begin.replace(
+// Marks the end of the hall area-light block. Emitter visibility follows it.
+const HALL_END = '// room-hall-end';
+
+function insertBefore(source, after, anchor, text) {
+  const from = source.indexOf(after);
+  const at = source.indexOf(anchor, from);
+  if (from < 0 || at < 0) throw new Error('Room lighting anchor missing: ' + anchor);
+  return source.slice(0, at) + text + source.slice(at);
+}
+// Insert `text` after the statement that starts with `anchor`.
+function closeAfterStatement(source, after, anchor, text) {
+  const from = source.indexOf(after);
+  const at = source.indexOf(anchor, from);
+  const end = at < 0 ? -1 : source.indexOf(');', at);
+  if (from < 0 || end < 0) throw new Error('Room lighting anchor missing: ' + anchor);
+  return source.slice(0, end + 2) + text + source.slice(end + 2);
+}
+function replaceOnce(source, anchor, text) {
+  if (!source.includes(anchor)) throw new Error('Room lighting anchor missing: ' + anchor);
+  return source.replace(anchor, text);
+}
+
+// Directional lights pass the window frame, then any major fixed blocker.
+// Inside a blocker's penumbra the analytic edge, widened by the solar
+// half-angle times the blocker distance, replaces the fixed-width shadow
+// map. Elsewhere the map keeps every moving contact (dials, pencil,
+// drawers, cloth, incense, weir) crisp.
+// Three unrolls the light loops by pasting the body once per light with no
+// enclosing braces. Open a block after the directional light's info and
+// close it after RE_Direct, so these declarations stay local to each light
+// (the sun and the lightning flash are both directional).
+let day = replaceOnce(
+  THREE.ShaderChunk.lights_fragment_begin,
   sunlight,
   `${sunlight}
+  {
   directLight.color *= windowSun(cameraPosition - vViewPosition * mat3(viewMatrix),
+    directLight.direction * mat3(viewMatrix));
+  vec3 roomSunOpen = directLight.color;
+  vec2 roomMajor = majorSunShadow(cameraPosition - vViewPosition * mat3(viewMatrix),
     directLight.direction * mat3(viewMatrix));`
+);
+day = insertBefore(
+  day,
+  'vec2 roomMajor',
+  'RE_Direct(',
+  `directLight.color = mix(directLight.color, roomSunOpen * roomMajor.x, roomMajor.y);
+		`
+);
+day = closeAfterStatement(day, 'vec2 roomMajor', 'RE_Direct(', `
+  }`);
+
+// The frosted hallway is an extended rectangle, not a spot. Its radiance
+// is the hall intensity (plus the former floor spill) over the pane area,
+// so the pane, its spill and the bounce derive from one number. The
+// representative direction keeps a plausible specular lobe.
+day = replaceOnce(
+  day,
+  spot,
+  `${spot}
+    if (roomSource(spotLight.position,${vec3(HALL.spot)})) {
+      vec3 hallF = hallIrradiance(cameraPosition - vViewPosition * mat3(viewMatrix));
+      float hallFlux = length(hallF);
+      directLight.direction = normalize(mat3(viewMatrix) * (hallF / max(hallFlux, 1e-5)));
+      directLight.color = spotLight.color * (hallFlux * ${glsl((1 + PHOTOMETRY.spill / PHOTOMETRY.hall) / HALL_AREA)});
+      directLight.visible = hallFlux > 1e-5;
+    }
+    // room-hall-end`
+);
+day = replaceOnce(
+  day,
+  point,
+  `${point}
+    if (roomSource(pointLight.position,${vec3(HALL.spill)})) directLight.color *= 0.;`
 );
 
 // A single atlas holds three masks per plane and one RGB row for projected
@@ -34,9 +111,6 @@ const day = THREE.ShaderChunk.lights_fragment_begin.replace(
 const declaration = /* glsl */ `
   uniform sampler2D roomSources;
   uniform float roomReady;
-  bool roomSource(vec3 source, vec3 position) {
-    return distance(source,(viewMatrix * vec4(position,1.)).xyz) < .002;
-  }
 `;
 
 // Keep each emitter's term isolated, so blocking the hall leaves lamp and
@@ -44,29 +118,29 @@ const declaration = /* glsl */ `
 // clear regions the live lamp map can still pick up a moving object.
 const emitters = day
   .replace(
-    spot,
-    `${spot}
-    if (roomSource(spotLight.position,vec3(2.05,2.02,.19))) directLight.color *= roomLight.r;
-    if (roomSource(spotLight.position,vec3(-1.24,1.18,-.18))) directLight.color *= roomLight.g;`
+    HALL_END,
+    `${HALL_END}
+    if (roomSource(spotLight.position,${vec3(HALL.spot)})) directLight.color *= roomLight.r;
+    if (roomSource(spotLight.position,${vec3(LAMP.position)})) directLight.color *= roomLight.g;`
   )
   .replace(
     spotShadow,
     `${spotShadow}
-    if (roomSource(spotLight.position,vec3(-1.24,1.18,-.18)))
+    if (roomSource(spotLight.position,${vec3(LAMP.position)}))
       spotLightShadow.shadowIntensity *= smoothstep(.95,1.,roomLight.g);`
   )
   .replace(
     point,
     `${point}
-    if (roomSource(pointLight.position,vec3(1.59,.98,.19))) directLight.color *= roomLight.r;
-    if (roomSource(pointLight.position,vec3(-1.38,.384,1.30))) directLight.color *= roomLight.b;`
+    if (roomSource(pointLight.position,${vec3(HALL.spill)})) directLight.color *= roomLight.r;
+    if (roomSource(pointLight.position,${vec3(OIL.position)})) directLight.color *= roomLight.b;`
   );
 
 // Most light on the sand is reflected from the underside of the roof.
 // Rays escaping past the outer lip still resolve the six upright shadows.
 const garden = day.replace(point, `${point}
-  if (distance(pointLight.position,(viewMatrix*vec4(-1.38,.384,1.30,1.)).xyz)<.002) {
-    vec3 q = cameraPosition - vViewPosition*mat3(viewMatrix)-vec3(-1.38,.384,1.30);
+  if (distance(pointLight.position,(viewMatrix*vec4(${OIL.position.map(glsl).join(',')},1.)).xyz)<.002) {
+    vec3 q = cameraPosition - vViewPosition*mat3(viewMatrix)-${vec3(OIL.position)};
     float r = length(q.xz);
     float opening = smoothstep(.10,.28,abs(sin(3.*atan(q.z,q.x))));
     float pass = smoothstep(1.45,2.9,r/max(.01,-q.y));
@@ -77,6 +151,19 @@ const garden = day.replace(point, `${point}
   }
 `);
 
+// Specular anti-aliasing. The filtered normal map loses slope variance with
+// distance and mip level. Return it to roughness from the screen-space
+// spread of the shading normal, bounded so grazing planes stay sharp.
+export const normalVariance = /* glsl */ `
+  #if defined( USE_NORMALMAP ) || defined( USE_BUMPMAP )
+  {
+    vec3 slopeX = dFdx(normal), slopeY = dFdy(normal);
+    float variance = .25 * (dot(slopeX,slopeX) + dot(slopeY,slopeY));
+    roughnessFactor = sqrt(min(1., roughnessFactor*roughnessFactor + min(2.*variance, .18)));
+  }
+  #endif
+`;
+
 function plane(shader, uniforms, row) {
   Object.assign(shader.uniforms, uniforms);
   const sample = /* glsl */ `
@@ -84,13 +171,13 @@ function plane(shader, uniforms, row) {
     vec2 sourceUV = vec2(roomUV.x,(roomUV.y+${row}.)*.25);
     vec3 roomLight = mix(vec3(1.),texture2D(roomSources,sourceUV).rgb,roomReady);
   `;
-  // Replace part of the omnidirectional environment with the cosine
-  // integral of the actual sky aperture. Keep the Cycles bounce separate.
+  // The cosine integral of the actual sky aperture, already visibility
+  // weighted by the stationary bake. roomLighting composes it with the
+  // residual environment, the Cycles bounce and contact visibility once.
   const sky = /* glsl */ `
     float windowFlux = texture2D(roomSources,vec2(roomUV.x,(roomUV.y+3.)*.25))[${row}];
-    reflectedLight.indirectDiffuse *= 1. - .32 * roomReady * power.g;
-    vec3 skyFlux = sourceColor(vec4(0.,windowFlux * power.g,0.,0.));
-    reflectedLight.indirectDiffuse += .65 * diffuseColor.rgb * roomReady * skyFlux;
+    vec3 roomWindowIrradiance = roomReady * sourceColor(vec4(0.,windowFlux * power.g,0.,0.));
+    #define ROOM_WINDOW_TERM
   `;
   shader.fragmentShader =
     declaration +
@@ -104,9 +191,15 @@ function install(material, key, hook) {
   const prior = material.customProgramCacheKey();
   material.onBeforeCompile = function (shader, renderer) {
     compile.call(this, shader, renderer);
-    shader.fragmentShader = sunAperture + shader.fragmentShader;
+    shader.fragmentShader = sunAperture + common + shader.fragmentShader;
     hook(shader);
-    if (material.normalMap) microRelief(shader);
+    if (material.normalMap) {
+      microRelief(shader);
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <lights_physical_fragment>',
+        normalVariance + '#include <lights_physical_fragment>'
+      );
+    }
   };
   material.customProgramCacheKey = () => prior + '-room-source-' + key;
   material.needsUpdate = true;

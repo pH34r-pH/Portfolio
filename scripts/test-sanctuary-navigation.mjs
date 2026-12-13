@@ -26,8 +26,12 @@ assert.equal(gaze(0, 1.4, 1), false);
 assert.equal(below.visible, false, 'the room blocks traffic behind the camera');
 assert.equal(gaze(0, 1.4, -4), true);
 assert.equal(below.visible, false, 'skyline is visible with street below frame');
-assert.equal(gaze(0, 0, -2.5), true);
+// Look at the projected lane on the ground, then below it. With a 44°
+// lens aimed 54° down the real street has already passed above the frame.
+assert.equal(gaze(...below.from.toArray()), true);
 assert.equal(below.visible, true, 'street returns on looking down');
+assert.equal(gaze(0, 0, -2.5), true);
+assert.equal(below.visible, false, 'a steep view clips the road above the frame');
 assert.equal(gaze(0, 1.4, 1), false);
 assert.equal(below.visible, false);
 

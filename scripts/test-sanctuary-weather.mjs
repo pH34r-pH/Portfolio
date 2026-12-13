@@ -5,7 +5,7 @@ import {
   WEATHER_PRESETS,
   mapWmoCodeToPresetIndex,
 } from '../site/experimental/src/v2/weatherSystem.js';
-import { plateToWorld } from '../site/experimental/src/v2/shinjuku.js';
+import { CITY, platePixel, streetPoint } from '../site/experimental/src/v2/cityProjection.js';
 import { bookBinding } from '../site/experimental/src/v2/bookBinding.js';
 
 // Atlas integrity and per-receiver contribution. A lost or black source can
@@ -54,15 +54,13 @@ assert.ok(Math.abs(climate(30) - climate(120)) < 0.015);
 [0, 3, 48, 63, 95, 75].forEach((code, idx) => assert.equal(mapWmoCodeToPresetIndex(code), idx));
 assert.equal(WEATHER_PRESETS.length, 6);
 
-// Invert the exterior projection across every lane, including the portion
-// below the normal field where photo coordinates compress towards the sill.
+// All lanes must register with the source AND lie on one metric plane.
 for (const x of [0.13, 0.5, 0.92]) {
   for (const y of [0.665, 0.78, 0.83, 0.88, 0.95, 0.988]) {
-    const p = plateToWorld(x, y);
-    const u = 0.5 + Math.atan2(p.x, -p.z - 1.8) / (Math.PI * 0.96);
-    const slope = (1.34 - p.y) / Math.hypot(p.x, p.z + 1.8);
-    const v = 0.43 + (((0.9 * 26) / 44) * Math.atan(1.23 * slope)) / 1.23;
-    assert.ok(Math.hypot(u - x, v - y) < 1e-6);
+    const p = streetPoint(x, y);
+    const [u,v] = platePixel([p.x,p.y,p.z]);
+    assert.ok(Math.abs(p.y - (CITY.eye - CITY.drop)) < 1e-9);
+    assert.ok(Math.hypot(u / CITY.width - x, v / CITY.height - y) < 1e-6);
   }
 }
 

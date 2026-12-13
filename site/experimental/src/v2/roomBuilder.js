@@ -18,8 +18,7 @@ import { lightLibrary } from './bookLight.js';
  */
 
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
-import { WINDOW_WEATHER } from './windowWeather.js';
-import { TRIPOD_LENS_POS } from './cameraTripod.js';
+import { WINDOW_GLASS_VS, WINDOW_GLASS_FS } from './windowPane.js';
 import { addKotatsuTop } from './kotatsu.js';
 import { addArchitectLamp } from './architectLamp.js';
 import { interimRedwood } from './domotoProxy.js';
@@ -30,6 +29,140 @@ import { attachRoomSources } from './roomSources.js';
 import { addKotatsuQuilt } from './kotatsuQuilt.js';
 import { finishCarpet } from './textileFinish.js';
 import { createBeveledBox } from './geoUtils.js';
+import { BOOKCASE, STAND, HALL, hallRadiance } from './roomGeometrySpec.js';
+import { PHOTOMETRY, RESIDUAL_AO_STRENGTH } from './sourceBalance.js';
+
+// ---------------------------------------------------------------------------
+// Tactile response. Each finish chains the material's existing
+// onBeforeCompile and extends its program cache key, so hook order and the
+// composed keys of every earlier finish are preserved. All variation is
+// procedural in world space: no texture, sampler or material permutation.
+const tactileNoise = /* glsl */ `
+#ifndef TACTILE_NOISE
+#define TACTILE_NOISE
+  float tactileHash(vec3 p) {
+    p = fract(p * .1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+  }
+  float tactileNoise(vec3 p) {
+    vec3 i = floor(p), f = fract(p);
+    f = f * f * (3. - 2. * f);
+    return mix(mix(mix(tactileHash(i), tactileHash(i + vec3(1,0,0)), f.x),
+                   mix(tactileHash(i + vec3(0,1,0)), tactileHash(i + vec3(1,1,0)), f.x), f.y),
+               mix(mix(tactileHash(i + vec3(0,0,1)), tactileHash(i + vec3(1,0,1)), f.x),
+                   mix(tactileHash(i + vec3(0,1,1)), tactileHash(i + vec3(1,1,1)), f.x), f.y), f.z);
+  }
+#endif
+`;
+const tactilePoint = 'vec3 tactileP = cameraPosition - vViewPosition * mat3(viewMatrix);';
+
+// Insert after the metalness chunk, where diffuseColor, roughnessFactor and
+// metalnessFactor all exist. Leave a shader without the anchor untouched.
+export function addTactile(material, key, body) {
+  if (!material || material.userData.tactile) return material;
+  material.userData.tactile = key;
+  const prior = material.onBeforeCompile;
+  const priorKey = material.customProgramCacheKey();
+  const anchor = '#include <metalnessmap_fragment>';
+  material.onBeforeCompile = function (shader, renderer) {
+    prior.call(this, shader, renderer);
+    if (!shader.fragmentShader.includes(anchor)) return;
+    shader.fragmentShader =
+      tactileNoise +
+      shader.fragmentShader.replace(anchor, `${anchor}
+      {
+        ${tactilePoint}
+        ${body}
+        roughnessFactor = clamp(roughnessFactor, .04, 1.);
+        metalnessFactor = clamp(metalnessFactor, 0., 1.);
+      }`);
+  };
+  material.customProgramCacheKey = () => priorKey + '-tactile-' + key;
+  material.needsUpdate = true;
+  return material;
+}
+
+// Walnut: per-board oil uptake, burnished arrises and a grain-aligned
+// sheen. Boards are ~14 cm wide; edges show as a change of the normal.
+export const walnutTactile = /* glsl */ `
+  float boardOil = tactileNoise(tactileP * vec3(7.,1.3,7.));
+  float pores = tactileNoise(tactileP * vec3(160.,9.,160.));
+  // The shading normal is not built yet at this chunk; the interpolated
+  // vertex normal turns across the bevels.
+  #ifdef FLAT_SHADED
+    float arris = 0.;
+  #else
+    float arris = clamp(length(fwidth(vNormal)) * 6., 0., 1.);
+  #endif
+  diffuseColor.rgb *= .94 + .1 * boardOil - .035 * pores;
+  roughnessFactor += .07 * (boardOil - .5) + .05 * pores - .1 * arris;
+`;
+// Honed slate: polish where the tray and hands rest, sparse fine scratches.
+export const stoneTactile = /* glsl */ `
+  vec2 rel = tactileP.xz - vec2(${STAND.x}, ${STAND.z});
+  float polish = 1. - smoothstep(.06, .2, length(rel * vec2(1., 1.35)));
+  vec2 scratchAxis = vec2(.83, .56);
+  float track = abs(fract(dot(tactileP.xz, scratchAxis) * 230. + 7. * tactileNoise(tactileP * 23.)) - .5);
+  float scratch = (1. - smoothstep(.0, .06, track)) * step(.74, tactileNoise(tactileP * vec3(31.,1.,31.)));
+  scratch *= 1. - smoothstep(.0, 1.5, length(fwidth(tactileP.xz)) * 230.);
+  diffuseColor.rgb *= 1. + .035 * scratch;
+  roughnessFactor -= .09 * polish + .06 * scratch;
+`;
+// Loop-pile carpet: brushed lanes, a worn path from the door to the desk
+// and the kotatsu, and compression under the zabuton.
+export const carpetTactile = /* glsl */ `
+  vec2 fp = tactileP.xz;
+  float lane = tactileNoise(vec3(fp.x * 3.1 + fp.y * .4, 0., fp.y * .7));
+  vec2 door = vec2(1.45, 1.32), seat = vec2(0., .02), lounge = vec2(.72, .55);
+  vec2 a = fp - door, b = seat - door;
+  float path = length(a - b * clamp(dot(a,b)/dot(b,b), 0., 1.));
+  vec2 c = lounge - door;
+  path = min(path, length(a - c * clamp(dot(a,c)/dot(c,c), 0., 1.)));
+  float worn = (1. - smoothstep(.12, .42, path)) * (.55 + .45 * tactileNoise(vec3(fp * 6., 3.)));
+  float pressed = 1. - smoothstep(.0, .05, length(max(abs(fp - vec2(0., .14)) - vec2(.24, .22), 0.)));
+  diffuseColor.rgb *= (.95 + .1 * lane) * (1. + .08 * worn + .05 * pressed);
+  roughnessFactor -= .05 * worn + .04 * pressed;
+`;
+// Kotatsu cover: asymmetric secondary compression creases from the four
+// corners where the top board pins the quilt, tighter along the hem.
+export const clothTactile = /* glsl */ `
+  vec2 local = tactileP.xz - vec2(.72, 1.12);
+  vec2 corner = abs(local) - vec2(.5);
+  float reach = length(max(corner, 0.)) + .0001;
+  float fan = atan(corner.y, corner.x) * 5.3 + 1.7 * sign(local.x) + .9 * sign(local.y);
+  float crease = pow(abs(sin(fan + 3. * tactileNoise(tactileP * 9.))), 6.) * exp(-reach * 7.);
+  float hem = (1. - smoothstep(.02, .2, tactileP.y)) * (.6 + .4 * tactileNoise(tactileP * vec3(13.,1.,13.)));
+  diffuseColor.rgb *= 1. - .1 * crease - .04 * hem;
+  roughnessFactor += .04 * crease;
+`;
+// Brushed aluminium: hand polish on the lever, faint bloom near the sill
+// where condensation sits. Oxide reduces the metallic response locally.
+export const metalTactile = /* glsl */ `
+  float hand = 1. - smoothstep(.02, .09, length(tactileP - vec3(1.75, .98, 1.36)));
+  float damp = (1. - smoothstep(.04, .32, tactileP.y)) * step(abs(tactileP.x), 1.79) * tactileNoise(tactileP * 40.);
+  roughnessFactor -= .12 * hand;
+  metalnessFactor -= .3 * damp;
+  diffuseColor.rgb *= 1. - .12 * damp;
+`;
+// Cotton rag mount and print: off-white fibre tone that fades with the
+// footprint of a pixel, and a slightly glossier pressed surface.
+export const paperTactile = /* glsl */ `
+  float fibre = tactileNoise(tactileP * 900.) - .5;
+  float visible = 1. - smoothstep(.2, 1., length(fwidth(tactileP)) * 900.);
+  float cloud = tactileNoise(tactileP * 28.) - .5;
+  diffuseColor.rgb *= 1. + .06 * fibre * visible + .03 * cloud;
+  diffuseColor.rgb *= vec3(1., .995, .985);
+  roughnessFactor -= .05 * visible;
+`;
+
+// Room emitters at night. Daytime exposure scales them with the hall
+// lights (sourceBalance's `artificial`), so the visible hallway, coves and
+// shelf strips stay tied to the light they cast.
+export const EMITTER_NIGHT = Object.freeze({
+  artificial: 1,
+  hallRadiance: hallRadiance(PHOTOMETRY.hall / PHOTOMETRY.meterArtificial),
+});
 
 /**
  * Generates a realistic blurred corporate hallway depth texture seen through
@@ -105,215 +238,13 @@ export const ROOM_H = 2.95; // 9.7 ft executive high-rise ceiling
 const HALF_W = ROOM_W * 0.5;
 const HALF_D = ROOM_D * 0.5;
 
-const WINDOW_GLASS_VS = /* glsl */ `
-varying vec2 vUv;
-varying vec3 vWorldPos;
-void main() {
-  vUv = uv;
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  vWorldPos = wp.xyz;
-  gl_Position = projectionMatrix * viewMatrix * wp;
-}
-`;
-
-const WINDOW_GLASS_FS = /* glsl */ `
-precision highp float;
-varying vec2 vUv;
-varying vec3 vWorldPos;
-
-uniform float uTime;
-uniform float uNightVis;
-uniform float uRainAmt;
-uniform float uWind;
-uniform float uFilm;
-uniform float uSnowAmt;
-uniform float uFogAmt;
-uniform int uCameraShape;
-uniform float uRingLight;
-uniform vec3 uTripod;
-uniform sampler2D uRefractTex;
-uniform vec2 uResolution;
-
-float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-
-float sdBox2(vec2 p, vec2 b) {
-  vec2 d = abs(p) - b;
-  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
-}
-
-float sdRoundBox2(vec2 p, vec2 b, float r) {
-  return sdBox2(p, b - vec2(r)) - r;
-}
-
-float sdSeg2(vec2 p, vec2 a, vec2 b) {
-  vec2 pa = p - a, ba = b - a;
-  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
-  return length(pa - ba * h);
-}
-
-${WINDOW_WEATHER}
-
-void main() {
-  vec3 col = vec3(0.0);
-  float pixelSize = max(length(dFdx(vWorldPos)),length(dFdy(vWorldPos)));
-  vec3 incoming = normalize(vWorldPos-cameraPosition);
-  vec3 reflected = vec3(incoming.xy,-incoming.z);
-  vec2 dir = reflected.xy / max(.01,reflected.z);
-  vec2 baseP = vWorldPos.xy + dir * (uTripod.z-vWorldPos.z) - uTripod.xy;
-  float fresnel = pow(1.-clamp(reflected.z,0.,1.),5.);
-  float alpha = .023+.19*fresnel;
-
-  // 1. Subtle architectural double-pane nighttime interior reflection + tripod camera/phone ghost
-  if (uNightVis > 0.06) {
-    float nv = smoothstep(0.06, 0.96, uNightVis);
-    // Project the reflected ray onto the architectural light sources.
-    vec2 lampRay = vWorldPos.xy + dir*(-.18-vWorldPos.z) - vec2(-1.24,1.18);
-    float lamp = exp(-dot(lampRay,lampRay)*9.);
-    vec2 hallHit = vWorldPos.yz + reflected.yz*(1.83-vWorldPos.x)/max(.001,reflected.x);
-    float hall = 1.-smoothstep(-.04,.11,sdBox2(hallHit-vec2(1.4,.19),vec2(1.29,.59)));
-    col += vec3(.91,.56,.31) * lamp * .73 * nv;
-    col += vec3(.55,.65,.80) * hall * (.49+.48*fresnel) * nv;
-    alpha += (.044*hall+.054*lamp)*nv;
-
-    // Double-pane ghost reflection of the user's phone/camcorder on a slim carbon tripod
-    for (int pane = 0; pane < 2; pane++) {
-      vec2 cp = baseP - (pane == 0 ? vec2(0.0) : dir * .022);
-      float pw = pane == 0 ? 1.0 : 0.30;
-
-      // Slim tripod legs
-      vec2 mount = vec2(-.42,-.22);
-      float dLegL = sdSeg2(cp, mount, vec2(-.634,-.93)) - .009;
-      float dLegC = sdSeg2(cp, mount, vec2(-.291,-.93) + .338*dir) - .009;
-      float dLegR = sdSeg2(cp, mount, vec2(-.291,-.93) - .338*dir) - .009;
-      float head = sdRoundBox2(cp - vec2(0.,-.082), vec2(.026,.044),.005);
-      float dHead = min(head,sdBox2(cp+vec2(.344,.12),vec2(.36,.016)));
-      float dTrip = min(min(dLegL, dLegR), min(dLegC, dHead));
-      float tripRim = smoothstep(0.007, 0.001, abs(dTrip));
-      vec3 rimCol = mix(vec3(0.35, 0.22, 0.12), vec3(0.20, 0.36, 0.56), smoothstep(-0.08, 0.08, cp.x));
-      col += rimCol * tripRim * 0.14 * pw * nv;
-      alpha += smoothstep(0.006, 0.0, dTrip) * 0.08 * pw * nv;
-
-      float bodyMask = 0.0;
-      float bodyEdge = 0.0;
-      vec3 details = vec3(0.0);
-
-      if (uCameraShape == 0) {
-        // HD Camcorder
-        float dBody = sdRoundBox2(cp - vec2(0.008, 0.004), vec2(0.075, 0.050), 0.011);
-        float dLens = length(cp - vec2(0.012, 0.006)) - 0.032;
-        float dLcd  = sdRoundBox2(cp - vec2(-0.095, 0.008), vec2(0.030, 0.025), 0.004);
-        bodyMask = smoothstep(0.006, 0.0, min(dBody, dLcd));
-        bodyEdge = smoothstep(0.006, 0.001, abs(dBody));
-        details += vec3(0.18, 0.42, 0.72) * smoothstep(0.006, 0.001, abs(dLens)) * 0.34;
-        float recLed = exp(-dot(cp - vec2(0.055, 0.032), cp - vec2(0.055, 0.032)) * 4500.0);
-        details += vec3(1.2, 0.12, 0.08) * recLed * (0.55 + 0.45 * sin(uTime * 3.0)) * 0.55;
-      } else if (uCameraShape == 1) {
-        // Galaxy S26 Ultra
-        float dPhone = sdRoundBox2(cp - vec2(0.0, 0.032), vec2(0.050, 0.098), 0.005);
-        bodyMask = smoothstep(0.006, 0.0, dPhone);
-        bodyEdge = smoothstep(0.006, 0.001, abs(dPhone));
-        vec2 lenses[5];
-        lenses[0] = vec2(-0.022, 0.096);
-        lenses[1] = vec2(-0.022, 0.062);
-        lenses[2] = vec2(-0.022, 0.028);
-        lenses[3] = vec2( 0.010, 0.078);
-        lenses[4] = vec2( 0.010, 0.044);
-        for (int i = 0; i < 5; i++) {
-          float rad = i < 3 ? 0.0115 : 0.0068;
-          float dl = length(cp - lenses[i]) - rad;
-          float glint = exp(-dot(cp - (lenses[i] + vec2(-0.002, 0.002)), cp - (lenses[i] + vec2(-0.002, 0.002))) * 16000.0);
-          details += vec3(0.24, 0.42, 0.68) * smoothstep(0.0045, 0.0008, abs(dl)) * 0.36 + vec3(0.95, 0.78, 0.56) * glint * 0.48;
-        }
-      } else if (uCameraShape == 2) {
-        // iPhone Pro
-        float dPhone = sdRoundBox2(cp - vec2(0.0, 0.030), vec2(0.048, 0.094), 0.016);
-        float dPlat  = sdRoundBox2(cp - vec2(-0.014, 0.078), vec2(0.026, 0.028), 0.006);
-        bodyMask = smoothstep(0.006, 0.0, dPhone);
-        bodyEdge = smoothstep(0.006, 0.001, abs(dPhone)) + smoothstep(0.004, 0.0008, abs(dPlat)) * 0.45;
-        vec2 lenses[3];
-        lenses[0] = vec2(-0.024, 0.090);
-        lenses[1] = vec2(-0.024, 0.064);
-        lenses[2] = vec2(-0.002, 0.077);
-        for (int i = 0; i < 3; i++) {
-          float dl = length(cp - lenses[i]) - 0.0105;
-          details += vec3(0.26, 0.44, 0.68) * smoothstep(0.0045, 0.0008, abs(dl)) * 0.40;
-        }
-      } else {
-        // Pixel Pro
-        float dPhone = sdRoundBox2(cp - vec2(0.0, 0.030), vec2(0.048, 0.094), 0.014);
-        float dVisor = sdRoundBox2(cp - vec2(0.0, 0.078), vec2(0.046, 0.016), 0.009);
-        bodyMask = smoothstep(0.006, 0.0, dPhone);
-        bodyEdge = smoothstep(0.006, 0.001, abs(dPhone));
-        details += vec3(0.32, 0.38, 0.46) * smoothstep(0.004, 0.0005, abs(dVisor)) * 0.46;
-        details += vec3(0.22, 0.46, 0.74) * (
-          smoothstep(0.004, 0.0008, abs(length(cp - vec2(-0.016, 0.078)) - 0.008)) +
-          smoothstep(0.004, 0.0008, abs(length(cp - vec2( 0.014, 0.078)) - 0.008))
-        ) * 0.42;
-      }
-
-      col += (rimCol * bodyEdge * 0.24 + details * 0.42) * pw * nv;
-      alpha += (bodyMask * 0.11 + bodyEdge * 0.16) * pw * nv;
-
-      // V12 Glowing LED Ring Light double-pane reflection right around the camera/phone silhouette!
-      if (uRingLight > 0.01) {
-        vec2 ringCenter = (uCameraShape == 0) ? vec2(0.012, 0.008) : vec2(0.0, 0.064);
-        float ringD = abs(length(cp - ringCenter) - 0.088);
-        float ringCore = smoothstep(0.014, 0.003, ringD);
-        float ringHalo = exp(-ringD * 22.0) * 0.36;
-        vec3 ringCol = vec3(1.18, 1.12, 1.04) * (ringCore * 0.85 + ringHalo) * uRingLight * pw * (0.28 + 0.72 * nv);
-        col += ringCol;
-        alpha += (ringCore * 0.34 + ringHalo * 0.14) * uRingLight * pw * (0.35 + 0.65 * nv);
-      }
-    }
-  } else if (uRingLight > 0.01) {
-    // Even during daytime, a bright camera-mounted LED ring light casts a subtle ghost ring on double-pane glass!
-    vec2 ringCenter = (uCameraShape == 0) ? vec2(0.012, 0.008) : vec2(0.0, 0.064);
-    float ringD = abs(length(baseP - ringCenter) - 0.088);
-    float ringCore = smoothstep(0.014, 0.003, ringD);
-    col += vec3(1.0, 0.96, 0.90) * ringCore * 0.24 * uRingLight;
-    alpha += ringCore * 0.12 * uRingLight;
-  }
-
-  if (uFilm > .02) wetGlass(vWorldPos.xy,pixelSize,col,alpha);
-  if (uSnowAmt > .02 || uFogAmt > .36) condensation(vUv,col,alpha);
-
-  // 4. V10 Subtle Real-World Window Imperfections (faint skin-oil smudges, mineral water spots & squeegee streaks!)
-  // Whisper-subtle straight-on; catches warm lamp glare & grazing Tokyo skyline light naturally!
-  float palmSmudge1 = exp(-dot((vUv - vec2(0.31, 0.44)) * vec2(11.0, 15.0), (vUv - vec2(0.31, 0.44)) * vec2(11.0, 15.0)));
-  float fingerSmudge2 = exp(-dot((vUv - vec2(0.67, 0.36)) * vec2(16.0, 19.0), (vUv - vec2(0.67, 0.36)) * vec2(16.0, 19.0)));
-  float smGrain = 0.65 + 0.35 * sin(vUv.x * 165.0 + sin(vUv.y * 120.0) * 1.4) * cos(vUv.y * 140.0);
-  // Subtle diagonal window-washer squeegee micro-streaks across upper glass
-  float squeegee = pow(0.5 + 0.5 * sin((vUv.x * 2.4 + vUv.y * 0.9) * 38.0 + hash21(floor(vUv * 40.0)) * 0.35), 7.0) * 0.028;
-  // Faint dried mineral water-spot rings near lower glazing sill (vUv.y < 0.18)
-  vec2 spotCell = floor(vUv * vec2(42.0, 26.0));
-  vec2 spotLocal = fract(vUv * vec2(42.0, 26.0)) - 0.5;
-  float spotSeed = hash21(spotCell);
-  float spotRing = (1.-smoothstep(.013,.047,abs(length(spotLocal) - .22)))
-    * step(.84,spotSeed) * (1.-smoothstep(.03,.22,vUv.y));
-  float smudgeMask = (palmSmudge1 * 0.085 + fingerSmudge2 * 0.065) * smGrain + squeegee + spotRing * 0.055;
-  // Residue veils reflected shapes. Make it visible mainly around a
-  // bright reflection or at grazing incidence, and inhibit it under water.
-  float glare = smoothstep(.014,.33,dot(col,vec3(.213,.715,.072)));
-  float veil = smudgeMask * (.12+.88*max(glare,fresnel))*(1.-.7*uFilm);
-  vec3 haze = vec3(.68,.76,.86)*(.24+.51*(1.-uNightVis)+.32*glare);
-  col = mix(col,haze,veil);
-  alpha += veil*.55;
-
-  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.76));
-}
-`;
-
 /**
  * Builds a coast redwood study in a stoneware tray on a low slate plinth.
  */
 function buildBonsaiDisplay(textures) {
   const stand = new THREE.Group();
-  stand.position.set(-1.32, 0, -0.78);
-  stand.rotation.y = 0.33;
+  stand.position.set(STAND.x, 0, STAND.z);
+  stand.rotation.y = STAND.yaw;
 
   // Low honed slate display table (H = 0.28m) with beveled architectural edges
   const stoneMat = new THREE.MeshPhysicalMaterial({
@@ -326,10 +257,11 @@ function buildBonsaiDisplay(textures) {
     metalness: 0,
   });
   stoneMat.onBeforeCompile = mineralFinish;
+  addTactile(stoneMat, 'slate', stoneTactile);
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x262b33, roughnessMap: coating, roughness: .53 });
 
-  const tableTop = new THREE.Mesh(createBeveledBox(0.64, 0.044, 0.50, 0.006, 2), stoneMat);
-  tableTop.position.y = 0.26;
+  const tableTop = new THREE.Mesh(createBeveledBox(...STAND.top, 0.006, 2), stoneMat);
+  tableTop.position.y = STAND.topY;
   tableTop.castShadow = true;
   tableTop.receiveShadow = true;
   stand.add(tableTop);
@@ -508,7 +440,7 @@ function buildZenSandGarden(textures) {
 function buildRealBookcase(textures) {
   const bc = new THREE.Group();
   bc.name = 'Executive library';
-  bc.position.set(HALF_W - 0.17, 0, -1.12);
+  bc.position.set(BOOKCASE.x, 0, BOOKCASE.z);
   bc.rotation.y = -Math.PI / 2; // Faces into the room (-X)
 
   const woodMat = new THREE.MeshPhysicalMaterial({
@@ -522,8 +454,9 @@ function buildRealBookcase(textures) {
     clearcoat: 0.05,
     clearcoatRoughness: 0.56,
   });
+  addTactile(woodMat, 'walnut', walnutTactile);
 
-  const bcW = 1.12, bcH = 2.48, bcD = 0.30;
+  const bcW = BOOKCASE.width, bcH = BOOKCASE.height, bcD = BOOKCASE.depth;
   // Back panel + beveled side uprights + shelves
   const back = new THREE.Mesh(new THREE.BoxGeometry(bcW - .072, bcH, 0.022), woodMat);
   back.position.set(0, bcH * 0.5, -bcD * 0.5 + 0.011);
@@ -552,6 +485,8 @@ function buildRealBookcase(textures) {
 
   // Subtle warm shelf LED strips tucked under upper shelves
   const ledMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 0.98, 0.58) });
+  ledMat.userData.nightColor = ledMat.color.clone();
+  bc.userData.emitters = [ledMat];
   for (let i = 1; i < shelfYs.length; i++) {
     const strip = new THREE.Mesh(new THREE.BoxGeometry(bcW - 0.09, 0.006, 0.008), ledMat);
     strip.position.set(0, shelfYs[i] - 0.017, bcD * 0.38);
@@ -559,7 +494,9 @@ function buildRealBookcase(textures) {
   }
 
   addShelfAccents(bc, shelfYs, woodMat);
-  return fillBooks(bc, shelfYs, woodMat);
+  const library = fillBooks(bc, shelfYs, woodMat);
+  if (library && typeof library === 'object') library.emitters = [ledMat];
+  return library;
 }
 
 // Reserve the same footprints as the baked bookends. At reading
@@ -591,6 +528,15 @@ function addShelfAccents(bc, shelfYs, woodMat) {
   accent(new THREE.LatheGeometry(profile.map(([x,y])=>new THREE.Vector2(x,y)),64), glaze,.265,stack+.096,.042);
 }
 
+// The mount board and the print are paper; the frame is walnut.
+function tactileGallery(group) {
+  group?.traverse?.(({ material }) => {
+    if (!material?.isMeshStandardMaterial || material.transparent) return;
+    if (material.metalness === 0 && material.roughness >= 0.85) addTactile(material, 'paper', paperTactile);
+    else if (material.metalness === 0 && material.map && material.roughness < 0.85) addTactile(material, 'walnut', walnutTactile);
+  });
+}
+
 function celadon(shader) {
   // The coating pools at the shoulder and runs thin at the rim of the
   // vessel. Keep the foot unglazed and the kiln speckles below the glass.
@@ -601,12 +547,32 @@ function celadon(shader) {
     float lip = smoothstep(.57,.67,h)*(1.-smoothstep(.72,.8,h));
     float pool = .5+.29*sin(7.*turn+3.*h)+.21*sin(19.*turn+7.*h);
     diffuseColor.rgb *= .96+.34*lip+.74*(texelRoughness.g-.88)-.22*pool;
+    // Thick glaze reads deeper and greener; thin glaze at the rim and the
+    // breaking edge above the foot lets the clay body warm through.
+    float thickness = clamp(.55+.45*pool-.5*lip+.35*smoothstep(.134,.2,h)*(1.-smoothstep(.2,.3,h)), 0., 1.);
+    diffuseColor.rgb *= mix(vec3(1.06,1.02,.94), vec3(.9,.97,.95), thickness);
+    float breakEdge = smoothstep(.12,.134,h)*(1.-smoothstep(.134,.16,h));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.33,.2,.12), .35*breakEdge);
     diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.19,.109,.068),foot);
-    roughnessFactor += .37*foot;
+    roughnessFactor += .37*foot + .035*(1.-thickness);
     #include <lights_physical_fragment>
     material.clearcoat *= (1.-foot)*(.75+.25*pool);
-    material.clearcoatRoughness += .042*lip;
+    material.clearcoatRoughness += .042*lip + .03*(1.-thickness);
   `);
+}
+
+// Visible emitters follow the same exposure as the light they cast. Call
+// the returned function with sourceBalance(); without it the emitters keep
+// their night balance. Returns the frosted pane's radiance for `lights.hall`.
+function roomEmitters(basic, pane) {
+  return function updateLighting(lights = {}) {
+    const artificial = Number.isFinite(lights.artificial) ? lights.artificial : EMITTER_NIGHT.artificial;
+    for (const m of basic) {
+      if (m?.userData.nightColor) m.color.copy(m.userData.nightColor).multiplyScalar(artificial);
+    }
+    pane.emissiveIntensity = pane.userData.nightEmissive * artificial;
+    return hallRadiance(Number.isFinite(lights.hall) ? lights.hall : PHOTOMETRY.hall / PHOTOMETRY.meterArtificial);
+  };
 }
 
 export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initialResolution) {
@@ -659,7 +625,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     roughness: 0.49,
     roughnessMap: coating,
   });
-  const brightAlumMat = brushedFinish('aluminium');
+  const brightAlumMat = addTactile(brushedFinish('aluminium'), 'aluminium', metalTactile);
 
   // Left Wall (-X)
   const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_D, ROOM_H), wallMat);
@@ -690,6 +656,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
 
   // Subtle recessed architectural ceiling coves (warm dim ambient light strips)
   const coveMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.05, 0.78, 0.48) });
+  coveMat.userData.nightColor = coveMat.color.clone();
   for (const cx of [-0.92, 0.92]) {
     const cove = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.015, 2.2), coveMat);
     cove.position.set(cx, ROOM_H - 0.012, 0.0);
@@ -719,7 +686,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     room.add(mullion);
   }
 
-  // Physical Glass Pane with Raindrops/Rivulets + Double-Pane Nighttime Tripod Reflection!
+  // The pane adds reflected radiance and attenuates the view beyond it.
   const windowGlassUniforms = {
     uTime: { value: 0 },
     uNightVis: { value: 1.0 },
@@ -730,7 +697,6 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     uFogAmt: { value: 0.0 },
     uCameraShape: { value: 0 },
     uRingLight: { value: 0.0 },
-    uTripod: { value: TRIPOD_LENS_POS },
     uRefractTex: { value: refractTex },
     uResolution: { value: initialResolution.clone() },
   };
@@ -738,6 +704,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     vertexShader: WINDOW_GLASS_VS,
     fragmentShader: WINDOW_GLASS_FS,
     uniforms: windowGlassUniforms,
+    premultipliedAlpha: true,
     transparent: true,
     depthWrite: false,
   });
@@ -779,7 +746,9 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   room.add(hallBackPlane);
 
   // Seal top, bottom, and side returns of the hallway alcove cleanly
+  hallAlcoveMat.userData.nightColor = hallAlcoveMat.color.clone();
   const hallReturnMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.68, 0.76, 0.88) });
+  hallReturnMat.userData.nightColor = hallReturnMat.color.clone();
   const hallReturnGeo = new THREE.PlaneGeometry(0.36, ROOM_H + 0.06);
   const hallSideL = new THREE.Mesh(hallReturnGeo, hallReturnMat);
   hallSideL.position.set(HALF_W + 0.16, ROOM_H * 0.5, hallZCenter - hallW * 0.5 - 0.02);
@@ -793,6 +762,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   hallCeil.rotation.x = Math.PI / 2;
   hallCeil.position.set(HALF_W + 0.16, ROOM_H - 0.01, hallZCenter);
   room.add(hallSideL, hallSideR, hallFloor, hallCeil);
+  for (const m of [hallFloor.material, hallCeil.material]) m.userData.nightColor = m.color.clone();
 
   // Acid-etched Frosted Glass Pane (full ceiling height, realistic diffused transmission & satin micro-normal!)
   const frostedMat = new THREE.MeshPhysicalMaterial({
@@ -807,6 +777,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     emissive: new THREE.Color(0x9cb8d4),
     emissiveIntensity: 0.18,
   });
+  frostedMat.userData.nightEmissive = frostedMat.emissiveIntensity;
   frostedMat.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
       float incidence = 1.-saturate(dot(normalize(vViewPosition),normal));
@@ -815,6 +786,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     `);
   };
   const frostedPane = new THREE.Mesh(new THREE.PlaneGeometry(hallW, ROOM_H - 0.08), frostedMat);
+  frostedPane.name = 'Frosted hallway pane';
   frostedPane.position.set(HALF_W - 0.004, ROOM_H * 0.5, hallZCenter);
   frostedPane.rotation.y = -Math.PI / 2;
   room.add(frostedPane);
@@ -832,7 +804,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
 
   // PERMANENT BRIGHT CORPORATE HALLWAY LIGHT SPILL INTO THE OFFICE!
   const hallwaySpot = new THREE.SpotLight(0xddeeff, 4.8, 5.8, Math.PI * 0.45, 0.68, 2);
-  hallwaySpot.position.set(HALF_W + 0.22, 2.02, hallZCenter);
+  hallwaySpot.position.set(...HALL.spot);
   hallwaySpot.target.position.set(-0.35, 0.0, 0.18);
   // The broad etched pane is integrated into the stationary visibility
   // atlas, independent of splat streaming or interactive shadow updates.
@@ -840,7 +812,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
 
   // Subtle floor light-spill glow gradient on the black corporate carpet directly beneath the frosted window
   const spillLight = new THREE.PointLight(0xd8ecff, 1.75, 3.4, 2);
-  spillLight.position.set(HALF_W - 0.24, 0.98, hallZCenter);
+  spillLight.position.set(...HALL.spill);
   room.add(spillLight);
 
   // SOLID WOOD OFFICE DOOR AT THE RIGHT EDGE OF THE ROOM (Z from +0.93 to +1.77 — NO window on door!)
@@ -856,6 +828,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     clearcoat: 0.14,
     clearcoatRoughness: 0.38,
   });
+  addTactile(doorWoodMat, 'walnut', walnutTactile);
   const doorW = 0.84, doorH = 2.24;
   const doorZ = HALF_D - doorW * 0.5 - 0.06;
 
@@ -905,9 +878,12 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   room.add(jamb);
   const indirect = applyRoomLighting({ floor, leftWall, rearWall, ceiling });
   finishCarpet(carpetMat);
+  addTactile(carpetMat, 'carpet', carpetTactile);
   finishConcrete({ leftWall, rearWall, right: [rWallFront, rWallPier, aboveDoor], ceiling });
   indirect.attachProp(addArchitectLamp(room, textures));
-  indirect.attachProp(addGallery(room, textures));
+  const gallery = addGallery(room, textures);
+  indirect.attachProp(gallery);
+  tactileGallery(gallery);
   indirect.attachProp(addKotatsuTop(room, textures));
   const architecture = room.children.filter(m => m.isMesh && !m.material.transparent && !m.material.alphaTest);
   const bookcase = buildRealBookcase(textures);
@@ -925,9 +901,17 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
 
   const quilt = addKotatsuQuilt(room, textures, cushionMat);
   indirect.attachProp(quilt);
+  quilt.traverse?.(({ material, name }) => {
+    if (material?.isMeshStandardMaterial && /cover|quilt/i.test(material.name || name || '')) addTactile(material, 'cloth', clothTactile);
+  });
   architecture.push(quilt);
   attachRoomSources(room, [floor, leftWall, rearWall]);
   lightLibrary(bookcase);
+
+  const updateLighting = roomEmitters(
+    [coveMat, hallAlcoveMat, hallReturnMat, hallFloor.material, hallCeil.material, ...(bookcase.emitters || [])],
+    frostedMat
+  );
 
   // Cull the live sand bed while retaining the lamp as a room light.
   function showFallback(tree, sand) {
@@ -941,9 +925,13 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
     indirect,
     windowGlass,
     windowGlassUniforms,
+    hallwayMap: blurredHallTex,
     ...zen,
     hallwaySpot,
     spillLight,
     showFallback,
+    updateLighting,
+    // Fraction of the camera's screen-space AO still required (Track B).
+    residualAoStrength: RESIDUAL_AO_STRENGTH,
   };
 }

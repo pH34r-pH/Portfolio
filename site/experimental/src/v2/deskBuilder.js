@@ -11,6 +11,7 @@ import { brushedFinish, makeSlabWear } from './surfaceWear.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createBeveledBox } from './geoUtils.js';
 import { dielectric } from './surfaceOptics.js';
+import { pedestalJoinery } from './casework.js';
 
 export const DESK_Y = 0.42;
 export const DESK_Z = -0.58;
@@ -50,39 +51,6 @@ function addDialCase(group, material, kind) {
   housing.castShadow = housing.receiveShadow = true;
   housing.userData.kind = kind;
   group.add(housing);
-}
-
-// Cut the two carcasses from different strips of veneer. On the exposed
-// ends of the uprights the grain runs vertically, along the stile.
-function addPedestals(group, material) {
-  for (const side of [-1, 1]) {
-    const px = side * 0.53;
-    // Keep the back, uprights, shelves and cornice flush at each joint.
-    for (const [x, y, z, w, h, d, bevel] of [
-      [px, 0.194, -0.36, 0.44, 0.316, 0.02, 0.002],
-      [px - 0.204, 0.194, 0.01, 0.032, 0.316, 0.72, 0.002],
-      [px + 0.204, 0.194, 0.01, 0.032, 0.316, 0.72, 0.002],
-      [px, 0.044, 0.01, 0.376, 0.016, 0.72, 0.002],
-      [px, 0.192, 0.01, 0.376, 0.014, 0.72, 0.002],
-      [px, 0.342, 0.01, 0.376, 0.016, 0.72, 0.002],
-      [px, 0.018, 0, 0.48, 0.036, 0.78, 0.004],
-      [px + side * 0.0075, 0.362, 0, 0.455, 0.02, 0.77, 0.003],
-      [px + side * 0.229, 0.19, 0, 0.018, 0.25, 0.62, 0.003],
-    ]) {
-      const geometry = createBeveledBox(w, h, d, bevel);
-      const { uv, normal } = geometry.attributes;
-      for (let i = 0; i < uv.count; i++) {
-        const stile = h > w && Math.abs(normal.getZ(i)) > 0.7;
-        const u = stile ? uv.getY(i) : uv.getX(i);
-        const v = stile ? -uv.getX(i) : uv.getY(i);
-        uv.setXY(i, u + 1.71 * x, v * 0.76 + 3.02 * y + x);
-      }
-      const plank = new THREE.Mesh(geometry, material);
-      plank.position.set(x, y, z);
-      plank.castShadow = plank.receiveShadow = true;
-      group.add(plank);
-    }
-  }
 }
 
 function createOrganicStoneGeometry() {
@@ -146,7 +114,8 @@ export function buildResoluteSittingDesk(textures) {
   deskGroup.position.set(0, 0, DESK_Z);
   group.add(deskGroup);
 
-  addPedestals(deskGroup, woodTrimMat);
+  const pedestals = pedestalJoinery(woodTrimMat);
+  deskGroup.add(pedestals);
 
   // The sitter faces -Z. Recess the relief just inside the rear uprights.
   const centerPanel = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.284, 0.038), darkGraniteCarvedMat);
@@ -456,6 +425,7 @@ export function buildResoluteSittingDesk(textures) {
     group,
     graniteMat,
     woodTrimMat,
+    pedestals,
     brassMat,
     titaniumMat,
     deskGroup,

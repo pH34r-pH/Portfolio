@@ -54,7 +54,7 @@
       <button id="btn-garden" class="hud-btn" type="button" title="Rake the zen garden (7)">Zen garden</button>
       <button id="btn-view" class="hud-btn" type="button" title="Switch room camera angle: Desk, Bonsai, Office, Zen Garden, Street (V)">VIEW: DESK</button>
       <button id="btn-weather" class="hud-btn" type="button" title="Sync real local weather via geolocation or cycle barometer (W)">WX: CLEAR</button>
-      <button id="btn-feed" class="hud-btn is-active" type="button" title="Switch camera feed mode: LIVE TOKYO remote cam vs HD HYPERREAL (F)">FEED: LIVE TOKYO</button>
+      <button id="btn-feed" class="hud-btn is-active" type="button" title="Cycle Live Tokyo, Professional and Unfiltered (F)" aria-keyshortcuts="F">Feed · Live Tokyo</button>
       <button id="btn-camera" class="hud-btn" type="button" title="Switch camera lens & window reflection (C)">CAM: HD CAM</button>
       <button id="btn-labels" class="hud-btn hud-desktop-only" type="button" title="Toggle diegetic 3D control labels: Hover-only vs Always visible (L)">LABELS: HOVER</button>
       <button id="btn-gyro" class="hud-btn" type="button" hidden title="Toggle subtle phone orientation parallax">GYRO: OFF</button>
@@ -62,6 +62,14 @@
       <button id="btn-autoplay" class="hud-btn hud-desktop-only" type="button" title="Toggle gentle automatic stream flow">FLOW: MANUAL</button>
       <button id="btn-pane" class="hud-btn is-active hud-desktop-only" type="button" title="Toggle contextual etched glass pane (G)">GLASS: OPEN</button>
       <button id="btn-sound" class="hud-btn is-active" type="button" title="Toggle procedural WebAudio foley">SOUND: ON</button>
+      <div class="district-sources">
+        Shinjuku adapted from MLIT Project PLATEAU
+        <a href="https://www.geospatial.jp/ckan/dataset/plateau-13104-shinjuku-ku-2023" target="_blank" rel="noopener">buildings</a>
+        and Kokusai Kogyo
+        <a href="https://www.geospatial.jp/ckan/dataset/plateau-tokyo23ku-geotiff-2020" target="_blank" rel="noopener">aerial imagery</a>
+        (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>).
+        Skyline photo by panayota (CC0).
+      </div>
     </div>
       </details>
     </div>
@@ -131,10 +139,10 @@
       <span>LIVE · CAM-04 // SHINJUKU-KU 45F</span>
     </div>
     <div class="osd-row osd-row-sub">
-      <span id="osd-jst">--:--:-- JST</span>
+      <span id="osd-jst">--:--:--</span>
       <span>·</span>
       <span id="osd-ae">AE +0.0 EV</span>
-      <span class="osd-desktop-only">· 4:2:0 · 50Hz · 42ms</span>
+      <span id="osd-signal" class="osd-desktop-only"></span>
     </div>
   </div>
 

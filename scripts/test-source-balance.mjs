@@ -38,10 +38,11 @@ assert.ok(tick().at(-1) > 0.06);
 const board = () => new THREE.MeshPhysicalMaterial({ normalMap: new THREE.Texture() });
 const woodTrimMat = board(),
   graniteMat = board(),
-  panel = board();
+  panel = board(),
+  pedestals = { material: board() };
 const deskGroup = { getObjectByName: () => ({ material: [null, null, null, null, panel] }) };
-shadeRecess({ woodTrimMat, graniteMat, deskGroup });
-for (const material of [woodTrimMat, graniteMat, panel]) {
+shadeRecess({ woodTrimMat, graniteMat, deskGroup, pedestals });
+for (const material of [woodTrimMat, graniteMat, panel, pedestals.material]) {
   const shader = { ...THREE.ShaderLib.physical, uniforms: {} };
   material.onBeforeCompile(shader);
   const code = shader.fragmentShader;
