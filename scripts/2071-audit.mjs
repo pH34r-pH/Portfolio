@@ -178,22 +178,25 @@ async function auditSearchDialog(page, hasPagefind, manifest) {
   }
 
   if (!hasPagefind) console.log("Pagefind result states not exercised: this exact site surface has no bundled /pagefind/pagefind.js index.");
+  await auditSearchDismissal(page, dialog, input);
+}
+
+async function auditSearchDismissal(page, dialog, input) {
   await page.goto(base + "/", { waitUntil: "domcontentloaded" });
   const close = page.getByRole("button", { name: "Close search" });
   const trigger = page.getByRole("button", { name: /Search/ });
-  if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) await trigger.tap();
-  else await trigger.click();
+  const coarse = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+  const activate = locator => coarse ? locator.tap() : locator.click();
+  await activate(trigger);
   await expect(dialog).toBeVisible();
   await expect(input).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
-  if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) await trigger.tap();
-  else await trigger.click();
+  await activate(trigger);
   await expect(dialog).toBeVisible();
   await expect(input).toBeFocused();
-  if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) await close.tap();
-  else await close.click();
+  await activate(close);
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
 }

@@ -39,12 +39,13 @@ async function localFilePreview() {
   page.on('requestfailed', request => failures.push(request.url()));
   page.on('pageerror', error => failures.push(error.message));
   try {
-    await page.goto(new URL('../site/index.html', import.meta.url).href);
+    const fileUrl = new URL('../site/index.html', import.meta.url).href;
+    await page.goto(fileUrl);
     await introduction(page, {local: true});
     await expect(page.locator('#introduction')).toHaveCSS('position', 'relative');
     await expect(page.locator('[data-background-toggle]')).toBeHidden();
     await page.locator('.intro-links a[href="#projects"]').press('Enter');
-    await expect(page).toHaveURL(/#projects$/);
+    await expect(page).toHaveURL(fileUrl + '#projects');
     await page.locator('img').evaluateAll(images => Promise.all(images.map(image => {
       image.loading = 'eager';
       return image.decode();
