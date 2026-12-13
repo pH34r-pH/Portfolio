@@ -1,0 +1,213 @@
+{
+  "schema_version": 1,
+  "kind": "brownfield-onboarding-record",
+  "repository": "pH34r-pH/Portfolio",
+  "baseline_revision": "3babf8a013ffb8b38775ee4a2cd512b670902209",
+  "areas": [
+    {
+      "feature_id": "publication-digest",
+      "paths": [
+        "scripts/digest_bundle.py"
+      ]
+    }
+  ],
+  "requirements": {
+    "publication-digest#DB-FR-001": {
+      "sources": [
+        {
+          "kind": "documentation",
+          "reference": "README.md"
+        },
+        {
+          "kind": "code",
+          "reference": "scripts/digest_bundle.py"
+        }
+      ]
+    },
+    "publication-digest#DB-FR-002": {
+      "sources": [
+        {
+          "kind": "documentation",
+          "reference": "README.md"
+        },
+        {
+          "kind": "code",
+          "reference": "scripts/digest_bundle.py"
+        }
+      ]
+    },
+    "publication-digest#DB-FR-003": {
+      "sources": [
+        {
+          "kind": "documentation",
+          "reference": "README.md"
+        },
+        {
+          "kind": "code",
+          "reference": "scripts/digest_bundle.py"
+        }
+      ]
+    },
+    "publication-digest#DB-FR-004": {
+      "sources": [
+        {
+          "kind": "documentation",
+          "reference": "README.md"
+        },
+        {
+          "kind": "code",
+          "reference": "scripts/digest_bundle.py"
+        }
+      ]
+    },
+    "publication-digest#DB-FR-005": {
+      "sources": [
+        {
+          "kind": "documentation",
+          "reference": "README.md"
+        },
+        {
+          "kind": "code",
+          "reference": "scripts/digest_bundle.py"
+        }
+      ]
+    },
+    "publication-digest#DB-FR-006": {
+      "sources": [
+        {
+          "kind": "documentation",
+          "reference": "scripts/test_digest_bundle.py::test_case_sensitive_component_order_matches_the_producer"
+        },
+        {
+          "kind": "code",
+          "reference": "scripts/digest_bundle.py"
+        }
+      ]
+    },
+    "publication-digest#DB-FR-007": {
+      "sources": [
+        {
+          "kind": "documentation",
+          "reference": "README.md"
+        },
+        {
+          "kind": "code",
+          "reference": "scripts/digest_bundle.py"
+        }
+      ]
+    },
+    "publication-digest#DB-FR-008": {
+      "sources": [
+        {
+          "kind": "documentation",
+          "reference": "README.md"
+        },
+        {
+          "kind": "code",
+          "reference": "scripts/digest_bundle.py"
+        }
+      ]
+    },
+    "publication-digest#DB-FR-009": {
+      "sources": [
+        {
+          "kind": "documentation",
+          "reference": "README.md"
+        },
+        {
+          "kind": "code",
+          "reference": "scripts/digest_bundle.py"
+        }
+      ]
+    },
+    "publication-digest#DB-SC-001": {
+      "sources": [
+        {
+          "kind": "documentation",
+          "reference": "build/publication-digest/tests.md"
+        }
+      ]
+    }
+  },
+  "known_defects": [],
+  "oracle": [
+    {
+      "case": "DB-001",
+      "requirements": [
+        "publication-digest#DB-FR-001",
+        "publication-digest#DB-SC-001"
+      ],
+      "expected_source": "accepted-spec"
+    },
+    {
+      "case": "DB-002",
+      "requirements": [
+        "publication-digest#DB-FR-002",
+        "publication-digest#DB-SC-001"
+      ],
+      "expected_source": "accepted-spec"
+    },
+    {
+      "case": "DB-003",
+      "requirements": [
+        "publication-digest#DB-FR-003",
+        "publication-digest#DB-SC-001"
+      ],
+      "expected_source": "accepted-spec"
+    },
+    {
+      "case": "DB-004",
+      "requirements": [
+        "publication-digest#DB-FR-004",
+        "publication-digest#DB-SC-001"
+      ],
+      "expected_source": "accepted-spec"
+    },
+    {
+      "case": "DB-005",
+      "requirements": [
+        "publication-digest#DB-FR-005",
+        "publication-digest#DB-SC-001"
+      ],
+      "expected_source": "accepted-spec"
+    },
+    {
+      "case": "DB-006",
+      "requirements": [
+        "publication-digest#DB-FR-006",
+        "publication-digest#DB-SC-001"
+      ],
+      "expected_source": "adopted-existing-test",
+      "reference": "scripts/test_digest_bundle.py::test_case_sensitive_component_order_matches_the_producer"
+    },
+    {
+      "case": "DB-007",
+      "requirements": [
+        "publication-digest#DB-FR-007",
+        "publication-digest#DB-SC-001"
+      ],
+      "expected_source": "accepted-spec"
+    },
+    {
+      "case": "DB-008",
+      "requirements": [
+        "publication-digest#DB-FR-008",
+        "publication-digest#DB-SC-001"
+      ],
+      "expected_source": "accepted-spec"
+    },
+    {
+      "case": "DB-009",
+      "requirements": [
+        "publication-digest#DB-FR-009",
+        "publication-digest#DB-SC-001"
+      ],
+      "expected_source": "accepted-spec"
+    }
+  ],
+  "acceptance": {
+    "state": "candidate"
+  },
+  "initial_gaps": [],
+  "spec_kit_layout": null
+}

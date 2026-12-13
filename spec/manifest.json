@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "documents": {
+    "portfolio/overview": {
+      "path": "index.md",
+      "role": "overview",
+      "normative_dependencies": [],
+      "assets": [],
+      "visibility": "public"
+    },
+    "portfolio/publication-digest": {
+      "path": "features/publication-digest/index.md",
+      "role": "feature",
+      "normative_dependencies": [],
+      "assets": [],
+      "visibility": "public"
+    }
+  },
+  "features": {
+    "publication-digest": {
+      "root": "portfolio/publication-digest"
+    }
+  },
+  "assets": {}
+}

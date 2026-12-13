@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "kind": "requirement-evidence",
+  "revision": "3babf8a013ffb8b38775ee4a2cd512b670902209",
+  "features": [
+    "publication-digest"
+  ],
+  "cases": {
+    "DB-001": {
+      "requirements": [
+        "publication-digest#DB-FR-001",
+        "publication-digest#DB-SC-001"
+      ]
+    },
+    "DB-002": {
+      "requirements": [
+        "publication-digest#DB-FR-002",
+        "publication-digest#DB-SC-001"
+      ]
+    },
+    "DB-003": {
+      "requirements": [
+        "publication-digest#DB-FR-003",
+        "publication-digest#DB-SC-001"
+      ]
+    },
+    "DB-004": {
+      "requirements": [
+        "publication-digest#DB-FR-004",
+        "publication-digest#DB-SC-001"
+      ]
+    },
+    "DB-005": {
+      "requirements": [
+        "publication-digest#DB-FR-005",
+        "publication-digest#DB-SC-001"
+      ]
+    },
+    "DB-006": {
+      "requirements": [
+        "publication-digest#DB-FR-006",
+        "publication-digest#DB-SC-001"
+      ]
+    },
+    "DB-007": {
+      "requirements": [
+        "publication-digest#DB-FR-007",
+        "publication-digest#DB-SC-001"
+      ]
+    },
+    "DB-008": {
+      "requirements": [
+        "publication-digest#DB-FR-008",
+        "publication-digest#DB-SC-001"
+      ]
+    },
+    "DB-009": {
+      "requirements": [
+        "publication-digest#DB-FR-009",
+        "publication-digest#DB-SC-001"
+      ]
+    }
+  },
+  "tasks": {},
+  "results": null
+}

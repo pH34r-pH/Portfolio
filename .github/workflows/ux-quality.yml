@@ -136,6 +136,16 @@ jobs:
       - name: Check scoped documentation diff
         if: ${{ steps.scope.outputs.review_scope == 'documentation' }}
         run: git diff --check '${{ github.event.pull_request.base.sha }}' '${{ github.event.pull_request.head.sha }}'
+      - name: Test the publication digest against its specification
+        run: python3 -m unittest discover -s scripts -p 'test_digest_bundle*.py' -v
+      - name: Specification layout and onboarding record
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/specified-tools"
+          "$RUNNER_TEMP/specified-tools/bin/python" -m pip install --disable-pip-version-check --no-input "specified-development-tools[authoring] @ git+https://github.com/pH34r-pH/specified-development@460e6e1a7199fc6383ade68c727a72e4a4fb8ee7"
+          "$RUNNER_TEMP/specified-tools/bin/specified-check-layout" --root .
+          "$RUNNER_TEMP/specified-tools/bin/specified-onboarding" onboarding.json --root .
 
   # Source-level checks: syntax, unit tests and the committed poster provenance. No bundle needed.
   checks:

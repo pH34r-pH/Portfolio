@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "label": "Overview",
+      "document": "portfolio/overview"
+    },
+    {
+      "label": "Publication digest",
+      "document": "portfolio/publication-digest"
+    }
+  ]
+}
