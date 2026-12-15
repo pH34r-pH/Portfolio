@@ -261,10 +261,10 @@ export const sunSampleGLSL = /* glsl */ `
 
 // Solar-disk projection through both faces of the steel frame. The
 // half-angle is 0.266 degrees. Grazing incidence stretches the disk.
-export function windowSunGLSL() {
+export function windowSunGLSL(name = 'windowSun') {
   const w = WINDOW;
   return /* glsl */ `
-  float windowSun(vec3 P, vec3 toSun) {
+  float ${name}(vec3 P, vec3 toSun) {
     if (toSun.z >= -.001) return 0.;
     vec2 slope = toSun.xy / -toSun.z;
     float distanceToGlass = max(0., P.z + ${f(-w.glassZ)});

@@ -1,6 +1,9 @@
 import { shadeRecess } from './deskOpening.js';
 import { sourceBalance } from './sourceBalance.js';
 import { createRoomAir } from './roomAir.js';
+import { skylineFlux } from './skylineLight.js';
+import { shadeOfficeExtras } from './roomSources.js';
+import { solarPosition, SUN_TARGET } from './roomGeometrySpec.js';
 /**
  * Sanctuary. Mesh architecture and interactive subjects share a linear HDR
  * scene with the streamed botanical captures and rigid drawer panels.
@@ -220,6 +223,7 @@ async function bootstrap() {
   const tripodTargetPos = new THREE.Vector3(TRIPOD_LENS_POS.x, DESK_Y + 0.05, DESK_Z);
   const tripod = buildPhysicalCameraTripod(tripodTargetPos);
   scene.add(tripod.group,tripod.glow);
+  office.indirect.attachProp(tripod.group);
 
   // V13 Grounded 3D Acoustic Props (Visible Walnut Hi-Fi Monitor Speaker + Recessed Ceiling HVAC Diffuser!)
   const acousticProps = buildAcousticProps(textures);
@@ -238,7 +242,7 @@ async function bootstrap() {
   const shadowRes = plan.shadowSize;
   const sunLight = new THREE.DirectionalLight(0xfffaf2, 2.2);
   sunLight.position.set(1.96, 3.42, -5.02);
-  sunLight.target.position.set(-0.15, 0.35, -0.35);
+  sunLight.target.position.fromArray(SUN_TARGET);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(shadowRes, shadowRes);
   sunLight.shadow.camera.near = 1.4;
@@ -723,6 +727,7 @@ async function bootstrap() {
   const cabinet=createCabinet(desk,hero,cloth,selectDemo,i=>audio.playStoneClick(i));
   finishTimber(scene, textures.wood.map);
   shadeRecess(desk);
+  shadeOfficeExtras(desk.group, tripod.group, acousticProps.group);
   const updateDeskCache=createDeskSplatCache(renderer,scene,splatRoom,desk,cabinet,office.architecture);
   const drawerLabels=cabinet.proxies.map((mesh,i)=>{
     const btn=document.createElement('button');
@@ -1331,6 +1336,18 @@ async function bootstrap() {
     const dest = garden.target(e);
     if (dest) enterGarden(dest === 'lamp');
   }
+  function finishDeskGesture(e) {
+    if (dragMode === 'clock' && !dragMoved && e.type!=='pointercancel') cycleClockPreset();
+    if (dragMode === 'barometer' && !dragMoved && e.type!=='pointercancel') {
+      weather.cyclePreset();
+      audio.playClockTick();
+      updateWeatherBtn();
+    }
+    if(dragMode==='clock'||dragMode==='barometer') instrument(dragMode);
+    if(dragMode==='pencil') props.savePencil();
+    if(dragMode==='handkerchief') cloth.release();
+    if(dragMode==='weir') releaseWeir();
+  }
   function onPointerRelease(e) {
     if (garden.active) garden.release(e);
     if(!activeTouches.delete(e.pointerId)) return;
@@ -1343,15 +1360,7 @@ async function bootstrap() {
       }
       return;
     }
-    if (dragMode === 'clock' && !dragMoved && e.type!=='pointercancel') cycleClockPreset();
-    if (dragMode === 'barometer' && !dragMoved && e.type!=='pointercancel') {
-      weather.cyclePreset();
-      audio.playClockTick();
-      updateWeatherBtn();
-    }
-    if(dragMode==='clock'||dragMode==='barometer') instrument(dragMode);
-    if(dragMode==='handkerchief') cloth.release();
-    if(dragMode==='weir') releaseWeir();
+    finishDeskGesture(e);
     dragMode = 'none';
     dragStrengthSpring.target = 0.0;
     dragDelta.set(0, 0, 0);
@@ -1469,9 +1478,7 @@ async function bootstrap() {
 
     // 2. Update Weather System & Interactive Physical 3D Desk Clock + Brass Barometer
     const solarHour = THREE.MathUtils.clamp(activeHour, 5.5, 20);
-    const azimuth = (solarHour - 11) * .207;
-    sunLight.position.x = 4.86 * Math.sin(azimuth);
-    sunLight.position.y = 1.18 + 2.24 * Math.sin((solarHour - 5.5) * Math.PI / 14.5);
+    sunLight.position.fromArray(solarPosition(solarHour));
     weather.state.sunDir.subVectors(sunLight.position, sunLight.target.position).normalize();
     const wx = weather.update(dt, time, dayFactor, activeHour);
     if (wx.strikeStart) audio.playThunder(wx.strike, camera.position);
@@ -1492,6 +1499,7 @@ async function bootstrap() {
     const overcast = THREE.MathUtils.smoothstep(wx.cloudCover, .16, .98);
     const lights = sourceBalance(dayFactor,twilight,overcast);
     lights.sun *= cloudShadow(wx, wx.sunDir, time, sunLight.target.position);
+    const aperture = skylineFlux(wx.sunDir.toArray());
     office.updateLighting?.(lights);
     const { sky } = lights;
     const sun = lights.sun / 5.655;
@@ -1503,7 +1511,7 @@ async function bootstrap() {
     office.hallwaySpot.intensity = lights.hall;
     office.spillLight.intensity = lights.spill;
     office.oil.update(dt,time,lights.oil);
-    office.indirect.update(sun, sky + wx.lightning * .65, lights.lamp, twilight, lights.hall);
+    office.indirect.update(sun * aperture, sky + wx.lightning * .65, lights.lamp, twilight, lights.hall);
     lightningLight.position.copy(wx.strike);
     lightningLight.intensity = wx.lightning * 8.3 / (1 + wx.strike.lengthSq() * 8.9e-7);
 
@@ -1529,6 +1537,7 @@ async function bootstrap() {
     let weirParam = weirParamSpring.value, weirX = desk.weirStone.position.x;
     if (paused) {
       audio.pauseWater();
+      weirSplash.dryDesk(dt);
       hero.incense.light.intensity=0;
       hero.prismGroup.children[1].visible=false;
     } else {

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { installDeskReceivers } from '../site/experimental/src/v2/deskVisibility.js';
 import { createIndirectLight } from '../site/experimental/src/v2/indirectLight.js';
 import { makeSlabWear } from '../site/experimental/src/v2/surfaceWear.js';
+import { createWindowProbe } from '../site/experimental/src/v2/windowProbe.js';
 
 // Exercise the shader hooks against the installed Three chunks, including
 // the mobile spotlight path and a shared material used by multiple meshes.
@@ -73,7 +74,11 @@ const volume = metal.uniforms.officeVolume.value;
 assert.equal(volume, shaderOf(wood).uniforms.officeVolume.value);
 assert.equal(volume.minFilter, THREE.LinearFilter);
 const { data, width, height, depth } = volume.image;
-assert.deepEqual([width, height, depth, data.length], [64, 13, 16, 53248]);
+assert.deepEqual([width, height, depth, data.length], [96, 13, 16, 79872]);
+// Red/blue at a neutral reflector encode as 112. The four original SH
+// bands and the new per-source tints share one filtered 3D texture.
+const gain = (x, y, z, band, channel) => data[4 * ((z * height + y) * width + x + 16 * band) + channel] / 112;
+assert.ok(gain(8, 8, 8, 4, 1) < 1 && gain(8, 8, 8, 5, 1) > 1, 'cool skylight in the room');
 
 function coefficient(x, y, z, channel, band = 0) {
   const raw = data[4 * ((z * height + y) * width + x + 16 * band) + channel];
@@ -103,3 +108,42 @@ function cupRing(x, z) {
 assert.ok(cupRing(-0.64, -0.12) > 36);
 assert.equal(cupRing(-0.29, 0), 0);
 console.log('Office probe orientation, mobile spotlight isolation, weather uniforms and finish passed.');
+
+// The specular and clearcoat paths share a single projected sample per
+// lobe. The diffuse lookup must retain its original world normal.
+for (const shader of [slate, metal]) {
+  assert.equal(shader.fragmentShader.split('vec3 hit = roomHit(origin, reflectVec);').length, 2);
+  assert.ok(shader.fragmentShader.includes('envMapRotation * worldNormal'));
+  assert.ok(shader.fragmentShader.includes('cityLightAt(origin, reflectVec, lod)'));
+  assert.equal(shader.uniforms.uWindowMap.value, windowMap);
+}
+assert.ok(!shaderOf(wood).fragmentShader.includes('cityLightAt('));
+
+// The probe shares its sky material with the main camera. Alpha is inverse
+// Z during capture only, even if a render fails, and reuse skips the draw.
+const capture = { value: false };
+const sky = new THREE.Mesh(undefined, new THREE.ShaderMaterial({ uniforms: { uWindowProbe: capture } }));
+const probe = createWindowProbe(sky);
+const previous = {};
+let active = previous, calls = 0;
+const renderer = {
+  getRenderTarget: () => active,
+  setRenderTarget: (target) => { active = target; },
+  render(backdrop, camera) {
+    assert.equal(backdrop.material, sky.material);
+    assert.equal(capture.value, true);
+    assert.equal(active.texture, probe.texture);
+    assert.equal(camera.aspect, active.width / active.height);
+    calls++;
+    if (calls === 2) throw new Error('capture failed');
+  },
+};
+probe.update(renderer, 0, false, true);
+assert.equal(active, previous);
+assert.equal(capture.value, false);
+probe.update(renderer, .1, false, true);
+assert.equal(calls, 1);
+assert.throws(() => probe.update(renderer, .1, true, true), /capture failed/);
+assert.equal(active, previous);
+assert.equal(capture.value, false);
+console.log('Projected worktop and metal reflections, window probe reuse and capture state passed.');

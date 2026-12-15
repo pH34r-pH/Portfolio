@@ -33,8 +33,8 @@ function supportHeight(x, z) {
     const u = abs(dx * seat.c - dz * seat.s) / 0.21;
     const v = abs(dx * seat.s + dz * seat.c) / 0.2;
     if (u > 1.33 || v > 1.33) continue;
-    const r = (u ** 6.4 + v ** 6.4) ** (1 / 6.4);
-    const crown = 0.0725 - 0.007 * exp(-7 * r * r);
+    const r = (u ** 7.5 + v ** 7.5) ** (1 / 7.5);
+    const crown = 0.074 - 0.015 * exp(-7 * r * r);
     support = Math.max(support, crown * (1 - smootherstep(r, 0.84, 1.31)));
   }
   return support;
@@ -43,9 +43,9 @@ function supportHeight(x, z) {
 function drapeHeight(air, support) {
   // Smooth maximum at the cushion. Preserve the slim pocket of air where
   // a sloping fold turns into a horizontal patch resting on the fabric.
-  const thickness = 0.015 + support;
-  const blend = Math.max(0, 0.067 - abs(air - thickness));
-  return Math.max(air, thickness) + (blend * blend) / 0.268;
+  const thickness = 0.013 + support;
+  const blend = Math.max(0, 0.042 - abs(air - thickness));
+  return Math.max(air, thickness) + (blend * blend) / 0.168;
 }
 
 function spoke(i) {
@@ -54,43 +54,53 @@ function spoke(i) {
     z = sin(angle);
   const radius = (x ** 14 + z ** 14) ** (-1 / 14);
   const corner = (x * z * radius * radius) ** 4;
-  const slack = 0.68 + 0.26 * sin(5 * angle + 1.4) + 0.17 * cos(7 * angle);
-  return { x: x * radius, z: z * radius, angle, corner, slack };
+  const slack = 0.67 + 0.24 * sin(5 * angle + 1.4) + 0.18 * cos(7 * angle);
+  // One side has been pulled towards the west seat. The extra fabric
+  // slides under the table top without moving its pinned boundary.
+  const skew = -0.031 * x - 0.014 * z + 0.019 * sin(3 * angle - 0.21);
+  return { x: x * radius, z: z * radius, angle, corner, slack, skew };
 }
 
 // Fold amplitudes change along the drop, but each valley runs continuously
 // from the pinch under the wood to the same point on the hem.
 function folds(line, t) {
   const a = line.angle;
-  const twist = 0.86 * sin(3 * a + 3 * t) + 0.53 * sin(7 * a - t);
-  const gather = sin(15 * a + twist) + 0.39 * cos(27 * a + 1.2 * twist + t);
+  const twist = 1.03 * sin(3 * a + 2 * t) + 0.66 * sin(7 * a - t);
+  const gather = sin(12 * a + twist) + 0.38 * cos(23 * a + 1.2 * twist + t);
+  // Sharp inward tucks, broad outward ridges. A looser corner can take
+  // a second tuck as the fabric turns the edge of the wooden top.
+  const tuck = sin(7 * a + 0.59 * twist + 1.3 * t);
   const cornerPleat = cos(32 * a + 0.6 * sin(5 * a) - 1.3 * t);
-  const crease = gather * line.slack + line.corner * (1.14 * cornerPleat - 0.25);
-  const release = smoothstep(t, 0.03, 0.54);
-  const depth = 0.026 * release * (1 - 0.59 * smoothstep(t, 0.63, 1));
-  const drift = sin(6 * a + 0.8) * 0.008 + 0.004 * cos(11 * a);
-  const shift = depth * crease + drift * t;
-  const pool = 0.005 * (1 + sin(23 * a + 7 * t)) * smoothstep(t, 0.55, 0.94);
-  const shade = 1 + 0.087 * crease * release;
-  return { shift, pool, shade };
+  const crease = line.slack * (0.89 * gather - 0.83 * exp(-11 * tuck * tuck))
+    + line.corner * (1.48 * cornerPleat - 0.2);
+  const release = smoothstep(t, 0.04, 0.52);
+  const depth = 0.035 * release * (1 - 0.36 * smoothstep(t, 0.59, 1));
+  const shift = depth * crease + line.skew * t + 0.009 * t * sin(8 * a);
+  // Accumulated slack rolls back over itself where the skirt meets a
+  // cushion. The roll dies down at the binding, which rests on the seat.
+  const pool = 0.008 + 0.013 * line.slack * (1 + sin(13 * a - 5 * t + twist));
+  const shade = 1 + 0.146 * crease * release;
+  return { shift, pool, shade, crease };
 }
 
 // Panel UVs are distances on the unfolded blanket. Their spacing grows
 // with the vertical drop instead of compressing the yarn on near-steep folds.
 function section(line, t) {
-  const { shift, pool, shade } = folds(line, t);
-  const uv = 0.324 + 0.469 * t;
+  const { shift, pool, shade, crease } = folds(line, t);
+  const uv = 0.324 + 0.469 * t + line.skew * t;
   const u = line.x * uv,
     v = line.z * uv;
   const loft = sin((u + v) * 19) ** 2 * sin((u - v) * 19) ** 2;
   const bulk = loft * smoothstep(t, 0.06, 0.24) * (1 - smoothstep(t, 0.9, 1));
-  const r = 0.324 + 0.304 * t + shift + bulk * 0.0024;
+  const r = 0.324 + 0.304 * t + shift + bulk * 0.004;
   const x = line.x * r,
     z = line.z * r;
-  const fall = smootherstep(t + 0.07 * line.corner * sin(PI * t), 0.025, 0.91);
-  const air = 0.337 - fall * 0.326 + pool + bulk * 0.002;
   const support = supportHeight(x, z);
-  const y = Math.min(0.337, drapeHeight(air, support));
+  const sag = 0.057 * line.corner - 0.05 * crease + 0.022 * cos(5 * line.angle);
+  const fall = smootherstep(t + sag * sin(PI * t), 0.025, 0.935);
+  const air = 0.337 - fall * 0.331 + bulk * 0.003;
+  const roll = t - (0.877 - 1.03 * support + 0.043 * crease);
+  const y = Math.min(0.337, drapeHeight(air, support) + pool * exp(-109 * roll * roll));
   const shadow =
     (0.48 + 0.52 * smoothstep(t, 0.04, 0.24)) * (0.8 + 0.2 * smoothstep(y - support, 0.017, 0.11));
   return { x, y, z, u, v, hem: 0.469 * (1 - t), shade: shade * shadow * (0.95 + 0.05 * loft) };

@@ -11,7 +11,7 @@ import { compareWeather } from './sanctuary-weather.mjs';
 import { measurePans } from './sanctuary-pans.mjs';
 import { verifyCrystalFrame, checkPixelCut } from './sanctuary-crystals.mjs';
 
-const SUITE_FLAGS = ('camera-study feed skyline finishes plume library beam relief walls pixel exposure garden ' +
+const SUITE_FLAGS = ('camera-study feed sunrise skyline finishes plume library beam relief walls pixel exposure garden ' +
   'shadows weir contact tissue specimen tree macro weather pan').split(' ');
 
 export function parseQaFlags(argv = process.argv) {
@@ -391,6 +391,7 @@ export async function dispatchSuite(mode, ctx) {
       await record(page, out, { production: flags.productionStudy });
     },
     feed: async () => (await import('./sanctuary-feed.mjs')).checkFeed(page, shot),
+    sunrise: async () => (await import('./sanctuary-sunrise.mjs')).checkSunrise(page, wait, shot),
     skyline: async () => (await import('./sanctuary-skyline.mjs')).checkSkyline(page, shot),
     finishes: async () => (await import('./sanctuary-finishes.mjs')).checkFinishes(page, shot),
     plume: async () => (await import('./sanctuary-plume.mjs')).checkPlume(page, shot),

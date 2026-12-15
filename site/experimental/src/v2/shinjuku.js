@@ -30,6 +30,7 @@ uniform vec3 uSunDir;
 uniform sampler2D uPlateDay, uPlateNight, uClouds;
 uniform float uTime, uDay, uTwilight, uCover, uFog, uRain, uSnow, uWindTravel;
 uniform float uFlash, uFlashX, uHour, uWet;
+uniform bool uWindowProbe;
 out vec4 fragColor;
 const vec3 LUMA = vec3(.2126,.7152,.0722);
 const vec2 SIZE = vec2(${CITY.width}.,${CITY.height}.);
@@ -118,7 +119,10 @@ void main() {
   vec3 wall = sky==1. ? vec3(0.) : district(ray,rangeM);
   distantBlocks(ray,rangeM,sky,wall);
   vec3 color = outdoorAir(wall,cameraPosition,ray,rangeM,sky,max(vSurface.z,0.));
-  fragColor = vec4(steam(color,ray,rangeM),1.);
+  // Reuse the reflection target's spare channel for reprojection depth.
+  // The sky is at infinity. Keep the main camera opaque.
+  float alpha = uWindowProbe ? (1. - sky) / max(.1, -delta.z) : 1.;
+  fragColor = vec4(steam(color,ray,rangeM),alpha);
 }
 `;
 
@@ -143,6 +147,7 @@ export function createSkyline(group, detail = false) {
     return { value: texture };
   };
   const uniforms = {
+    uWindowProbe: { value: false },
     uPlateDay: plate(detail ? 'shinjuku_detail' : 'shinjuku_day'),
     uPlateNight: plate('shinjuku_night'),
     uGround: plate('shinjuku_ground'),

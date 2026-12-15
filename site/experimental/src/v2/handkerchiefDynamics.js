@@ -50,9 +50,10 @@ function createWeave(p, massInv) {
       seam(i, i - N - 1, Math.SQRT2, 0.64);
       seam(i - 1, i - N, Math.SQRT2, 0.64);
     }
-    // Hem is stiffer than the main fabric.
-    if (x >= 2) seam(i, i - 2, 2, y === 0 || y === N - 1 ? 12 : 43);
-    if (y >= 2) seam(i, i - 2 * N, 2, x === 0 || x === N - 1 ? 12 : 43);
+    // Washed cotton buckles easily even though the individual yarns
+    // barely stretch. A turned hem still resists a sharp fold.
+    if (x >= 2) seam(i, i - 2, 2, y === 0 || y === N - 1 ? 40 : 120);
+    if (y >= 2) seam(i, i - 2 * N, 2, x === 0 || x === N - 1 ? 40 : 120);
   }
   const constraints = new Float32Array(edges);
   const yarn = new Uint16Array(axial);
@@ -88,9 +89,10 @@ function createWeave(p, massInv) {
   // Contact separation can stretch a seam after the last weave pass.
   // Only take up excess length. Pushing a compressed fold open here
   // creates a visible spring. Leave diagonal shear free to move.
-  function limitStretch() {
+  function limitStretch(reverse = false) {
     const limit = DS * 1.04;
-    for (let k = 0; k < yarn.length; k += 2) {
+    const end = reverse ? -2 : yarn.length;
+    for (let k = reverse ? yarn.length - 2 : 0; k !== end; k += reverse ? -2 : 2) {
       const a = yarn[k],
         b = yarn[k + 1],
         i = 3 * a,
@@ -188,12 +190,37 @@ function createSelfContact(p, prev, massInv, water) {
   return separate;
 }
 
+// The collision cage separates layers by ~20 mm to cover the holes between
+// particles. Compress this clearance next to a supporting surface. The curve
+// stays monotonic so overlapping hems cannot exchange their depth order.
+export const FREE_GAP = 0.204;
+export function settledGap(gap) {
+  const t = clamp((gap - 0.03) / (FREE_GAP - 0.03), 0, 1);
+  return gap * (0.21 + 0.79 * t * t * (3 - 2 * t));
+}
+
 function createPropContact(p, floor) {
-  let clock, barometer, pencil;
+  let clock, barometer, pencil, shaft;
   function setProps(desk, items) {
     clock = desk.clockGroup;
     barometer = desk.baroGroup;
-    pencil = items.find((item) => item.userData.kind === 'pencil')?.position;
+    pencil = items.find((item) => item.userData.kind === 'pencil');
+    shaft = desk.graniteMat?.userData?.contacts?.pencilShaft?.value;
+  }
+
+  // A rounded ridge under the coarse grid bridges the pencil between
+  // samples. Measure in its local frame, including the tilt off the pad.
+  function support(x, z) {
+    if (!pencil) return floor;
+    const dx = x - pencil.position.x;
+    const dz = z - pencil.position.z;
+    if (Math.abs(dx) > 0.124 || Math.abs(dz) > 0.124) return floor;
+    const u = shaft?.x ?? pencil.userData.axis?.x ?? 1;
+    const v = shaft?.z ?? pencil.userData.axis?.y ?? 0;
+    const s = clamp(dx * u + dz * v, -0.074, 0.092);
+    const d2 = (dx - s * u) ** 2 + (dz - s * v) ** 2;
+    const ridge = (pencil.position.y ?? floor + 0.0015) + s * (shaft?.y || 0) - floor + 0.0104;
+    return floor + ridge * Math.max(0, 1 - d2 / 0.0009);
   }
   // Keep the hem inside the two dials with clearance for the beveled stands.
   // A moving pencil raises the sheet locally along the length of its shaft.
@@ -209,17 +236,20 @@ function createPropContact(p, floor) {
           dial === clock ? Math.min(a[k], dial.position.x - inset) : Math.max(a[k], dial.position.x + inset);
       }
     }
-    if (pencil && a[k + 1] < floor + 0.016) {
-      const dz = a[k + 2] - pencil.z;
-      const dx = Math.max(0, Math.abs(a[k] - pencil.x - 0.01) - 0.084);
-      const d2 = dz * dz + dx * dx;
-      if (d2 < 0.0004) a[k + 1] = Math.max(a[k + 1], floor + 0.014 * (1 - d2 / 0.0004));
+    if (pencil && a[k + 1] < floor + 0.04) a[k + 1] = Math.max(a[k + 1], support(a[k], a[k + 2]));
+  }
+  function contacts(points = p, recorded = false) {
+    for (let k = 0; k < points.length; k += 3) {
+      // The clip was solved on bare stone. Lift the whole stack above a
+      // pencil in playback instead of clamping multiple layers to one point.
+      if (recorded && pencil && points[k + 1] < floor + FREE_GAP) {
+        const falloff = 1 - (points[k + 1] - floor) / FREE_GAP;
+        points[k + 1] += (support(points[k], points[k + 2]) - floor) * falloff;
+      }
+      avoidProps(points, k);
     }
   }
-  function contacts() {
-    for (let k = 0; k < p.length; k += 3) avoidProps(p, k);
-  }
-  return { contacts, setProps, avoidProps };
+  return { contacts, setProps, avoidProps, support };
 }
 
 function createGrip(p, avoidProps) {
@@ -391,8 +421,13 @@ export function createClothSolver(floor) {
   const normal = new Float32Array(p.length);
   const { solve, lambda, limitStretch } = createWeave(p, massInv);
   const separate = createSelfContact(p, prev, massInv, water);
-  const { contacts, setProps, avoidProps } = createPropContact(p, floor);
+  const { contacts, setProps, avoidProps, support } = createPropContact(p, floor);
   const grip = createGrip(p, avoidProps);
+
+  function collisionPass(iter, iterations) {
+    return iter === 0 || iter === iterations - 1 ||
+      (iterations > 6 && (iter === 4 || iter === iterations - 2));
+  }
 
   function step(iterations = 3, captureAir = true) {
     const pinned = grip.index !== -1;
@@ -404,18 +439,18 @@ export function createClothSolver(floor) {
     for (let iter = 0; iter < iterations; iter++) {
       if (pinned) grip.restrict();
       solve(iter & 1);
-      if (
-        iter === 0 ||
-        iter === iterations - 1 ||
-        (iterations > 6 && (iter === 4 || iter === iterations - 2))
-      )
-        separate();
-      if (iter === iterations - 1) limitStretch();
+      if (collisionPass(iter, iterations)) separate();
+      if (iter === iterations - 1) {
+        limitStretch();
+        // A fast lift can pull a softened crease taut in one step. Also
+        // propagate tension back towards the opposite edge of the grip.
+        if (pinned && iterations <= 3) limitStretch(true);
+      }
       constrainToDesk(p, prev, water, floor, iter === iterations - 1);
     }
     contacts();
   }
 
   const { target, catchAt, release } = grip;
-  return { p, prev, water, target, step, catchAt, release, setProps, contacts };
+  return { p, prev, water, target, step, catchAt, release, setProps, contacts, support };
 }

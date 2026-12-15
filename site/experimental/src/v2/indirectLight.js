@@ -1,6 +1,8 @@
-import { createPropLighting, glassResponse, sources } from './propLighting.js';
+import { createPropLighting, installRoomReflection, sources } from './propLighting.js';
+import { windowView } from './windowProbe.js';
 import { RESIDUAL_AO_STRENGTH } from './sourceBalance.js';
-import { solarDirection, sunSampleGLSL, SUN_SAMPLES } from './roomGeometrySpec.js';
+import { pencilContact } from './pencilRest.js';
+import { WINDOW, solarDirection, sunSampleGLSL, SUN_SAMPLES } from './roomGeometrySpec.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 // Match the five islands in scripts/bake_sanctuary_light.py. A single RGBA
@@ -25,6 +27,34 @@ const g = (v) => {
   return s.includes('.') || s.includes('e') ? s : s + '.';
 };
 const cyclesSun = solarDirection(CYCLES_SUN_HOUR);
+
+// An upward-facing differential area looking through a vertical rectangle
+// from its horizon up to the lintel. Integrate cos(theta) cos(phi) / pi r²
+// over height first. The reveal and bars remove about 5% of this flux.
+const worktopWindow = /* glsl */ `
+  float deskApertureFlux(vec3 p) {
+    float dz = p.z - (${WINDOW.glassZ});
+    float h = ${WINDOW.head} - p.y;
+    float top = length(vec2(dz, h));
+    vec2 ends = ${WINDOW.halfWidth} + vec2(-p.x,p.x);
+    vec2 projected = atan(ends / dz) - (dz/top) * atan(ends / top);
+    return .95 * .15915494 * (projected.x + projected.y);
+  }
+`;
+
+// A broad lobe in the live HDR window capture integrates neighbouring
+// façades and the sky between them. Its radiance is already pre-exposed.
+// Replace part of the uniform sky assumption, preserving baked occlusion.
+const districtFill = /* glsl */ `
+  vec3 cityDiffuse(vec3 p, vec3 n, sampler2D panorama, vec2 focal) {
+    vec3 toward = normalize(vec3(0.,${WINDOW.centreY},${WINDOW.glassZ}) - p);
+    vec3 axis = toward + .38 * n;
+    vec2 uv = .5 + focal * axis.xy / max(.25,-axis.z);
+    vec3 incoming = textureLod(panorama, clamp(uv,.14,.86), 5.35).rgb;
+    vec3 sky = sourceColor(vec4(0.,power.g,0.,0.));
+    return .65 * sky + .35 * min(incoming * 1.55, sky * 2.2);
+  }
+`;
 
 // The atlas stacks the transport islands (rows 0-4) over the directional
 // sun ratios (rows 5-9) in one texture, so the sun adds no sampler unit.
@@ -66,8 +96,9 @@ const roomToSun = /* glsl */ `
 
 // Metre-scale contact footprints. A tight occlusion at the edge opens out
 // into a softer penumbra. The dial groups advance and scale on selection.
-const contacts = /* glsl */ `
-  uniform vec3 clockBase, barometerBase, pencilBase;
+const contacts = pencilContact + /* glsl */ `
+  uniform vec3 clockBase, barometerBase, padBase;
+  uniform vec2 padAxis;
 
   float edgeDistance(vec2 p, vec2 halfSize, vec2 axis) {
     vec2 local = vec2(dot(p, axis), dot(p, vec2(-axis.y, axis.x)));
@@ -80,9 +111,7 @@ const contacts = /* glsl */ `
   }
   float deskLight(vec2 p) {
     if (p.y > -.38) return 1.;
-    vec2 lead = p - pencilBase.xz;
-    float pencil = length(vec2(max(0.,abs(lead.x - .003) - .077), lead.y));
-    float light = contactLight(pencil, .005);
+    float light = pencilLight(vec3(p.x,.42,p.y));
     if (abs(p.x) < .26 || p.y > -.46) return light;
     vec3 dial = p.x > 0. ? clockBase : barometerBase;
     vec2 offset = vec2(abs(p.x), p.y) - vec2(abs(dial.x), dial.z);
@@ -95,7 +124,7 @@ const contacts = /* glsl */ `
       float cup = max(0., length(p - vec2(-.64,-.70)) - .026);
       return light * contactLight(cup, .022);
     }
-    float pad = edgeDistance(p - vec2(.64,-.675), vec2(.0785,.105), vec2(.99281,.11971));
+    float pad = edgeDistance(p - padBase.xz, vec2(.0785,.105), padAxis);
     return light * contactLight(pad, .012);
   }
 `;
@@ -103,16 +132,22 @@ const contacts = /* glsl */ `
 const stone = /* glsl */ `
   vec3 P = cameraPosition - vec3(vec4(vViewPosition, 0.) * viewMatrix);
   if (P.y > .416) {
-    vec3 N = inverseTransformDirection(normal, viewMatrix);
     float ao = deskLight(P.xz);
     // Preserve direct sources that can see into the contact patch.
     vec2 uv = (P.xz + vec2(.775,.99)) / vec2(1.55,.82);
     ${roomToSun}
     reflectedLight.indirectDiffuse *= mix(1.,.56,resolved);
     reflectedLight.indirectDiffuse += diffuseColor.rgb * indirectAt(uv, 4., roomToSun);
+    vec3 dayFill = cityDiffuse(P, vec3(0.,1.,0.), uWindowMap, cityFocal);
+    vec3 skyAtDesk = .5 * deskApertureFlux(P) * dayFill;
+    // The page block subtends a large angle only very close to its edge.
+    // Its warm cut face returns sky and lamp light to the surrounding stone.
+    float pageGap = edgeDistance(P.xz - padBase.xz, vec2(.075,.098), padAxis);
+    float pageView = .5 * (1. - pageGap * inversesqrt(pageGap*pageGap + .000225));
+    vec3 paper = vec3(.74,.64,.45) * pageView * (skyAtDesk + vec3(.19,.11,.06)*power.b);
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * (skyAtDesk + paper);
     reflectedLight.indirectDiffuse *= ao;
     reflectedLight.indirectSpecular *= .64;
-    reflectedLight.indirectSpecular += glassLight(P, N, material.specularColorBlended, material.roughness) * 1.12;
     reflectedLight.indirectSpecular *= ao;
   }
 `;
@@ -234,10 +269,13 @@ export function createIndirectLight() {
     const key = material.customProgramCacheKey();
     material.onBeforeCompile = function (shader, renderer) {
       prior.call(this, shader, renderer);
+      if (id === 'slate') installRoomReflection(shader);
       Object.assign(shader.uniforms, uniforms);
+      // The pencil and pad are installed after attachDesk, before compilation.
+      if (id === 'slate') Object.assign(shader.uniforms, material.userData.contacts);
       shader.fragmentShader =
-        (id === 'slate' ? glassResponse + contacts : '') +
-        declaration +
+        (id === 'slate' ? contacts + worktopWindow : windowView) +
+        declaration + districtFill +
         shader.fragmentShader.replace('#include <aomap_fragment>', '#include <aomap_fragment>\n' + lighting);
     };
     material.customProgramCacheKey = () => key + '-bounce-' + id;
@@ -251,7 +289,6 @@ export function createIndirectLight() {
     },
     attachDesk(material, texture) {
       uniforms.uWindowMap.value = texture;
-      Object.assign(uniforms, material.userData.contacts);
       attach(material, stone, 'slate');
     },
     attachPlane(material, row) {

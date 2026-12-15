@@ -1,4 +1,5 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { sunAperture } from './skylineLight.js';
 
 // Wetness map world bounds shared with deskFilm.js and workspaceProps.js.
 const WET_RES = 192;
@@ -23,13 +24,23 @@ class CapillaryWaves {
     this.height = new Float32Array(WET_RES * WET_RES);
     this.previous = new Float32Array(WET_RES * WET_RES);
     this.elapsed = 0;
+    this.active = 0;
   }
 
   strike(index, depth) {
+    this.active = .9;
     this.height[index] = Math.max(-1, this.height[index] - Math.min(0.52, depth * 0.43));
   }
 
   advance(dt, grid) {
+    if (this.active <= 0) return;
+    this.active -= dt;
+    if (this.active <= 0) {
+      this.height.fill(0);
+      this.previous.fill(0);
+      this.elapsed = 0;
+      return;
+    }
     this.elapsed += dt;
     while (this.elapsed >= waveStep) {
       this.elapsed -= waveStep;
@@ -131,17 +142,20 @@ export class SurfaceFilm {
     return Math.min(1, this.wetGrid[j * WET_RES + i] / filmUnit);
   }
 
-  evaporate(dt) {
+  evaporate(dt, parked = false) {
     if (!this.wetActive) return;
     this.wetUploadTimer += dt;
-    if (this.wetUploadTimer < waveStep) return;
+    // A film stays on the stone after the last ripple. While walking,
+    // update that slow drying at 2 Hz without running any basin physics.
+    if (this.wetUploadTimer < (parked ? .5 : this.waves.active > 0 ? waveStep : .15)) return;
     this.waves.advance(this.wetUploadTimer, this.wetGrid);
+    // Integrate the depth-dependent loss exactly across different cadences.
+    // A 0.45 mm bead takes about a minute to dry. A thin wiped trail
+    // disappears first, with the centre of pooled drops lingering.
+    const decay = -Math.expm1(-.018 * this.wetUploadTimer);
     this.wetActive = false;
     for (let i = 0; i < this.wetGrid.length; i++) {
-      const removal = Math.min(
-        this.wetGrid[i],
-        this.wetUploadTimer * (0.09 * filmUnit + 0.17 * this.wetGrid[i])
-      );
+      const removal = Math.min(this.wetGrid[i], decay * (.5 * filmUnit + this.wetGrid[i]));
       this.wetGrid[i] -= removal;
       this.evaporated += removal;
       const depth = this.wetGrid[i] / filmUnit;
@@ -175,6 +189,7 @@ const dropFragment = /* glsl */ `
       precision highp float;
       uniform float uDayFactor, uSunPower, uHasRefract, uRing;
       uniform vec3 uLamp, uSunDir;
+      ${sunAperture}
       uniform vec2 uResolution;
       uniform sampler2D uRefractTex;
       varying vec3 vWorldPos;
@@ -189,7 +204,7 @@ const dropFragment = /* glsl */ `
         vec3 winDir  = uSunDir;
         vec3 hallDir = normalize(vec3(1.80, 1.45, 0.20) - vWorldPos);
         float sLamp = pow(max(dot(N, normalize(V + lampDir)), 0.0), 140.0) * mix(2.8, 0.9, uDayFactor);
-        float sWin  = pow(max(dot(N, normalize(V + winDir)), 0.0), 180.0) * (.11 + 3.8*uSunPower);
+        float sWin  = pow(max(dot(N, normalize(V + winDir)), 0.0), 180.0) * (.11 + 3.8*uSunPower*windowSun(vWorldPos,winDir));
         float sHall = pow(max(dot(N, normalize(V + hallDir)), 0.0), 120.0) * 1.1;
         // Internal caustic refraction glow near lower hemisphere of droplet
         float caust = pow(clamp(1.0 - abs(ndv - 0.35), 0.0, 1.0), 3.0) * 0.38;

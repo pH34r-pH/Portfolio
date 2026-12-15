@@ -87,8 +87,66 @@ async function panelLuminance() {
   return levels;
 }
 
+// A wall four metres away has radiance proportional to world X. Parallel
+// rays from three origins must not all read the central pixel. Exercise
+// actual half-float capture and filtering, including the two frame edges.
+async function measureProjection() {
+  const T = await import('/assets/vendor/three@0.186.1/three.module.js');
+  const { createWindowProbe, windowView } = await import('/experimental/src/v2/windowProbe.js');
+  const { roomProjection } = await import('/experimental/src/v2/roomReflection.js');
+  const { renderer } = qa;
+  const previous = renderer.getRenderTarget();
+  const wall = new T.Mesh(new T.PlaneGeometry(20, 20), new T.ShaderMaterial({
+    uniforms: { uWindowProbe: { value: false } },
+    vertexShader: `varying vec3 P;
+      void main(){
+        P = (modelMatrix * vec4(position,1.)).xyz;
+        gl_Position = projectionMatrix * viewMatrix * vec4(P,1.);
+      }`,
+    fragmentShader: `uniform bool uWindowProbe;
+      varying vec3 P;
+      void main(){
+        gl_FragColor = vec4(.5+.2*P.x, 0., 0., uWindowProbe ? 1./(cameraPosition.z-P.z) : 1.);
+      }`,
+  }));
+  wall.position.z = -4;
+  const probe = createWindowProbe(wall);
+  const target = new T.WebGLRenderTarget(3, 1);
+  const readout = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({
+    uniforms: { uWindowMap: { value: probe.texture } },
+    vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+    fragmentShader: windowView + roomProjection + `
+      void main(){
+        float offset = gl_FragCoord.x - 1.5;
+        vec3 p = vec3(offset,.7,-.63), d = vec3(0.,0.,-1.);
+        vec3 atBar = vec3(1.16+offset*.10,.7,-.63);
+        gl_FragColor = vec4(cityLightAt(p,d,0.).r, reflectedPane(atBar,d,.004).y,
+          roomHit(p,vec3(0.,-1.,0.)).y, reflectedPane(atBar,d,.25).y);
+      }`,
+  }));
+  try {
+    probe.update(renderer, 0, false, false);
+    renderer.setRenderTarget(target);
+    renderer.render(readout, new T.OrthographicCamera(-1, 1, 1, -1, .1, 3));
+    const out = new Uint8Array(12);
+    renderer.readRenderTargetPixels(target, 0, 0, 3, 1, out);
+    return Array.from(out);
+  } finally {
+    renderer.setRenderTarget(previous);
+    for (const asset of [wall.geometry, wall.material, readout.geometry, readout.material, probe, target]) asset.dispose();
+  }
+}
+
 export async function checkFinishes(page, shot) {
   await page.waitForFunction(() => window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy);
+  const projected = await page.evaluate(measureProjection);
+  for (let i = 0; i < 3; i++) {
+    const [red, sharp, y, rough] = projected.slice(4 * i, 4 * i + 4);
+    assert.ok(Math.abs(red - [76, 128, 179][i]) <= 2, 'reflection follows the receiver');
+    assert.equal(sharp, [255, 0, 255][i], 'polished surface resolves the mullion');
+    assert.ok(Math.abs(y - [0, 107, 0][i]) < 2, 'only the centre ray hits the worktop');
+    assert.ok(rough > 150 && rough < 254, 'rough surface integrates the mullion');
+  }
   const { axial, side, jacket } = await page.evaluate(measure);
   console.log('Specular reflectance, roughness, direct glint', { axial, side, jacket });
   assert.ok(axial[0][0] < axial[1][0] && axial[0][1] > axial[1][1], 'open grain absorbs and scatters');

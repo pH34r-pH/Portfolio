@@ -4,6 +4,7 @@ import { createBeveledBox } from './geoUtils.js';
 
 import { LIP, HEIGHT, WIDTH } from './weirStream.js';
 import { windowView } from './windowProbe.js';
+import { roomProjection } from './roomReflection.js';
 export const DRAIN_X = 0.491,
   DRAIN_Z = WEIR_Z + 0.047;
 
@@ -91,6 +92,7 @@ function addFallingSheet(add, stream) {
 
 const sheetFragment = /* glsl */ `
       ${windowView}
+      ${roomProjection}
       uniform sampler2D uRefractTex;
       uniform float uHasRefract;
       uniform vec2 uResolution;
@@ -112,8 +114,9 @@ const sheetFragment = /* glsl */ `
         float fresnel = .02 + .98 * pow(1. - abs(dot(N, V)), 5.);
         vec3 R = reflect(-V, N);
         vec3 room = mix(vec3(.055,.051,.047), vec3(.88,.92,.96), smoothstep(.03,.91,R.y));
-        vec3 pane = cityLight(R, 1.2);
-        vec3 reflected = mix(room * (.14 + .74*uDay), pane, smoothstep(.16,.76,-R.z));
+        vec2 pane = reflectedPane(vWorld, R, .037);
+        vec3 reflected = room * (.14 + .74*uDay) * (1. - .94 * pane.x);
+        if (pane.y > 0.) reflected += cityLightAt(vWorld, R, 1.2) * pane.y;
         float sparkle = pow(max(dot(R,normalize(vec3(-.72,.79,-.17))),0.), 95.);
         float glint = edge * .21 + .083 * pow(max(0.,rib), 5.) + sparkle * .6;
         float alpha = clamp(.063 + .76 * fresnel + glint, .065, .89);

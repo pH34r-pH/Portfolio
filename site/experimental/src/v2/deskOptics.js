@@ -1,4 +1,7 @@
 import { windowView } from './windowProbe.js';
+import { roomProjection } from './roomReflection.js';
+import { sunThroughWindow } from './skylineLight.js';
+import { HALL, ROOM } from './roomGeometrySpec.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createMagneticSurface, MAGNETIC_VERTEX } from './magneticSurface.js';
 import { createCaustics, photonSeeds } from './gemCaustics.js';
@@ -7,6 +10,7 @@ import { applySpecimen, GEM_NAMES, inclusionMasks, INCLUSIONS } from './gemSpeci
 
 const LIGHT = /* glsl */ `
 ${windowView}
+${roomProjection}
 uniform sampler2D uProbe;
 uniform mat4 uLampView;
 uniform float uMirror;
@@ -24,23 +28,8 @@ in vec3 vWorldPos;
 in vec3 vNormal;
 out vec4 fragColor;
 
-// Box project the Cycles panorama using the baked camera at (0, .92, -.15).
-// A nearer plane keeps rays meeting the desk at its actual height.
-vec3 roomHit(vec3 p, vec3 d) {
-  vec3 s = mix(vec3(-1.0), vec3(1.0), step(vec3(0.), d));
-  vec3 inv = s / max(abs(d), vec3(0.0001));
-  vec3 edge = vec3(1.83, 1.4, 1.83) * s + vec3(0., 1.4, 0.);
-  vec3 plane = (edge - p) * inv;
-  float t = min(min(plane.x, plane.y), plane.z);
-  float top = (0.42 - p.y) * inv.y;
-  vec2 xz = p.xz + d.xz * top;
-  if (top > 0.0 && d.y < 0.0 && abs(xz.x) < 0.78 && abs(xz.y + 0.58) < 0.41)
-    t = min(t, top);
-  return p + d * t;
-}
-
-vec3 roomLight(vec3 hit, vec3 ray) {
-  vec3 d = normalize(hit - vec3(0., 0.92, -0.15));
+vec3 roomLight(vec3 p, vec3 hit, vec3 ray, float footprint) {
+  vec3 d = normalize(hit - officeEye);
   vec2 uv = vec2(atan(d.x, -d.z) * 0.15915494, asin(clamp(d.y,-1.,1.)) * 0.31830989) + 0.5;
   vec3 probe = textureLod(uProbe, uv, 0.).rgb;
   float window = smoothstep(0.53, 0.59, -d.z);
@@ -49,13 +38,13 @@ vec3 roomLight(vec3 hit, vec3 ray) {
   vec3 room = mix(fallback, probe, uHasProbe);
   // Resolve the two luminous openings in room space. They occupy a
   // different solid angle for every spike and refracted exit point.
-  if (hit.z < -1.824 && hit.y > .13 && hit.y < 2.82) {
-    float frame = mix(.06, 1., smoothstep(.019, .055, abs(abs(hit.x) - 1.16)));
+  if (hit.z < -${ROOM.depth / 2} + .001) {
+    vec2 pane = reflectedPane(p, ray, footprint);
     float sky = .16 + smoothstep(.35, 2.6, hit.y);
-    vec3 exterior = cityLight(ray, .95);
-    room = .22*room + frame * (exterior * (1.56 + 2.8*uSky) + vec3(1.88,2.11,2.68)*sky*uSky);
+    vec3 exterior = cityLightAt(p, ray, log2(1.8 + 384. * cityFocal.y * footprint));
+    room = (1. - .94*pane.x) * room + pane.y * (exterior * (1.56 + 2.8*uSky) + vec3(1.88,2.11,2.68)*sky*uSky);
   }
-  if (hit.x > 1.816 && abs(hit.z - .19) < .58 && hit.y > .08 && hit.y < 2.7)
+  if (hit.x > ${HALL.x} && abs(hit.z - ${HALL.z}) < ${HALL.width / 2} && hit.y > ${HALL.bottom} && hit.y < ${HALL.top})
     room += vec3(.55, .63, .82);
   return room;
 }
@@ -68,7 +57,7 @@ vec3 emitters(vec3 p, vec3 d, float footprint, vec3 hit) {
   vec3 light = vec3(1., .625, .315) * bulb * (6.3 * uLampPower);
   // The apparent solar radius is 4.65 mrad. Conserve the integrated
   // highlight when a curved crest projects that disk to less than a pixel.
-  if (hit.z < -1.824 && hit.y > .13 && abs(abs(hit.x) - 1.16) > .028) {
+  if (hit.z < -${ROOM.depth / 2} + .001) {
     float width = max(.00465, footprint);
     float sun = 1. - smoothstep(max(.0, .00465 - footprint), .00465 + footprint, length(d + uSun));
     light += max(uSunColor - .055, 0.) * sun * (.0056 / (width * width));
@@ -107,7 +96,7 @@ vec3 poolReturn(vec3 direct, vec3 d, vec3 radial, float footprint) {
   vec3 outgoing = reflect(d,n);
   vec3 hit = roomHit(p,outgoing);
   float f = .046 + .954 * pow(1. - clamp(delta / radius,.0,1.),5.);
-  vec3 bounced = roomLight(hit,outgoing) + emitters(p,outgoing,footprint + .007,hit);
+  vec3 bounced = roomLight(p,hit,outgoing,footprint + .007) + emitters(p,outgoing,footprint + .007,hit);
   float penumbra = smoothstep(.0, .055 + footprint, delta / radius);
   return mix(direct, bounced * f, penumbra);
 }
@@ -119,7 +108,7 @@ void main() {
   float F = 0.046 + 0.954 * pow(1.0 - clamp(dot(n,view), 0.,1.), 5.);
   float footprint = clamp(0.38 * (length(dFdx(d)) + length(dFdy(d))), .005, .14);
   vec3 hit = roomHit(vWorldPos, d);
-  vec3 light = roomLight(hit, d);
+  vec3 light = roomLight(vWorldPos, hit, d, footprint);
   // Approximate sheltering between crests where rays would re-enter the pool.
   float openness = smoothstep(-0.14, 0.25, dot(d,normalize(vWorldPos - uCenter)));
   float ao = 0.20 + 0.80 * max(openness, smoothstep(.0, .045, vHeight));
@@ -170,7 +159,7 @@ ${BOUNDARY}
 ${INCLUSIONS}
 vec3 exitLight(vec3 p, vec3 d, out vec3 direct) {
   vec3 hit = roomHit(p, d);
-  vec3 sky = roomLight(hit, d);
+  vec3 sky = roomLight(p, hit, d, .003);
   direct = emitters(p, d, .003, hit);
   if (uMirror > .5) return sky;
   vec4 clip = uViewProjection * vec4(hit,1.);
@@ -251,7 +240,7 @@ void main() {
   vec3 d = reflect(incident,uRotation*polished);
   float footprint = clamp(.36 * (length(dFdx(d))+length(dFdy(d))),.0025,.035);
   vec3 hit = roomHit(vWorldPos,d);
-  vec3 reflected = roomLight(hit,d) + emitters(vWorldPos,d,footprint,hit);
+  vec3 reflected = roomLight(vWorldPos,hit,d,footprint) + emitters(vWorldPos,d,footprint,hit);
   float air = clamp(dot(-local, polished),0.,1.);
   vec3 F = vec3(0.);
   vec3 transmitted = vec3(0.);
@@ -386,11 +375,14 @@ function createLight() {
   };
 }
 
-function updateLighting(light, lamp, sun) {
+function updateLighting(light, lamp, sun, position) {
   const day = light.uDayFactor.value;
   if (sun) {
-    light.uSun.value.subVectors(sun.target.position, sun.position).normalize();
-    light.uSunColor.value.copy(sun.color).multiplyScalar(sun.intensity);
+    // Share the moving subject's visibility with its projected caustics.
+    // uSun points along the beam, whereas the aperture looks up the beam.
+    const ray = light.uSun.value.subVectors(sun.target.position, sun.position).normalize();
+    const transmission = sunThroughWindow(position.toArray(), [-ray.x, -ray.y, -ray.z]);
+    light.uSunColor.value.copy(sun.color).multiplyScalar(sun.intensity * transmission);
   } else light.uSunColor.value.setScalar(0.16 + 1.35 * day);
   light.uLampPower.value = lamp ? lamp.intensity * 0.56 : 1.25 - 0.81 * day;
 }
@@ -428,8 +420,8 @@ export function createDeskOptics(center, refractTex, initialResolution) {
     light.uProbe.value = ready ? officeIBL.iblRT.texture : null;
     light.uHasProbe.value = ready ? 1 : 0;
     if (!ferroMesh.visible && !prismGroup.visible) return;
-    updateLighting(light, lamp, sun);
     const subject = ferroMesh.visible ? ferroMesh : prismGroup;
+    updateLighting(light, lamp, sun, subject.position);
     const distance = camera.position.distanceTo(subject.position);
     const fraction = (0.19 * subject.scale.x * camera.projectionMatrix.elements[5]) / Math.max(distance, 0.1);
     light.uDetail.value = detail * THREE.MathUtils.smoothstep(fraction, 0.11, 0.29);

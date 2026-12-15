@@ -391,6 +391,7 @@ export function createWeirSplashSystem(random = Math.random, finish) {
     addSplash: surface.addSplash.bind(surface),
     sampleWetness: surface.sampleWetness.bind(surface),
     wipe: surface.wipe.bind(surface),
+    dryDesk: dt => surface.evaporate(dt, true),
     step: channel.step.bind(channel),
     getVolumes: channel.getVolumes.bind(channel),
     getSplashEnergy: () => channel.totalSplashEnergy,

@@ -1,12 +1,49 @@
 import { microRelief } from './microRelief.js';
 import { PHOTOMETRY } from './sourceBalance.js';
-import { HALL, LAMP, OIL, windowSunGLSL, majorShadowGLSL, hallAreaGLSL } from './roomGeometrySpec.js';
+import { HALL, LAMP, OIL, majorShadowGLSL, hallAreaGLSL } from './roomGeometrySpec.js';
+import { sunAperture } from './skylineLight.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 // Project the solar disk through both faces of the steel frame. The half-angle
 // is 0.266 degrees. Grazing incidence stretches the disk across the window.
 // Generated from roomGeometrySpec.js, so the bakes and dust share the frame.
-export const sunAperture = windowSunGLSL();
+export { sunAperture };
+
+// PBR pieces assembled after the static room (casework, tripod and speaker).
+// Some share metal or wood with the desktop projector. Resolve that once
+// at compile time, including materials whose light loop is already expanded.
+export function shadeOfficeExtras(...roots) {
+  const seen = new Set();
+  function attach(mat) {
+    if (!mat?.isMeshStandardMaterial || seen.has(mat)) return;
+    seen.add(mat);
+    const prior = mat.onBeforeCompile, key = mat.customProgramCacheKey();
+    mat.onBeforeCompile = function (shader, renderer) {
+      prior.call(this, shader, renderer);
+      if (shader.fragmentShader.includes('float windowSun(')) return;
+      // Resolve the slab over the cushion even when its geometry is
+      // culled from the mobile shadow pass. Keep the custom light loop
+      // on the casework, which has its own visibility inside the recess.
+      const include = '#include <lights_fragment_begin>';
+      if (shader.fragmentShader.includes(include)) {
+        shader.fragmentShader = sunAperture + common + shader.fragmentShader.replace(include, day);
+        return;
+      }
+      shader.fragmentShader = sunAperture + shader.fragmentShader.replace(sunlight, `${sunlight}
+          #if UNROLLED_LOOP_INDEX == 0
+            directLight.color *= windowSun(cameraPosition - vViewPosition * mat3(viewMatrix),
+              directLight.direction * mat3(viewMatrix));
+          #endif
+        `);
+    };
+    mat.customProgramCacheKey = () => key + '-sunlit';
+    mat.needsUpdate = true;
+  }
+  for (const root of roots) root.traverse(({ material }) => {
+    if (Array.isArray(material)) material.forEach(attach);
+    else attach(material);
+  });
+}
 
 const glsl = (v) => {
   const s = Number(v).toPrecision(7);
@@ -66,8 +103,13 @@ let day = replaceOnce(
   sunlight,
   `${sunlight}
   {
+  #if UNROLLED_LOOP_INDEX == 0
   directLight.color *= windowSun(cameraPosition - vViewPosition * mat3(viewMatrix),
     directLight.direction * mat3(viewMatrix));
+  #else
+  directLight.color *= windowFrameSun(cameraPosition - vViewPosition * mat3(viewMatrix),
+    directLight.direction * mat3(viewMatrix));
+  #endif
   vec3 roomSunOpen = directLight.color;
   vec2 roomMajor = majorSunShadow(cameraPosition - vViewPosition * mat3(viewMatrix),
     directLight.direction * mat3(viewMatrix));`
@@ -176,7 +218,9 @@ function plane(shader, uniforms, row) {
   // residual environment, the Cycles bounce and contact visibility once.
   const sky = /* glsl */ `
     float windowFlux = texture2D(roomSources,vec2(roomUV.x,(roomUV.y+3.)*.25))[${row}];
-    vec3 roomWindowIrradiance = roomReady * sourceColor(vec4(0.,windowFlux * power.g,0.,0.));
+    vec3 roomWindowIrradiance = roomReady * windowFlux * cityDiffuse(
+      cameraPosition - vViewPosition * mat3(viewMatrix), inverseTransformDirection(normal, viewMatrix),
+      uWindowMap, cityFocal);
     #define ROOM_WINDOW_TERM
   `;
   shader.fragmentShader =

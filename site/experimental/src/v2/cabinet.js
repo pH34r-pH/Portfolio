@@ -124,7 +124,7 @@ function attachSkins(drawers, wood) {
         const panel = i === 0 ? first : new SplatMesh({ splats: first.splats, raycastable: false });
         group.add(panel);
         drawers[i].skin = panel;
-        skins.push({ panel, light: finishDrawer(panel, wood) });
+        skins.push({ panel, light: finishDrawer(panel, wood, i) });
         fallback.visible = false;
       });
     })

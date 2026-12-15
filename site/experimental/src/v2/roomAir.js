@@ -15,7 +15,8 @@
 //   air.update({ time, camera, toSun: weather.state.sunDir, lights,
 //                cloud: overcast, twilight, ring: ringVal });
 // Call air.setPixelRatio(dpr) where dustUniforms.uPixelRatio was updated.
-import { LAMP, majorShadowGLSL, windowSunGLSL, WINDOW } from './roomGeometrySpec.js';
+import { LAMP, majorShadowGLSL, WINDOW } from './roomGeometrySpec.js';
+import { sunAperture } from './skylineLight.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 export const AIR = Object.freeze({
@@ -58,7 +59,7 @@ export function henyeyGreenstein(cosTheta, gAsym = AIR.phaseG) {
 const shared = /* glsl */ `
   uniform float uTime, uSun, uLamp, uRing, uCloud, uTwilight;
   uniform vec3 uToSun, uCamPos, uCamFwd;
-  ${windowSunGLSL()}
+  ${sunAperture}
   ${majorShadowGLSL()}
   // Phase relative to isotropic scattering. cosTheta is between the light's
   // direction of travel and the direction toward the camera.

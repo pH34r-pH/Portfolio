@@ -11,6 +11,8 @@ import {
   DROP,
   NUM_FRAMES,
   createClothSolver,
+  settledGap,
+  FREE_GAP,
 } from './handkerchiefDynamics.js';
 import { createLinenSurface } from './handkerchiefSurface.js';
 
@@ -49,6 +51,20 @@ function readPose(out, pinch, clip, t) {
 function foldedEdge(t) {
   const u = t * 3;
   return (Math.abs(u - 2 * Math.floor((u + 1) / 2)) - 0.5) * 0.153;
+}
+
+// Only one grip point needs the inverse of the display transform. A
+// sub-millimetre bisection keeps a low grab attached during a slow lift.
+function gripHeight(y, base) {
+  if (y <= base || y >= base + FREE_GAP) return Math.max(base, y);
+  let low = y - base,
+    high = FREE_GAP;
+  for (let i = 0; i < 11; i++) {
+    const gap = 0.5 * (low + high);
+    if (settledGap(gap) < y - base) low = gap;
+    else high = gap;
+  }
+  return base + high;
 }
 
 function createTouch(state, sim, group) {
@@ -94,6 +110,8 @@ function createTouch(state, sim, group) {
     state.mode = 'live';
     state.grabbed = true;
     hit.fromArray(sim.target);
+    const base = sim.support(hit.x, hit.z);
+    hit.y = base + settledGap(hit.y - base);
     return true;
   }
   function drag(ray) {
@@ -105,8 +123,8 @@ function createTouch(state, sim, group) {
     if (!ray.intersectPlane(dragPlane, cursor)) return;
     if (cursor.y < floor && ray.direction.y < -0.001) ray.intersectPlane(deskPlane, cursor);
     sim.target[0] = clamp(cursor.x, -0.43, 0.43);
-    sim.target[1] = clamp(cursor.y, floor, PIN_Y + 0.19);
     sim.target[2] = clamp(cursor.z, -0.95, -0.39);
+    sim.target[1] = gripHeight(Math.min(cursor.y, PIN_Y + 0.19), sim.support(sim.target[0], sim.target[2]));
   }
   function release() {
     if (!state.grabbed) return;
@@ -140,9 +158,12 @@ function createRecording(state, sim, surface, stopTouch) {
   function sample(t) {
     state.progress = clamp(t, 0, 1);
     readPose(p, initial, clip, state.progress);
-    sim.contacts();
+    sim.contacts(p, true);
     if (state.progress <= 0 || state.progress >= 1) prev.set(p);
-    else readPose(prev, initial, clip, Math.max(0, state.progress - H / DROP));
+    else {
+      readPose(prev, initial, clip, Math.max(0, state.progress - H / DROP));
+      sim.contacts(prev, true);
+    }
   }
 
   function reset() {
@@ -196,13 +217,13 @@ function createDrawerLift(state, sim, surface, group, stopTouch, pinch) {
     } else if (t > lastLift && lastLift === 0) returning = false;
     lastLift = t;
     group.visible = true;
+    const settle = returning ? smootherstep(t, 0.72, 1) : 0;
     for (let i = 0; i < COUNT; i++) {
       const u = (i % N) / (N - 1),
         v = Math.floor(i / N) / (N - 1);
       const trail = Math.hypot(u - 0.5, v - 0.5);
       const rise = smootherstep(t, trail * 0.23, 0.55 + trail * 0.12);
       const cross = smootherstep(t, 0.34 + trail * 0.12, 0.96);
-      const settle = returning ? smootherstep(t, 0.72, 1) : 0;
       const k = i * 3;
       const x = lerp(origin.x + foldedEdge(u), origin.x + pinch[k], rise) - origin.x * cross;
       const y = lerp(origin.y + 0.006 + 0.017 * (u + v / 3), pinch[k + 1], rise);
@@ -213,7 +234,7 @@ function createDrawerLift(state, sim, surface, group, stopTouch, pinch) {
       p[k + 1] = lerp(y + 0.026 * rise * Math.sin(Math.PI * cross), departure[k + 1], settle);
       p[k + 2] = lerp(z, departure[k + 2], settle);
     }
-    surface.update(p, water, true);
+    surface.update(p, water, true, settle);
   }
   return setLift;
 }
@@ -312,7 +333,7 @@ function liveStep(state, sim, dt) {
 export function createHandkerchief(textures, weir) {
   const sim = createClothSolver(floor);
   const { p, water } = sim;
-  const surface = createLinenSurface(textures.hemp, floor);
+  const surface = createLinenSurface(textures.hemp, floor, sim.support);
   const group = new THREE.Group();
   group.name = 'Linen drawer';
   group.add(surface.mesh, surface.shadow);

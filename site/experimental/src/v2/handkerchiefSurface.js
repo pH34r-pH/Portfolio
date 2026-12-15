@@ -2,7 +2,7 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createBinding, createFoldOcclusion } from './handkerchiefRelief.js';
 import { PRINTS, paintPrint, printedDye } from './handkerchiefPrint.js';
 import { withFibres } from './textileFinish.js';
-import { COUNT, N, SIDE } from './handkerchiefDynamics.js';
+import { COUNT, N, SIDE, settledGap, FREE_GAP } from './handkerchiefDynamics.js';
 
 const R = 2 * N - 1;
 const finishes = [
@@ -281,7 +281,7 @@ function contactShadow(floor) {
   return { shadow, refresh };
 }
 
-export function createLinenSurface(hemp, floor) {
+export function createLinenSurface(hemp, floor, support = () => floor) {
   const geometry = new THREE.PlaneGeometry(1, 1, R - 1, R - 1);
   const detail = { value: 1 };
   const material = linenMaterial(hemp, detail);
@@ -300,8 +300,20 @@ export function createLinenSurface(hemp, floor) {
   const info = new Float32Array(COUNT * 4);
   const center = new THREE.Vector3();
   const finish = createFinish(material, binding, aux);
-  function update(p, water, shapeChanged) {
+  const p = new Float32Array(COUNT * 3);
+  function lowerCage(cage, compression) {
+    // Preserve solver positions/velocities for a mid-drop catch. The
+    // display, raycast, binding and contact shadows share one lower cage.
+    p.set(cage);
+    if (!compression) return;
+    for (let i = 0; i < p.length; i += 3) {
+      const gap = p[i + 1] - support(p[i], p[i + 2]);
+      if (gap > 0 && gap < FREE_GAP) p[i + 1] += compression * (settledGap(gap) - gap);
+    }
+  }
+  function update(cage, water, shapeChanged, compression = 1) {
     if (shapeChanged) {
+      lowerCage(cage, compression);
       smoothGrid(p, tmp, pos.array, 3);
       // Close the solver clearance to the actual binding thickness on
       // the stone. Keep the clearance intact while travelling in the tray.
