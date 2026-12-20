@@ -79,6 +79,13 @@ fn solidFinish(v:Varying,m:Material,n0:vec3f)->vec4f {
   var metal=m.finish.y;
   var polish=m.p[7].y;
   var ao=1.;
+  if((flags&131072u)!=0u){
+    // Match printedDye in handkerchiefPrint.js. The print spans the whole
+    // sheet once, before the repeating hemp weave and wetness are applied.
+    let slub=sin(v.uv.yx*356.+sin(v.uv.yx*57.)*3.);
+    let pigment=textureSample(tex6,clampSampler,v.uv+.00048*slub).rgb;
+    base=vec4f(mix(pigment*2.6,base.rgb,.017),base.a);
+  }
   if((flags&1u)!=0u) {
     var sample=textureSample(tex0,repeatSampler,uv);
     if((flags&256u)!=0u){sample=textureSample(tex0,clampSampler,uv);}

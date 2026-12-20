@@ -101,6 +101,11 @@ function castsShadow(obj) {
 function describe(obj,mat,reflections) {
   if(!mat?.visible || mat.opacity===0 || mat.colorWrite===false) return null;
   const def=mat.isShaderMaterial?special(obj,mat):finish(obj,mat);
+  // Plain keeps the last canvas for reuse. Only bind it while a print is selected.
+  if(mat.ink?.uPrinted.value) {
+    def.textures[6]=mat.ink.uHandPrint.value;
+    def.params[0]|=131072;
+  }
   // Dial plates carry only a colour map. The normal and roughness
   // transforms are free for the current directions of their hands.
   const dial=mat.userData.dial;
