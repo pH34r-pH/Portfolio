@@ -50,6 +50,8 @@ body {
   pointer-events: none;
 }
 
+#inspection-view { z-index: 2; }
+
 #sanctuary-canvas {
   position: fixed;
   inset: 0;

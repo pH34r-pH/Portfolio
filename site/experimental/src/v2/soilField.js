@@ -140,15 +140,15 @@ function stream(group,uniforms,mobile,source,stats,onFailure) {
 }
 
 export function createSoilField(group,uniforms,mobile) {
-  let current, started=false, idle=0;
-  const stats={backend:'idle',active:false,frames:0,cached:0,finest:-1,pending:0,generated:0,samples:0};
+  let current, started=false, eligible=false, idle=0;
+  const stats={backend:'idle',active:false,composite:false,frames:0,cached:0,finest:-1,pending:0,generated:0,samples:0};
   const hybrid=new URLSearchParams(location.search).get('renderer')==='hybrid';
   function fallback(error) {
     if (error) console.warn('Using mesh soil after WebGPU loss',error);
     clearTimeout(idle);
     current?.dispose();
     current=null;
-    Object.assign(stats,{backend:'mesh',samples:0,fineTiles:0,finest:-1,pending:0,cached:0});
+    Object.assign(stats,{backend:'mesh',active:false,composite:false,samples:0,fineTiles:0,finest:-1,pending:0,cached:0});
   }
   async function start() {
     started=true;
@@ -173,6 +173,7 @@ export function createSoilField(group,uniforms,mobile) {
   // Retain the tiles over a short look away. Returning to the desk for
   // longer releases the private device, including both shadow maps.
   function hide() {
+    eligible=false;
     current?.hide();
     if (stats.backend!=='native' || idle) return;
     idle=setTimeout(()=>{
@@ -184,6 +185,7 @@ export function createSoilField(group,uniforms,mobile) {
     },30000);
   }
   function present(camera,width,height) {
+    if (!eligible) return false;
     try {
       const result=current?.present?.(camera,width,height);
       if (result && idle) { clearTimeout(idle); idle=0; }
@@ -192,7 +194,8 @@ export function createSoilField(group,uniforms,mobile) {
   }
   return {stats,present,hide,drain:()=>current?.drain?.(),update(camera,height){
     const pixelsPerMetre = height*.5*camera.projectionMatrix.elements[5]/camera.position.distanceTo(focus);
-    if (pixelsPerMetre<1050 || uniforms.uGroveCoverage.value<.99) return current?.hide();
+    if (pixelsPerMetre<1050 || uniforms.uGroveCoverage.value<.99) return hide();
+    eligible=true;
     if (!started) start().catch(fallback);
     current?.update?.(camera,height);
   }};

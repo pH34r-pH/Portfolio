@@ -35,7 +35,7 @@ async function pipelines(device,format,layout) {
     depthStencil:{...depthStencil,depthBias:2,depthBiasSlopeScale:1.15,depthBiasClamp:.0009},
   });
   const blend={color:{srcFactor:'src-alpha',dstFactor:'one-minus-src-alpha'},
-    alpha:{srcFactor:'zero',dstFactor:'one'}};
+    alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha'}};
   const color=(entryPoint,frag,patch=false)=>device.createRenderPipelineAsync({
     layout:layout.color,vertex:{module,entryPoint,buffers:patch?[]:inspectionLayout},
     fragment:{module,entryPoint:frag,targets:[patch?{format,blend}:{format}]},depthStencil,
@@ -99,7 +99,7 @@ function resources(device,layout,size,tiles,group) {
   const lamp=depthTarget(device,size,size).createView();
   const sampler=device.createSampler({compare:'less-equal',magFilter:'linear',minFilter:'linear'});
   const linear=device.createSampler({addressModeU:'repeat',addressModeV:'repeat',
-    magFilter:'linear',minFilter:'linear',mipmapFilter:'linear'});
+    magFilter:'linear',minFilter:'linear',mipmapFilter:'linear',maxAnisotropy:4});
   const textures=[sun,lamp,sampler,mineralTexture(device),linear,{buffer:tiles.grains},{buffer:tiles.pages},barkMap(device,group)];
   const maps=device.createBindGroup({layout:layout.maps,entries:textures.map((resource,binding)=>({binding,resource}))});
   const buffer=device.createBuffer({size:76*4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.UNIFORM});
@@ -195,7 +195,7 @@ export async function createInspectionPass(device,base,options) {
     const encoder=device.createCommandEncoder();
     const lens=refine(encoder,camera,height);
     const projection=prepare(encoder,camera,width,height,stats);
-    const color={view:context.getCurrentTexture().createView(),loadOp:'clear',storeOp:'store',clearValue:[.04,.033,.023,1]};
+    const color={view:context.getCurrentTexture().createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]};
     let pass=encoder.beginRenderPass({colorAttachments:[color],depthStencilAttachment:attachment(view)});
     pass.setBindGroup(0,bindings.frame);
     pass.setBindGroup(2,bindings.maps);

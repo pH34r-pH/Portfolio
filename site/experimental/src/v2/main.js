@@ -1900,20 +1900,26 @@ async function bootstrap() {
     }
 
     const focus = walkMode ? 0 : focusDistSpring.step(dt) + .94*reveal;
-    const nativeFrame=botanicalDetail.present(camera,sceneRT,soilLens() && feed.mode===2 && paused);
-    if (nativeFrame) roomGPU.hide();
-    if (nativeFrame===true) feed.nativeExposure();
+    // Advance both layers together. If either queue is full, keep the
+    // last complete pose on screen, including any visible background.
+    const nativeFrame=roomDue ? botanicalDetail.present(camera,sceneRT,soilLens() && feed.mode===2 && paused) : 'busy';
+    const backdrop=nativeFrame==='composite';
+    const drawRoom=!nativeFrame || backdrop;
+    if (nativeFrame===true) {
+      roomGPU.hide();
+      feed.nativeExposure();
+    }
     cameraElapsed+=elapsed;
     garden.update(dt);
-    if (!nativeFrame && roomDue && roomGPU.native) {
+    if (drawRoom && roomGPU.native) {
       textures.warmBatch({native:true});
       splatRoom.solid(groveCoverage);
       splatRoom.overlay.visible = weirSplash.wet;
-      roomGPU.draw(camera,{now,time,dayFactor,twilight,sky,focus,aperture,flash:wx.lightning,
+      roomGPU.draw(camera,{backdrop,now,time,dayFactor,twilight,sky,focus,aperture,flash:wx.lightning,
         ring:ringSpotLight,fill:ringFillLight,hour:activeHour,local:clockMode==='local',
         inspect:closeUp || soilLens() || CAMERA_VIEWS[viewIdx]?.id==='bonsai'});
       cameraElapsed=0;
-    } else if (!nativeFrame && roomDue) {
+    } else if (drawRoom) {
       splatRoom.overlay.visible = weirSplash.wet;
       instrumentation.measure('sparkPreparation', () => splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, camera, {
         coverage: groveCoverage,

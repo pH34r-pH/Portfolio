@@ -120,6 +120,7 @@ export function inspectionGeometry(device,group,layout) {
   const cameraBatches=[],moving=[],shadowBatches=[];
   group.traverse(mesh=>{
     if(!mesh.isMesh || mesh.name==='Domoto | slate') return;
+    mesh.userData.inspectionSurface=true;
     const draw=batch(device,mesh,bindings);
     // Wind moves needles every frame. Exclude them from the visibility
     // proof, so their motion can never reveal an ungenerated page.

@@ -180,14 +180,23 @@ export async function nativeRoom(device,format,options,stats) {
   const source=options.renderer.domElement;
   return ()=>{
     const surface=outputSurface(device,source,format);
-    let pending=0;
+    let pending=0,releaseTimer=0;
+    function hide() {
+      if(!stats.active) return;
+      stats.active=false;
+      surface.hide();
+      // Don't continually reallocate the room's MSAA targets when
+      // the camera rocks back and forth across the pot silhouette.
+      releaseTimer=setTimeout(()=>{target.release();releaseTimer=0;},750);
+    }
     function present(camera,native,info) {
+      if(releaseTimer) {clearTimeout(releaseTimer);releaseTimer=0;}
       const [w,h]=roomOutput(source,native,device.limits.maxTextureDimension2D);
       const {width,height}=source;
       frame(camera,info,width,height);
       device.queue.writeBuffer(uniform,0,words);
       const rt=target.fit(width,height);
-      const {solid,glass,casters}=assets.list(options.scene,camera);
+      const {solid,glass,casters}=assets.list(options.scene,camera,info.backdrop);
       const encoder=device.createCommandEncoder();
       drawShadows(encoder,pipelines,binding,rt,casters,words);
       drawSurfaces(encoder,pipelines,binding,rt,solid,'clear',!glass.length);
@@ -206,7 +215,7 @@ export async function nativeRoom(device,format,options,stats) {
       surface.show();
     }
     return {present,busy:()=>pending>=2,drain:()=>device.queue.onSubmittedWorkDone(),
-      hide(){stats.active=false; surface.hide();target.release();},
-      dispose(){surface.dispose();target.release();device.destroy();}};
+      hide,
+      dispose(){clearTimeout(releaseTimer);surface.dispose();target.release();device.destroy();}};
   };
 }

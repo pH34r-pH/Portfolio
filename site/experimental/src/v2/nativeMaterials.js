@@ -123,14 +123,17 @@ export function materialList(device,layout,stats,reflections) {
   const materials=pool(device,words*2048),instances=pool(device,20*131072),optics=pool(device,4096);
   const maps=nativeTextures(device,layout),geometry=geometryCache(device);
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4(),point=new THREE.Vector3();
-  function list(scene,camera) {
+  function list(scene,camera,backdrop=false) {
     frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     let id=0,first=0;
     const solid=[],glass=[],casters=[];
     function visit(obj) {
       if(!obj.geometry?.attributes.position?.count || !obj.material || obj.isLine) return;
       if(!obj.layers.test(camera.layers) || obj.count===0 || !obj.geometry.drawRange.count) return;
-      const visible=!obj.frustumCulled || frustum.intersectsObject(obj);
+      // The foreground pass owns these pixels, but the plant must still
+      // cast shadows on the stand and the desk behind it.
+      const visible=!(backdrop && obj.userData.inspectionSurface) &&
+        (!obj.frustumCulled || frustum.intersectsObject(obj));
       const casts=castsShadow(obj);
       if(!visible && !casts) return;
       listMaterials(obj,(mat,part)=>{
