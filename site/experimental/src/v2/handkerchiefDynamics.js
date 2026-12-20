@@ -1,3 +1,5 @@
+import { clearInstrument } from './instrumentLayout.js';
+
 // Same metric, fixed-step simulation for the recorded drop and the live handoff.
 // The renderer subdivides this cage. No RGB video quantisation or readback is needed.
 export const N = 25,
@@ -222,20 +224,9 @@ function createPropContact(p, floor) {
     const ridge = (pencil.position.y ?? floor + 0.0015) + s * (shaft?.y || 0) - floor + 0.0104;
     return floor + ridge * Math.max(0, 1 - d2 / 0.0009);
   }
-  // Keep the hem inside the two dials with clearance for the beveled stands.
-  // A moving pencil raises the sheet locally along the length of its shaft.
   function avoidProps(a, k) {
-    const dial = a[k] < 0 ? barometer : clock;
-    if (dial && Math.abs(a[k]) > Math.abs(dial.position.x) - .087 * dial.scale.x) {
-      const size = dial.scale.x;
-      const dz = Math.abs(a[k + 2] - dial.position.z);
-      const over = a[k + 1] - dial.position.y;
-      if (dz < 0.083 * size && over < 0.09 * size) {
-        const inset = Math.min(0.087 * size, (0.083 * size - dz) * 5, (0.09 * size - over) * 6);
-        a[k] =
-          dial === clock ? Math.min(a[k], dial.position.x - inset) : Math.max(a[k], dial.position.x + inset);
-      }
-    }
+    if (a[k] < 0) clearInstrument(a, k, barometer, -1);
+    else clearInstrument(a, k, clock, 1);
     if (pencil && a[k + 1] < floor + 0.04) a[k + 1] = Math.max(a[k + 1], support(a[k], a[k + 2]));
   }
   function contacts(points = p, recorded = false) {

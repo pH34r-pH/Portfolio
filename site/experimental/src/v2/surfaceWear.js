@@ -190,7 +190,7 @@ export function brushedFinish(alloy) {
   });
   material.userData.turningOxide = oxide;
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.oxideStrength = { value: oxide };
+    shader.uniforms.oxideStrength = { value: material.userData.turningOxide };
     shader.fragmentShader = 'uniform float oxideStrength;\n' + shader.fragmentShader
       .replace('#include <metalnessmap_fragment>', `
         #include <metalnessmap_fragment>

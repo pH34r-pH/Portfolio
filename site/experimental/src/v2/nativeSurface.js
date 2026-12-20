@@ -217,7 +217,7 @@ fn brdf(l:vec3f,n:vec3f,v:vec3f,albedo:vec3f,f0:vec3f,r:f32)->vec3f {
   let f=mix(f0,vec3f(1.),pow(1.-vh,5.));
   return nl*((1.-f)*albedo*.31831+f*g*dist);
 }
-fn lightSurface(p:vec3f,n:vec3f,base:vec3f,r:f32,metal:f32,ao:f32,s:vec3f,polish:f32)->vec3f {
+fn lightSurface(p:vec3f,n:vec3f,base:vec3f,r:f32,metal:f32,ao:f32,s:vec3f,polish:f32,instrument:bool)->vec3f {
   let v=normalize(frame.eye.xyz-p);
   let f0=mix(vec3f(.04*polish),base,metal);
   let diffuse=base*(1.-metal);
@@ -237,8 +237,10 @@ fn lightSurface(p:vec3f,n:vec3f,base:vec3f,r:f32,metal:f32,ao:f32,s:vec3f,polish
     fill+=a.radiance.rgb*(.32*saturate(dot(n,normalize(delta)))/max(.003,d))*saturate(1.-d*a.point.w);
   }
   let f=mix(f0,vec3f(1.),pow(1.-saturate(dot(n,v)),5.)*(1.-r));
-  let env=environment(p,reflect(-v,n),r);
-  let access=mix(.14,1.,max(s.x,max(s.y,s.z)));
-  return direct+ao*(diffuse*fill+env*f*access*(1.-.64*r));
+  let d=reflect(-v,n);
+  var env:vec3f;
+  if(instrument){env=instrumentRoom(p,d,r);}
+  else{env=environment(p,d,r)*mix(.14,1.,max(s.x,max(s.y,s.z)));}
+  return direct+ao*(diffuse*fill+env*f*(1.-.64*r));
 }
 `;
