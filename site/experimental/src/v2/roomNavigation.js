@@ -218,6 +218,12 @@ function updateSoil(group,uniforms,mobile,camera,height) {
   data.field.update?.(camera,height);
 }
 
+function presentMacro(group,camera,rt,enabled) {
+  const field=group?.userData.field;
+  if (!enabled || !group?.visible) return field?.hide?.();
+  return field?.present?.(camera,rt.width,rt.height);
+}
+
 export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobile = false) {
   const uniforms = treeUniforms(lamp);
   const fade = createGroveTransition();
@@ -283,11 +289,15 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
     uniforms.uCyclesDay.value = day;
     uniforms.uCyclesTwilight.value = twilight;
     uniforms.uCyclesLightning.value = lightning;
-    group.userData.updateView(camera, frustum, detail);
+    group.userData.updateView(camera, frustum, detail, air.rasterHeight);
     return coverage;
   }
 
+  stepBotanical.present = (camera,rt,enabled) =>
+    presentMacro(group,camera,rt,enabled && uniforms.uGroveCoverage.value>=.99);
+  stepBotanical.status = () => group?.userData.field?.stats;
   stepBotanical.invalidate = () => {
+    group?.userData.field?.hide?.();
     revision++;
     ready = !renderer?.compileAsync;
     compiling = false;

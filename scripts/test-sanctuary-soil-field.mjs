@@ -71,6 +71,7 @@ const jobs = Array.from({ length: 128 }, (_, i) => ({
   step: pitch(Math.min(i, FIELD_LEVELS - 1)),
 }));
 jobs[FIELD_LEVELS].x = .164;
+jobs[FIELD_LEVELS].step = pitch(9);
 jobs[FIELD_LEVELS + 1].x = -.18;
 const installed = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const browser = await chromium.launch({
@@ -93,7 +94,7 @@ try {
   assert.deepEqual(warnings, [], 'WebGPU initialization failed after adapter selection');
   if (result) {
     verify(result, jobs);
-    console.log('Soil field passed on hardware WebGPU, 128 tiles across 10 levels down to 0.1 mm');
+    console.log('Soil field passed on hardware WebGPU, 128 tiles across 12 levels down to 0.025 mm');
   } else {
     assert.ok(!process.argv.includes('--require-gpu'), 'No hardware WebGPU adapter');
     console.log('Skipping soil field GPU checks because hardware WebGPU is unavailable');

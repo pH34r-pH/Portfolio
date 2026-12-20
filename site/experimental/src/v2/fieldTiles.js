@@ -1,9 +1,21 @@
 // One root covers 819.2 mm. Keys encode a quadtree path on the pot's
 // surface. The field itself is evaluated in metres, independent of the lens.
-export const FIELD_LEVELS = 10;
+export const FIELD_LEVELS = 12;
+export const FIRST_GRAIN = 5;
 export const TILE_SIDE = 16;
 export const TILE_SAMPLES = TILE_SIDE ** 2;
-export const pitch = level => .0001 * 2 ** (FIELD_LEVELS - 1 - level);
+export const GRID_SAMPLES = (TILE_SIDE+1) ** 2;
+export const pitch = level => .0512 / (2 ** level);
+
+// A level is useful only if its predecessor covers more than a pixel.
+// Keep one transition band near the threshold to avoid changing the
+// centre of the view for tiny fluctuations in resolution.
+export function grainLimit(metresPerPixel, previous = 9) {
+  let level = FIRST_GRAIN;
+  while (level < FIELD_LEVELS-1 &&
+      pitch(level)/metresPerPixel > (level < previous ? 1.24 : 1.55)) level++;
+  return level;
+}
 
 function tile(id, level, x, z) {
   const step = pitch(level);
@@ -26,8 +38,8 @@ function children(parent, score) {
 
 // A max heap refines the most undersampled visible tile first. A breadth
 // first queue would exhaust the budget on the periphery of a 4K frame.
-function enqueue(heap,t) {
-  if (t.level>=FIELD_LEVELS-1 || t.score<=1) return;
+function enqueue(heap,t,last) {
+  if (t.level>=last || t.score<=1) return;
   let i=heap.length;
   while (i) {
     const parent=(i-1)>>1;
@@ -55,15 +67,23 @@ function pop(heap) {
 }
 
 // Keep all visible ancestors pinned and reserve complete sibling groups.
-export function selectTiles(score, capacity) {
+export function selectTiles(score, capacity, first=0, last=FIELD_LEVELS-1) {
   const half = TILE_SIDE * pitch(0) / 2;
   const root = tile(1, 0, -half, -half);
   root.score = score(root);
   const tiles = new Map();
   if (!(root.score > 0)) return tiles;
   const heap=[];
-  tiles.set(root.id,root);
-  enqueue(heap,root);
+  // Traverse the inexpensive coarse nodes for culling, but never
+  // allocate cache slots or run compute for mesh-only levels.
+  let roots=[root];
+  for (let n=0; n<first; n++) roots=roots.flatMap(t=>children(t,score));
+  if (roots.length>capacity) roots.sort((a,b)=>b.score-a.score).splice(capacity);
+  tiles.roots=roots;
+  for (const t of roots) {
+    tiles.set(t.id,t);
+    enqueue(heap,t,last);
+  }
   while (heap.length && tiles.size<capacity) {
     const t=pop(heap);
     const group=children(t,score);
@@ -71,7 +91,7 @@ export function selectTiles(score, capacity) {
     t.children=group;
     for (const child of group) {
       tiles.set(child.id,child);
-      enqueue(heap,child);
+      enqueue(heap,child,last);
     }
   }
   return tiles;
@@ -86,7 +106,8 @@ export function visibleTiles(plan, cache) {
     if (t.children?.every(c=>cache.has(c.id))) t.children.forEach(visit);
     else result.push(t);
   }
-  if (plan.size) visit(plan.get(1));
+  if (plan.roots) plan.roots.forEach(visit);
+  else if (plan.size) visit(plan.get(1));
   return result;
 }
 

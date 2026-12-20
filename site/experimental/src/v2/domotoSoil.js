@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { rootGLSL } from './domotoRoots.js';
 
 // Everything is in metres in the unrotated crown frame. Keep small fragments
 // and partly buried roots in the soil's draw call and the Cycles export.
@@ -86,7 +87,7 @@ function rootPoint(run, t) {
 
 export function surfaceRoots(geo, height) {
   for (const [id, run] of runs.entries()) {
-    let prev;
+    let prev, last, length=0;
     const count = 5 * (run.length - 1);
     for (let k = 0; k <= count; k++) {
       const t = k / 5;
@@ -94,6 +95,8 @@ export function surfaceRoots(geo, height) {
       const [bx, bz] = rootPoint(run, t + 0.02);
       const a = Math.atan2(bz - z, bx - x);
       const rise = height(x, z) + h + 0.00041 * sin(7 * t + id);
+      if (last) length += Math.hypot(x-last.x, z-last.z, rise-last.rise);
+      last = {x,z,rise};
       const row = [];
       for (let j = 0; j <= 8; j++) {
         const angle = PI * ((1.24 * j) / 8 - 0.62);
@@ -107,9 +110,11 @@ export function surfaceRoots(geo, height) {
             x - u * sin(a),
             y,
             z + u * cos(a),
-            tint([0.147, 0.08, 0.042], light),
-            x + 1 - u * sin(a),
-            z + u * cos(a)
+            tint([0.117, 0.058, 0.032], light),
+            // Keep the same sky-bake positions. The extra UV band tracks
+            // longitudinal fibres around each bend as the radius shrinks.
+            2 + 0.037 * id + w * angle,
+            0.017 * id + length
           )
         );
       }
@@ -117,6 +122,77 @@ export function surfaceRoots(geo, height) {
       prev = row;
     }
   }
+}
+
+// Small lateral roots branch from a known ring in the parent mesh. The
+// first two numbers identify the parent run and ring, the third is the
+// collar radius in mm. The waypoints use the same mm system as the runs.
+// Negative lift buries the last taper well below the damp aggregate.
+const laterals = [
+  [0, 6, 1.12, [32, 54, .82, 1.25], [30, 62, .56, .26], [34, 72, .17, -1.9]],
+  [0, 10, .96, [48, 55, .66, .85], [54, 61, .42, .33], [62, 62, .15, -1.5]],
+  [1, 5, .54, [41, 71, .36, .39], [44, 77, .13, -1.4]],
+  [2, 8, 1.31, [-14, 58, .95, 1.15], [-8, 63, .74, .70], [-8, 71, .44, .08], [-4, 75, .16, -1.7]],
+  [2, 12, .86, [-24, 65, .65, .81], [-20, 70, .46, .35], [-23, 78, .15, -1.55]],
+  [2, 13, .93, [-34, 60, .71, 1.03], [-40, 63, .47, .47], [-47, 64, .17, -1.7]],
+  [2, 17, .51, [-37, 71, .39, .32], [-42, 78, .13, -1.4]],
+  [3, 5, 1.05, [-50, 32, .77, .71], [-56, 38, .35, .27], [-58, 45, .15, -1.8]],
+  [4, 6, .98, [59, -16, .69, .97], [64, -18, .41, .14], [70, -26, .16, -1.8]],
+  [5, 7, 1.12, [49, -51, .74, .91], [47, -58, .49, .32], [54, -65, .14, -1.9]],
+  [6, 9, .85, [-13, -63, .59, .47], [-8, -71, .42, .2], [-10, -78, .14, -1.5]],
+  [7, 6, 1.05, [-54, -34, .73, 1.01], [-62, -43, .46, .21], [-69, -44, .14, -1.7]],
+];
+
+function lateralPath([id, ring, radius, ...tail], height) {
+  const t=ring/5;
+  const [x,z,,h]=rootPoint(runs[id],t);
+  const lift=h+.00041*sin(7*t+id);
+  const controls=[[x*1000,z*1000,radius,lift*1000], ...tail];
+  const path=[];
+  for (let k=0; k<=tail.length*5; k++) {
+    const [u,v,r,e]=rootPoint(controls,k/5);
+    path.push(new THREE.Vector3(u,height(u,v)+e,v));
+    path[k].radius=max(.00008,r);
+  }
+  // Bridge individual clods while following the longer crest of the bank.
+  const ys=path.map(p=>p.y);
+  for (let i=1; i<path.length-1; i++) path[i].y=.24*ys[i-1]+.52*ys[i]+.24*ys[i+1];
+  return path;
+}
+
+function sweep(geo, path, seed, ambient) {
+  const tangent=new THREE.Vector3(), side=new THREE.Vector3(), up=new THREE.Vector3();
+  let previous, length=0;
+  for (const [i,p] of path.entries()) {
+    if (i) length+=p.distanceTo(path[i-1]);
+    tangent.subVectors(path[Math.min(i+1,path.length-1)],path[max(i-1,0)]).normalize();
+    side.set(-tangent.z,0,tangent.x).normalize();
+    up.crossVectors(side,tangent);
+    const row=[];
+    for (let j=0; j<=6; j++) {
+      const a=PI*(j/3-1);
+      const crown=.5+.5*cos(a);
+      const r=p.radius*(1+.079*sin(3*a+i*.67+seed));
+      const v=p.clone().addScaledVector(side,r*sin(a)).addScaledVector(up,.88*r*cos(a));
+      const light=(.39+.62*crown)*(.86+.14*sin(2*a+seed+.72*i));
+      const rgb=tint([.128,.060,.024], light);
+      const index=geo.point(v.x,v.y,v.z,rgb,2.4+.027*seed+p.radius*a,length+.016*seed);
+      row.push(index);
+      ambient.push(Math.round(47+109*crown));
+    }
+    if (previous) geo.join(row,previous,false);
+    previous=row;
+  }
+}
+
+// This separate draw keeps all indices in the baked main soil unchanged.
+// Its smaller offshoots share the parent's dynamic light projectors.
+export function feederRoots(geo, height, material) {
+  const ambient=[];
+  for (const [i,spec] of laterals.entries()) sweep(geo,lateralPath(spec,height),i,ambient);
+  const roots=geo.mesh('feeder roots',{},material);
+  roots.geometry.setAttribute('aTreeAmbient',new THREE.Uint8BufferAttribute(ambient,1,true));
+  return roots;
 }
 
 const palette = [
@@ -237,6 +313,7 @@ const pores = /* glsl */ `
   varying vec2 soilPosition;
   varying float soilElevation;
   uniform sampler2D soilFines;
+  ${rootGLSL}
 `;
 
 const soilPigment = /* glsl */ `
@@ -247,22 +324,30 @@ const soilPigment = /* glsl */ `
   float resolve=1.-smoothstep(.009,.042,max(fwidth(coord).x,fwidth(coord).y));
   float cavity=1.-clay.r;
   float relief=.67*clay.r+.21*fines.r+.12*clay.a;
-  // Adjacent UV tile holds the roots, litter and tea sachets.
+  // Adjacent UV tile holds litter and tea sachets.
   float fibre=step(.5,soilPosition.x);
   float tone=.54+.94*relief+.37*(clay.g-.5)+.31*(fines.b-.5)+.47*smoothstep(.8,.98,clay.b);
-  diffuseColor.rgb*=mix(1.,tone,resolve*(1.-.56*fibre));
+  float rootHeight = 0., rootFinish = .87;
+  if (soilPosition.x > 1.5) {
+    rootSkin(soilPosition, diffuseColor.rgb, rootHeight, rootFinish);
+  } else {
+    diffuseColor.rgb*=mix(1.,tone,resolve*(1.-.56*fibre));
+  }
   relief*=1.-.55*fibre;
 `;
 
 // Screen-space derivatives of the same height used by the albedo. Holes
 // stay damp and smooth while ridges pick up broad light from the window.
 const soilNormal = /* glsl */ `
+  bool isRoot = soilPosition.x > 1.5;
+  if (isRoot) normal = soilBaseNormal;
+  float lift = isRoot ? rootHeight : relief*.00021*resolve;
   vec3 dpdx=dFdx(-vViewPosition), dpdy=dFdy(-vViewPosition);
   vec3 dx=cross(dpdy,normal), dy=cross(normal,dpdx);
   float determinantSoil=dot(dpdx,dx);
-  vec3 slope=dx*dFdx(relief)+dy*dFdy(relief);
-  normal=normalize(normal-sign(determinantSoil)*slope*.00021*resolve/max(1e-10,abs(determinantSoil)));
-  roughnessFactor-=.18*cavity*resolve;
+  vec3 slope=dx*dFdx(lift)+dy*dFdy(lift);
+  normal=normalize(normal-sign(determinantSoil)*slope/max(1e-12,abs(determinantSoil)));
+  roughnessFactor=isRoot ? rootFinish : roughnessFactor-.18*cavity*resolve;
 `;
 
 export function soilMaterial(mesh) {
@@ -278,8 +363,8 @@ export function soilMaterial(mesh) {
       pores +
       shader.fragmentShader
         .replace('#include <map_fragment>', '#include <map_fragment>\n' + soilPigment)
-        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + soilNormal);
+        .replace('#include <normal_fragment_maps>', 'vec3 soilBaseNormal = normal;\n#include <normal_fragment_maps>\n' + soilNormal);
   };
-  material.customProgramCacheKey = () => 'domoto-soil-relief';
+  material.customProgramCacheKey = () => 'domoto-soil-and-root-relief';
   return mesh;
 }

@@ -134,20 +134,24 @@ export function createCanopyView(needles, moss) {
   compact.push(compactPlants(moss, true));
   const position = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
-  let aspect,
+  let aspect, lastHeight,
     lastZoom = 0,
     lastFocal = 0;
-  return (camera, frustum, detail) => {
+  return (camera, frustum, detail, heightPx = 1200) => {
     // Compare predicted blade width at this lens setting with the current
     // GPU budget. Hysteresis removes toggling at the ribbon threshold.
     const zoom = camera.projectionMatrix.elements[5];
     // The short Domoto sprays average 21 mm. Reserve solid blades for
     // close crops or enough GPU headroom to resolve their midribs.
     const focal = zoom * (3.85 + 17.5 * detail);
-    // Phase in the largest rosettes first as a portrait becomes a macro.
-    const macro = Math.min(zoom, Math.max(0, 2 * (zoom - 4))) * (20 + 8 * detail);
+    // Use actual raster pixels. The dense inspection leaves cover about
+    // one tenth of the shoot length. Keep the folded model while the
+    // margins of those leaves would land on the same few pixels.
+    const focalPx = .5 * Math.max(1,heightPx) * zoom;
+    const threshold = 30 - 11 * detail;
+    const macro = focalPx * THREE.MathUtils.smoothstep(zoom,2.8,6.5) / threshold;
     if (
-      aspect === camera.aspect &&
+      aspect === camera.aspect && heightPx === lastHeight &&
       Math.abs(zoom / lastZoom - 1) < 0.012 &&
       Math.abs(focal / lastFocal - 1) < 0.012 &&
       position.distanceToSquared(camera.position) < (macro ? 0.000009 : 0.0001) &&
@@ -155,6 +159,7 @@ export function createCanopyView(needles, moss) {
     )
       return;
     aspect = camera.aspect;
+    lastHeight = heightPx;
     lastFocal = focal;
     lastZoom = zoom;
     position.copy(camera.position);

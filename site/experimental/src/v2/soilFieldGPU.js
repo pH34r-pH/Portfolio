@@ -1,9 +1,9 @@
-import { TILE_SIDE, TILE_SAMPLES } from './fieldTiles.js';
+import { TILE_SIDE, TILE_SAMPLES, GRID_SAMPLES } from './fieldTiles.js';
 
 // The pot has a solid backer. It only needs the upper zero crossing of
 // the signed field in each column, so solve it analytically and cache
 // just that surface. Disconnected geometry (leaves, roots) stays live.
-const soilKernel = /* wgsl */ `
+export const soilKernel = /* wgsl */ `
 struct Splat {
   place: vec4f, // local X, world Y, local Z (metres), normal X
   look: vec4f,  // normal Z, linear RGB
@@ -86,7 +86,7 @@ fn surface(p: vec2f, step: f32, r: f32) -> Splat {
   let c = relief(p, .00024, step, vec2f(.8,.6), 53u);
   let y = soil.x + .00016 + .00064*a.lift + .00021*b.lift + .00008*c.lift;
   let slope = grade(p,step) + .00064*a.slope + .00021*b.slope + .00008*c.slope;
-  let normal = normalize(vec3f(-slope.x, 1., -slope.y));
+
 
   // Dark wet seams sit between lighter clay crumbs. At a distance the
   // grains contribute their mean colour and height, even when unresolved.
@@ -98,8 +98,31 @@ fn surface(p: vec2f, step: f32, r: f32) -> Splat {
   let fleck = smoothstep(.81,.90,c.pigment) * smoothstep(.12,.62,c.lift);
   let shade = (.52 + .85*soil.z) * (.55 + .45*smoothstep(.18,.57,r))
             * (1. - .54*smoothstep(.94,1.,r));
-  let color = (mat * oxides * cavities + vec3f(.142,.089,.040)*fleck) * shade;
-  return Splat(vec4f(p.x, y, p.y, normal.x), vec4f(normal.z, color));
+  var color = (mat * oxides * cavities + vec3f(.142,.089,.040)*fleck) * shade;
+  var micro = Grain(0., vec2f(0.), .5);
+  if (step < .00009) {
+    micro = relief(p, .000102, step, vec2f(.28,-.96), 67u);
+    color *= .92 + .26*micro.lift + .18*(micro.pigment-.5);
+  }
+  let s = slope + .000026*micro.slope;
+  let faced = normalize(vec3f(-s.x,1.,-s.y));
+  return Splat(vec4f(p.x, y+.000026*micro.lift, p.y, faced.x), vec4f(faced.z, color));
+}
+
+// Native pages share a ring of border vertices. Address them by integer
+// lattice coordinates to avoid cracks from tile-local rounding.
+@compute @workgroup_size(64)
+fn grid(@builtin(global_invocation_id) id:vec3u) {
+  if(id.x>=${GRID_SAMPLES}u) {return;}
+  let job=tiles[id.z];
+  let cell=vec2u(id.x%${TILE_SIDE+1}u,id.x/${TILE_SIDE+1}u);
+  let index=vec2i(round(job.xy/job.z))+vec2i(cell);
+  let jitter=(seeds(index,101u).xy-.5)*.39;
+  let edge=any(cell==vec2u(0u)) || any(cell==vec2u(${TILE_SIDE}u));
+  let p=(vec2f(index)+select(jitter,vec2f(0.),edge))*job.z;
+  let r=length(p/vec2f(.165,.115));
+  let out=u32(job.w)*${GRID_SAMPLES}u+id.x;
+  splats[out]=surface(p,job.z,r);
 }
 
 @compute @workgroup_size(8,8)
@@ -109,7 +132,7 @@ fn generate(@builtin(global_invocation_id) id: vec3u) {
   let index = vec2i(round(job.xy / job.z)) + vec2i(id.xy);
   let offset = (seeds(index, 101u).xy - .5) * .56;
   let p = job.xy + (vec2f(id.xy) + .5 + offset) * job.z;
-  let out = id.z * ${TILE_SAMPLES}u + id.y * ${TILE_SIDE}u + id.x;
+  let out = u32(job.w) * ${TILE_SAMPLES}u + id.y * ${TILE_SIDE}u + id.x;
   let r = length(p / vec2f(.165,.115));
   if (r > 1.) {
     splats[out] = Splat(vec4f(0.), vec4f(0.));
@@ -129,7 +152,7 @@ function tileData(jobs) {
   const data = new Float32Array(jobs.length * 4);
   jobs.forEach(({ x, z, step }, i) => {
     if (!Number.isFinite(x + z + step) || step <= 0) throw new RangeError('Invalid soil tile');
-    data.set([x, z, step], 4 * i);
+    data.set([x, z, step, i], 4 * i);
   });
   return data;
 }

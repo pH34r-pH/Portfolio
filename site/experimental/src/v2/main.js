@@ -574,6 +574,18 @@ async function bootstrap() {
   const focusDistSpring = new Spring1D(1.92, 42, 12);
   let lastAppliedFov = 50;
 
+  // The dedicated macro view renders the Unfiltered profile directly.
+  // Restore the previous feed on exit unless the visitor chose another.
+  let previousFeed=null;
+  function inspectionFeed(inspecting) {
+    if (inspecting && navigator.gpu && feed.mode!==2) {
+      previousFeed=feed.mode;
+      selectFeed(2);
+    } else if (!inspecting && previousFeed!==null) {
+      selectFeed(previousFeed);
+      previousFeed=null;
+    }
+  }
   const viewBtn = document.getElementById('btn-view');
   function enterWalkModeFromCurrentCamera() {
     if (walkMode) return;
@@ -581,6 +593,7 @@ async function bootstrap() {
       garden.show(false);
       camZoomSpring.target = 1;
     }
+    inspectionFeed(false);
     walkMode = true;
     // Release the inspection lens before navigating. Otherwise Walk
     // inherits the tighter framing of a drawer or the bonsai portrait.
@@ -609,6 +622,7 @@ async function bootstrap() {
     walkMode = false;
     viewIdx = ((idx % CAMERA_VIEWS.length) + CAMERA_VIEWS.length) % CAMERA_VIEWS.length;
     const v = CAMERA_VIEWS[viewIdx];
+    inspectionFeed(v.id==='soil');
     // Normalize current yaw to nearest equivalent angle so returning from 360° spin takes the shortest path!
     const twoPi = Math.PI * 2;
     const curMod = ((camYawSpring.value % twoPi) + twoPi) % twoPi;
@@ -889,6 +903,7 @@ async function bootstrap() {
 
   function toggleFeedMode() {
     audio.init();
+    previousFeed=null;
     selectFeed((feed.mode+1)%profiles.length);
     audio.playHoverPing();
   }
@@ -1467,7 +1482,12 @@ async function bootstrap() {
       lastExposure = feed.samples;
       fpsEl.textContent = `${fps} FPS \u00b7 ${sceneRT.width}\u00d7${sceneRT.height}`;
       const idle = !document.hidden && dragMode === 'none' && (!cabinet.busy || cabinet.parked);
-      const ratio = sampleBudget(fpsFrames / fpsAccum, idle && usingSplatRoom && fpsAccum < .75,
+      const inspection=botanicalDetail.status();
+      const band=document.getElementById('hud-band');
+      band.hidden=!inspection?.active;
+      if (!band.hidden) band.textContent=`WebGPU \u00b7 ${inspection.stepMm} mm`;
+      const rate=inspection?.active ? fps : fpsFrames / fpsAccum;
+      const ratio = sampleBudget(rate, idle && usingSplatRoom && fpsAccum < .75,
         instrumentation.gpuPressure());
       if (ratio !== null) resizeTargets(ratio);
       fpsAccum = 0;
@@ -1688,7 +1708,7 @@ async function bootstrap() {
     weather.group.visible = city.group.visible;
     renderDetail = THREE.MathUtils.damp(renderDetail, sampleBudget.detail, 5, dt);
     const groveCoverage = botanicalDetail(camera, dayFactor, twilight, wx.lightning, ringVal, renderDetail,
-      { wind: wx.wind, time, sky, prepareView, instrumentation, walkMode, height:soilLens() ? sceneRT.height : 0 });
+      { wind: wx.wind, time, sky, prepareView, instrumentation, walkMode, rasterHeight:sceneRT.height, height:soilLens() ? sceneRT.height : 0 });
     cloth.setDetail(renderDetail);
     hero.incense.setDetail(renderDetail);
     hero.optics.setDetail(renderDetail);
@@ -1785,30 +1805,34 @@ async function bootstrap() {
       }
     }
 
-    splatRoom.overlay.visible = weirSplash.wet;
-    instrumentation.measure('sparkPreparation', () => splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, camera, {
-      coverage: groveCoverage,
-      weather: {direction: hero.waterUniforms.uSunDir.value, sun, sky, hour: solarHour, lamp: deskLamp.intensity, ring: ringSpotLight.intensity / 6.8}
-    }));
-    garden.update(dt);
-    updateDeskCache(camera,sceneRT,splatReady && !cabinet.busy && !walkMode && viewIdx===0
-      && Math.abs(activeYaw)<.05 && camera.position.z>.25 && activePitch>.1 && activePitch<.7);
-    needsSnapshot=wx.film>.02 || (!paused && (!!pVis || !isMobileGPU || weirView));
-    hero.waterUniforms.uHasRefract.value=needsSnapshot?1:0;
-    // Keep moving light filters independent of the full-room depth maps.
-    const nextPose = splatReady ? shadowKey(weirX) : null;
-    worktopView.setFromProjectionMatrix(worktopVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    projectDesk(hero.waterUniforms.uSunDir.value, activeDemoIdx, nextPose, cabinet.parked,
-      !cabinet.parked || worktopView.intersectsBox(deskBounds));
-    refreshShadows(nextPose, Math.round(solarHour * 120));
-    renderer.setRenderTarget(sceneRT);
-    prepareView(!away && !cabinet.busy && dragMode === 'none', camFwdVec, dt);
-    mirror.render(renderer, camera, paused || weirView ? -1 : activeDemoIdx, cabinet.lift, renderDetail);
-    const focus = walkMode ? 0 : focusDistSpring.step(dt) + .94*reveal;
-    instrumentation.measure('frame', () => {
-      post.capture(renderer,scene,camera,elapsed,focus,closeUp || soilLens() || CAMERA_VIEWS[viewIdx]?.id==='bonsai');
-      feed.display(renderer,{now,hour:activeHour,local:clockMode==='local'});
-    }, frameIndex++ % 20 === 0);
+    const nativeFrame=botanicalDetail.present(camera,sceneRT,soilLens() && feed.mode===2 && paused);
+    if (nativeFrame===true) feed.nativeExposure();
+    if (!nativeFrame) {
+      splatRoom.overlay.visible = weirSplash.wet;
+      instrumentation.measure('sparkPreparation', () => splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, camera, {
+        coverage: groveCoverage,
+        weather: {direction: hero.waterUniforms.uSunDir.value, sun, sky, hour: solarHour, lamp: deskLamp.intensity, ring: ringSpotLight.intensity / 6.8}
+      }));
+      garden.update(dt);
+      updateDeskCache(camera,sceneRT,splatReady && !cabinet.busy && !walkMode && viewIdx===0
+        && Math.abs(activeYaw)<.05 && camera.position.z>.25 && activePitch>.1 && activePitch<.7);
+      needsSnapshot=wx.film>.02 || (!paused && (!!pVis || !isMobileGPU || weirView));
+      hero.waterUniforms.uHasRefract.value=needsSnapshot?1:0;
+      // Keep moving light filters independent of the full-room depth maps.
+      const nextPose = splatReady ? shadowKey(weirX) : null;
+      worktopView.setFromProjectionMatrix(worktopVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      projectDesk(hero.waterUniforms.uSunDir.value, activeDemoIdx, nextPose, cabinet.parked,
+        !cabinet.parked || worktopView.intersectsBox(deskBounds));
+      refreshShadows(nextPose, Math.round(solarHour * 120));
+      renderer.setRenderTarget(sceneRT);
+      prepareView(!away && !cabinet.busy && dragMode === 'none', camFwdVec, dt);
+      mirror.render(renderer, camera, paused || weirView ? -1 : activeDemoIdx, cabinet.lift, renderDetail);
+      const focus = walkMode ? 0 : focusDistSpring.step(dt) + .94*reveal;
+      instrumentation.measure('frame', () => {
+        post.capture(renderer,scene,camera,elapsed,focus,closeUp || soilLens() || CAMERA_VIEWS[viewIdx]?.id==='bonsai');
+        feed.display(renderer,{now,hour:activeHour,local:clockMode==='local'});
+      }, frameIndex++ % 20 === 0);
+    }
 
     // 8. Update Etched Glass Pane & 3D-Projected Diegetic Labels (hover-peek in clean camera mode!)
     glassUI.updateContextual(weirParam);

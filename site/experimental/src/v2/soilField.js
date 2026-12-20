@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { yaw } from './domotoStudy.js';
 import { soilHeight, mossCover } from './domotoPot.js';
-import { fieldCache, selectTiles, TILE_SAMPLES, FIELD_LEVELS } from './fieldTiles.js';
+import { fieldCache, selectTiles, TILE_SAMPLES } from './fieldTiles.js';
 import { createSoilGenerator, MAX_TILES } from './soilFieldGPU.js';
 import { fieldSurface } from './soilFieldSurface.js';
 
@@ -50,7 +50,7 @@ async function bedReference(group) {
 
 // Trim the quadtree to the camera in pot-local space. Reserve the finest
 // spacing for the focal region, which remains sharp under a narrow lens.
-export function fieldView(camera,height) {
+export function fieldView(camera,height,last=9) {
   const matrix = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(pose);
   const frustum = new THREE.Frustum().setFromProjectionMatrix(matrix);
   const box = new THREE.Box3(), clip = new THREE.Vector4();
@@ -66,7 +66,8 @@ export function fieldView(camera,height) {
     const depth=Math.max(.05,clip.w);
     const aim=Math.max(0,Math.hypot(clip.x,clip.y)-w*camera.projectionMatrix.elements[5])/depth;
     const footprint=t.step*focal/depth;
-    return footprint/(.90 + 5.5*aim*aim);
+    // A tighter focal region keeps finer leaves inside the same cache.
+    return footprint/(.90 + (5.5+Math.max(0,last-9)*7)*aim*aim);
   };
 }
 
@@ -104,7 +105,7 @@ function stream(group,uniforms,mobile,source,stats,onFailure) {
       pixels=height;
       eye.copy(camera.position);
       angle.copy(camera.quaternion);
-      cache.select(selectTiles(fieldView(camera,height),capacity));
+      cache.select(selectTiles(fieldView(camera,height),capacity,5,9));
       dirty=true;
     }
     if (dirty) {
@@ -114,7 +115,7 @@ function stream(group,uniforms,mobile,source,stats,onFailure) {
       surface.draw(visible,cache.slots);
       stats.samples = visible.length*TILE_SAMPLES;
       stats.finest = visible.reduce((max,t)=>Math.max(t.level,max),-1);
-      stats.fineTiles = visible.reduce((n,t)=>n+Number(t.level===FIELD_LEVELS-1),0);
+      stats.fineTiles = visible.reduce((n,t)=>n+Number(t.level===9),0);
       stats.cached = cache.slots.size;
       stats.pending = cache.pending.length;
       dirty=false;
@@ -139,10 +140,12 @@ function stream(group,uniforms,mobile,source,stats,onFailure) {
 }
 
 export function createSoilField(group,uniforms,mobile) {
-  let current, started=false;
-  const stats={backend:'idle',cached:0,finest:-1,pending:0,generated:0,samples:0};
+  let current, started=false, idle=0;
+  const stats={backend:'idle',active:false,frames:0,cached:0,finest:-1,pending:0,generated:0,samples:0};
+  const hybrid=new URLSearchParams(location.search).get('renderer')==='hybrid';
   function fallback(error) {
     if (error) console.warn('Using mesh soil after WebGPU loss',error);
+    clearTimeout(idle);
     current?.dispose();
     current=null;
     Object.assign(stats,{backend:'mesh',samples:0,fineTiles:0,finest:-1,pending:0,cached:0});
@@ -151,16 +154,46 @@ export function createSoilField(group,uniforms,mobile) {
     started=true;
     if (!navigator.gpu) return fallback();
     stats.backend='loading';
-    const source=await createSoilGenerator(await bedReference(group),fallback);
+    const bed=await bedReference(group);
+    if (!hybrid) {
+      const {createInspection}=await import('./inspectionView.js');
+      const stage=await createInspection(bed,{group,uniforms,mobile,fieldView,stats},fallback);
+      if (!stage) return fallback();
+      if (stats.backend==='mesh') return stage.dispose();
+      current=stage;
+      stats.backend='native';
+      return;
+    }
+    const source=await createSoilGenerator(bed,fallback);
     if (!source) return fallback();
     if (stats.backend==='mesh') return source.dispose();
     current=stream(group,uniforms,mobile,source,stats,fallback);
     stats.backend='webgpu';
   }
-  return {stats,hide:()=>current?.hide(),update(camera,height){
+  // Retain the tiles over a short look away. Returning to the desk for
+  // longer releases the private device, including both shadow maps.
+  function hide() {
+    current?.hide();
+    if (stats.backend!=='native' || idle) return;
+    idle=setTimeout(()=>{
+      idle=0;
+      current.dispose();
+      current=null;
+      started=false;
+      Object.assign(stats,{backend:'idle',cached:0});
+    },30000);
+  }
+  function present(camera,width,height) {
+    try {
+      const result=current?.present?.(camera,width,height);
+      if (result && idle) { clearTimeout(idle); idle=0; }
+      return result;
+    } catch (error) { fallback(error); return false; }
+  }
+  return {stats,present,hide,drain:()=>current?.drain?.(),update(camera,height){
     const pixelsPerMetre = height*.5*camera.projectionMatrix.elements[5]/camera.position.distanceTo(focus);
     if (pixelsPerMetre<1050 || uniforms.uGroveCoverage.value<.99) return current?.hide();
     if (!started) start().catch(fallback);
-    current?.update(camera,height);
+    current?.update?.(camera,height);
   }};
 }

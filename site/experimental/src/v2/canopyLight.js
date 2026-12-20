@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createTreeShadowPass, treeProjectors } from './treeShadow.js';
 import { sunAperture } from './roomSources.js';
+import { foliageCells } from './foliageCells.js';
 
 // Bend the geometry and sample both visibility maps at vertex frequency.
 // Resolve the changing normal and cuticle reflection across the blade per pixel.
@@ -46,15 +47,29 @@ const mossShape = /* glsl */ `
   attribute vec2 aPhyllid;
   varying vec4 vMoss;
   vec3 plant(inout vec3 p, inout vec3 n, out float ao, out float wax) {
-    vMoss = vec4(aPhyllid, color.r, fract(19.4*aTuftHue+7.1*color.g));
-    p.xz *= mix(.84,1.13,aTuftHue);
-    p.x += .12*p.y*p.y*(aTuftHue-.5);
-    ao = clamp(aTuftAO, .16, 1.) * mix(.32, 1., color.r);
-    wax = .26*color.r;
-    vec3 base = mix(vec3(.017,.032,.012),vec3(.041,.105,.027),smoothstep(0.,.62,color.r));
-    vec3 tip = mix(vec3(.075,.200,.046),vec3(.300,.365,.080),aTuftHue);
-    tip = mix(tip,vec3(.276,.158,.044),smoothstep(.82,1.,aTuftHue));
-    return mix(base,tip,smoothstep(.40,1.,color.r))*mix(.55,1.14,color.g);
+    float seed=fract(19.4*aTuftHue+7.1*color.g);
+    vMoss = vec4(aPhyllid,color.r,seed);
+    // Bend and roll the individual blades, including the local normal.
+    // A single per-shoot transform would keep every whorl identical.
+    float detailed=step(.001,color.b);
+    vec2 mark=fract(vec2(17.13,5.73)*aTuftHue+vec2(5.01,19.42)*color.g);
+    vec2 turn=normalize(vec2(1.,detailed*(mark.x-.5)*.76));
+    mat2 spin=mat2(turn,vec2(-turn.y,turn.x));
+    float spread=mix(.84,1.13,aTuftHue)*(1.+detailed*(mark.y-.5)*.46);
+    float lift=1.+detailed*(mark.x-mark.y)*.28;
+    p.xz=spin*p.xz*spread;
+    p.x+=.12*p.y*p.y*(aTuftHue-.5);
+    p.y*=lift;
+    n.xz=spin*n.xz/spread;
+    n.y/=lift;
+    ao = clamp(aTuftAO,.16,1.)*mix(.35,1.,color.r);
+    wax = .35*color.r;
+    float mature=detailed*(1.-smoothstep(.12,.79,color.b));
+    float straw=mature*smoothstep(.52,.94,seed)*smoothstep(.46,.95,color.r);
+    vec3 base=mix(vec3(.036,.025,.008),vec3(.034,.078,.012),smoothstep(.03,.52,color.r));
+    vec3 tip=mix(vec3(.062,.192,.039),vec3(.295,.386,.052),aTuftHue);
+    vec3 fresh=mix(base,tip,smoothstep(.08,.97,color.r)*(.62+.38*seed));
+    return mix(fresh,vec3(.211,.104,.022),straw)*mix(.68,1.13,color.g);
   }
 `;
 
@@ -80,6 +95,7 @@ export async function loadGroveVisibility() {
     }
     assign(moss, 'aLightBase');
     const sources = [...needles.children, moss];
+    group.userData.shadowSources = sources;
     group.userData.setupShadows = (context) =>
       createTreeShadowPass(group, sources, { leaves: needle, ground: mossShape }, context);
     // Keep the 56-direction sky integral separate from pigment. A branch
@@ -185,32 +201,26 @@ const anatomy = /* glsl */ `
   ${tissue}
   #ifdef MOSS
     varying vec4 vMoss;
-    // Rows of translucent cells radiate from a single thick costa. Fine
-    // granulation fades into the ground pigment below sensor resolution.
-    vec3 mossSkin(vec3 pigment, inout float pass, inout float polish) {
-      float span = max(.025,vMoss.y);
-      float across = vMoss.x/span;
-      float widthPx = fwidth(across);
-      float resolved = smoothstep(.02,.23,vMoss.y)*(1.-smoothstep(.23,.55,widthPx));
-      if (resolved <= .001) return pigment;
-      float t = vMoss.z;
-      float rib = 1.-smoothstep(.026,.098+widthPx,abs(across));
-      float edge = smoothstep(.78,.99,abs(across));
-      vec2 cell = vec2(11.*across,35.*t-1.7*abs(across)) + vMoss.w*40.;
-      vec2 id = floor(cell);
-      vec3 h = fract(id.xyx*vec3(.1031,.103,.0973));
-      h += dot(h,h.yzx+33.33);
-      float fleck = fract((h.x+h.y)*h.z);
-      vec2 d = fract(cell)-.5;
-      float granule = (fleck-.52)*(.56+.44*(1.-smoothstep(.05,.33,dot(d,d))));
-      granule *= 1.-smoothstep(.035,.16,widthPx);
-      float dry = smoothstep(.76,.99,vMoss.w)*smoothstep(.6,.98,t);
-      vec3 coat = mix(pigment,vec3(.23,.114,.026),dry*.69);
-      coat *= 1.+.22*granule + edge*vec3(.27,.19,.07);
-      coat += vec3(.084,.073,.013)*rib*smoothstep(.03,.32,t);
-      pass *= 1.+resolved*(.55+1.8*edge-.92*rib);
-      polish *= 1.+resolved*(.37*granule+.41*rib-.37*dry);
-      return mix(pigment,coat,resolved);
+    ${foliageCells}
+    // The longitudinal costa darkens transmitted light. Elongated,
+    // uneven cells follow each blade and fade before they alias.
+    vec3 mossSkin(vec3 pigment,inout float pass,inout float polish,inout vec3 n) {
+      float s=vMoss.x/max(.025,vMoss.y);
+      float span=abs(s);
+      float t=vMoss.z;
+      float px=fwidth(s);
+      float resolved=smoothstep(.02,.23,vMoss.y)*(1.-smoothstep(.23,.55,px));
+      float costa=(1.-smoothstep(.035,.125+px,span))*smoothstep(.08,.42,t);
+      float rim=smoothstep(.77,.98,span);
+      vec2 st=vec2(s,3.4*t-.21*span)+vMoss.w*29.;
+      float islands=leafNoise(st*3.)-.5;
+      float cells=(leafNoise(st*13.)-.5)*(1.-smoothstep(.021,.13,px));
+      float relief=(.53*costa+.11*rim+.24*cells+.18*islands)*resolved;
+      vec3 fresh=pigment*(1.+resolved*(.46*islands+.48*cells+.21*rim));
+      n=leafBump(n,vPlantPosition,relief*.000049);
+      pass=clamp(.10+resolved*(.12+.12*rim-.17*costa-.10*islands),.04,.38);
+      polish*=1.+resolved*(.34*cells+.49*costa-.32*islands);
+      return fresh+resolved*costa*vec3(.092,.076,.018);
     }
   #else
     varying vec4 vBlade;
@@ -218,10 +228,10 @@ const anatomy = /* glsl */ `
   uniform float uGroveDetail, uGroveRing;
   uniform vec3 uGroveSun, uTreeLampPosition;
 
-  vec3 cuticle(inout float transmittance, inout float polish) {
+  vec3 cuticle(inout float transmittance, inout float polish, inout vec3 n) {
     vec3 pigment = vPigment.rgb;
     #ifdef MOSS
-      pigment = mossSkin(pigment,transmittance,polish);
+      pigment = mossSkin(pigment,transmittance,polish,n);
     #else
       float span=max(.015,vBlade.w);
       float widthCoord=vBlade.x/span;
@@ -269,7 +279,7 @@ const surface = /* glsl */ `
     vec3 l=normalize(uTreeLampPosition-vPlantPosition);
     float tissue=vPigment.a;
     float pass=.23*tissue, polish=tissue;
-    vec3 albedo=cuticle(pass,polish);
+    vec3 albedo=cuticle(pass,polish,n);
     float unresolved=smoothstep(.15,.94,length(fwidth(n)));
     polish*=1.-.78*unresolved;
     float ring=max(dot(n,v),0.)*uGroveRing;

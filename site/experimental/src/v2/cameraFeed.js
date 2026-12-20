@@ -166,5 +166,9 @@ export function createCameraFeed(post,camera) {
   // Optional hooks for the host. Both are safe to leave uncalled.
   const setInteraction = ({dragging=false}={}) => post.micro.configure({dragging});
   const setResidualAo = strength => post.setResidualAoStrength(strength);
-  return {configure,display,select,setInteraction,setResidualAo,get mode(){return mode;},get samples(){return samples;}};
+  function nativeExposure() {
+    if (!invalid) restart();
+    samples++;
+  }
+  return {configure,display,select,nativeExposure,setInteraction,setResidualAo,get mode(){return mode;},get samples(){return samples;}};
 }

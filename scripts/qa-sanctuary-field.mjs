@@ -10,7 +10,7 @@ const has = flag => process.argv.includes('--' + flag);
 const phone = has('phone'), uhd = has('uhd');
 const viewport = phone ? (uhd?{width:432,height:768}:{width:412,height:892}) : uhd ? {width:3840,height:2160} : {width:1440,height:900};
 const target=has('target=144')?144:has('target=120')?120:0;
-const out = 'target/soil-' + (phone ? (uhd?'phone-uhd':'phone') : uhd ? 'uhd' : 'desktop') + (has('fallback') ? '-fallback' : '')+(target?'-'+target:'');
+const out = (has('hybrid')?'target/hybrid-':'target/inspection-') + (phone ? (uhd?'phone-uhd':'phone') : uhd ? 'uhd' : 'desktop') + (has('fallback') ? '-fallback' : '')+(target?'-'+target:'');
 await fs.mkdir(out, { recursive:true });
 const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const browser = await chromium.launch({headless:true,
@@ -21,9 +21,9 @@ try {
     userAgent:'Mozilla/5.0 (Linux; Android 14; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36',
     deviceScaleFactor:uhd?5:2.625})});
   const errors=[];
-  page.on('pageerror',e=>{if(errors.length<5) errors.push(e.message);});
+  page.on('pageerror',e=>{if(errors.length<5) {console.error(e);errors.push(e.message);}});
   page.on('console',m=>{
-    if (m.type()==='error' || /INVALID_|CONTEXT_LOST|OUT_OF_MEMORY|soil field/i.test(m.text())) {
+    if (m.type()==='error' || /INVALID_|CONTEXT_LOST|OUT_OF_MEMORY|soil field|WebGPU|mesh soil/i.test(m.text())) {
       if (errors.length>=5) return;
       console.log(m.type(),m.text().slice(0,1600));
       if (m.type()==='error' || /INVALID_|CONTEXT_LOST|OUT_OF_MEMORY/.test(m.text())) errors.push(m.text().slice(0,1600));
@@ -34,6 +34,7 @@ try {
   if (has('fallback')) await page.addInitScript(()=>Object.defineProperty(navigator,'gpu',{value:undefined}));
   await installRoutes(page,flags,new Map());
   const url = new URL('https://test.invalid/experimental/');
+  if (has('hybrid')) url.searchParams.set('renderer','hybrid');
   if (uhd) url.searchParams.set('render','4k');
   if (target) url.searchParams.set('target',target);
   await page.goto(url.href);
@@ -52,21 +53,31 @@ try {
     const data = await page.evaluate(async n=>{
       const next=()=>new Promise(requestAnimationFrame);
       const gl=qa.renderer.getContext(), dbg=gl.getExtension('WEBGL_debug_renderer_info');
-      // A single pixel read at each boundary drains queued work. Never
-      // force a round trip on every frame or in the application itself.
+      // Fence the active device at both boundaries without a pixel
+      // read on the native path.
       const pixel = new Uint8Array(4);
-      const drain=()=>gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+      const field=qa.scene.getObjectByName('Redwood | near field')?.userData.field;
+      const drain=()=>field?.stats?.active ? field.drain() :
+        gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
       for(let i=0;i<18;i++) await next();
-      drain();
+      await drain();
       const samples=qa.feed.samples, start=performance.now(), deltas=[];
       let last=start;
-      for(let i=0;i<n;i++) { await next();const time=performance.now();deltas.push(time-last);last=time; }
-      drain();
+      // A native frame may skip submission while both queue slots are
+      // occupied. Measure enough actual submissions even if callbacks race.
+      do {
+        await next();
+        const time=performance.now();
+        deltas.push(time-last);
+        last=time;
+      } while(qa.feed.samples-samples<n && last-start<30000);
+      const rendered=qa.feed.samples-samples;
+      await drain();
       const elapsed=performance.now()-start;
       return {gpu:dbg&&gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL),scene:[qa.sceneRT.width,qa.sceneRT.height],
         display:[gl.drawingBufferWidth,gl.drawingBufferHeight],quality:qa.getDetail(),
-        rendered:qa.feed.samples-samples,elapsed,fps:1000*(qa.feed.samples-samples)/elapsed,
-        rafP95:deltas.sort((a,b)=>a-b)[Math.floor(.95*n)],field:qa.scene.getObjectByName('Redwood | near field')?.userData.field?.stats,
+        rendered,elapsed,fps:1000*rendered/elapsed,
+        rafP95:deltas.sort((a,b)=>a-b)[Math.floor(.95*deltas.length)],field:qa.scene.getObjectByName('Redwood | near field')?.userData.field?.stats,
         camera:qa.camera.position.toArray(),fov:qa.camera.fov};
     },uhd?24:72);
     console.log(name,JSON.stringify(data));
@@ -89,11 +100,18 @@ try {
   await page.waitForFunction(()=>qa.camera.fov<8);
   await page.waitForFunction(()=>{
     const s=qa.scene.getObjectByName('Redwood | near field').userData.field?.stats;
-    return s && (s.backend==='mesh'||s.finest===9 && s.pending===0);
+    return s && (s.backend==='mesh'||s.finest>=5 && s.pending===0 && (s.backend!=='native'||s.active));
   });
   console.log('Inspect to first complete field (ms)', Math.round(performance.now()-inspecting));
   await capture('soil');
   if(has('fallback'))assert.equal(results.soil.field.backend,'mesh');
+  else if(results.soil.field.backend==='native') {
+    assert.ok(results.soil.field.active && results.soil.field.finest>=9);
+    assert.ok(results.soil.field.fineTiles>0);
+    assert.equal(results.soil.field.pending,0);
+    const size=await page.locator('#inspection-view').evaluate(c=>[c.width,c.height]);
+    assert.deepEqual(size,results.soil.scene);
+  }
   else if(results.soil.field.backend==='webgpu') {
     assert.equal(results.soil.field.finest,9);
     assert.ok(results.soil.field.fineTiles>0);
@@ -111,6 +129,17 @@ try {
   await page.waitForTimeout(1600);
   await capture('grain');
   assert.ok(results.grain.fov<results.soil.fov,'Zoom into the soil');
+  if (results.soil.field.backend==='native') {
+    const s=results.grain.field;
+    assert.ok(s.active && s.fineTiles>0 && s.finest>=10,'Zoom must reach the finer band');
+    assert.ok(s.cached<=(phone?768:1792));
+    if (uhd) assert.equal(s.stepMm,.025);
+  }
+  if (results.grain.field.backend==='native' && (!uhd || has('compare'))) {
+    await page.evaluate(()=>{qa.scene.getObjectByName('Redwood | near field').userData.field.stats.hideGrains=true;});
+    await capture('meshOnly');
+    await page.evaluate(()=>{qa.scene.getObjectByName('Redwood | near field').userData.field.stats.hideGrains=false;});
+  }
   if (results.grain.field.backend==='webgpu' && (!uhd || has('compare'))) {
     // Leave the resident cache and lighting intact. Disable just its one
     // draw call so this pair measures the incremental cost of the surface.
@@ -121,14 +150,30 @@ try {
   }
   await page.evaluate(()=>qa.setSky(21,0));
   await capture('night');
-  if (results.grain.field.backend==='webgpu' && results.grain.field.pending===0 &&
+  if (results.grain.field.backend!=='mesh' && results.grain.field.pending===0 &&
       results.grain.scene[1]===results.night.scene[1]) {
     assert.equal(results.night.field.generated,results.grain.field.generated,'Stationary relighting reuses cached tiles');
   }
   await page.keyboard.press('v');
   await page.waitForFunction(()=>!qa.cabinet.parked && qa.camera.fov>35);
   await capture('return');
-  assert.equal(results.return.field.samples??0,0,'The field is inactive back at the desk');
+  assert.ok(!results.return.field.active,'The field is inactive back at the desk');
+  if(has('street')) {
+    for(let n=0;n<4;n++) await page.keyboard.press('v');
+    await page.waitForFunction(()=>document.getElementById('btn-view').textContent==='VIEW: STREET');
+    await page.waitForTimeout(1600);
+    await capture('street');
+    assert.ok(!results.street.field.active);
+    if(results.soil.field.backend==='native') {
+      await page.keyboard.press('f');
+      await page.waitForFunction(()=>qa.feed.mode===0);
+      await page.keyboard.press('8');
+      await page.waitForFunction(()=>qa.feed.mode===2 && document.querySelector('#inspection-view')?.hidden===false);
+      await page.keyboard.press('v');
+      await page.waitForFunction(()=>qa.feed.mode===0 && document.querySelector('#inspection-view')?.hidden!==false);
+      console.log('Live camera restored after native inspection');
+    }
+  }
   assert.deepEqual(errors,[]);
 } finally {
   await browser.close();
