@@ -86,11 +86,13 @@ function batch(device,mesh,bindings) {
   }));
   const pose=new Float32Array((mesh.instanceMatrix?.count ?? 1)*20);
   const buffer=device.createBuffer({size:pose.byteLength,usage:VERTEX|COPY_DST});
-  let version=-1,uploaded=0;
+  let version=-1,uploaded=0,previous=0;
   return (pass,camera)=>{
     const count=mesh.isInstancedMesh ? mesh.count : 1;
-    if (!count) return;
     const next=mesh.instanceMatrix?.version ?? 0;
+    const changed=previous!==count || (count>0 && version!==next);
+    previous=count;
+    if (!count) return changed;
     if (version!==next || count>uploaded) {
       uploaded=count;
       device.queue.writeBuffer(buffer,0,transforms(mesh,pose),0,count*20);
@@ -106,6 +108,7 @@ function batch(device,mesh,bindings) {
       pass.drawIndexed(Math.min(item.count,crop.count),count,crop.start);
     }
     if (camera && id===5) mesh.onAfterRender();
+    return changed;
   };
 }
 
@@ -114,15 +117,23 @@ export function inspectionGeometry(device,group,layout) {
     const buffer=staticBuffer(device,GPUBufferUsage.UNIFORM,new Uint32Array([kind]));
     return device.createBindGroup({layout,entries:[{binding:0,resource:{buffer}}]});
   });
-  const cameraBatches=[],shadowBatches=[];
+  const cameraBatches=[],moving=[],shadowBatches=[];
   group.traverse(mesh=>{
     if(!mesh.isMesh || mesh.name==='Domoto | slate') return;
     const draw=batch(device,mesh,bindings);
-    cameraBatches.push(draw);
+    // Wind moves needles every frame. Exclude them from the visibility
+    // proof, so their motion can never reveal an ungenerated page.
+    (materialId(mesh)===2?moving:cameraBatches).push(draw);
     if(!mesh.isInstancedMesh) shadowBatches.push(draw);
   });
   for(const mesh of group.userData.shadowSources) shadowBatches.push(batch(device,mesh,bindings));
-  return (pass,camera)=>{
-    for(const draw of camera ? cameraBatches : shadowBatches) draw(pass,camera);
-  };
+  function draw(pass,camera) {
+    let changed=false;
+    for(const batch of camera ? cameraBatches : shadowBatches) {
+      if (batch(pass,camera)) changed=true;
+    }
+    return changed;
+  }
+  draw.needles=(pass,camera)=>{for(const batch of moving) batch(pass,camera);};
+  return draw;
 }

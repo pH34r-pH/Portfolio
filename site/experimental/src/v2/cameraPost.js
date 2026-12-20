@@ -129,6 +129,13 @@ void main() {
   float rawDepth = texture(uDepthTex, vUv).r;
   float z = linearizeDepth(rawDepth);
 
+  // For native room presentation the linear reference is transported
+  // in log space. The room fragment shader applies the display response.
+  if (uClean > 1.5) {
+    vec3 sensor = agxLog(texture(uSceneTex,vUv).rgb*uAutoExposure);
+    fragColor = vec4(sensor+(hashGrain(gl_FragCoord.xy)-.5)/255.,1.);
+    return;
+  }
   if (uClean > .5) {
     vec3 direct = texture(uSceneTex, vUv).rgb * computeContactAO(vUv, z, 1.0 / uResolution);
     fragColor = vec4(agxToneMap(direct * uAutoExposure), 1.);

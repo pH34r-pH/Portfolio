@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { insidePot } from '../site/experimental/src/v2/inspectionView.js';
 import { fieldView } from '../site/experimental/src/v2/soilField.js';
-import { fieldCut, inspectionTiles, patchIndices } from '../site/experimental/src/v2/inspectionTiles.js';
+import { fieldCut, inspectionTiles, patchIndices, soilBounds } from '../site/experimental/src/v2/inspectionTiles.js';
 import { pitch, grainLimit, FIRST_GRAIN, visibleTiles } from '../site/experimental/src/v2/fieldTiles.js';
 
 const patch=patchIndices();
@@ -45,25 +45,31 @@ for (const [w,h,degrees,level] of [[1440,900,4.86,9],[543,1177,6.696,9],
   for(const t of plan.values()) assert.ok(t.level>=FIRST_GRAIN && t.level<=last);
 }
 
-const stats={generated:0};
+const bed=new Float32Array(512*512*4);
+// Extreme support samples on opposite sides of a patch contribute via
+// bilinear filtering even though their centres fall beyond the patch.
+bed.fill(.35);
+bed[4*(255*512+255)]=.31;
+bed[4*(258*512+258)]=.4;
+const [low,high]=soilBounds(bed,{x:0,z:0,width:.0016});
+assert.ok(low<=.31+.00016 && high>=.4+.001116);
+
+const stats={};
 const storage={
-  generate(_,cache){
-    const batch=cache.pending;
-    cache.store(batch,(slot)=>assert.ok(slot>=0 && slot<768));
-    return batch.length;
-  },
   list(tiles,slots) {
     const unique=new Set(tiles.map(t=>slots.get(t.id)));
     assert.equal(unique.size,tiles.length);
     assert.ok(!unique.has(undefined));
+    for (const slot of unique) assert.ok(slot>=0 && slot<768);
   },
 };
 const update=inspectionTiles(768,storage,fieldView,stats);
 update(null,lens,3840);
 assert.equal(stats.stepMm,.025);
-const generated=stats.generated;
-update(null,lens,3840);
-assert.equal(stats.generated,generated);
+const reserved=stats.reserved;
+assert.ok(reserved>0);
+assert.ok(!update(null,lens,3840));
+assert.equal(stats.reserved,reserved);
 update(null,lens,900);
 assert.ok(stats.stepMm>.025,'Lower render resolution limits physical detail');
 assert.ok(stats.cached<=768);

@@ -57,8 +57,11 @@ try {
       // read on the native path.
       const pixel = new Uint8Array(4);
       const field=qa.scene.getObjectByName('Redwood | near field')?.userData.field;
-      const drain=()=>field?.stats?.active ? field.drain() :
+      function drain(){
+        if(field?.stats?.active) return field.drain();
+        if(qa.roomGPU.stats.active) return qa.roomGPU.drain();
         gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+      }
       for(let i=0;i<18;i++) await next();
       await drain();
       const samples=qa.feed.samples, start=performance.now(), deltas=[];
@@ -111,6 +114,9 @@ try {
     assert.equal(results.soil.field.pending,0);
     const size=await page.locator('#inspection-view').evaluate(c=>[c.width,c.height]);
     assert.deepEqual(size,results.soil.scene);
+    assert.equal(await page.evaluate(()=>qa.roomGPU.stats.active),false);
+    const {drawn,occluded,outside,samples}=results.soil.field;
+    assert.ok(drawn>0 && drawn+occluded+outside===samples/(17*17));
   }
   else if(results.soil.field.backend==='webgpu') {
     assert.equal(results.soil.field.finest,9);
@@ -158,6 +164,9 @@ try {
   await page.waitForFunction(()=>!qa.cabinet.parked && qa.camera.fov>35);
   await capture('return');
   assert.ok(!results.return.field.active,'The field is inactive back at the desk');
+  if(results.soil.field.backend==='native') {
+    assert.equal(await page.evaluate(()=>qa.roomGPU.stats.active),true);
+  }
   if(has('street')) {
     for(let n=0;n<4;n++) await page.keyboard.press('v');
     await page.waitForFunction(()=>document.getElementById('btn-view').textContent==='VIEW: STREET');

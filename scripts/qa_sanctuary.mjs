@@ -36,7 +36,7 @@ export function replaceChecked(source, anchor, replacement, label) {
 }
 
 const QA_BRIDGE_INJECTION = `
-       window.qa={scene,city,camZoomSpring,office,officeIBL,post,feed,weather,sunLight,
+       window.qa={scene,city,camZoomSpring,office,officeIBL,post,feed,weather,sunLight,roomGPU,
          getDetail:()=>Math.round(renderDetail * 100), plan,
          quality:()=>({tier:sampleBudget.tier, renderDetail, detailPercent:Math.round(renderDetail*100)}),
          stats:()=>({prewarm:prepareView.stats(), textures:textures.getMemoryStats()}),

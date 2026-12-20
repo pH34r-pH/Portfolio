@@ -3,6 +3,7 @@ import { inspectionGeometry, inspectionLayout } from './inspectionGeometry.js';
 import { inspectionShaders } from './inspectionShaders.js';
 import { soilTexture } from './domotoSoil.js';
 import { soilKernel } from './soilFieldGPU.js';
+import { visibilityPipelines, visibilityQueue } from './inspectionOcclusion.js';
 import { GRID_SAMPLES } from './fieldTiles.js';
 import { tileStorage, inspectionTiles, patchIndices } from './inspectionTiles.js';
 import { skylineVisibility } from './skylineLight.js';
@@ -40,11 +41,12 @@ async function pipelines(device,format,layout) {
     fragment:{module,entryPoint:frag,targets:[patch?{format,blend}:{format}]},depthStencil,
     primitive:{topology:'triangle-list'},
   });
-  const [sun,lamp,solid,field,compute]=await Promise.all([
+  const [sun,lamp,solid,field,compute,visibility]=await Promise.all([
     depth('solar'),depth('oil'),color('plant','shade'),color('surface','grain',true),
     device.createComputePipelineAsync({layout:'auto',compute:{module:kernel,entryPoint:'grid'}}),
+    visibilityPipelines(device),
   ]);
-  return {sun,lamp,solid,field,compute};
+  return {sun,lamp,solid,field,compute,visibility};
 }
 
 function depthTarget(device,width,height) {
@@ -137,10 +139,11 @@ function lighting(device,resources,pipeline,uniforms,draw) {
   const lamp=projector(resources.lamp,pipeline.lamp,resources.frame,draw);
   const data=new Float32Array(76);
   const projection=new THREE.Matrix4();
+  const previous=new Float32Array(16);
   const depth=new THREE.Matrix4().set(1,0,0,0,0,1,0,0,0,0,.5,.5,0,0,0,1);
   const u=uniforms;
   const fromLamp=new THREE.Vector3();
-  return (encoder,camera,w,h)=>{
+  return (encoder,camera,w,h,stats)=>{
     projection.multiplyMatrices(depth,camera.projectionMatrix).multiply(camera.matrixWorldInverse).toArray(data);
     const direction=u.uGroveSun.value;
     const pos=u.uTreeLampPosition.value;
@@ -156,10 +159,13 @@ function lighting(device,resources,pipeline,uniforms,draw) {
     u.uTreeLampAxis.value.toArray(data,60);
     data[63]=u.uTreeLampProfile.value.x;
     data.set([u.uTreeSky.value,u.uCyclesTwilight.value,u.uCyclesLightning.value,u.uGroveRing.value],64);
-    data.set([w,h],68);
+    data.set([w,h,stats.samples/GRID_SAMPLES,Number(!!stats.disableOcclusion)],68);
     u.uTreeAir.value.toArray(data,72);
     data[74]=u.uTreeLampProfile.value.y;
     device.queue.writeBuffer(resources.buffer,0,data);
+    const changed=previous.some((v,i)=>v!==data[i]);
+    if(changed) previous.set(data.subarray(0,16));
+    return changed;
   };
 }
 
@@ -171,34 +177,55 @@ export async function createInspectionPass(device,base,options) {
   const storage=tileStorage(device,pipeline.compute,capacity,base);
   const refine=inspectionTiles(capacity,storage,fieldView,stats);
   const bindings=resources(device,layout,mobile?1024:1536,storage,group);
+  const visibility=visibilityQueue(device,pipeline.visibility,storage,bindings.buffer,capacity,stats);
   const draw=inspectionGeometry(device,group,layout.uniform);
   const prepare=lighting(device,bindings,pipeline,uniforms,draw);
   const patch=patchIndices();
   const index=device.createBuffer({size:patch.byteLength,usage:GPUBufferUsage.INDEX|GPUBufferUsage.COPY_DST});
   device.queue.writeBuffer(index,0,patch);
-  let depth;
+  let depth,view,disabled;
   function render(camera,context,width,height) {
     if(depth?.width!==width || depth.height!==height) {
       depth?.destroy();
       depth=depthTarget(device,width,height);
+      view=depth.createView();
+      visibility.bind(view);
+      disabled=null;
     }
     const encoder=device.createCommandEncoder();
-    refine(encoder,camera,height);
-    prepare(encoder,camera,width,height);
-    const pass=encoder.beginRenderPass({colorAttachments:[{
-      view:context.getCurrentTexture().createView(),loadOp:'clear',storeOp:'store',clearValue:[.04,.033,.023,1],
-    }],depthStencilAttachment:attachment(depth.createView())});
+    const lens=refine(encoder,camera,height);
+    const projection=prepare(encoder,camera,width,height,stats);
+    const color={view:context.getCurrentTexture().createView(),loadOp:'clear',storeOp:'store',clearValue:[.04,.033,.023,1]};
+    let pass=encoder.beginRenderPass({colorAttachments:[color],depthStencilAttachment:attachment(view)});
     pass.setBindGroup(0,bindings.frame);
     pass.setBindGroup(2,bindings.maps);
     pass.setPipeline(pipeline.solid);
-    draw(pass,camera);
-    if (stats.samples && !stats.hideGrains) {
+    const geometry=draw(pass,camera);
+    const grains=!!stats.samples && !stats.hideGrains;
+    stats.reused=grains && !lens && !projection && !geometry && disabled===!!stats.disableOcclusion;
+    if (grains && !stats.reused) {
+      pass.end();
+      visibility.encode(encoder);
+      pass=encoder.beginRenderPass({colorAttachments:[{...color,loadOp:'load'}],
+        depthStencilAttachment:{...attachment(view),depthLoadOp:'load'}});
+      pass.setBindGroup(0,bindings.frame);
+      pass.setBindGroup(1,bindings.frame); // Material selector, replaced by the next solid batch.
+      pass.setBindGroup(2,bindings.maps);
+      pass.setPipeline(pipeline.solid);
+    }
+    disabled=grains?!!stats.disableOcclusion:null;
+    draw.needles(pass,camera);
+    if (grains) {
       pass.setPipeline(pipeline.field);
       pass.setIndexBuffer(index,'uint16');
-      pass.drawIndexed(patch.length,stats.samples/GRID_SAMPLES);
+      pass.drawIndexedIndirect(visibility.args,0);
     }
     pass.end();
     device.queue.submit([encoder.finish()]);
   }
-  return {render,release(){depth?.destroy();depth=null;}};
+  return {render,drain:visibility.drain,release(){
+    visibility.release();
+    depth?.destroy();
+    depth=view=null;
+  }};
 }

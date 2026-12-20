@@ -41,7 +41,7 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-#inspection-view {
+#room-gpu, #inspection-view {
   position: fixed;
   inset: 0;
   width: 100%;

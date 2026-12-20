@@ -1,3 +1,4 @@
+import { createRoomGPU } from './roomGPU.js';
 import { shadeRecess } from './deskOpening.js';
 import { sourceBalance } from './sourceBalance.js';
 import { createRoomAir } from './roomAir.js';
@@ -277,6 +278,8 @@ async function bootstrap() {
   // 4. Subtle Ambient Hemisphere Fill (dark charcoal carpet bounce + sky/office ceiling)
   const hemiLight = new THREE.HemisphereLight(0x6e85a8, 0x12141a, 0.42);
   scene.add(hemiLight);
+  const roomGPU=createRoomGPU({renderer,scene,desk,office,feed,post,plan,sun:sunLight,lamp:deskLamp,
+    roots:[desk.group,office.room,acousticProps.group,tripod.group,hero.group,cloth.group]});
   const botanicalDetail = createBotanicalDetail(scene, textures, sunLight, deskLamp, renderer, isMobileGPU);
   const mirror = createDeskMirror({desk, cloth, hero, scene, sources:[sunLight, hemiLight, deskLamp], isMobileGPU});
 
@@ -578,7 +581,7 @@ async function bootstrap() {
   // Restore the previous feed on exit unless the visitor chose another.
   let previousFeed=null;
   function inspectionFeed(inspecting) {
-    if (inspecting && navigator.gpu && feed.mode!==2) {
+    if (inspecting && navigator.gpu && roomGPU.allowed && feed.mode!==2) {
       previousFeed=feed.mode;
       selectFeed(2);
     } else if (!inspecting && previousFeed!==null) {
@@ -668,7 +671,11 @@ async function bootstrap() {
   let isPortrait = vpHeight > vpWidth * 1.05;
   let sampleBudget;
   let renderDetail = 1;
+  let materialScale=1,requestedRatio=1;
   function resizeTargets(dpr) {
+    requestedRatio=dpr;
+    materialScale=soilLens()?1:roomGPU.scale;
+    dpr*=materialScale;
     renderer.setPixelRatio(dpr);
     renderer.setSize(vpWidth, vpHeight, false);
     air.setPixelRatio(dpr);
@@ -692,6 +699,7 @@ async function bootstrap() {
     vpHeight = window.innerHeight;
     isPortrait = vpHeight > vpWidth * 1.05;
     const dpr = renderRatio(vpWidth, vpHeight, window.devicePixelRatio || 1, isMobileGPU, plan);
+    roomGPU.size(Math.floor(vpWidth*dpr),Math.floor(vpHeight*dpr));
     sampleBudget = createRenderBudget(vpWidth, vpHeight, dpr, plan);
     renderDetail = sampleBudget.detail;
     resizeTargets(dpr);
@@ -1447,12 +1455,13 @@ async function bootstrap() {
     room: office.room, speaker: acousticProps.group, tripod: tripod.group,
     mirrorView: mirror.view, filters: projectDesk.view, cutSample: cabinet.cuts[0], garden: office.garden,
   });
-  let contextLost = false, frameIndex = 0;
+  let contextLost = false, frameIndex = 0, cameraElapsed=0;
   canvas.addEventListener('webglcontextlost', event => {
     event.preventDefault();
     contextLost = true;
     prepareView.onContextLost();
     botanicalDetail.invalidate();
+    roomGPU.hide();
   });
   canvas.addEventListener('webglcontextrestored', () => {
     instrumentShadows(renderer, instrumentation);
@@ -1467,9 +1476,20 @@ async function bootstrap() {
   const camFwdVec = new THREE.Vector3(0, 0, -1);
   const ringTargetPos = new THREE.Vector3();
 
+  function reportRate(fps) {
+    const inspection=botanicalDetail.status();
+    const band=document.getElementById('hud-band');
+    const gpu=roomGPU.stats;
+    band.hidden=!inspection?.active && !gpu.active;
+    if(inspection?.active) band.textContent=`WebGPU \u00b7 ${inspection.stepMm} mm`;
+    else if(gpu.active) band.textContent=`WebGPU \u00b7 ${gpu.output.join('\u00d7')}`;
+    return inspection?.active || (gpu.active && feed.mode!==0) ? fps : fpsFrames / fpsAccum;
+  }
+
   function animate(now) {
     requestAnimationFrame(animate);
     if (contextLost) return;
+    if(materialScale!==(soilLens()?1:roomGPU.scale)) resizeTargets(requestedRatio);
     const elapsed = Math.max(0,(now-lastTime)*.001);
     const dt = Math.min(elapsed, .05);
     lastTime = now;
@@ -1482,11 +1502,7 @@ async function bootstrap() {
       lastExposure = feed.samples;
       fpsEl.textContent = `${fps} FPS \u00b7 ${sceneRT.width}\u00d7${sceneRT.height}`;
       const idle = !document.hidden && dragMode === 'none' && (!cabinet.busy || cabinet.parked);
-      const inspection=botanicalDetail.status();
-      const band=document.getElementById('hud-band');
-      band.hidden=!inspection?.active;
-      if (!band.hidden) band.textContent=`WebGPU \u00b7 ${inspection.stepMm} mm`;
-      const rate=inspection?.active ? fps : fpsFrames / fpsAccum;
+      const rate=reportRate(fps);
       const ratio = sampleBudget(rate, idle && usingSplatRoom && fpsAccum < .75,
         instrumentation.gpuPressure());
       if (ratio !== null) resizeTargets(ratio);
@@ -1700,7 +1716,8 @@ async function bootstrap() {
     camera.lookAt(target);
     camera.updateMatrixWorld();
     const avInfo = city.update(dt, time, dayFactor, twilight, wx, elapsed, camera);
-    windowProbe.update(renderer, time, wx.lightning > .1, paused);
+    const roomDue=!roomGPU.stats.active || (!roomGPU.busy() && feed.ready(now));
+    if(roomDue) windowProbe.update(renderer, time, wx.lightning > .1, paused);
     if (avInfo) {
       audio.updateAvRumble(avInfo.closestAvPos, avInfo.closestAvVelX, avInfo.avProximity);
     }
@@ -1752,7 +1769,7 @@ async function bootstrap() {
     office.windowGlassUniforms.uFogAmt.value = wx.fogDensity;
     office.windowGlassUniforms.uCameraShape.value = camProf.shapeId;
     office.windowGlassUniforms.uRingLight.value = ringVal;
-    if (city.group.visible) reflectPane(renderer,camera,lights,wx);
+    if (roomDue && city.group.visible) reflectPane(renderer,camera,lights,wx);
 
     // 6. Update Hero Demonstrations & Direct Touch-and-Drag Physics
 
@@ -1805,15 +1822,18 @@ async function bootstrap() {
       }
     }
 
+    const focus = walkMode ? 0 : focusDistSpring.step(dt) + .94*reveal;
     const nativeFrame=botanicalDetail.present(camera,sceneRT,soilLens() && feed.mode===2 && paused);
+    if (nativeFrame) roomGPU.hide();
     if (nativeFrame===true) feed.nativeExposure();
-    if (!nativeFrame) {
+    cameraElapsed+=elapsed;
+    garden.update(dt);
+    if (!nativeFrame && roomDue) {
       splatRoom.overlay.visible = weirSplash.wet;
       instrumentation.measure('sparkPreparation', () => splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, camera, {
         coverage: groveCoverage,
         weather: {direction: hero.waterUniforms.uSunDir.value, sun, sky, hour: solarHour, lamp: deskLamp.intensity, ring: ringSpotLight.intensity / 6.8}
       }));
-      garden.update(dt);
       updateDeskCache(camera,sceneRT,splatReady && !cabinet.busy && !walkMode && viewIdx===0
         && Math.abs(activeYaw)<.05 && camera.position.z>.25 && activePitch>.1 && activePitch<.7);
       needsSnapshot=wx.film>.02 || (!paused && (!!pVis || !isMobileGPU || weirView));
@@ -1827,10 +1847,15 @@ async function bootstrap() {
       renderer.setRenderTarget(sceneRT);
       prepareView(!away && !cabinet.busy && dragMode === 'none', camFwdVec, dt);
       mirror.render(renderer, camera, paused || weirView ? -1 : activeDemoIdx, cabinet.lift, renderDetail);
-      const focus = walkMode ? 0 : focusDistSpring.step(dt) + .94*reveal;
       instrumentation.measure('frame', () => {
-        post.capture(renderer,scene,camera,elapsed,focus,closeUp || soilLens() || CAMERA_VIEWS[viewIdx]?.id==='bonsai');
-        feed.display(renderer,{now,hour:activeHour,local:clockMode==='local'});
+        const inspect=closeUp || soilLens() || CAMERA_VIEWS[viewIdx]?.id==='bonsai';
+        const fixed=(!cabinet.busy || cabinet.parked) && !garden.active && !soilLens() && !closeUp && !weirView &&
+          (walkMode || CAMERA_VIEWS[viewIdx]?.id!=='street') && !wx.lightning && dragMode!=='clock';
+        const light=fixed && {sun:lights.sun,lamp:lights.lamp,ring:ringVal,sky,hour:solarHour,
+          environment:scene.environment,key:nextPose,parked:cabinet.parked};
+        roomGPU.capture(camera,light,()=>post.capture(renderer,scene,camera,cameraElapsed,focus,inspect));
+        cameraElapsed=0;
+        roomGPU.display(camera,{now,hour:activeHour,local:clockMode==='local'});
       }, frameIndex++ % 20 === 0);
     }
 

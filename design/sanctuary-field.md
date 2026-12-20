@@ -5,8 +5,8 @@ the wheel to zoom. The camera menu reports the raster, frame rate and
 finest resident interval while WebGPU is active. **Desk** or **V** leaves
 the close-up. On WebGPU-capable browsers the view selects Unfiltered for
 the inspection, then restores the prior feed unless the visitor changed it.
-Selecting a camera effect or looking past the pot brings back the WebGL2
-scene.
+Selecting a camera effect or looking past the pot brings back the room
+renderer.
 
 ## Why each region has its own range
 
@@ -29,16 +29,69 @@ Foreshortening and occlusion affect what is actually visible.
 | Pot | A 12-level addressing scheme spans 51.2 mm to 0.025 mm. Levels 0 through 4 serve only to reject out-of-view regions. The existing bed covers coarse surfaces. Compute can generate levels 5 through 11. |
 | Roots | Primary roots and 12 lateral offshoots use arclength along each curve, separate bark, silt and fibre scales and mip-filtered surface relief. |
 | Fern and moss | Fern edges and veins, tuft blades, midribs and transmission have independent detail. Projected shoot size and the scene budget control which moss instances receive the denser geometry. |
-| Office | WebGL2 continues to render the connected room, drawers, interactive simulations, glass and camera effects. |
+| Office | WebGPU handles geometric visibility, contact lighting and reconstruction. WebGL2 supplies material samples and lens effects. |
 | Shinjuku | Projected pane and floor spacing fade lighting detail toward each feature's average. Distant rows can skip individual window samples. Beacon area changes with footprint while preserving integrated light. The reflection probe uses its own raster. |
 
 The selector refines past a level when its spacing exceeds 1.55 pixels at
 the focal depth. It keeps that refinement down to 1.24 pixels to avoid
 oscillation. The highest priority goes to unresolved regions near the optical
 axis. A budget limit may prevent reaching the requested level. The HUD
-reports the finest submitted tile, including tiles that may be occluded by
+reports the finest selected tile, including tiles that may be occluded by
 moss or roots. The values describe synthesized detail. They do not measure
 the accuracy of a physical scan.
+
+## WebGPU across the room
+
+The default path uses a hardware WebGPU adapter when one is available.
+`?renderer=webgpu` requests this path with automatic fallback.
+`?renderer=webgl` selects the WebGL2 reference throughout, including the
+pot. Both room paths require WebGL2 with renderable half-float textures.
+
+**Visibility.** A native WebGPU render pass transforms and rasterizes
+opaque meshes from the room, desk, acoustic props, camera, cloth and toy
+groups. It uses the same geometry indices, material groups, draw ranges,
+world transforms and instances as the interactive scene. Position,
+index and transform storage is capped at 12 MiB on the phone path and
+24 MiB on desktop. The colour pass remains complete when a mesh exceeds
+that budget. Shader-deformed, transmitting and cutout materials, splats
+and the procedural city stay in the original material renderer.
+
+When an object moves under a stationary lens, the pass repairs the union
+of its old and new screen bounds and redraws intersecting geometry. A
+camera change or broad repair triggers a full pass. On a settled view,
+a compute pass tests small projected object bounds against rigid blockers.
+Every pixel including a guard band must be covered by something nearer.
+Only flags are copied back asynchronously. A change in projection,
+blocker, candidate or render size invalidates the relevant results. The
+shadow pass keeps its casters.
+
+**Lighting and presentation.** WebGL2 shades the room and handles the
+specialized materials, reflection probes, refraction, splats and camera
+optics. On a stable view, a colour and depth layer retains the fixed
+architecture and library. It can also include the desk with its toys
+parked. Shadow updates, camera movement and lighting changes invalidate
+this layer. It is refreshed at least every 19 uses. The extra RGBA16F and
+depth allocation is disabled above 2.1 million shading pixels on the
+mobile path and 4.2 million on desktop.
+
+A GPU canvas copy transfers the current shading samples. Unfiltered
+transfers log-encoded colour in an 8-bit canvas and WebGPU completes
+the AgX display response. This introduces quantization. Live Tokyo and
+Professional retain their lens, sensor and transmission processing.
+WebGPU reconstructs the output at the chosen display size using geometric
+depth to weight neighbouring samples. It applies residual contact
+occlusion to Unfiltered and short-range directional contact shadows on
+desktop. These shadows have access only to the visible depth layer.
+GPU work is limited to two outstanding submissions. Live Tokyo can skip
+material work between scheduled exposures while simulations advance.
+
+**Resolution.** The HUD reports both the shading raster and the WebGPU
+output. Normal adaptation can lower the former while retaining the latter.
+An explicit `?render=4k&target=120&shading=0.5` requests half the linear
+material resolution and the full output and visibility resolution. The
+supported multiplier is 0.5 through 1. The separate soil lens uses its
+own pixel budget. A reconstructed 4K image contains fewer independent
+material samples than a fully shaded 4K image.
 
 ## Native inspection
 
@@ -50,7 +103,10 @@ leaves can overlap that surface and remain separate meshes.
 1. Transform the four corner rays into pot coordinates. A convex volume
    inside the pot must intercept every ray before the native path can
    replace the room. The full renderer stays available for wider shots.
-2. Generate missing pages on the same WebGPU device used for drawing.
+2. Test each candidate against the current opaque depth before generation.
+   Keep uncertain patches and skip those fully hidden by the tree or
+   outside the blend area. Compact in stable order and dispatch missing
+   pages directly on the GPU. Wind-animated needles are drawn afterward.
    Compute solves the highest exposed surface of clipped grains above a
    0.8 mm reference bed. Neighboring pages of equal resolution share
    lattice positions. One small index pattern connects each patch into
@@ -80,6 +136,16 @@ Run these from the repository root. The replay serves local fixtures through
 Playwright routing. Set `CHROME_PATH` to select a hardware-enabled Chrome.
 
 ```sh
+node scripts/test-room-radiance.mjs
+node scripts/test-room-visibility.mjs --require-gpu
+node scripts/test-sanctuary-occlusion.mjs --require-gpu
+node scripts/test-sanctuary-occlusion.mjs --require-gpu --uhd
+node scripts/qa-sanctuary-room-gpu.mjs --baseline
+node scripts/qa-sanctuary-room-gpu.mjs
+node scripts/qa-sanctuary-room-gpu.mjs --phone
+node scripts/qa-sanctuary-room-gpu.mjs --phone --quick --fallback
+node scripts/qa-sanctuary-room-gpu.mjs --phone --quick --uhd --target=120
+node scripts/qa-sanctuary-room-gpu.mjs --phone --quick --uhd --target=120 --shading=0.5
 node scripts/test-sanctuary-inspection.mjs
 node scripts/test-sanctuary-roots.mjs
 node scripts/test-sanctuary-moss.mjs
@@ -100,7 +166,63 @@ These are short throughput tests on Chrome 159, Windows and AMD Radeon
 integrated graphics. Phone emulation exercises touch, layout, camera
 selection and render sizes. It does not model a mobile GPU or thermal limits.
 
-## Local measurements
+## Whole-room replay
+
+The room replay stores images and timing records in `target/room-gpu-*`.
+These samples used the same integrated Radeon on Windows, headless
+Chrome and local fixtures. Each desktop measurement counted 42 exposures
+including queue drain. They are individual runs. The first desk view
+can include compilation and asset upload. Moving clouds, frame budget
+adjustments and shader warm-up differ between runs, so the table is a
+comparison of complete paths, not an isolated measure of one GPU feature.
+
+| Camera at 1440 × 900 | WebGL2 fps | Hybrid fps |
+| --- | ---: | ---: |
+| Initial desk | 21.8 | 14.2 |
+| Handkerchief | 21.2 | 21.4 |
+| Ferrofluid | 21.9 | 22.6 |
+| Gem | 19.8 | 20.4 |
+| Incense | 22.5 | 23.6 |
+| Weir | 21.2 | 19.6 |
+| Full bonsai | 22.1 | 26.1 |
+| Office, day | 12.6 | 27.3 |
+| Office, night | 9.6 | 47.6 |
+| Garden | 37.0 | 32.0 |
+| Street | 47.5 | 53.6 |
+| Shelf | 20.0 | 18.7 |
+| Turn away from shelf | 33.6 | 28.9 |
+| Return to desk | 19.3 | 20.6 |
+| Live Tokyo | 15.3 | 21.3 |
+
+Stationary architecture benefits most. The extra depth pass and canvas
+transfer remain costs when little of the image can be reused. In the
+adaptive phone replay, the raster for shading changed from 679 × 1471 to
+543 × 1177 while the output stayed at 679 × 1471. The replay covered
+all four drawers, the weir, day and night, the garden, street, shelf
+collision, turning back, and the live feed. The night check meters the
+carpet and cushion to exclude the illuminated frosted corridor.
+
+| Portrait output at 2160 × 3840 | Full shading fps | 1080 × 1920 shading fps |
+| --- | ---: | ---: |
+| Desk | 5.2 | 11.8 |
+| Office, day | 3.8 | 8.5 |
+| Office, night | 4.1 | 11.3 |
+| Garden | 6.3 | 11.4 |
+| Street | 9.5 | 17.3 |
+
+These shorter, eight-exposure 4K runs requested 120 Hz. The reduced
+shading pass also fit the retained lighting and temporal history budgets.
+Neither profile reached 120 fps. Phone emulation exercises layout,
+touch and raster sizing on a desktop GPU.
+
+The isolated soil comparison rendered 1,141 of 1,341 desktop leaf
+patches. The depth test hid 77 and another 123 were outside the blend
+region. The 4K zoom rendered 533 of 575 patches. Both resolutions
+produced byte-identical screenshots with and without rejection, including
+a zoom reversal. The GPU writes its own dispatch and draw counts. Reading
+these counts back is limited to explicit test measurements.
+
+## Earlier inspection measurements before visibility rejection
 
 The table compares the previous build at `8064bf8` with native inspection.
 Both used the same camera poses, GPU and daylight preset. The earlier
@@ -128,8 +250,8 @@ At the tested 4K portrait zoom the raster projected one pixel onto about
 25 µm. A further reduction to 12.5 µm would quadruple sample count for
 those patches and would need a finer source of visible relief. The
 current solver's smallest mineral layer has a 102 µm cell size.
-A useful next refinement would skip patches hidden by the tree before
-spending the budget on a smaller interval.
+The subsequent visibility pass described above skips hidden patches
+before generation.
 
 A stationary change from 13:00 to 21:00 reused the field in all three
 runs. The desktop replay also checked the street at night, reentry

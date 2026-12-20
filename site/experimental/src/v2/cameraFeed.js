@@ -22,13 +22,15 @@ export function rasterSize(w,h,profile) {
 // catch-up frames after restoring a backgrounded tab.
 export function createFeedClock() {
   let next = 0;
-  return function due(now,rate,reset=false) {
+  function due(now,rate,reset=false) {
     if (!rate) return true;
-    if (!reset && now+.35<next) return false;
+    if (!due.ready(now,rate,reset)) return false;
     const period = 1000/rate;
     next = reset || now-next>period ? now+period : next+period;
     return true;
-  };
+  }
+  due.ready=(now,rate,reset=false)=>!rate || reset || now+.35>=next;
+  return due;
 }
 
 export function sceneTime(hour,local) {
@@ -162,6 +164,7 @@ export function createCameraFeed(post,camera) {
     if (!direct) signal.present(renderer,post);
     if (mode===0) report(info,u.uAutoExposure.value,u.uRaster.value.x,u.uRaster.value.y,expose,invalid);
     invalid=false;
+    return expose;
   }
   // Optional hooks for the host. Both are safe to leave uncalled.
   const setInteraction = ({dragging=false}={}) => post.micro.configure({dragging});
@@ -170,5 +173,6 @@ export function createCameraFeed(post,camera) {
     if (!invalid) restart();
     samples++;
   }
-  return {configure,display,select,nativeExposure,setInteraction,setResidualAo,get mode(){return mode;},get samples(){return samples;}};
+  const ready=now=>due.ready(now,profiles[mode].rate,invalid);
+  return {configure,display,select,ready,nativeExposure,setInteraction,setResidualAo,get mode(){return mode;},get samples(){return samples;}};
 }

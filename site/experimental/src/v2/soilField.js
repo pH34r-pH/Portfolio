@@ -152,7 +152,7 @@ export function createSoilField(group,uniforms,mobile) {
   }
   async function start() {
     started=true;
-    if (!navigator.gpu) return fallback();
+    if (!navigator.gpu || new URLSearchParams(location.search).get('renderer')==='webgl') return fallback();
     stats.backend='loading';
     const bed=await bedReference(group);
     if (!hybrid) {

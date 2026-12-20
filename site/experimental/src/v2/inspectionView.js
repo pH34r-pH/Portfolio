@@ -1,3 +1,4 @@
+import { gpuView } from './gpuDevice.js';
 import * as THREE from 'three';
 import { yaw } from './domotoStudy.js';
 import { createInspectionPass } from './inspectionPass.js';
@@ -38,7 +39,7 @@ function presentation(device,pass,format,stats,failed) {
     canvas.hidden=true;
     context.unconfigure();
     pass.release();
-    Object.assign(stats,{active:false,samples:0,finest:-1,fineTiles:0,stepMm:null});
+    Object.assign(stats,{active:false,samples:0,finest:-1,fineTiles:0,stepMm:null,drawn:0,newPages:0,outside:0,occluded:0,reused:false});
   }
   function present(camera,width,height) {
     if(!insidePot(camera)) {hide();return false;}
@@ -55,27 +56,14 @@ function presentation(device,pass,format,stats,failed) {
     stats.frames++;
     return true;
   }
-  return {present,hide,drain:()=>device.queue.onSubmittedWorkDone(),dispose(){
+  return {present,hide,drain:pass.drain,dispose(){
     hide();canvas.remove();device.destroy();
   }};
 }
 
 export async function createInspection(base,options,failed) {
-  const adapter=await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
-  if(!adapter || adapter.info?.isFallbackAdapter) return null;
-  const device=await adapter.requestDevice();
-  try {
-    const format=navigator.gpu.getPreferredCanvasFormat();
-    device.pushErrorScope('validation');
+  return gpuView(async(device,format)=>{
     const pass=await createInspectionPass(device,base,{...options,format});
-    const error=await device.popErrorScope();
-    if(error) throw error;
-    const view=presentation(device,pass,format,options.stats,failed);
-    device.lost.then(info=>{if(info.reason!=='destroyed') failed(info);});
-    device.addEventListener('uncapturederror',e=>failed(e.error));
-    return view;
-  } catch(error) {
-    device.destroy();
-    throw error;
-  }
+    return ()=>presentation(device,pass,format,options.stats,failed);
+  },failed);
 }

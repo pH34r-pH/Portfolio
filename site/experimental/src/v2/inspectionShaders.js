@@ -4,12 +4,22 @@ import { GRID_SAMPLES } from './fieldTiles.js';
 import { yaw } from './domotoStudy.js';
 import { WINDOW } from './roomGeometrySpec.js';
 
-const shared = /* wgsl */ `
+export const inspectionFrame = /* wgsl */ `
 struct Frame {
   clip:mat4x4f, sunMap:mat4x4f, lampMap:mat4x4f,
   eye:vec4f, sun:vec4f, lamp:vec4f, axis:vec4f,
   weather:vec4f, raster:vec4f, air:vec4f,
 }
+const FADE_RADIUS=.94;
+fn pot(v:vec3f)->vec3f {
+  let xz=mat2x2f(${Math.cos(yaw)},${-Math.sin(yaw)},${Math.sin(yaw)},${Math.cos(yaw)})*v.xz;
+  return vec3f(xz.x,v.y,xz.y);
+}
+fn potClip(v:vec3f)->vec4f {
+  return frame.clip*vec4f(pot(v)+vec3f(-1.32,0.,-.78),1.);
+}
+`;
+const shared = /* wgsl */ `
 struct Skin { color:vec3f, normal:vec3f, roughness:f32, transmission:f32 }
 struct Grain { place:vec4f, look:vec4f }
 
@@ -190,14 +200,10 @@ const surface = /* wgsl */ `
 struct Fleck {
  @builtin(position) clip:vec4f, @location(0) uv:vec2f, @location(1) light:vec3f,
 }
-fn pot(v:vec3f)->vec3f {
-  let xz=mat2x2f(${Math.cos(yaw)},${-Math.sin(yaw)},${Math.sin(yaw)},${Math.cos(yaw)})*v.xz;
-  return vec3f(xz.x,v.y,xz.y);
-}
 @vertex fn surface(@builtin(vertex_index) vertex:u32,@builtin(instance_index) i:u32)->Fleck {
   let sample=grains[pages[i]*${GRID_SAMPLES}u+vertex];
   let p=pot(sample.place.xyz)+vec3f(-1.32,0.,-.78);
-  let clip=frame.clip*vec4f(p,1.);
+  let clip=potClip(sample.place.xyz);
   let d=sample.place.xz/vec2f(.165,.115);
   let xz=vec2f(sample.place.w,sample.look.x);
   let n=pot(vec3f(xz.x,sqrt(max(.0,1.-dot(xz,xz))),xz.y));
@@ -209,9 +215,9 @@ fn pot(v:vec3f)->vec3f {
   let d=dot(a.uv,a.uv);
   // Keep coverage continuous across pages with different sample spacing.
   let radius=length(2.*a.clip.xy/frame.raster.xy-1.);
-  let coverage=(1.-smoothstep(.20,.94,radius))*(1.-smoothstep(.97,1.,d));
+  let coverage=(1.-smoothstep(.20,FADE_RADIUS,radius))*(1.-smoothstep(.97,1.,d));
   return vec4f(a.light,coverage);
 }
 `;
 
-export const inspectionShaders = [shared,foliageWGSL,rootWGSL,plant,solid,surface].join('\n');
+export const inspectionShaders = [inspectionFrame,shared,foliageWGSL,rootWGSL,plant,solid,surface].join('\n');
