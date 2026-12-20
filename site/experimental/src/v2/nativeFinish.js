@@ -1,8 +1,10 @@
+import { instrumentWGSL } from './instrumentOptics.js';
+import { cradleFootprint } from './instrumentLayout.js';
 import { standContact } from './hotei.js';
 import { rosewoodWGSL } from './rosewood.js';
 import { stoneWGSL } from './nativeStone.js';
 
-export const finishWGSL = rosewoodWGSL + stoneWGSL + /* wgsl */ `
+export const finishWGSL = rosewoodWGSL + stoneWGSL + instrumentWGSL + /* wgsl */ `
 ${standContact(true)}
 fn footAccess(d:vec2f,extent:vec2f,axis:vec2f,reach:f32)->f32 {
   let p=vec2f(dot(d,axis),dot(d,vec2f(-axis.y,axis.x)));
@@ -11,10 +13,9 @@ fn footAccess(d:vec2f,extent:vec2f,axis:vec2f,reach:f32)->f32 {
   return 1.-a*(.43+.47*a*a*a*a);
 }
 fn worktopAccess(p:vec2f,dials:vec4f,pad:vec4f)->f32 {
-  if(abs(p.x)<.25 || p.y>-.43){return 1.;}
-  let size=(select(dials.w,dials.z,p.x>0.)-.42)/.078;
-  let origin=select(vec2f(.456,-.85+.16*(size-1.)),dials.xy,p.x>0.);
-  let dial=footAccess(vec2f(abs(p.x),p.y)-origin,vec2f(.043,.031)*size,vec2f(.94275,.33349),.035);
+  if(abs(p.x)<.18 || p.y>-.43){return 1.;}
+  let origin=select(dials.zw,dials.xy,p.x>0.);
+  let dial=footAccess(vec2f(abs(p.x),p.y)-origin,${cradleFootprint('vec2f')},.013);
   if(p.x<0.){
     let stack=footAccess(p-vec2f(-.65,-.878),vec2f(.095,.073),vec2f(.99639,-.0849),.012);
     let cup=1.-.88*exp2(-max(0.,length(p-vec2f(-.64,-.70))-.026)/.012);
@@ -140,7 +141,9 @@ fn solidFinish(v:Varying,m:Material,n0:vec3f)->vec4f {
   var emission=m.emission.rgb*m.emission.w;
   if((flags&16u)!=0u){emission*=textureSample(tex4,repeatSampler,mapped(v.uv,m.p[5])).rgb;}
   let s=visibility(v.world,n0);
-  var c=lightSurface(v.world,n,base.rgb,r,metal,ao,s,polish);
+  if((flags&16384u)!=0u){return dialGlass(v,n,s);}
+  if((flags&65536u)!=0u){ao*=faceAccess(v.uv,m.p[2],m.p[3]);}
+  var c=lightSurface(v.world,n,base.rgb,r,metal,ao,s,polish,(flags&32768u)!=0u);
   if((flags&128u)!=0u){
     let shelfY=fract((v.world.y-.059)*2.5)*.4;
     let led=exp2(-9.*(.4-shelfY)-23.*abs(v.world.x-1.546));

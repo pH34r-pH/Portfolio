@@ -1,3 +1,4 @@
+import { instrumentHull } from './instrumentLayout.js';
 import { nativeGroveView } from './nativeGrove.js';
 import * as THREE from 'three';
 import { createTreeRoomShadow } from './treeRoomShadow.js';
@@ -13,8 +14,8 @@ export const furniture = [
   [-1.72, -0.64, 0.38, 1.7, 0.17, 0],
   [-1.54, -1.22, 1.14, 1.46, 0.58, 0],
   [-0.77, -0.54, -0.98, -0.77, 0.473, 0.42],
-  [-0.56, -0.35, -0.95, -0.74, 0.58, 0.41],
-  [0.284, 0.495, -0.95, -0.715, 0.633, 0.41],
+  instrumentHull(-1, 0.42),
+  instrumentHull(1, 0.42),
   [0.533, 0.757, -0.970, -0.792, 0.650, 0.42],
   [-0.7, -0.58, -0.76, -0.64, 0.5, 0.41],
   [-1.745, -1.415, 0.049, 0.37, 0.885, 0],

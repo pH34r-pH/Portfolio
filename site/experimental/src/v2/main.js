@@ -287,6 +287,7 @@ async function bootstrap() {
   const hemiLight = new THREE.HemisphereLight(0x6e85a8, 0x12141a, 0.42);
   scene.add(hemiLight);
   const roomGPU=createRoomGPU({renderer,scene,desk,office,officeIBL,feed,post,plan,sun:sunLight,lamp:deskLamp,
+    reflections:{sky:city.sky.material.uniforms,slate:textures.slate.map},
     roots:[desk.group,office.room,acousticProps.group,tripod.group,hero.group,cloth.group]});
   const botanicalDetail = createBotanicalDetail(scene, textures, sunLight, deskLamp, renderer, isMobileGPU);
   const mirror = createDeskMirror({desk, cloth, hero, scene, sources:[sunLight, hemiLight, deskLamp], isMobileGPU});
@@ -453,8 +454,6 @@ async function bootstrap() {
   let clockPresetIdx = 0;
   let manualHour = getLocalHour();
   const clockHourSpring = new Spring1D(manualHour, 65, 16);
-  let lastClockDrawMinute = -1;
-  let lastBaroDrawKey = '';
 
   const daySpring = new Spring1D(0, 35, 11);
   const twilightSpring = new Spring1D(0, 35, 11);
@@ -850,7 +849,6 @@ async function bootstrap() {
     if(awayFromDesk()) applyCameraView(0);
     else enterWalkModeFromCurrentCamera();
   });
-  let clockDialHeld=false;
   let baroAccum=0, instrumentUntil=0, instrumentKind='';
   function instrument(kind){
     instrumentUntil=performance.now()+1700;
@@ -1527,9 +1525,9 @@ async function bootstrap() {
   const fogTwi = new THREE.Color(0x8a5238);
   const deskBounds = new THREE.Box3(new THREE.Vector3(-.8, .4, -1), new THREE.Vector3(.8, .69, -.14));
   const worktopView = new THREE.Frustum(), worktopVP = new THREE.Matrix4();
-  function shadowKey(weirX) {
+  function shadowKey(weirX, hour, pressure, second) {
     const roomKey = [office.garden.visible, activeCamId, tripod.group.visible, props.shadowRevision,
-      Math.round(desk.clockGroup.scale.x * 512), Math.round(desk.baroGroup.scale.x * 512)];
+      Math.floor(hour * 60), Math.round(pressure), second];
     if (cabinet.parked) return roomKey.join('/');
     if (cabinet.busy || activeDemoIdx === 1) return null;
     if (activeDemoIdx === 3) roomKey.push(hero.incense.shadowRevision);
@@ -1616,25 +1614,14 @@ async function bootstrap() {
     const twilight = Math.max(0, Math.min(1, twilightSpring.step(dt)));
     const nightFactor = Math.max(0, Math.min(1, nightSpring.step(dt)));
 
-    const minuteBucket = Math.floor(activeHour * 60);
-    if (minuteBucket !== lastClockDrawMinute || (dragMode==='clock') !== clockDialHeld) {
-      clockDialHeld=dragMode==='clock';
-      lastClockDrawMinute = minuteBucket;
-      desk.clockDial.redraw(activeHour, dayFactor, dragMode === 'clock' ? 1 : 0);
-    }
-
     // 2. Update Weather System & Interactive Physical 3D Desk Clock + Brass Barometer
     const solarHour = THREE.MathUtils.clamp(activeHour, 5.5, 20);
     sunLight.position.fromArray(solarPosition(solarHour));
     weather.state.sunDir.subVectors(sunLight.position, sunLight.target.position).normalize();
     const wx = weather.update(dt, time, dayFactor, activeHour);
     if (wx.strikeStart) audio.playThunder(wx.strike, camera.position);
-    desk.updateInstruments(activeHour, wx.pressure, time);
-    const baroKey = `${Math.round(wx.pressure)}_${wx.label}_${dragMode === 'barometer' ? 1 : 0}`;
-    if (baroKey !== lastBaroDrawKey) {
-      lastBaroDrawKey = baroKey;
-      desk.baroDial.redraw(wx.pressure, wx.label, dragMode === 'barometer' ? 1 : 0);
-    }
+    const second = Math.floor(Date.now() / 1000) % 60;
+    desk.updateInstruments(activeHour, wx.pressure, second, weather.target);
 
     // 3. Update the environment map and switch to the decoded regions once sorted.
     if(!roomGPU.native) scene.environment = officeIBL.update(dayFactor, twilight, wx.cloudCover, wx.lightning);
@@ -1937,7 +1924,7 @@ async function bootstrap() {
       needsSnapshot=wx.film>.02 || (!paused && (!!pVis || !isMobileGPU || weirView));
       hero.waterUniforms.uHasRefract.value=needsSnapshot?1:0;
       // Keep moving light filters independent of the full-room depth maps.
-      const nextPose = splatReady ? shadowKey(weirX) : null;
+      const nextPose = splatReady ? shadowKey(weirX, activeHour, wx.pressure, second) : null;
       worktopView.setFromProjectionMatrix(worktopVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       projectDesk(hero.waterUniforms.uSunDir.value, activeDemoIdx, nextPose, cabinet.parked,
         !cabinet.parked || worktopView.intersectsBox(deskBounds));
@@ -2001,14 +1988,7 @@ async function bootstrap() {
     }
     syncWeir(weirParam, glassUI.weirReadoutEl.textContent, away || hoteiView || cabinet.busy);
     const hint=instrumentUntil>now?instrumentKind:'';
-    for(const [kind,dial] of [['clock',desk.clockGroup],['barometer',desk.baroGroup]]){
-      const active=dragMode===kind || hint===kind;
-      const size=THREE.MathUtils.damp(dial.scale.x,active?1.43:1,10,dt);
-      dial.scale.setScalar(size);
-      dial.position.y=DESK_Y+.078*size;
-      dial.position.z=DESK_Z-.27+.16*(size-1);
-    }
-    const cp = projectToScreen(new THREE.Vector3(desk.clockGroup.position.x, desk.clockGroup.position.y + 0.095*desk.clockGroup.scale.x, desk.clockGroup.position.z), camera, vpWidth, vpHeight);
+    const cp = projectToScreen(new THREE.Vector3(desk.clockGroup.position.x, desk.clockGroup.position.y + 0.082, desk.clockGroup.position.z), camera, vpWidth, vpHeight);
     if (cp) {
       clockLabelEl.style.display = '';
       clockLabelEl.style.transform = `translate3d(${Math.max(54, Math.min(vpWidth - 54, cp.x)).toFixed(1)}px, ${cp.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
@@ -2019,7 +1999,7 @@ async function bootstrap() {
       clockLabelEl.style.display = 'none';
     }
 
-    const bp = projectToScreen(new THREE.Vector3(desk.baroGroup.position.x, desk.baroGroup.position.y + 0.095*desk.baroGroup.scale.x, desk.baroGroup.position.z), camera, vpWidth, vpHeight);
+    const bp = projectToScreen(new THREE.Vector3(desk.baroGroup.position.x, desk.baroGroup.position.y + 0.082, desk.baroGroup.position.z), camera, vpWidth, vpHeight);
     if (bp) {
       baroLabelEl.style.display = '';
       baroLabelEl.style.transform = `translate3d(${Math.max(58, Math.min(vpWidth - 58, bp.x)).toFixed(1)}px, ${bp.y.toFixed(1)}px, 0) translate(-50%, -100%)`;

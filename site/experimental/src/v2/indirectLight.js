@@ -1,3 +1,4 @@
+import { cradleFootprint } from './instrumentLayout.js';
 import { standContact } from './hotei.js';
 import { createPropLighting, installRoomReflection, sources } from './propLighting.js';
 import { windowView } from './windowProbe.js';
@@ -96,7 +97,7 @@ const roomToSun = /* glsl */ `
 `;
 
 // Metre-scale contact footprints. A tight occlusion at the edge opens out
-// into a softer penumbra. The dial groups advance and scale on selection.
+// into a softer penumbra around the felt under each cradle.
 const contacts = standContact(false) + pencilContact + /* glsl */ `
   uniform vec3 clockBase, barometerBase, padBase;
   uniform vec2 padAxis;
@@ -113,12 +114,11 @@ const contacts = standContact(false) + pencilContact + /* glsl */ `
   float deskLight(vec2 p) {
     if (p.y > -.38) return 1.;
     float light = pencilLight(vec3(p.x,.42,p.y));
-    if (abs(p.x) < .26 || p.y > -.46) return light;
+    if (abs(p.x) < .18 || p.y > -.46) return light;
     vec3 dial = p.x > 0. ? clockBase : barometerBase;
     vec2 offset = vec2(abs(p.x), p.y) - vec2(abs(dial.x), dial.z);
-    float scale = (dial.y - .42) / .078;
-    float foot = edgeDistance(offset / scale, vec2(.043,.031), vec2(.94275,.33349));
-    light *= mix(1., contactLight(foot, .035), smoothstep(.26, .34, abs(p.x)));
+    float foot = edgeDistance(offset, ${cradleFootprint('vec2')});
+    light *= contactLight(foot, .013);
     if (p.x < 0.) {
       float book = edgeDistance(p - vec2(-.65,-.878),vec2(.095,.073),vec2(.99639,-.08490));
       light *= contactLight(book, .012);

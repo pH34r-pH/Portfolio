@@ -3,6 +3,7 @@
 // --baseline selects WebGL explicitly. --fallback hides WebGPU from the app.
 // --finishes revisits the spout and checks the selectable stone finishes.
 // --spout isolates the moving inspection, --single compares single-sample shading.
+// --instruments checks clock and barometer controls, then photographs their cases.
 // --interactions checks direct inspection taps, drags and lens transitions.
 // --quick skips the drawers and walk. Use --target=120 or --target=144 for a budget.
 import assert from 'node:assert/strict';
@@ -20,7 +21,8 @@ const wantsGPU = !baseline && !fallback;
 const shading=Number(process.argv.find(x=>x.startsWith('--shading='))?.split('=')[1] ?? 1);
 assert.ok(shading>=.5 && shading<=1);
 const tag = [phone ? 'phone' : 'desktop', uhd && 'uhd', target, shading<1 && 's'+shading, baseline && 'baseline', fallback && 'fallback',
-  args.has('--interactions') && 'interactions', args.has('--spout') && 'spout', args.has('--hotei') && 'hotei', args.has('--single') && 'single'];
+  args.has('--instruments') && 'instruments', args.has('--interactions') && 'interactions',
+  args.has('--spout') && 'spout', args.has('--hotei') && 'hotei', args.has('--single') && 'single'];
 const out = 'target/room-native-' + tag.filter(Boolean).join('-');
 const [width, height] = phone ? (uhd ? [432,768] : [412,892]) : uhd ? [3840,2160] : [1440,900];
 const phoneOptions = {
@@ -179,15 +181,15 @@ async function button(page,id) {
   else await control.click();
 }
 
-async function inspectMetal(page,shot) {
-  await page.evaluate(()=>qa.setSky(21,0));
+async function inspectMetal(page,shot,subject='weir') {
+  await page.evaluate(hour=>qa.setSky(hour,0),subject==='clock' ? 21.25 : 21);
   await page.waitForFunction(()=>qa.sunLight.intensity<.01);
-  const dim=await shot('weir-night');
+  const dim=await shot(subject+'-night');
   await button(page,'ring');
   await page.waitForFunction(()=>qa.scene.children.some(n=>n.isSpotLight &&
     n.position.distanceTo(qa.camera.position)<.01 && n.intensity>.5));
-  const lit=await shot('weir-ring');
-  assert.ok(lit.picture.mean>dim.picture.mean+2,'Ring failed to illuminate the inspected counter');
+  const lit=await shot(subject+'-ring');
+  assert.ok(lit.picture.mean>dim.picture.mean+2,'Ring failed to illuminate the '+subject);
   await button(page,'ring');
   await page.evaluate(()=>qa.setSky(13,0));
 }
@@ -384,6 +386,88 @@ async function inspectTargets(page,shot) {
   await shot('desk-return');
 }
 
+async function checkDial(page,kind) {
+  const clock=kind==='clock';
+  const key=clock ? 'clockGroup' : 'baroGroup';
+  const center=()=>page.evaluate(k=>{
+    const dial=qa.desk[k];
+    const p=qa.project(dial.position);
+    const pose=[...dial.position.toArray(),...dial.scale.toArray()];
+    return {...p,pose,kind:qa.raycastScene(p.x,p.y)?.kind};
+  },key);
+  const p=await center();
+  assert.equal(p.kind,kind,'Wrong drag target');
+  await swipe(page,p,32);
+  await page.waitForSelector(clock ? '.clock-label.is-peek' : '.baro-label.is-peek');
+  await page.waitForFunction(isClock=>isClock
+    ? document.getElementById('clock-readout').textContent.startsWith('14:')
+    : qa.weather.presetIdx===1,clock);
+  const q=await center();
+  assert.equal(q.kind,kind,'Wrong tap target');
+  assert.deepEqual(q.pose,p.pose,'Case shifted on the desk during adjustment');
+  if(phone) await page.touchscreen.tap(q.x,q.y);
+  else await page.mouse.click(q.x,q.y);
+  await page.waitForFunction(isClock=>isClock
+    ? document.getElementById('clock-readout').textContent.startsWith('06:')
+    : qa.weather.presetIdx===2,clock);
+  assert.equal(await page.evaluate(()=>qa.drag),'none','Dial retained pointer after tap');
+}
+
+// Keep the eye beyond the desk collision hull. Narrow the lens to resolve
+// small printing, with enough room for the cradle on both portrait and landscape.
+async function frameDial(page,key,offset=0) {
+  await page.evaluate(({key,offset})=>{
+    const dial=qa.desk[key], yaw=dial.rotation.y+offset;
+    const distance=offset===Math.PI ? .56 : 1.12;
+    const aim=dial.position.clone();
+    aim.y-=.022;
+    const rise=offset===1 ? .25 : offset===Math.PI ? .026 : .104;
+    qa.plant(aim.x+Math.sin(yaw)*distance,aim.z+Math.cos(yaw)*distance,
+      yaw,aim.y+rise,-Math.atan2(rise,distance));
+    const span=Math.max(.28,.31/qa.camera.aspect);
+    const fov=2*Math.atan2(span*.5,Math.hypot(distance,rise))*180/Math.PI;
+    const lens=qa.camZoomSpring;
+    lens.velocity=0;
+    lens.target=lens.value=fov/(innerHeight>innerWidth*1.05 ? 62 : 45);
+  },{key,offset});
+  await page.waitForFunction(()=>qa.cabinet.parked);
+}
+
+async function checkReadings(page,hours) {
+  const result=await page.evaluate(()=>{
+    const {clockGroup,baroGroup}=qa.desk;
+    const hand=(dial,name)=>dial.getObjectByName(name).rotation.z;
+    return {
+      hours:hand(clockGroup,'Hour spade'), minutes:hand(clockGroup,'Minute lance'),
+      needle:hand(baroGroup,'Pressure needle'), marker:hand(baroGroup,'Reference pointer'),
+      pressure:qa.weather.state.pressure,
+    };
+  });
+  const close=(a,b)=>Math.abs(a-b)<.0001;
+  assert.ok(close(result.hours,-hours*Math.PI/6),'Clock hour hand');
+  assert.ok(close(result.minutes,-hours*2*Math.PI),'Clock minute hand');
+  assert.ok(close(result.needle,-(result.pressure-1000)*Math.PI/(2*33.86389)),'Pressure hand');
+  assert.ok(Math.abs(result.marker-result.needle)>.05,'Reference should retain the previous observation');
+}
+
+async function inspectInstruments(page,shot) {
+  await checkDial(page,'clock');
+  await checkDial(page,'barometer');
+  // Give the needle time to move away from the clear-weather reading.
+  await page.waitForFunction(()=>qa.weather.state.pressure<1016);
+  await page.evaluate(()=>qa.setSky(10+8/60,0));
+  await frameDial(page,'clockGroup',Math.PI);
+  await shot('clock-back');
+  await frameDial(page,'baroGroup');
+  await shot('barometer');
+  await checkReadings(page,10+8/60);
+  await frameDial(page,'clockGroup',1);
+  await shot('clock-rake');
+  await frameDial(page,'clockGroup');
+  await shot('clock');
+  await inspectMetal(page,shot,'clock');
+}
+
 async function replay(page,shot) {
   if(args.has('--spout')) {
     await page.keyboard.press('4');
@@ -391,6 +475,7 @@ async function replay(page,shot) {
     return inspectWeir(page,shot);
   }
   await shot('desk');
+  if(args.has('--instruments')) return inspectInstruments(page,shot);
   if(args.has('--interactions')) return inspectTargets(page,shot);
   if(args.has('--finishes') || args.has('--hotei')) await inspectCarving(page,shot);
   if(args.has('--hotei')) return;
