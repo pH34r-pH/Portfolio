@@ -16,13 +16,14 @@ float wetCluster(vec2 p) {
 }
 // p in plate pixels (y down), wet in [0,1]. Returns coverage in [0,1].
 float wetField(vec2 p, float wet) {
+  if (wet<.001) return 0.;
   float adhesion = wetCluster(p);
   // Runoff columns: narrow in x, long in y, seeded at the wet bays above.
   float column = airNoise(vec2(p.x * .09, p.y * .0042 + floor(p.x * .09) * 3.1));
   float runoff = smoothstep(.55, .85, column) * smoothstep(.35, .65, wetCluster(p - vec2(0., 60.)));
   float coverage = max(adhesion, .8 * runoff);
   // Drying retreats toward the most adhesive areas.
-  return smoothstep(1. - wet, 1.08 - .6 * wet, coverage) * step(.001, wet);
+  return smoothstep(1. - wet, 1.08 - .6 * wet, coverage);
 }
 `;
 
@@ -72,7 +73,33 @@ float glazing(vec2 px, float luma, bool mitsui) {
   return face*(1.-smoothstep(1330.,1380.,px.y))*(1.-smoothstep(.38,.78,luma/concrete));
 }
 
+// A suite has four panes. Fade each ceiling strip into its area average
+// (.16 of a floor by .76 of a pane), then average roller shades across
+// the suite. The independent circuit and lamp colour survive both fades.
+float suitePower(vec2 suite, vec2 footprint) {
+  float level = airNoise(vec2(35.,floor(suite.y)));
+  float spread = .19+.46*level;
+  float bulb = .36+2.4*level;
+  float stripArea = .16*.76;
+  // Integrated shade transmittance across a uniformly varied blind.
+  float mean = spread*(.14+.86*.505)+bulb*stripArea*(.505-.55*(9./70.)+.28*(.26+.15*level-.5));
+  vec2 paneSpan = footprint*vec2(4.,1.);
+  float panes = 1.-smoothstep(.35,1.,max(paneSpan.x,paneSpan.y));
+  if (panes<=0.) return mean;
+  vec2 pane = suite*vec2(4.,1.);
+  float cover = airNoise(floor(pane)+vec2(19.,37.));
+  vec2 at = fract(pane);
+  float fixtures = 1.-smoothstep(.08,.32,max(paneSpan.y,paneSpan.x*.5));
+  float strip = 1.-smoothstep(.035,.125,abs(at.y-(.26+.15*level)));
+  float lit = strip*smoothstep(.02,.22,min(at.x,1.-at.x));
+  float shade = smoothstep(.22,.77,cover+.28*(at.y-.5));
+  float power = spread*(.14+.86*shade)+bulb*shade*shade*mix(stripArea,lit,fixtures);
+  return mix(mean,power,panes);
+}
+
 vec3 officeLight(vec2 suite, float aperture) {
+  vec2 footprint = fwidth(suite);
+  if (aperture<=0.) return vec3(0.);
   // Desks share a circuit. Keep an independently varied colour temperature
   // on each floor, with fewer occupied suites after midnight.
   vec2 atlas = (floor(suite)+smoothstep(.84,1.,fract(suite))+.5)/128.;
@@ -87,19 +114,8 @@ vec3 officeLight(vec2 suite, float aperture) {
   float change = mix(cycles.x,cycles.y,smoothstep(.994,1.,fract(clock)));
   float on = smoothstep(.34,.51,seed-.36*late+.19*(change-.5));
   vec3 lamp = mix(vec3(1.,.54,.24),vec3(.61,.85,1.),smoothstep(.13,.87,kelvin));
-  // On the evening plate the ceiling strips are much brighter than the
-  // occupied floor below them. Desks and roller shades intercept the spill
-  // in individual bays even where all the lamps share a switch.
-  vec2 pane = vec2(suite.x*4.,suite.y);
-  float cover = airNoise(floor(pane)+vec2(19.,37.));
-  float level = airNoise(vec2(35.,floor(suite.y)));
-  vec2 at = fract(pane);
-  float strip = 1.-smoothstep(.035,.125,abs(at.y-(.26+.15*level)));
-  float fixture = strip*smoothstep(.02,.22,min(at.x,1.-at.x));
-  float shade = smoothstep(.22,.77,cover+.28*(at.y-.5));
-  float spread = (.19+.46*level)*(.14+.86*shade);
-  float bulb = fixture*shade*shade*(.36+2.4*level);
-  return lamp * aperture * (.009+on*(spread+bulb)*(.42+.60*seed));
+  float power = on>0. ? suitePower(suite,footprint) : 0.;
+  return lamp * aperture * (.009+on*power*(.42+.60*seed));
 }
 
 vec3 facade(vec2 p, vec2 base, vec3 day, vec3 night, float field) {
@@ -114,11 +130,14 @@ vec3 facade(vec2 p, vec2 base, vec3 day, vec3 night, float field) {
   float openSky = 1.-smoothstep(.43,.75,p.y);
   // Suppress traced white rooflines on the distant plate. Keep a few
   // high-luminance signs, and preserve the blue skylight on unlit masonry.
-  float intensity = dot(night,LUMA);
-  float zone = airNoise(px*vec2(.034,.093));
-  vec3 lamps = night*mix(vec3(.59,.65,.84),vec3(.15,.14,.16),smoothstep(.009,.30,intensity));
-  lamps *= .24+.85*zone+2.1*smoothstep(.78,.94,zone);
-  lamps += day*vec3(.011,.014,.023)*(.19+.81*openSky);
+  vec3 lamps = vec3(0.);
+  if (!mitsui && !stone && (uDay<1. || uTwilight>.001)) {
+    float intensity = dot(night,LUMA);
+    float zone = airNoise(px*vec2(.034,.093));
+    lamps = night*mix(vec3(.59,.65,.84),vec3(.15,.14,.16),smoothstep(.009,.30,intensity));
+    lamps *= .24+.85*zone+2.1*smoothstep(.78,.94,zone);
+    lamps += day*vec3(.011,.014,.023)*(.19+.81*openSky);
+  }
   if (mitsui || stone) {
     float side = mitsui ? smoothstep(688.,694.,px.x+.005*px.y)
                         : smoothstep(1522.,1527.,px.x+.015*px.y);
@@ -167,23 +186,47 @@ vec3 facade(vec2 p, vec2 base, vec3 day, vec3 night, float field) {
 
 ${cladding}
 
-float beacon(vec2 delta, float offset) {
+struct BeaconFilter {
+  vec2 core;
+  vec2 halo;
+  vec2 energy;
+};
+
+float beacon(vec2 delta, float offset, BeaconFilter filterShape) {
+  vec2 d = delta*delta;
+  float halo = dot(d,filterShape.halo);
+  // At this radius both lobes together contribute less than 3e-8.
+  if (halo>=16.) return 0.;
   float cycle = fract(uTime*.69+offset);
   float pulse = .36+.64*(1.-smoothstep(.015,.19,abs(cycle-.27)));
-  float d = dot(delta,delta);
-  return pulse*(3.8*exp(-.33*d)+.19*exp(-.027*d));
+  return pulse*dot(filterShape.energy,exp(-vec2(dot(d,filterShape.core),halo)));
 }
 
-vec3 obstructionLights(vec2 px) {
-  float red = beacon(px-vec2(750.,24.),.11)+beacon(px-vec2(670.,19.),.11);
-  red += beacon(px-vec2(1144.,598.),.52)+beacon(px-vec2(1144.,568.),.52);
-  red += beacon(px-vec2(981.,611.),.37)+beacon(px-vec2(1798.,645.),.28);
-  // Rooftop corners registered to the photographic plate. Keep fittings
-  // on each tower in phase, even across opposite sides of the field.
-  red += beacon(px-vec2(952.,616.),.37)+beacon(px-vec2(1048.,660.),.06);
-  red += beacon(px-vec2(1952.,646.),.28)+beacon(px-vec2(349.,654.),.46);
-  red += beacon(px-vec2(460.,307.),.84)+beacon(px-vec2(1648.,565.),.78);
-  red += beacon(px-vec2(521.,161.),.11)+beacon(px-vec2(901.,143.),.11);
+vec3 obstructionLights(vec2 px, vec2 footprint) {
+  // Approximate the pixel box by its second moments. For exp(-a*x*x),
+  // convolution adds twice the pixel variance to the inverse coefficient.
+  // Renormalise both lobes so a subpixel lamp retains its integrated flux.
+  vec2 variance = footprint/6.;
+  vec2 wide = 1./.027+variance;
+  float reach = 4.*sqrt(wide.y);
+  if (px.y>660.+reach || px.y<19.-reach) return vec3(0.);
+  vec2 core = 1./(1./.33+variance), halo = 1./wide;
+  vec2 energy = vec2(3.8/.33,.19/.027)*sqrt(vec2(core.x*core.y,halo.x*halo.y));
+  BeaconFilter f = BeaconFilter(core,halo,energy);
+  float red = 0.;
+  // Bands overlap for a broad footprint. Each lamp retains its own phase.
+  if (px.y<=161.+reach) {
+    red += beacon(px-vec2(750.,24.),.11,f)+beacon(px-vec2(670.,19.),.11,f);
+    red += beacon(px-vec2(521.,161.),.11,f)+beacon(px-vec2(901.,143.),.11,f);
+  }
+  if (abs(px.y-307.)<=reach) red += beacon(px-vec2(460.,307.),.84,f);
+  if (px.y>=565.-reach) {
+    red += beacon(px-vec2(1144.,598.),.52,f)+beacon(px-vec2(1144.,568.),.52,f);
+    red += beacon(px-vec2(981.,611.),.37,f)+beacon(px-vec2(1798.,645.),.28,f);
+    red += beacon(px-vec2(952.,616.),.37,f)+beacon(px-vec2(1048.,660.),.06,f);
+    red += beacon(px-vec2(1952.,646.),.28,f)+beacon(px-vec2(349.,654.),.46,f);
+    red += beacon(px-vec2(1648.,565.),.78,f);
+  }
   return vec3(1.,.012,.003) * red * (1.-uDay+.7*uTwilight);
 }
 `;

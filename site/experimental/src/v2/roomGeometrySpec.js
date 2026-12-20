@@ -261,10 +261,10 @@ export const sunSampleGLSL = /* glsl */ `
 
 // Solar-disk projection through both faces of the steel frame. The
 // half-angle is 0.266 degrees. Grazing incidence stretches the disk.
-export function windowSunGLSL() {
+export function windowSunGLSL(name = 'windowSun') {
   const w = WINDOW;
   return /* glsl */ `
-  float windowSun(vec3 P, vec3 toSun) {
+  float ${name}(vec3 P, vec3 toSun) {
     if (toSun.z >= -.001) return 0.;
     vec2 slope = toSun.xy / -toSun.z;
     float distanceToGlass = max(0., P.z + ${f(-w.glassZ)});
@@ -353,12 +353,18 @@ export function boxPenumbra(P, toSun, { centre, size, yaw }) {
 }
 
 export function majorShadowGLSL() {
-  const boxes = MAJOR_BLOCKERS.map(
-    ({ centre, size, yaw }) =>
-      `    roomPenumbra(P, toSun, vec3(${centre.map(f).join(',')}), vec3(${size.map((v) => f(v / 2)).join(',')}), vec2(${f(
-        cos(yaw)
-      )},${f(sin(yaw))}), shade);`
-  ).join('\n');
+  // The bookcase is the only tall blocker. Once an ascending ray starts
+  // above the other tops, even a grazing hit on their sides has exit <= 0.
+  // A miss there has no penumbra in boxPenumbra either.
+  const top = ({ centre, size }) => centre[1] + size[1] / 2;
+  const low = MAJOR_BLOCKERS.filter((box) => top(box) <= 0.5);
+  const high = MAJOR_BLOCKERS.filter((box) => top(box) > 0.5);
+  const maxY = Math.max(0, ...low.map(top)) + 0.000001; // cover GLSL literal rounding
+  const trace = ({ centre, size, yaw }) => {
+    const extent = size.map((v) => f(v / 2)).join(',');
+    const turn = [cos(yaw), sin(yaw)].map(f).join(',');
+    return `roomPenumbra(P, toSun, vec3(${centre.map(f).join(',')}), vec3(${extent}), vec2(${turn}), shade);`;
+  };
   return /* glsl */ `
   void roomPenumbra(vec3 P, vec3 toSun, vec3 centre, vec3 halfSize, vec2 cs, inout vec2 shade) {
     vec3 r = P - centre;
@@ -379,7 +385,10 @@ export function majorShadowGLSL() {
     vec2 shade = vec2(1., 0.);
     // Leave the lit faces of the blockers themselves outside their boxes.
     P += toSun * ${f(SELF_OFFSET)};
-${boxes}
+    ${high.map(trace).join('\n    ')}
+    if (toSun.y < 0. || P.y <= ${f(maxY)}) {
+      ${low.map(trace).join('\n      ')}
+    }
     return shade;
   }
 `;

@@ -37,6 +37,9 @@ function captureScene(group, sources, shaders) {
   for (const m of group.children) {
     if (m.isMesh && !m.isInstancedMesh) scene.add(new THREE.Mesh(m.geometry, rigid));
   }
+  // The feeder roots are nested under the soil to preserve the visibility bake.
+  const roots = group.getObjectByName('Domoto | feeder roots');
+  if (roots) scene.add(new THREE.Mesh(roots.geometry, rigid));
   for (const m of sources) {
     m.material = m.geometry.attributes.aBlade ? leaves : ground;
     m.frustumCulled = false;

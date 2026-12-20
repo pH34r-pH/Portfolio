@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { growFern, fernMaterial } from './domotoFern.js';
 import { dielectric } from './surfaceOptics.js';
-import { crumble, soilMaterial, surfaceRoots } from './domotoSoil.js';
+import { crumble, feederRoots, soilMaterial, surfaceRoots } from './domotoSoil.js';
 
 const { sin, cos, exp, max, abs } = Math;
 const { smoothstep, lerp } = THREE.MathUtils;
@@ -37,7 +37,7 @@ function batch() {
     cap(ring, center) {
       ring.forEach((p, i) => indices.push(p, center, ring[(i + 1) % ring.length]));
     },
-    mesh(name, options) {
+    mesh(name, options, shared) {
       const geo = new THREE.BufferGeometry();
       geo.setIndex(indices);
       for (const [attr, data, width] of [
@@ -49,7 +49,7 @@ function batch() {
       }
       geo.computeVertexNormals();
       geo.computeBoundingSphere();
-      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 0.34, ...options });
+      const mat = shared ?? new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 0.34, ...options });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.name = 'Domoto | ' + name;
       mesh.castShadow = mesh.receiveShadow = true;
@@ -360,19 +360,23 @@ async function soil(pause, textures) {
   const geo = batch();
   let seed = 201505;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  geo.clods=[];
   soilBed(geo, random);
   await crumble(geo, soilHeight, mossCover, random, pause);
   await pause();
   surfaceRoots(geo, soilHeight);
   for (const bag of sachets) sachet(geo, ...bag, random);
   litter(geo, random);
-  return soilMaterial(
+  const land = soilMaterial(
     geo.mesh('soil', {
       roughness: 0.96,
       normalMap: textures.slate?.normalMap ?? null,
       normalScale: new THREE.Vector2(0.61, 0.61),
     })
   );
+  land.userData.clods = geo.clods;
+  land.add(feederRoots(batch(),soilHeight,land.material));
+  return land;
 }
 
 function fern() {

@@ -11,6 +11,7 @@ import { brushedFinish, makeSlabWear } from './surfaceWear.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createBeveledBox } from './geoUtils.js';
 import { dielectric } from './surfaceOptics.js';
+import { weirMount, graduationPins } from './weirJoinery.js';
 import { pedestalJoinery } from './casework.js';
 
 export const DESK_Y = 0.42;
@@ -104,8 +105,13 @@ export function buildResoluteSittingDesk(textures) {
     clearcoatRoughness: 0.42,
   });
 
+  darkGraniteCarvedMat.name = 'Carved Resolute panel';
+  woodTrimMat.name = 'Oiled walnut moulding';
+  graniteMat.name = 'Honed slate';
   const brassMat = brushedFinish('brass');
   const titaniumMat = brushedFinish('titanium');
+  brassMat.name = 'Brushed brass';
+  titaniumMat.name = 'Brushed titanium';
 
   // =========================================================================
   // 1. FULL 3D RESOLUTE-STYLED BASE (Japanese Sitting Height: 0.42m total!)
@@ -140,6 +146,8 @@ export function buildResoluteSittingDesk(textures) {
   // Subtle recessed brass hairline accent across the Resolute center frieze
   const brassFrieze = new THREE.Mesh(createBeveledBox(1.52, 0.008, 0.012, 0.001), brassMat);
   brassFrieze.position.set(0, 0.368, -0.391);
+  brassFrieze.name = 'Window-side brass edge band';
+  brassFrieze.castShadow = brassFrieze.receiveShadow = true;
   deskGroup.add(brassFrieze);
 
   // =========================================================================
@@ -158,33 +166,17 @@ export function buildResoluteSittingDesk(textures) {
     normalScale: new THREE.Vector2(.28, .28),
     roughness: .82,
   });
+  riverbedMat.name = 'Wet river gravel';
   const riverbed = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.016, 0.170), riverbedMat);
   riverbed.position.set(0, DESK_Y - 0.048, 0.285);
   riverbed.receiveShadow = true;
   deskGroup.add(riverbed);
 
-  // Brushed titanium trim framing the recessed water channel
-  const rimThick = 0.008;
-  const rimBack = new THREE.Mesh(createBeveledBox(1.052, 0.045, rimThick, 0.001), titaniumMat);
-  rimBack.position.set(0, DESK_Y - 0.0175, 0.205);
-  const rimFront = new THREE.Mesh(createBeveledBox(1.052, 0.045, rimThick, 0.001), titaniumMat);
-  rimFront.position.set(0, DESK_Y - 0.0175, 0.365);
-  const rimL = new THREE.Mesh(createBeveledBox(rimThick, 0.045, 0.152, 0.001), titaniumMat);
-  rimL.position.set(-0.522, DESK_Y - 0.0175, 0.285);
-  const rimR = new THREE.Mesh(createBeveledBox(rimThick, 0.045, 0.152, 0.001), titaniumMat);
-  rimR.position.set(0.522, DESK_Y - 0.0175, 0.285);
-  deskGroup.add(rimBack, rimFront, rimL, rimR);
-
-  // Inset the graduations in the front lip in a single draw call.
-  const weirTicks = new THREE.InstancedMesh(new THREE.BoxGeometry(.0015, .001, 1), brassMat, 51);
-  const tick = new THREE.Matrix4();
-  for (let i = 0; i <= 50; i++) {
-    const x = THREE.MathUtils.lerp(WEIR_MIN_X, WEIR_MAX_X, i / 50);
-    const major = i % 5 === 0;
-    const length = i % 25 === 0 ? .016 : major ? .011 : .005;
-    tick.makeScale(major ? 1.4 : .67, 1, length);
-    weirTicks.setMatrixAt(i, tick.setPosition(x, DESK_Y + .00024, DESK_Z + .374 + length * .5));
-  }
+  const mount = weirMount(titaniumMat, brassMat);
+  mount.position.set(0, DESK_Y, .285);
+  deskGroup.add(mount);
+  const weirTicks = graduationPins(brassMat, WEIR_MIN_X, WEIR_MAX_X);
+  weirTicks.position.set(0, DESK_Y, WEIR_Z);
   group.add(weirTicks);
 
   // =========================================================================
@@ -200,6 +192,7 @@ export function buildResoluteSittingDesk(textures) {
     clearcoatRoughness: 0.155,
   });
   const runoff = { value: null };
+  weirStoneMat.name = 'Wet weir stone';
   weirStoneMat.userData.runoff = runoff;
   weirStoneMat.onBeforeCompile = (shader) => {
     shader.uniforms.uRunoff = runoff;
@@ -255,7 +248,7 @@ export function buildResoluteSittingDesk(textures) {
   clockDial.redraw(22.0, 0.0, 0.0);
 
   const clockGroup = new THREE.Group();
-  clockGroup.position.set(0.456, DESK_Y + 0.078, DESK_Z - 0.27);
+  clockGroup.position.set(0.390, DESK_Y + 0.078, DESK_Z - 0.27);
   clockGroup.rotation.set(-0.22, -0.34, 0);
   group.add(clockGroup);
 
@@ -273,6 +266,7 @@ export function buildResoluteSittingDesk(textures) {
       metalness: 0,
     })
   );
+  clockFace.material.name = 'Clock dial';
   clockFace.position.z = 0.0163;
   clockFace.receiveShadow = true;
   clockFace.userData = { kind: 'clock' };
@@ -287,6 +281,8 @@ export function buildResoluteSittingDesk(textures) {
     metalness: 0.65,
     roughness: 0.22,
   });
+  steelHandMat.name = 'Polished steel hands';
+  blueHandMat.name = 'Blued seconds hand';
   const clockHourPivot = new THREE.Group();
   clockHourPivot.position.z = 0.0172;
   const clockHourBlade = new THREE.Mesh(new THREE.BoxGeometry(0.0036, 0.032, 0.0012), steelHandMat);
@@ -325,6 +321,7 @@ export function buildResoluteSittingDesk(textures) {
     clearcoatRoughness: 0.02,
     ior: 1.77,
   });
+  sapphireMat.name = 'Sapphire watch crystal';
   const domeGeo = new THREE.SphereGeometry(0.115, 48, 10, 0, Math.PI * 2, 0, 0.56);
   domeGeo.rotateX(Math.PI / 2);
   const clockGlass = new THREE.Mesh(domeGeo, sapphireMat);
@@ -356,6 +353,7 @@ export function buildResoluteSittingDesk(textures) {
       metalness: 0,
     })
   );
+  baroFace.material.name = 'Barometer dial';
   baroFace.position.z = 0.0163;
   baroFace.receiveShadow = true;
   baroFace.userData = { kind: 'barometer' };
@@ -404,6 +402,7 @@ export function buildResoluteSittingDesk(textures) {
     sheenRoughness: 0.75,
     sheenColor: new THREE.Color(0x3a4a66),
   });
+  cushionMat.name = 'Woven zabuton';
   const zabuton = createZabutonMesh(0.56, 0.075, 0.52, cushionMat);
   zabuton.position.set(0, 0.036, DESK_Z + 0.72);
   zabuton.rotation.y = 0.04;

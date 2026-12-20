@@ -1,0 +1,212 @@
+import * as THREE from 'three';
+import { vertexLayout, issue } from './nativeGeometry.js';
+import { declarations, depthVertex, illumination, vertices } from './nativeSurface.js';
+import { finishWGSL } from './nativeFinish.js';
+import { skyWGSL } from './nativeSky.js';
+import { magneticWGSL, opticsWGSL } from './nativeOptics.js';
+import { waterWGSL } from './nativeWater.js';
+import { particlesWGSL } from './nativeParticles.js';
+import { materialList } from './nativeMaterials.js';
+import { nativeCamera } from './nativeCamera.js';
+import { roomOutput, outputSurface } from './roomGPU.js';
+
+const hdr='rgba16float',depthFormat='depth32float';
+const usages=()=>GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING;
+function bind(device,layout,resources) {
+  const entries=resources.map((resource,binding)=>({binding,resource}));
+  return device.createBindGroup({layout,entries});
+}
+function layouts(device) {
+  const visibility=GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT;
+  const group=entries=>device.createBindGroupLayout({entries:entries.map((entry,binding)=>({visibility,binding,...entry}))});
+  const scene=group(['uniform',...Array(3).fill('read-only-storage')].map(type=>({buffer:{type}})));
+  const maps=group([{sampler:{}},{sampler:{}},...Array(7).fill({texture:{}})]);
+  const light=group([{texture:{}},{texture:{sampleType:'depth',viewDimension:'2d-array'}},{sampler:{type:'comparison'}},
+    {texture:{}},{texture:{}},{texture:{}}]);
+  return {scene,maps,light,depth:device.createPipelineLayout({bindGroupLayouts:[scene]}),
+    full:device.createPipelineLayout({bindGroupLayouts:[scene,maps,light]})};
+}
+
+async function programs(device,groups,samples) {
+  const code=[declarations,illumination,skyWGSL,opticsWGSL,waterWGSL,particlesWGSL,vertices,finishWGSL].join('\n');
+  const module=device.createShaderModule({code,label:'Sanctuary materials'});
+  const compilation=await module.getCompilationInfo();
+  const errors=compilation.messages.filter(m=>m.type==='error');
+  if(errors.length) throw new Error(errors.slice(0,6).map(e=>e.message+' '+code.split('\n')[e.lineNum-1]).join('\n'));
+  const depth=device.createShaderModule({code:declarations+magneticWGSL+depthVertex});
+  const buffers=[vertexLayout],depthState={format:depthFormat,depthWriteEnabled:true,depthCompare:'less-equal'};
+  const caster=lightIndex=>device.createRenderPipelineAsync({layout:groups.depth,
+    vertex:{module:depth,buffers,entryPoint:'caster',constants:{lightIndex}},
+    depthStencil:{...depthState,depthBias:1,depthBiasSlopeScale:1.35}});
+  const pipelines={casters:Promise.all([0,1,2].map(caster))};
+  function make(entryPoint,transparent=false,add=false,depthWriteEnabled=!transparent) {
+    const dstFactor=add?'one':'one-minus-src-alpha';
+    const blend=transparent?{color:{srcFactor:'src-alpha',dstFactor},alpha:{srcFactor:'one',dstFactor}}:undefined;
+    return device.createRenderPipelineAsync({layout:groups.full,multisample:{count:samples},vertex:{module,buffers,entryPoint:'surface'},
+      fragment:{module,entryPoint,targets:[{format:hdr,blend}]},depthStencil:{...depthState,depthWriteEnabled}});
+  }
+  pipelines.solid=make('ordinary');
+  pipelines.city=make('exterior');
+  pipelines.glass=make('ordinary',true);
+  pipelines.add=make('ordinary',true,true);
+  pipelines.water=make('liquid',true);
+  pipelines.optics=make('crystalline',true,false,true);
+  const entries=await Promise.all(Object.entries(pipelines).map(async([key,p])=>[key,await p]));
+  return Object.fromEntries(entries);
+}
+
+function targets(device,layout,size,view,ibl,samples) {
+  const shadow=device.createTexture({size:[size,size,3],format:depthFormat,usage:usages()});
+  const layers=[0,1,2].map(baseArrayLayer=>shadow.createView({dimension:'2d',baseArrayLayer,arrayLayerCount:1}));
+  const sample=device.createSampler({minFilter:'linear',magFilter:'linear',compare:'less-equal'});
+  let depth,light,snapshot,coverage,binding,opaque,probes=[];
+  function release() {
+    for(const t of [depth,light,snapshot,coverage]) t?.destroy();
+    depth=null;
+  }
+  function fit(width,height) {
+    if(depth?.width!==width || height!==depth?.height){
+      release();
+      const create=(format,flags=0)=>device.createTexture({size:[width,height],format,usage:usages()|flags});
+      const multi=(format,usage)=>device.createTexture({size:[width,height],format,sampleCount:samples,usage});
+      depth=multi(depthFormat,usages());
+      light=create(hdr,samples===1?GPUTextureUsage.COPY_SRC:0);
+      snapshot=create(hdr,samples===1?GPUTextureUsage.COPY_DST:0);
+      if(samples>1) coverage=multi(hdr,GPUTextureUsage.RENDER_ATTACHMENT);
+      binding=null;
+    }
+    const next=[ibl?.iblDayTex,ibl?.iblNightTex,ibl?.iblGoldenTex].map(view);
+    if(!binding || next.some((map,i)=>map!==probes[i])){
+      probes=next;
+      const lighting=[shadow.createView(),sample,...probes];
+      binding=bind(device,layout,[snapshot.createView(),...lighting]);
+      // A resolve target cannot be present anywhere in the sampled group.
+      if(coverage) opaque=bind(device,layout,[light.createView(),...lighting]);
+    }
+    return {binding,opaque,depth,light,snapshot,coverage,layers};
+  }
+  return {fit,release};
+}
+
+function frameState({sun,lamp,scene},words) {
+  const matrix=new THREE.Matrix4(),point=new THREE.Vector3();
+  function source(light,index) {
+    light.shadow.updateMatrices(light);
+    const camera=light.shadow.camera;
+    matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).toArray(words,32+16*index);
+    const dir=point.subVectors(light.position,light.target.position).normalize();
+    if(!index) dir.toArray(words,84);
+    else {
+      dir.negate().toArray(words,104+index*4);
+      words[107+index*4]=Math.cos(light.angle);
+      light.position.toArray(words,84+index*4);
+    }
+    words[87+index*4]=light.intensity;
+  }
+  return (camera,info,width,height)=>{
+    scene.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).toArray(words);
+    camera.matrixWorldInverse.toArray(words,16);
+    camera.position.toArray(words,80);
+    source(sun,0);
+    source(lamp,1);
+    source(info.ring,2);
+    words.set([width,height,camera.projectionMatrix.elements[0],camera.projectionMatrix.elements[5]],96);
+    words.set([info.time,info.sky+info.flash,info.dayFactor,info.twilight],100);
+    sun.color.toArray(words,104);
+    words[107]=info.aperture;
+    words.fill(0,116);
+    let cursor=116;
+    scene.traverseVisible(node=>{
+      if(!node.isPointLight || node.intensity<=0 || cursor>=180 || node===info.fill) return;
+      point.setFromMatrixPosition(node.matrixWorld).toArray(words,cursor);
+      words[cursor+3]=node.distance>0?1/(node.distance*node.distance):0;
+      point.set(node.color.r,node.color.g,node.color.b).multiplyScalar(node.intensity).toArray(words,cursor+4);
+      cursor+=8;
+    });
+  };
+}
+
+function drawShadows(encoder,programs,binding,rt,casters,words) {
+  for(let i=0;i<3;i++){
+    if(words[87+i*4]<=.0001) continue;
+    const pass=encoder.beginRenderPass({colorAttachments:[],depthStencilAttachment:{
+      view:rt.layers[i],depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'}});
+    pass.setPipeline(programs.casters[i]);
+    pass.setBindGroup(0,binding);
+    for(const item of casters) issue(pass,item);
+    pass.end();
+  }
+}
+// Keep per-sample colour and depth across the refractive pass. Water
+// reads the opaque resolve, then the camera gets the complete HDR resolve.
+function drawSurfaces(encoder,programs,binding,rt,items,loadOp,lastPass) {
+  const attachment={view:(rt.coverage??rt.light).createView(),loadOp,storeOp:'store'};
+  if(rt.coverage) {
+    attachment.resolveTarget=(lastPass?rt.light:rt.snapshot).createView();
+    if(lastPass) attachment.storeOp='discard';
+  }
+  const pass=encoder.beginRenderPass({colorAttachments:[attachment],
+    depthStencilAttachment:{view:rt.depth.createView(),depthClearValue:1,depthLoadOp:loadOp,depthStoreOp:'store'}});
+  pass.setBindGroup(0,binding);
+  pass.setBindGroup(2,!lastPass && rt.coverage ? rt.opaque : rt.binding);
+  let last;
+  for(const item of items) {
+    if(last!==item.pass) pass.setPipeline(programs[item.pass]);
+    last=item.pass;
+    pass.setBindGroup(1,item.group);
+    issue(pass,item);
+  }
+  pass.end();
+}
+
+export async function nativeRoom(device,format,options,stats) {
+  const groups=layouts(device);
+  // Full 4K would require another 348 MiB of MSAA attachments. Keep
+  // edge reconstruction there and on low-memory handsets.
+  const params=new URLSearchParams(location.search);
+  const lowMemory=options.plan.mobile && navigator.deviceMemory<=4;
+  const samples=stats.samples=options.plan.fixed || lowMemory || params.get('msaa')==='1' ? 1 : 4;
+  const [pipelines,resolve]=await Promise.all([
+    programs(device,groups,samples),nativeCamera(device,format,options,samples),
+  ]);
+  const assets=materialList(device,groups.maps,stats);
+  const target=targets(device,groups.light,options.plan.shadowSize,assets.view,options.officeIBL,samples);
+  const words=new Float32Array(180);
+  const frame=frameState(options,words);
+  const uniform=device.createBuffer({size:words.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  const binding=bind(device,groups.scene,[uniform,...assets.buffers].map(buffer=>({buffer})));
+  const source=options.renderer.domElement;
+  return ()=>{
+    const surface=outputSurface(device,source,format);
+    let pending=0;
+    function present(camera,native,info) {
+      const [w,h]=roomOutput(source,native,device.limits.maxTextureDimension2D);
+      const {width,height}=source;
+      frame(camera,info,width,height);
+      device.queue.writeBuffer(uniform,0,words);
+      const rt=target.fit(width,height);
+      const {solid,glass,casters}=assets.list(options.scene,camera);
+      const encoder=device.createCommandEncoder();
+      drawShadows(encoder,pipelines,binding,rt,casters,words);
+      drawSurfaces(encoder,pipelines,binding,rt,solid,'clear',!glass.length);
+      if(glass.length) {
+        if(!rt.coverage) encoder.copyTextureToTexture({texture:rt.light},{texture:rt.snapshot},[width,height]);
+        drawSurfaces(encoder,pipelines,binding,rt,glass,'load',true);
+      }
+      resolve(encoder,camera,info,rt.light,rt.depth,surface.view(w,h),w,h);
+      device.queue.submit([encoder.finish()]);
+      pending++;
+      device.queue.onSubmittedWorkDone().then(()=>pending--,()=>pending--);
+      stats.frames++;
+      stats.active=true;
+      stats.shading=[width,height];
+      stats.output=[w,h];
+      surface.show();
+    }
+    return {present,busy:()=>pending>=2,drain:()=>device.queue.onSubmittedWorkDone(),
+      hide(){stats.active=false; surface.hide();target.release();},
+      dispose(){surface.dispose();target.release();device.destroy();}};
+  };
+}

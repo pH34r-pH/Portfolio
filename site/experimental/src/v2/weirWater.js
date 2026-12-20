@@ -1,6 +1,7 @@
 import { worktopLight } from './deskVisibility.js';
 import { sunAperture } from './roomSources.js';
 import { windowView } from './windowProbe.js';
+import { roomProjection } from './roomReflection.js';
 import { WEIR_Z } from './deskBuilder.js';
 import { TROUGH_W, TROUGH_D, NX, NZ } from './weirHydraulics.js';
 
@@ -114,6 +115,7 @@ uniform float uSunPower;
 ${worktopLight}
 ${sunAperture}
 ${windowView}
+${roomProjection}
 
 // A fluctuating inlet excites a longer dispersive swell. Use a delayed
 // image of each landing for the nearest wall return, with less energy
@@ -223,9 +225,11 @@ void main() {
   vec3 sunPath = throughDesk(vWorldPos,0) * windowSun(vWorldPos,uSunDir);
   vec3 lampPath = throughDesk(vWorldPos,1);
   vec3 ringPath = throughDesk(vWorldPos,2);
-  float beam = .58*uSunPower;
+  // Keep the ambient share non-negative even at clear noon with the
+  // ring on. Losing direct sun must never turn the bed into a black cutout.
   float tungsten = .24-.17*uDayFactor;
   float studio = .19*uRing;
+  float beam = min(.58*uSunPower, .78-tungsten-studio);
   vec3 indirect = vec3(1.-beam-tungsten-studio);
   bed *= indirect + beam*sunPath*bedFlux(p, N, depth) + tungsten*lampPath + studio*ringPath;
   float NdotV = clamp(dot(N, V), .001, 1.);
@@ -237,21 +241,18 @@ void main() {
 
   if (uHasProbe > 0.5) {
     // Parallax-correct the same office panorama used by the gem and ferrofluid.
-    vec3 signR = mix(vec3(-1.), vec3(1.), step(vec3(0.), R));
-    vec3 box = vec3(1.83, 1.4, 1.83) * signR + vec3(0., 1.4, 0.);
-    vec3 t = (box - vWorldPos) * signR / max(abs(R), vec3(0.0001));
-    vec3 probeDir = normalize(vWorldPos + R * min(t.x, min(t.y, t.z)) - vec3(0., 0.92, -0.15));
+    vec3 probeDir = normalize(roomHit(vWorldPos, R) - officeEye);
     vec2 probeUv = vec2(atan(probeDir.x, -probeDir.z) * 0.15915494, asin(clamp(probeDir.y, -1., 1.)) * 0.31830989) + 0.5;
     vec3 room = texture2D(uProbe, probeUv).rgb;
     refl = mix(refl, room, .91);
   }
   // The desk probe sees the current windows, clouds, and city lighting.
-  vec2 pane = vWorldPos.xy + R.xy * ((1.825 + vWorldPos.z) / max(.001, -R.z));
-  float edgeDist = max(abs(pane.x) - 1.76, abs(pane.y - 1.475) - 1.35);
-  float openPane = (1. - smoothstep(-.034,.034,edgeDist)) * step(.01,-R.z);
-  openPane *= smoothstep(.01,.042,abs(abs(pane.x) - 1.16));
-  vec3 exterior = cityLight(R, .65 + min(2., length(fwidth(R)) * 18.));
-  refl = mix(refl, exterior * 1.46, openPane * .88);
+  float footprint = length(fwidth(R));
+  vec2 pane = reflectedPane(vWorldPos, R, clamp(footprint, .006, .16));
+  if (pane.x > .0) {
+    vec3 exterior = cityLightAt(vWorldPos, R, .65 + min(2., footprint * 18.));
+    refl = refl * (1. - .94 * pane.x) + 1.28 * pane.y * exterior;
+  }
   vec3 lampDir = normalize(uLamp - vWorldPos);
   vec3 winDir = uSunDir;
   vec3 hallDir = normalize(vec3(1.80, 1.45, 0.20) - vWorldPos);

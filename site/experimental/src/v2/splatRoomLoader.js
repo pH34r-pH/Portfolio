@@ -67,6 +67,10 @@ export function createSplatSanctuary(scene, renderer, deskWetTex, isMobile, show
     overlay,
     film: overlay.material.uniforms,
     isReady: () => ready,
+    solid(coverage) {
+      showFallback(coverage<.5,true);
+      ready=true;
+    },
     update,
   };
 }

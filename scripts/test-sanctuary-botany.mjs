@@ -56,6 +56,34 @@ async function assemble() {
 
 const grove = await assemble();
 assert.ok(grove.getObjectByName('Redwood | moss sporophytes').geometry.index.count > 0);
+// Crop only the colour pass, with exactly the same attributes and a
+// conservative subset of the original triangles. The shadow pass sees
+// the entire tree, including branches outside the inspection lens.
+function checkCrop() {
+  const wood = grove.getObjectByName('Redwood | trunks, roots and boughs');
+  const g = wood.geometry, index = g.index.array, point = new THREE.Vector3();
+  const lens = new THREE.PerspectiveCamera(6.696,9/16,.05,3000);
+  lens.position.set(-.774075,.696664,-.255);
+  lens.lookAt(-1.272,.357,-.709);
+  lens.updateMatrixWorld();
+  const frustum = new THREE.Frustum().setFromProjectionMatrix(
+    lens.projectionMatrix.clone().multiply(lens.matrixWorldInverse));
+  const previous = {...g.drawRange};
+  wood.onBeforeRender(null,scene,lens);
+  const {start,count} = g.drawRange;
+  assert.ok(count>0 && count<index.length*.15);
+  const box = new THREE.Box3();
+  for (let i=0; i<index.length; i+=3) {
+    if (i>=start && i<start+count) continue;
+    box.makeEmpty();
+    for (let j=0; j<3; j++) box.expandByPoint(point.fromBufferAttribute(g.attributes.position,index[i+j]));
+    assert.ok(!frustum.intersectsBox(box),'Removed a potentially visible triangle');
+  }
+  wood.onAfterRender();
+  assert.deepEqual(g.drawRange,previous);
+  console.log('Inspection wood triangles',count/3,'of',index.length/3);
+}
+checkCrop();
 const batches = [];
 grove.traverse((mesh) => {
   if (!mesh.isMesh) return;

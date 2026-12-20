@@ -1,3 +1,4 @@
+import { nativeGroveView } from './nativeGrove.js';
 import * as THREE from 'three';
 import { createTreeRoomShadow } from './treeRoomShadow.js';
 
@@ -13,7 +14,8 @@ export const furniture = [
   [-1.54, -1.22, 1.14, 1.46, 0.58, 0],
   [-0.77, -0.54, -0.98, -0.77, 0.473, 0.42],
   [-0.56, -0.35, -0.95, -0.74, 0.58, 0.41],
-  [0.35, 0.56, -0.95, -0.74, 0.58, 0.41],
+  [0.284, 0.495, -0.95, -0.715, 0.633, 0.41],
+  [0.533, 0.757, -0.970, -0.792, 0.650, 0.42],
   [-0.7, -0.58, -0.76, -0.64, 0.5, 0.41],
   [-1.745, -1.415, 0.049, 0.37, 0.885, 0],
 ];
@@ -203,6 +205,41 @@ function approachTest() {
   };
 }
 
+function updateSoil(group,uniforms,mobile,camera,height) {
+  const data = group.userData;
+  if (!group.visible || !height || camera.fov>=31) return data.field?.hide?.();
+  if (!data.field) {
+    data.field = { stats:{backend:'loading'} };
+    import('./soilField.js').then(({createSoilField})=>{
+      data.field = createSoilField(group,uniforms,mobile);
+    }).catch(error=>{
+      data.field = { stats:{backend:'mesh'} };
+      console.warn('Keeping mesh soil',error);
+    });
+  }
+  data.field.update?.(camera,height);
+}
+
+function presentMacro(group,camera,rt,enabled) {
+  const field=group?.userData.field;
+  if (!enabled || !group?.visible) return field?.hide?.();
+  return field?.present?.(camera,rt.width,rt.height);
+}
+
+function setGroveLight(uniforms,detail,ring,day,twilight,lightning) {
+  uniforms.uGroveDetail.value = detail;
+  uniforms.uGroveRing.value = ring;
+  uniforms.uCyclesDay.value = day;
+  uniforms.uCyclesTwilight.value = twilight;
+  uniforms.uCyclesLightning.value = lightning;
+}
+
+function viewCoverage(air,view,walkWarm,group,ready,fade) {
+  const {distance,imminent,visible,frustum}=view;
+  const coverage=group && (ready || air.native)?fade(distance,performance.now()):0;
+  return {visible,coverage,frustum,inView:(coverage>0 || distance<1.52) && visible,preload:imminent || walkWarm};
+}
+
 export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobile = false) {
   const uniforms = treeUniforms(lamp);
   const fade = createGroveTransition();
@@ -212,7 +249,7 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
     ready = !renderer?.compileAsync,
     shadows,
     group;
-  const approach = approachTest();
+  const approach = approachTest(), capture = nativeGroveView(scene, sun);
 
   function updateShadowsAndWarm(air, coverage, inView, imminent) {
     if (sun) {
@@ -221,6 +258,7 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
     }
     // Compile private caster shaders asynchronously and capture depth maps
     // across staggered frames before enumerating/warming receiver shaders.
+    if(air.native) return;
     const shadowsReady = shadows ? shadows(coverage, inView || imminent || !ready) : true;
     if (!shadowsReady || ready || compiling || !air.prepareView) return;
     compiling = true;
@@ -249,29 +287,37 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
       .catch(err => console.warn('Keeping the baked bonsai', err));
   }
 
+  function useCapture(air, visible, coverage, camera) {
+    if (!capture(air.native, visible, coverage >= .5, camera)) return false;
+    if (group) group.visible = false;
+    return true;
+  }
+
   function stepBotanical(camera, day, twilight, lightning, ring, detail = 1, air = {}) {
-    castIntoRoom();
-    const { distance, imminent, visible, frustum, start } = approach(camera);
-    const walkWarm = Boolean(air.walkMode && !mobile);
-    if (!loading && (start || walkWarm)) startLoading(air);
+    if(!air.native) castIntoRoom();
+    const view = approach(camera), walkWarm=Boolean(air.walkMode && !mobile);
+    if (!loading && (view.start || walkWarm)) startLoading(air);
+    const { visible,coverage,frustum,inView,preload } = viewCoverage(air,view,walkWarm,group,ready,fade);
+    // Native depth writes replace the distant capture at the midpoint.
+    // Spark on the legacy path still blends continuously over 220 ms.
+    if (useCapture(air, visible, coverage, camera)) return 1;
     if (!group) return 0;
-    const coverage = ready ? fade(distance, performance.now()) : 0;
-    const inView = (coverage > 0 || distance < 1.52) && visible;
     group.visible = coverage > 0 && inView;
-    updateShadowsAndWarm(air, coverage, inView, imminent || walkWarm);
+    updateShadowsAndWarm(air, coverage, inView, preload);
+    uniforms.uGroveCoverage.value = coverage;
+    updateSoil(group,uniforms,mobile,camera,air.height);
     if (!group.visible) return coverage;
     updateTreeWeather(uniforms, lamp, air, day);
-    uniforms.uGroveDetail.value = detail;
-    uniforms.uGroveRing.value = ring;
-    uniforms.uCyclesDay.value = day;
-    uniforms.uCyclesTwilight.value = twilight;
-    uniforms.uCyclesLightning.value = lightning;
-    uniforms.uGroveCoverage.value = coverage;
-    group.userData.updateView(camera, frustum, detail);
+    setGroveLight(uniforms,detail,ring,day,twilight,lightning);
+    group.userData.updateView(camera, frustum, detail, air.rasterHeight);
     return coverage;
   }
 
+  stepBotanical.present = (camera,rt,enabled) =>
+    presentMacro(group,camera,rt,enabled && uniforms.uGroveCoverage.value>=.99);
+  stepBotanical.status = () => group?.userData.field?.stats;
   stepBotanical.invalidate = () => {
+    group?.userData.field?.hide?.();
     revision++;
     ready = !renderer?.compileAsync;
     compiling = false;

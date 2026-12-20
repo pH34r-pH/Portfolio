@@ -30,6 +30,7 @@ uniform vec3 uSunDir;
 uniform sampler2D uPlateDay, uPlateNight, uClouds;
 uniform float uTime, uDay, uTwilight, uCover, uFog, uRain, uSnow, uWindTravel;
 uniform float uFlash, uFlashX, uHour, uWet;
+uniform bool uWindowProbe;
 out vec4 fragColor;
 const vec3 LUMA = vec3(.2126,.7152,.0722);
 const vec2 SIZE = vec2(${CITY.width}.,${CITY.height}.);
@@ -72,6 +73,12 @@ vec3 district(vec3 ray, float rangeM) {
   if (vSurface.x>=8.) return fitting(vWorld,n,sun);
   vec2 base = project(ray);
   vec2 px = project(vWorld-EYE+(heatRay(ray)-ray)*min(rangeM,800.));
+  vec2 footprint = vec2(0.);
+  bool beacons = uDay<1. || uTwilight>.01;
+  if (beacons) {
+    vec2 dx = dFdx(px), dy = dFdy(px);
+    footprint = dx*dx+dy*dy;
+  }
   vec2 p = reveal(px);
   float border = min(min(px.x,SIZE.x-px.x),min(px.y,SIZE.y-px.y));
   float coverage = smoothstep(0.,55.,border)*smoothstep(20.,110.,EYE.z-vWorld.z);
@@ -96,7 +103,9 @@ vec3 district(vec3 ray, float rangeM) {
     vec2 tex = vec2(uv.x,1.-uv.y);
     vec3 day = texture(uPlateDay,tex).rgb;
     vec3 night = vec3(0.);
-    if (uDay < 1. || uTwilight > .001) night = texture(uPlateNight,tex).rgb;
+    // The two landmark facades generate their lights from the window grid.
+    if (vSurface.x!=3. && vSurface.x!=4. && (uDay<1. || uTwilight>.001))
+      night = texture(uPlateNight,tex).rgb;
     vec3 photo = facade(uv,base/SIZE,day,night,sun);
     if (vSurface.z>.5) photo *= .82+.45*sun;
     if (vSurface.x==4. && px.y<0.) {
@@ -104,7 +113,7 @@ vec3 district(vec3 ray, float rangeM) {
       float trim = smoothstep(cap+2.,cap+7.,px.y);
       photo *= .56+.44*trim;
     }
-    if (uDay<1. || uTwilight>.01) photo += obstructionLights(px);
+    if (beacons) photo += obstructionLights(px,footprint);
     surfaceColor = mix(surfaceColor,photo,coverage);
   }
   return surfaceColor;
@@ -118,7 +127,10 @@ void main() {
   vec3 wall = sky==1. ? vec3(0.) : district(ray,rangeM);
   distantBlocks(ray,rangeM,sky,wall);
   vec3 color = outdoorAir(wall,cameraPosition,ray,rangeM,sky,max(vSurface.z,0.));
-  fragColor = vec4(steam(color,ray,rangeM),1.);
+  // Reuse the reflection target's spare channel for reprojection depth.
+  // The sky is at infinity. Keep the main camera opaque.
+  float alpha = uWindowProbe ? (1. - sky) / max(.1, -delta.z) : 1.;
+  fragColor = vec4(steam(color,ray,rangeM),alpha);
 }
 `;
 
@@ -143,6 +155,7 @@ export function createSkyline(group, detail = false) {
     return { value: texture };
   };
   const uniforms = {
+    uWindowProbe: { value: false },
     uPlateDay: plate(detail ? 'shinjuku_detail' : 'shinjuku_day'),
     uPlateNight: plate('shinjuku_night'),
     uGround: plate('shinjuku_ground'),

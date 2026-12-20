@@ -73,8 +73,8 @@ function createCapture(renderer, scene, spark, texture, overlay) {
       spark.autoUpdate = false;
       renderer.render(scene, camera);
       const { near, far } = camera;
-      // The city begins behind the room, so the backdrop remains visible
-      // through the window and the room still occludes passing aircraft.
+      // Keep the distant district visible through the window while
+      // retaining the room's nearer occluders.
       overlay.material.uniforms.roomLimit.value = (far * (1 - near / 5)) / (far - near);
     } finally {
       spark.autoUpdate = true;

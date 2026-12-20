@@ -1,4 +1,4 @@
-import { microRelief } from './microRelief.js';
+import { activeLighting, microRelief } from './microRelief.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { sunAperture } from './roomSources.js';
 
@@ -70,7 +70,7 @@ const point = 'getPointLightInfo( pointLight, geometryPosition, directLight );';
 
 // Inject before BRDF evaluation. Reflected skylight, hall bounce, lightning
 // and the tiny ember must remain when a single direct source is blocked.
-const lighting = THREE.ShaderChunk.lights_fragment_begin
+const lighting = activeLighting(THREE.ShaderChunk.lights_fragment_begin)
   .replace(
     'spotLightShadow = spotLightShadows[ i ];',
     `$&

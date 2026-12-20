@@ -188,6 +188,7 @@ export function brushedFinish(alloy) {
     roughnessMap: turning,
     anisotropyRotation: Math.PI / 2,
   });
+  material.userData.turningOxide = oxide;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.oxideStrength = { value: oxide };
     shader.fragmentShader = 'uniform float oxideStrength;\n' + shader.fragmentShader

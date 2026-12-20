@@ -91,7 +91,7 @@ function textureQueue(renderer, mobile) {
       else ready();
     }, undefined, () => { active--; fail(item); });
   }
-  function upload(item) {
+  function upload(item,native) {
     const { tex } = item;
     if (item.image) {
       const image = fitMap(item.image, mobile);
@@ -101,10 +101,10 @@ function textureQueue(renderer, mobile) {
       item.image = null;
     }
     tex.needsUpdate = true;
-    renderer.initTexture(tex);
+    if(!native) renderer.initTexture(tex);
     item.state = 'uploaded';
   }
-  function warmBatch({ maxDecode = 2, maxUpload = 1, instrumentation } = {}) {
+  function warmBatch({ maxDecode = 2, maxUpload = 1, native=false, instrumentation } = {}) {
     if (lost) return;
     const remaining = entries.filter(e => e.state === 'ready' || e.state === 'waiting');
     // Bound both in-flight decodes and decoded images waiting for upload.
@@ -114,8 +114,8 @@ function textureQueue(renderer, mobile) {
       if (item.state === 'waiting' && slots-- > 0) decode(item);
       if (item.state !== 'ready' || maxUpload-- <= 0) continue;
       try {
-        if (instrumentation) instrumentation.measure('textureUploads', () => upload(item), true);
-        else upload(item);
+        if (instrumentation) instrumentation.measure('textureUploads', () => upload(item,native), true);
+        else upload(item,native);
       } catch (error) {
         item.image = null;
         fail(item);
@@ -279,8 +279,8 @@ export class DynamicOfficeIBL {
   constructor(renderer, prefix = 'ibl_office', hasGolden = true, rtW = 1024, rtH = 512) {
     this.renderer = renderer;
     this.hasGolden = hasGolden;
-    this.pmrem = new THREE.PMREMGenerator(renderer);
-    this.pmrem.compileEquirectangularShader();
+    // WebGPU filters the RGBM probes directly. Only allocate the GL filter on demand.
+    this.pmrem = null;
 
     // Load TRUE 360° Blender Cycles Path-Traced HDR IBL probes (2K Night + Golden Hour + Day!)
     const loader = new THREE.TextureLoader();
@@ -370,6 +370,7 @@ export class DynamicOfficeIBL {
   }
 
   generate(useCyclesIbl, dayFactor, twilight, cloudCover, lightning) {
+    this.pmrem ??= new THREE.PMREMGenerator(this.renderer);
     let nextRT;
     if (useCyclesIbl) {
       this.iblUniforms.uDayFactor.value = dayFactor;
@@ -403,6 +404,6 @@ export class DynamicOfficeIBL {
   dispose() {
     if (this.currentRT) this.currentRT.dispose();
     this.iblRT.dispose();
-    this.pmrem.dispose();
+    this.pmrem?.dispose();
   }
 }

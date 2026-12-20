@@ -120,7 +120,9 @@ export function buildPhysicalCameraTripod(lookTarget) {
     reflectivity: 0.98,
   });
   const recLedMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.16, 0.12) });
-  const screenGlowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.18, 0.48, 0.78) });
+  // The unattended viewfinders sleep while recording. A dark, glossy
+  // cover glass picks up the room as the viewer moves past the tripod.
+  const screenGlass = new THREE.MeshStandardMaterial({ color: 0x080b0e, roughness: .085 });
 
   addBase(root, carbonMat, anodizedMat, rubberMat);
   addSlider(root, carbonMat, anodizedMat, rubberMat, chromeMat);
@@ -192,13 +194,14 @@ export function buildPhysicalCameraTripod(lookTarget) {
   matteHood.position.set(0, 0.002, 0.11);
   camcorderHead.add(lensBarrel, focusRing, lensGlass, matteHood);
 
-  // Flip-out side LCD preview screen + glowing red REC tally LED
+  // Flip-out LCD and recording tally
   const lcdBezel = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.044, 0.006), anodizedMat);
   lcdBezel.position.set(-0.072, 0.002, -0.01);
   lcdBezel.rotation.y = 0.25;
-  const lcdScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.036), screenGlowMat);
-  lcdScreen.position.set(-0.072, 0.002, -0.0135);
+  const lcdScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.036), screenGlass);
+  lcdScreen.position.copy(lcdBezel.position);
   lcdScreen.rotation.y = Math.PI + 0.25;
+  lcdScreen.translateZ(.0035);
   const recLed = new THREE.Mesh(new THREE.SphereGeometry(0.0045, 8, 6), recLedMat);
   recLed.position.set(0.026, 0.028, 0.076);
   const eyecup = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.03, 14), rubberMat);
@@ -229,8 +232,7 @@ export function buildPhysicalCameraTripod(lookTarget) {
     slab.castShadow = true;
     grp.add(slab);
 
-    // Glowing OLED viewfinder preview on the back screen (-Z facing into the room!)
-    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.072, 0.152), screenGlowMat);
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.072, 0.152), screenGlass);
     screen.position.set(0, 0.042, -0.0046);
     screen.rotation.y = Math.PI;
     grp.add(screen);

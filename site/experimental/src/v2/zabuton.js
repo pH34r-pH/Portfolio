@@ -37,39 +37,47 @@ function meridian(i, count) {
   const a = (2 * Math.PI * i) / count;
   const c = cos(a),
     s = sin(a);
-  const scale = (abs(c) ** 6.4 + abs(s) ** 6.4) ** (-1 / 6.4);
+  const scale = (abs(c) ** 7.5 + abs(s) ** 7.5) ** (-1 / 7.5);
   const x = c * scale,
     z = s * scale;
   const corner = (x * z) ** 4;
-  const ripple = 0.006 * sin(7 * a + 0.4) + 0.003 * cos(13 * a - 1.2) + 0.002 * sin(29 * a);
-  const seam = 0.025 * sin(5 * a + 0.9) + 0.017 * cos(11 * a) + 0.009 * sin(19 * a - 0.2);
-  return { a, x, z, corner, ripple, seam };
+  // Batting migrates towards the loose side of the seam. A corner that
+  // has less fill projects farther and lies closer to the carpet.
+  const slack = 0.61 + 0.25 * sin(3 * a + 0.73) + 0.14 * cos(5 * a);
+  const ripple = 0.014 * sin(7 * a + 0.4) + 0.006 * cos(13 * a - 1.2) + 0.004 * sin(29 * a);
+  const seam = 0.044 * sin(5 * a + 0.9) + 0.032 * cos(11 * a) + 0.016 * sin(19 * a - 0.2);
+  return { a, x, z, corner, ripple, seam, slack };
+}
+
+// A compressed channel has a narrow trough and two softer shoulders.
+// The seam and the tie each pull on the surrounding panel at oblique angles.
+function gather(d) {
+  return (1.8 * d * d - 1) * exp(-d * d);
 }
 
 function crown(line, r) {
-  const { a, x, z, corner, seam } = line;
+  const { a, x, z, corner, seam, slack } = line;
   const u = r * x,
     v = r * z;
   const dist = u * u + v * v;
   // Broad depression from sitting and the much tighter central binding.
-  const seat = 0.235 * exp(-10 * dist) + 0.11 * exp(-3.5 * dist);
+  const seat = 0.16 * exp(-12 * dist) + 0.19 * exp(-3.8 * (u + 0.09) ** 2 - 5.2 * (v - 0.12) ** 2);
   const tuft = exp(-180 * dist);
-  const pull = cos(5 * a + 0.64 * sin(3 * a) + 2.5 * r);
-  const gathers = (0.047 * pull - 0.023 * pull * pull) * r * 11 * exp(-28 * dist);
-  // Creases from the edge of the cover fade into the loft of the batting.
-  const pleat = sin(19 * a + 7 * r + sin(11 * a - 5 * r)) + 0.54 * cos(33 * a - 12 * r);
-  const tension = exp(-32 * (r - 0.817) ** 2) * (0.58 + 0.42 * sin(7 * a + r));
-  const drape = sin(7 * u + 4 * v) * cos(6 * v - 2 * u) * 0.022 * (1 - r ** 4);
-  const h = 0.68 - 0.085 * r * r - 0.33 * r ** 8 + (seam - 0.16 * corner) * r ** 4;
-  const y = h + drape + gathers + pleat * tension * 0.023 - seat - 0.125 * tuft;
-  const shade = 1 - 0.49 * tuft - 0.53 * seat + gathers + pleat * tension * 0.034;
+  const pull = sin(2 * a + 0.4 * sin(3 * a) + 1.2 * r);
+  const gathers = 0.067 * gather(10 * r * pull) * r * 8 * exp(-10 * dist);
+  const fold = sin(9 * a + 2 * r + 0.82 * sin(4 * a + r)) + 0.29 * sin(16 * a - 6 * r);
+  const pleat = 0.089 * gather(fold * 1.6) * slack * exp(-31 * (r - 0.771) ** 2);
+  const drape = sin(7 * u + 4 * v) * cos(6 * v - 2 * u) * 0.039 * (1 - r ** 4);
+  const h = 0.68 - 0.085 * r * r - 0.33 * r ** 8 + (seam - 0.38 * slack * corner) * r ** 4;
+  const y = h + drape + gathers + pleat - seat - 0.14 * tuft;
+  const shade = 1 - 0.49 * tuft - 0.46 * seat + 1.6 * (gathers + pleat);
   return [r, y, r, shade];
 }
 
 function edge(line, section) {
   const [r, y, uv, shade] = section;
   const flutter = line.seam * THREE.MathUtils.smoothstep(y, -0.42, -0.06);
-  const pinch = line.corner * 0.16 * THREE.MathUtils.smoothstep(y, 0.02, 0.46);
+  const pinch = line.corner * line.slack * 0.38 * THREE.MathUtils.smoothstep(y, -0.4, 0.41);
   return [r, y + flutter - pinch, uv, shade];
 }
 
@@ -146,7 +154,7 @@ function sewPanels(w, h, d) {
   const lines = Array.from({ length: count }, (_, i) => meridian(i, count));
   function vertex(line, section) {
     const [r, y, uv, shade] = section;
-    const width = r * (1 + line.ripple * r * r);
+    const width = r * (1 + line.ripple * r * r + 0.064 * line.corner * line.slack * r ** 4);
     positions.push((line.x * width * w) / 2, y * h, (line.z * width * d) / 2);
     colors.push(shade, shade, shade);
     uvs.push(0.5 + (line.x * uv) / 2, 0.5 - (line.z * uv) / 2);
