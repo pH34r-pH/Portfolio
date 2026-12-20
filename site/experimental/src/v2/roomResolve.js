@@ -1,7 +1,8 @@
 // The colour sample lattice and the full-size geometric visibility buffer are
 // independent. Reconstruct at the display pixel, with visibility at that ray.
 // Screen coordinates use a top-left origin. Depth is the WebGPU [0,1] value.
-export const roomResolve = /* wgsl */ `
+export function cameraResolve(fields = '', hdr = false, samples = 1) {
+  return /* wgsl */ `
 struct Frame {
   output:vec4f, // width, height, inverse width and inverse height
   source:vec4f, // shading dimensions, near, far
@@ -9,10 +10,11 @@ struct Frame {
   focal:vec4f,  // projected focal lengths, residual AO, mobile
   sun:vec4f,    // direction to window in view space, strength
   lamp:vec4f,   // desk light position in view space, strength
+  ${fields}
 }
 @group(0) @binding(0) var<uniform> f:Frame;
 @group(0) @binding(1) var light:texture_2d<f32>;
-@group(0) @binding(2) var depth:texture_depth_2d;
+@group(0) @binding(2) var depth:${samples>1 ? 'texture_depth_multisampled_2d' : 'texture_depth_2d'};
 @group(0) @binding(3) var linearSample:sampler;
 
 @vertex fn cover(@builtin(vertex_index) index:u32)->@builtin(position) vec4f {
@@ -20,7 +22,8 @@ struct Frame {
   return vec4f(xy*4.-1.,0.,1.);
 }
 fn metres(p:vec2f)->f32 {
-  let pos=vec2i(clamp(p,vec2f(0.),f.output.xy-1.));
+  let size=vec2f(textureDimensions(depth));
+  let pos=vec2i(clamp(p*size*f.output.zw,vec2f(0.),size-1.));
   let d=textureLoad(depth,pos,0);
   return 1./mix(1./f.source.z,1./f.source.w,d);
 }
@@ -56,9 +59,13 @@ fn resolve(pixel:vec2f,center:vec2f,z:f32)->vec3f {
   let x=vec2f(size.x,0.); let y=vec2f(0.,size.y);
   let blur=.25*(read(pixel+x)+read(pixel-x)+read(pixel+y)+read(pixel-y));
   let amount=clamp(1.14*(size.y-1.),0.,.44);
-  return saturate(rgb+amount*clamp(rgb-blur,vec3f(-.046),vec3f(.046)));
+  let sharp=rgb+amount*clamp(rgb-blur,vec3f(-.046),vec3f(.046));
+  return ${hdr ? 'max(sharp,vec3f(0.))' : 'saturate(sharp)'};
+}
+` + contactLighting;
 }
 
+const contactLighting = /* wgsl */ `
 // Subtract the local plane before looking for blockers on each side.
 // The nearer of the two slopes ignores depth discontinuities at an edge.
 fn slope(c:vec2f,v:vec2f,z:f32)->f32 {
@@ -124,6 +131,9 @@ fn film(value:vec3f,gain:f32)->vec3f {
     vec3f(-.09802088,1.151903,-.09804345),vec3f(-.09902974,-.09896118,1.151074));
   return saturate(out*tone);
 }
+`;
+
+export const roomResolve = cameraResolve() + /* wgsl */ `
 @fragment fn display(@builtin(position) pixel:vec4f)->@location(0) vec4f {
   let c=sensor(pixel.xy);
   let z=metres(c);

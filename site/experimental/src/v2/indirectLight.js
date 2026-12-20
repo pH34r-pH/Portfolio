@@ -1,3 +1,4 @@
+import { standContact } from './hotei.js';
 import { createPropLighting, installRoomReflection, sources } from './propLighting.js';
 import { windowView } from './windowProbe.js';
 import { RESIDUAL_AO_STRENGTH } from './sourceBalance.js';
@@ -96,7 +97,7 @@ const roomToSun = /* glsl */ `
 
 // Metre-scale contact footprints. A tight occlusion at the edge opens out
 // into a softer penumbra. The dial groups advance and scale on selection.
-const contacts = pencilContact + /* glsl */ `
+const contacts = standContact(false) + pencilContact + /* glsl */ `
   uniform vec3 clockBase, barometerBase, padBase;
   uniform vec2 padAxis;
 
@@ -125,7 +126,7 @@ const contacts = pencilContact + /* glsl */ `
       return light * contactLight(cup, .022);
     }
     float pad = edgeDistance(p - padBase.xz, vec2(.0785,.105), padAxis);
-    return light * contactLight(pad, .012);
+    return light * contactLight(pad, .012) * standLight(p);
   }
 `;
 

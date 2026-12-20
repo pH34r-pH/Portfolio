@@ -1,11 +1,12 @@
 // Run from the repo root. Playwright serves the real local assets without a server.
 // --phone emulates touch and raster density on the host GPU. --uhd fixes 4K.
 // --baseline selects WebGL explicitly. --fallback hides WebGPU from the app.
+// --finishes revisits the spout and checks the selectable stone finishes.
+// --spout isolates the moving inspection, --single compares single-sample shading.
 // --quick skips the drawers and walk. Use --target=120 or --target=144 for a budget.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { chromium } from '@playwright/test';
+import { launchBrowser, reportGPU } from './sanctuary-gpu-browser.mjs';
 import sharp from 'sharp';
 import { installRoutes, parseQaFlags } from './qa_sanctuary.mjs';
 
@@ -17,8 +18,9 @@ const target = [120, 144].find(hz => args.has('--target=' + hz));
 const wantsGPU = !baseline && !fallback;
 const shading=Number(process.argv.find(x=>x.startsWith('--shading='))?.split('=')[1] ?? 1);
 assert.ok(shading>=.5 && shading<=1);
-const tag = [phone ? 'phone' : 'desktop', uhd && 'uhd', target, shading<1 && 's'+shading, baseline && 'baseline', fallback && 'fallback'];
-const out = 'target/room-gpu-' + tag.filter(Boolean).join('-');
+const tag = [phone ? 'phone' : 'desktop', uhd && 'uhd', target, shading<1 && 's'+shading, baseline && 'baseline', fallback && 'fallback',
+  args.has('--spout') && 'spout', args.has('--hotei') && 'hotei', args.has('--single') && 'single'];
+const out = 'target/room-native-' + tag.filter(Boolean).join('-');
 const [width, height] = phone ? (uhd ? [432,768] : [412,892]) : uhd ? [3840,2160] : [1440,900];
 const phoneOptions = {
   isMobile: true, hasTouch: true, deviceScaleFactor: uhd ? 5 : 2.625,
@@ -38,20 +40,27 @@ async function openRoom(browser, errors) {
   const flags = parseQaFlags(phone ? [] : ['--desktop','--fixed']);
   await installRoutes(page,flags,new Map());
   const url = new URL('https://test.invalid/experimental/');
-  url.searchParams.set('renderer',baseline ? 'webgl' : 'webgpu');
+  if(!args.has('--default') || baseline) url.searchParams.set('renderer',baseline ? 'webgl' : 'webgpu');
+  if (args.has('--single')) url.searchParams.set('msaa','1');
   if (target) url.searchParams.set('target',String(target));
   if (uhd) url.searchParams.set('render','4k');
   if (shading<1) url.searchParams.set('shading',String(shading));
   await page.goto(url.href, {timeout:150000});
   page.setDefaultTimeout(180000);
-  await page.waitForFunction(() => window.qa && qa.splatRoom.isReady() &&
-    qa.cloth.progress === 1 && !qa.cabinet.busy);
+  await Promise.race([
+    page.waitForFunction(() => window.qa && qa.splatRoom.isReady() &&
+      qa.cloth.progress === 1 && !qa.cabinet.busy),
+    page.waitForEvent('pageerror').then(error=>{throw error;}),
+  ]);
   page.setDefaultTimeout(45000);
   await page.evaluate(() => qa.setSky(13,0));
   const mode = await page.evaluate(() => qa.feed.mode);
   for (let i=mode; i<2; ++i) await page.keyboard.press('f');
   await page.waitForFunction(() => qa.feed.mode === 2);
-  if (wantsGPU) await page.waitForFunction(() => qa.roomGPU?.stats.active);
+  if (wantsGPU) {
+    await page.waitForFunction(() => qa.roomGPU?.stats.active || qa.roomGPU?.stats.backend==='webgl');
+    assert.ok(await page.evaluate(()=>qa.roomGPU?.stats.active),'WebGPU room failed to start');
+  }
   assert.deepEqual(errors,[]);
   return page;
 }
@@ -84,6 +93,7 @@ async function measure(count) {
     gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));
   };
   await drain();
+  const glStart=renderer.info.render.frame;
   const initial = feed.samples, submitted = roomGPU?.stats.frames ?? 0;
   const start = performance.now();
   let callbacks=0;
@@ -99,7 +109,7 @@ async function measure(count) {
   const visible = !!surface?.getClientRects().length && !surface.hidden;
   const canvas = visible ? surface : renderer.domElement;
   return {
-    gpu, scene:[sceneRT.width,sceneRT.height], display:[canvas.width,canvas.height], visible,
+    gpu, glFrames:renderer.info.render.frame-glStart, scene:[sceneRT.width,sceneRT.height], display:[canvas.width,canvas.height], visible,
     feed:feed.mode, quality:qa.getDetail(), elapsed, rendered, callbacks, gpuFrames,
     fps:1000*rendered/elapsed, camera:camera.position.toArray(), fov:camera.fov,
     sun:qa.sunLight.intensity, room:roomGPU?.stats ?? {active:false,backend:'webgl'},
@@ -129,6 +139,11 @@ async function picture(page, name) {
   return {mean:light/(84*48),lo,hi,floor:floor/(19*61)};
 }
 
+async function expectedSamples(page) {
+  const lowMemory=phone && await page.evaluate(()=>navigator.deviceMemory<=4);
+  return args.has('--single') || uhd || lowMemory ? 1 : 4;
+}
+
 function recorder(page,errors) {
   const results = {};
   return async name => {
@@ -147,9 +162,11 @@ function recorder(page,errors) {
     if (wantsGPU) assert.ok(data.gpuFrames>0,name+' WebGPU submissions');
     if (uhd) assert.deepEqual(data.display,phone ? [2160,3840] : [3840,2160]);
     if (shading<1 && wantsGPU) assert.ok(data.scene[1]<=data.display[1]*shading+1);
-    if (wantsGPU && name==='desk') {
-      assert.ok(data.room.meshes>0 && data.room.depthFrames>0);
-      assert.ok(data.room.bytes<= (phone?12:24)*1024**2);
+    if (wantsGPU) {
+      assert.equal(data.room.shadingBackend,'webgpu');
+      assert.equal(data.glFrames,0,name+' invoked WebGL during native presentation');
+      assert.equal(data.room.samples,await expectedSamples(page),name+' sample count');
+      assert.ok(data.room.draws>0 && data.room.casters>0);
     }
     return data;
   };
@@ -161,6 +178,19 @@ async function button(page,id) {
   else await control.click();
 }
 
+async function inspectMetal(page,shot) {
+  await page.evaluate(()=>qa.setSky(21,0));
+  await page.waitForFunction(()=>qa.sunLight.intensity<.01);
+  const dim=await shot('weir-night');
+  await button(page,'ring');
+  await page.waitForFunction(()=>qa.scene.children.some(n=>n.isSpotLight &&
+    n.position.distanceTo(qa.camera.position)<.01 && n.intensity>.5));
+  const lit=await shot('weir-ring');
+  assert.ok(lit.picture.mean>dim.picture.mean+2,'Ring failed to illuminate the inspected counter');
+  await button(page,'ring');
+  await page.evaluate(()=>qa.setSky(13,0));
+}
+
 async function toys(page,shot) {
   await button(page,'focus');
   await page.waitForFunction(() => qa.cloth.group.visible);
@@ -170,11 +200,25 @@ async function toys(page,shot) {
     await page.waitForFunction(i => qa.cabinet.active===i && !qa.cabinet.busy,index);
     await shot(name);
   }
+  await inspectWeir(page,shot);
+}
+
+async function inspectWeir(page,shot) {
   await page.keyboard.press('6');
   const rail = page.locator('#weir-control');
   await rail.press('Home');
   await page.waitForFunction(() => qa.desk.weirStone.position.x < -.42 && qa.weirSplash.intercepted>.95);
   await shot('weir');
+  if(args.has('--finishes')) {
+    await inspectMetal(page,shot);
+    for(const [index,name] of [[1,'basalt'],[2,'jade'],[0,'river']]){
+      const control=page.locator('#weir-tray button').nth(index);
+      if(phone) await control.tap();
+      else await control.click();
+      await page.waitForFunction(i=>qa.weirSplash.body.index===i && qa.weirSplash.body.age>.8,index);
+      if(index) await shot(name);
+    }
+  }
   await rail.press('End');
   await page.waitForFunction(() => qa.desk.weirStone.position.x > .42);
 }
@@ -196,8 +240,42 @@ async function walk(page,shot) {
   assert.ok(shelf.camera[0]-revealed.camera[0]>.25,'Walk failed to reveal the room');
 }
 
+async function inspectCarving(page,shot) {
+  await page.waitForFunction(()=>qa.scene.getObjectByName('Laughing Buddha')?.visible);
+  const p=await page.evaluate(()=>{
+    const mesh=qa.scene.getObjectByName('Laughing Buddha');
+    const point=mesh.position.clone().set(0,.106,.025);
+    return qa.project(mesh.localToWorld(point));
+  });
+  if(phone) await page.touchscreen.tap(p.x,p.y);
+  else await page.mouse.click(p.x,p.y);
+  await page.waitForFunction(()=>qa.camera.position.x>.47 && qa.camera.position.z<-.26);
+  await shot('hotei');
+  await button(page,'ring');
+  const lit=await shot('hotei-ring');
+  if(!phone){
+    await page.mouse.move(width*.5,height*.5);
+    await page.mouse.down();
+    await page.mouse.move(width*.5+115,height*.5+19,{steps:24});
+    await page.mouse.up();
+    const side=await shot('hotei-side');
+    assert.ok(side.camera[0]<lit.camera[0]-.12,'Carving did not orbit');
+  }
+  await button(page,'ring');
+  await button(page,'focus');
+  await page.waitForFunction(()=>qa.camera.position.z>.75);
+  await page.evaluate(settle);
+}
+
 async function replay(page,shot) {
+  if(args.has('--spout')) {
+    await page.keyboard.press('4');
+    await page.waitForFunction(()=>qa.cabinet.active===3 && !qa.cabinet.busy);
+    return inspectWeir(page,shot);
+  }
   await shot('desk');
+  if(args.has('--finishes') || args.has('--hotei')) await inspectCarving(page,shot);
+  if(args.has('--hotei')) return;
   if (!quick) await toys(page,shot);
   await page.keyboard.press('5');
   await page.waitForFunction(() => qa.cabinet.parked && !qa.hero.group.visible && !qa.cloth.group.visible);
@@ -229,14 +307,10 @@ async function replay(page,shot) {
 }
 
 await mkdir(out,{recursive:true});
-const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const launchArgs = ['--enable-webgl','--ignore-gpu-blocklist'];
-if (process.platform==='win32') launchArgs.push('--use-angle=d3d11');
-const browser = await chromium.launch({
-  headless:true, args:launchArgs, executablePath:process.env.CHROME_PATH || (existsSync(chrome) ? chrome : undefined),
-});
+const browser = await launchBrowser();
 const errors=[];
 try {
+  await reportGPU(browser, out);
   const page = await openRoom(browser,errors);
   await replay(page,recorder(page,errors));
   assert.deepEqual(errors,[]);

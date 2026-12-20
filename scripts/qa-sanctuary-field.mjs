@@ -1,10 +1,9 @@
 // Local fixture replay. No server, no remote assets. Timings count exposures,
 // never just animation callbacks (Live Tokyo captures at most 30 per second).
-import { chromium } from '@playwright/test';
+import { launchBrowser, reportGPU } from './sanctuary-gpu-browser.mjs';
 import { installRoutes, parseQaFlags } from './qa_sanctuary.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { existsSync } from 'node:fs';
 
 const has = flag => process.argv.includes('--' + flag);
 const phone = has('phone'), uhd = has('uhd');
@@ -12,11 +11,9 @@ const viewport = phone ? (uhd?{width:432,height:768}:{width:412,height:892}) : u
 const target=has('target=144')?144:has('target=120')?120:0;
 const out = (has('hybrid')?'target/hybrid-':'target/inspection-') + (phone ? (uhd?'phone-uhd':'phone') : uhd ? 'uhd' : 'desktop') + (has('fallback') ? '-fallback' : '')+(target?'-'+target:'');
 await fs.mkdir(out, { recursive:true });
-const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const browser = await chromium.launch({headless:true,
-  executablePath:process.env.CHROME_PATH || (existsSync(chrome)?chrome:undefined),
-  args:['--enable-webgl','--ignore-gpu-blocklist',...(process.platform==='win32'?['--use-angle=d3d11']:[])]});
+const browser = await launchBrowser();
 try {
+  await reportGPU(browser, out);
   const page = await browser.newPage({viewport,...(phone && {isMobile:true,hasTouch:true,
     userAgent:'Mozilla/5.0 (Linux; Android 14; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36',
     deviceScaleFactor:uhd?5:2.625})});

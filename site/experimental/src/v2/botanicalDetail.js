@@ -413,6 +413,7 @@ export async function loadGrove(textures, uniforms) {
   const materials = new Set();
   group.traverse((m) => {
     if (!m.isMesh) return;
+    m.userData.groveCaster = true;
     m.castShadow = false;
     m.frustumCulled = true;
     if (m.isInstancedMesh) m.boundingSphere.radius += 0.05;

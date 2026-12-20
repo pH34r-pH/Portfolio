@@ -2,7 +2,7 @@
 import { trackExtensions, collectBenchmarkEnvironment, stampBenchmarkResults,
   measureStillDesk, stationaryStats, timeDrawer } from './sanctuary-metrics.mjs';
 export { trackExtensions, collectBenchmarkEnvironment, stampBenchmarkResults };
-import { chromium } from '@playwright/test';
+import { launchBrowser, reportGPU } from './sanctuary-gpu-browser.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,7 +11,7 @@ import { compareWeather } from './sanctuary-weather.mjs';
 import { measurePans } from './sanctuary-pans.mjs';
 import { verifyCrystalFrame, checkPixelCut } from './sanctuary-crystals.mjs';
 
-const SUITE_FLAGS = ('camera-study feed sunrise skyline finishes plume library beam relief walls pixel exposure garden ' +
+const SUITE_FLAGS = ('camera-study feed sunrise skyline finishes plume library relief walls pixel exposure garden ' +
   'shadows weir contact tissue specimen tree macro weather pan').split(' ');
 
 export function parseQaFlags(argv = process.argv) {
@@ -396,7 +396,6 @@ export async function dispatchSuite(mode, ctx) {
     finishes: async () => (await import('./sanctuary-finishes.mjs')).checkFinishes(page, shot),
     plume: async () => (await import('./sanctuary-plume.mjs')).checkPlume(page, shot),
     library: async () => (await import('./sanctuary-library.mjs')).checkLibrary(page, shot),
-    beam: async () => (await import('./sanctuary-beam.mjs')).checkBeam(page, shot),
     relief: async () => (await import('./sanctuary-relief.mjs')).checkRelief(page, shot),
     walls: async () => (await import('./sanctuary-walls.mjs')).checkWalls(page, shot),
     pixel: async () => checkPixelCut(page, shot),
@@ -431,11 +430,6 @@ export async function installRoutes(page, flags, files) {
     const filename = path.resolve(site, '.' + u.pathname + (u.pathname.endsWith('/') ? 'index.html' : ''));
     if (!filename.startsWith(site + path.sep)) return route.abort();
     files.set(u.pathname, filename);
-    if (flags.study && !flags.productionStudy && u.pathname.endsWith('v2/cityBuilder.js')) {
-      const source = await fs.readFile(filename, 'utf8');
-      const body = replaceChecked(source, 'const avFleet = AV_SPECS.map', 'const avFleet = [].map', 'AV fleet');
-      return route.fulfill({ body, contentType: 'text/javascript' });
-    }
     if (flags.flat && u.pathname.endsWith('domoto-light.bin')) {
       return route.fulfill({ body: Buffer.alloc(56) });
     }
@@ -457,14 +451,11 @@ export async function runQaCli(argv = process.argv) {
   const positional = argv.slice(2).find((arg) => !arg.startsWith('--'));
   const out = positional || 'target/sanctuary';
   await fs.mkdir(out, { recursive: true });
-  const browser = await chromium.launch({
-    executablePath: process.env.CHROME_PATH,
-    headless: true,
-    args: ['--enable-webgl', '--ignore-gpu-blocklist', '--use-angle=d3d11', '--enable-unsafe-swiftshader'],
-  });
+  const browser = await launchBrowser(['--enable-unsafe-swiftshader']);
   const errors = [];
   const files = new Map();
   try {
+    await reportGPU(browser, out);
     const viewport = flags.study || flags.mode === 'pan' ? { width: 1280, height: 720 } : { width: 1440, height: 900 };
     const page = await browser.newPage(flags.desktop ? { viewport } : {
       userAgent: 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36',

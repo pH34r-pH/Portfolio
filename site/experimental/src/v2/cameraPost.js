@@ -100,6 +100,26 @@ ${contactKernel(12)}
   return 1.0 - clamp(occ * 0.64, 0.0, 0.54) * clamp(uResidualAo, 0.0, 1.0);
 }
 
+// The clean GL feed bypasses the temporal lens. Follow the luminance
+// gradient tangent for sloping edges and retain the full-rate texture.
+vec3 edgeSample(vec2 uv) {
+  vec2 px=1./uResolution;
+  vec2 d=px*vec2(.75,-.75);
+  vec3 base=texture(uSceneTex,uv).rgb;
+  vec3 y=vec3(.2126,.7152,.0722)*uAutoExposure;
+  vec4 t=vec4(dot(y,texture(uSceneTex,uv+d.yy).rgb),dot(y,texture(uSceneTex,uv+d.xy).rgb),
+              dot(y,texture(uSceneTex,uv+d.yx).rgb),dot(y,texture(uSceneTex,uv+d.xx).rgb));
+  t=1./(1.+t);
+  vec2 axis=vec2(t.x+t.y-t.z-t.w,t.x+t.z-t.y-t.w);
+  float energy=dot(axis,axis);
+  if(energy<.002) return base;
+  vec2 v=.67*px*axis*inversesqrt(energy);
+  vec3 a=texture(uSceneTex,uv+v).rgb;
+  vec3 b=texture(uSceneTex,uv-v).rgb;
+  float wa=1./(1.+dot(a,y)),wb=1./(1.+dot(b,y));
+  return mix(base,(a*wa+b*wb)/(wa+wb),.76*smoothstep(.002,.045,energy));
+}
+
 // Scene-linear light that reaches the sensor before exposure, per channel.
 vec3 opticalPath(vec2 vUv, vec2 centered, float r2, float z, float rawDepth, out vec3 ring) {
   vec2 texel = 1.0 / uResolution;
@@ -137,7 +157,7 @@ void main() {
     return;
   }
   if (uClean > .5) {
-    vec3 direct = texture(uSceneTex, vUv).rgb * computeContactAO(vUv, z, 1.0 / uResolution);
+    vec3 direct = edgeSample(vUv) * computeContactAO(vUv, z, 1.0 / uResolution);
     fragColor = vec4(agxToneMap(direct * uAutoExposure), 1.);
     return;
   }

@@ -3,7 +3,7 @@ import { dyno } from '@sparkjsdev/spark';
 
 // Individual cuts of walnut. Position of a grain deviation in the board,
 // runout and accumulated wear at the pull. All dimensions are tray-local.
-const cuts = [
+export const cuts = [
   [-.072, -.042,  .062, .91],
   [ .118,  .033, -.035, .43],
   [-.034,  .046, -.072, .78],

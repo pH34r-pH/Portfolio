@@ -2,6 +2,12 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 const up = new THREE.Vector3(0, 1, 0);
 
+// Spreading a high-resolution part into push can exceed the browser's
+// argument limit before the desk is even mounted.
+function append(dst, data) {
+  for (let i = 0; i < data.length; ++i) dst.push(data[i]);
+}
+
 // Accumulate stationary parts by finish. Preserve the index of each
 // primitive and keep animated or separately culled pieces out of the batch.
 export function fixedParts(materials, label) {
@@ -19,8 +25,8 @@ export function fixedParts(materials, label) {
     for (let j = 0; j < (index ? index.count : count); j++) {
       dst.index.push(base + (index ? index.getX(j) : j));
     }
-    for (const key of ['position', 'normal', 'uv']) dst[key].push(...geometry.attributes[key].array);
-    if (geometry.attributes.color) dst.color.push(...geometry.attributes.color.array);
+    for (const key of ['position', 'normal', 'uv']) append(dst[key], geometry.attributes[key].array);
+    if (geometry.attributes.color) append(dst.color, geometry.attributes.color.array);
     else if (tint) {
       for (let j = 0; j < count; j++) dst.color.push(...tint(geometry.attributes.uv.getY(j)));
     }

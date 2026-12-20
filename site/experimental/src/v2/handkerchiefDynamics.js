@@ -226,7 +226,7 @@ function createPropContact(p, floor) {
   // A moving pencil raises the sheet locally along the length of its shaft.
   function avoidProps(a, k) {
     const dial = a[k] < 0 ? barometer : clock;
-    if (dial && Math.abs(a[k]) > 0.3) {
+    if (dial && Math.abs(a[k]) > Math.abs(dial.position.x) - .087 * dial.scale.x) {
       const size = dial.scale.x;
       const dz = Math.abs(a[k + 2] - dial.position.z);
       const over = a[k + 1] - dial.position.y;

@@ -42,10 +42,42 @@ the accuracy of a physical scan.
 
 ## WebGPU across the room
 
-The default path uses a hardware WebGPU adapter when one is available.
-`?renderer=webgpu` requests this path with automatic fallback.
-`?renderer=webgl` selects the WebGL2 reference throughout, including the
-pot. Both room paths require WebGL2 with renderable half-float textures.
+The default and `?renderer=webgpu` use a hardware WebGPU adapter when
+available. Three.js manages transforms, interactions and simulations.
+The room submits its own geometry, textures, instance transforms and
+material parameters to WebGPU. The native path draws the three shadow
+views, opaque HDR scene, refraction, particles and camera in WGSL. It
+does not transfer a shaded WebGL canvas. The app still creates a WebGL2
+context with renderable half-float textures at startup so it can return
+to the fallback after device loss. `?renderer=webgl` explicitly selects
+the WebGL2 reference throughout, including the pot.
+
+Sun, task light and ring each have an independent visibility map. Cast
+shadows include animated cloth and magnetic deformation. Rough surfaces
+integrate a broader highlight. Polished surfaces sample box-projected
+room probes and a window model. These are approximations, especially
+for reflections of nearby moving objects. Cotton casts an opaque shadow.
+The camera measures the room on the GPU and reads back 256 samples
+for focus, exposure and white balance.
+
+Ordinary WebGPU profiles use four coverage samples per pixel. The
+opaque resolve feeds water and glass while the multisampled targets
+retain edge coverage for the second pass. A directional filter follows
+high-contrast lines, with perceptual weighting to limit highlight bleed.
+The fixed 4K profile, phones reporting at most 4 GB of memory and
+`?msaa=1` retain the filter alone. The WebGL2 Unfiltered feed has a
+similar spatial filter. All of these work without a motion history.
+
+Tap the rosewood Hotei or press 9 to inspect. Drag to orbit, pinch or
+scroll to zoom and use Drawers to return. [Hardware references](sanctuary-hardware.md)
+list the sculpture credit, scale, measured hardware and adaptations.
+The street retains road vehicles and pedestrians. Aerial flybys, their
+moving lights and their audio are disabled.
+
+### Earlier hybrid path
+
+Select `?renderer=hybrid` to compare with the previous implementation.
+The following visibility cache and framebuffer transfer belong to that path.
 
 **Visibility.** A native WebGPU render pass transforms and rasterizes
 opaque meshes from the room, desk, acoustic props, camera, cloth and toy
@@ -136,6 +168,14 @@ Run these from the repository root. The replay serves local fixtures through
 Playwright routing. Set `CHROME_PATH` to select a hardware-enabled Chrome.
 
 ```sh
+node scripts/test-sanctuary-gpu-browser.mjs --compare
+node scripts/test-sanctuary-hotei.mjs
+node scripts/test-sanctuary-native-grove.mjs
+node scripts/test-sanctuary-fittings.mjs
+node scripts/test-weir-joinery.mjs
+node scripts/qa-sanctuary-room-gpu.mjs --default --finishes
+node scripts/qa-sanctuary-room-gpu.mjs --phone --finishes
+node scripts/qa-sanctuary-room-gpu.mjs --phone --spout --single
 node scripts/test-room-radiance.mjs
 node scripts/test-room-visibility.mjs --require-gpu
 node scripts/test-sanctuary-occlusion.mjs --require-gpu
@@ -158,15 +198,31 @@ node scripts/qa-sanctuary-field.mjs --phone --fallback
 node scripts/qa-sanctuary-field.mjs --phone --uhd --target=120 --require-gpu
 ```
 
-The replay stores screenshots and JSON in `target/inspection-*`. It warms
+Whole-room screenshots and logs go in `target/room-native-*`. The replay
+checks WebGPU presentation and the WebGL frame counter at every native
+pose. Use `--finishes` for the carving, the inspected weir under three
+lighting conditions and all stone choices. Use `--spout` or `--hotei`
+to isolate a close-up.
+
+On the Windows test machine, Chrome's default launch selected integrated
+Radeon for ANGLE and WebGPU. Chrome reported that the adapter power
+preference was ignored. The QA launcher requests the high-performance
+GPU at browser launch and probes both APIs. This selected GeForce GTX
+1070 for ANGLE and NVIDIA Pascal for WebGPU. The dedicated test machine
+can add `--require-nvidia` to the adapter comparison. Set
+`SANCTUARY_GPU=default` for Chrome's normal selection. These settings
+affect only isolated test processes. Visitors retain their browser's
+adapter selection.
+
+The soil replay stores screenshots and JSON in `target/inspection-*`. It warms
 each pose, drains the active queue, counts submitted exposures and includes
 a final drain in elapsed time. It targets 72 submissions per view or 24 at
 UHD. The headless browser can limit observed rates on faster views.
-These are short throughput tests on Chrome 159, Windows and AMD Radeon
+The historical measurements below used Chrome 159, Windows and AMD Radeon
 integrated graphics. Phone emulation exercises touch, layout, camera
 selection and render sizes. It does not model a mobile GPU or thermal limits.
 
-## Whole-room replay
+## Earlier hybrid whole-room replay
 
 The room replay stores images and timing records in `target/room-gpu-*`.
 These samples used the same integrated Radeon on Windows, headless

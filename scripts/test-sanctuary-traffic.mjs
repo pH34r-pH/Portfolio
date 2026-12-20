@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { Group, Matrix4, PerspectiveCamera, Vector3 } from 'three';
+import { Box3, Group, Matrix4, PerspectiveCamera, Vector3 } from 'three';
+import { Texture, TextureLoader } from '../site/assets/vendor/three@0.186.1/three.module.js';
+import { buildDowntownCity } from '../site/experimental/src/v2/cityBuilder.js';
 import { createTraffic } from '../site/experimental/src/v2/cityTraffic.js';
 import { CITY, platePixel } from '../site/experimental/src/v2/cityProjection.js';
 import { extinction } from '../site/experimental/src/v2/shinjukuAir.js';
@@ -93,4 +95,28 @@ createTraffic(other)(54, null, 1, 0.1, clear);
 assert.deepEqual(states(traffic), states(other.children[0]), 'invisible traffic keeps the same clock');
 assert.deepEqual(states(pedestrians), states(other.children[1]));
 assert.deepEqual(states(parked),parking,'parked cars keep their bays as the camera moves');
-console.log('PASS metric traffic, plate tracking, lane spacing, visibility and air attenuation');
+
+// Exercise the production assembly without a DOM, stubbing only the
+// photographic plates. The street clock must survive looking away.
+function district() {
+  const load = TextureLoader.prototype.load;
+  TextureLoader.prototype.load = () => new Texture();
+  try {
+    return buildDowntownCity({ slate: { normalMap: null } });
+  } finally {
+    TextureLoader.prototype.load = load;
+  }
+}
+
+const city = district();
+assert.equal(city.update(3, 0, 0, fog, 46, camera), undefined);
+assert.equal(city.group.visible, false);
+assert.equal(city.sky.material.uniforms.uRain.value, fog.rain);
+city.update(4, 1, 0, clear, 8, null);
+assert.equal(city.group.visible, true);
+assert.equal(city.sky.material.uniforms.uRain.value, 0);
+const street = city.group.children.filter(mesh => mesh.geometry?.attributes.street);
+assert.deepEqual(street.map(states), [states(traffic), states(pedestrians), parking]);
+assert.ok(city.group.children.every(mesh => mesh===city.sky || new Box3().setFromObject(mesh).max.y<0),
+  'Only the skyline, ground traffic and lower ledge should face the office window');
+console.log('PASS street-only district, weather, metric traffic, visibility and air attenuation');

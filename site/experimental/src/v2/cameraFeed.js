@@ -112,8 +112,6 @@ export function createCameraFeed(post,camera) {
   let mode=0, invalid=true, width=0, height=0, direct=false;
   let motion = 0, samples=0;
   post.temporal.trackMotion=true;
-  // Drop the accumulated exposure and micro-motion state, so nothing from the
-  // previous view, size or profile is retained.
   function restart() {
     invalid=true;
     post.temporal.reset();
@@ -166,12 +164,19 @@ export function createCameraFeed(post,camera) {
     invalid=false;
     return expose;
   }
-  // Optional hooks for the host. Both are safe to leave uncalled.
   const setInteraction = ({dragging=false}={}) => post.micro.configure({dragging});
   const setResidualAo = strength => post.setResidualAoStrength(strength);
-  function nativeExposure() {
-    if (!invalid) restart();
+  function nativeExposure(info) {
     samples++;
+    if(!info) {
+      if(!invalid) restart();
+      return;
+    }
+    const profile=profiles[mode];
+    due(info.now,profile.rate,invalid);
+    rememberLens(camera,profile.barrel,post.displayShift);
+    if(mode===0) report(info,u.uAutoExposure.value,u.uRaster.value.x,u.uRaster.value.y,true,invalid);
+    invalid=false;
   }
   const ready=now=>due.ready(now,profiles[mode].rate,invalid);
   return {configure,display,select,ready,nativeExposure,setInteraction,setResidualAo,get mode(){return mode;},get samples(){return samples;}};

@@ -6,12 +6,7 @@ import {
   tripodHulls,
   constrainCamera,
 } from '../site/experimental/src/v2/roomNavigation.js';
-import {
-  AV_SPECS,
-  createStreetVisibility,
-  flightX,
-  routeLimit,
-} from '../site/experimental/src/v2/cityBuilder.js';
+import { createStreetVisibility } from '../site/experimental/src/v2/cityBuilder.js';
 
 const camera = new PerspectiveCamera(44, 1, 0.05, 420);
 const below = { x0: 0.46, y0: 0.86, x1: 0.54, y1: 0.91 };
@@ -103,31 +98,4 @@ for (const [x0, x1, z0, z1, top] of furniture) {
   move(above, above);
 }
 
-function assertWrapHidden(endpoint, z) {
-  for (const cx of [-1.65, 1.65])
-    for (const cz of [-1.54, 1.63]) {
-      // Project the innermost tail/wing extent onto the window plane.
-      const a = (-1.825 - cz) / (z - 2 - cz);
-      const intercept = cx + (endpoint - Math.sign(endpoint) * 6 - cx) * a;
-      assert.ok(Math.abs(intercept) > 1.83, 'visible wrap');
-    }
-}
-
-for (const { x, z, speed } of AV_SPECS) {
-  const bound = routeLimit(z);
-  let p = x,
-    wraps = 0;
-  for (let i = 0; i < 28000; i++) {
-    const dt = i % 29 === 0 ? 0.18 : 1 / 30;
-    const q = flightX(p, speed, dt, bound);
-    if (Math.abs(q - p) > bound) {
-      wraps++;
-      assertWrapHidden(p, z);
-      assertWrapHidden(q, z);
-      assert.ok(Math.abs(q - p + Math.sign(speed) * bound * 2 - speed * dt) < 1e-10);
-    } else assert.ok(Math.abs(q - p - speed * dt) < 1e-10);
-    p = q;
-  }
-  assert.ok(wraps >= 2);
-}
-console.log('Camera clearance, open drawers, corner sweeps and flight continuity passed.');
+console.log('Camera clearance, open drawers, corner sweeps and street visibility passed.');

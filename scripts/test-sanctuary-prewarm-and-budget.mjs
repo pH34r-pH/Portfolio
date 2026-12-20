@@ -22,8 +22,6 @@ async function checkAnchors() {
     parse(script, { ecmaVersion: 'latest', sourceType: 'module' });
     assert(script.includes('locked:true'));
   }
-  const city = await readFile(new URL('../site/experimental/src/v2/cityBuilder.js', import.meta.url), 'utf8');
-  replaceChecked(city, 'const avFleet = AV_SPECS.map', 'const avFleet = [].map', 'aircraft');
   for (const bad of ['', 'anchoranchor']) assert.throws(() => replaceChecked(bad, 'anchor', 'new', 'test'));
   assert.throws(() => transformMainForQa(source.replace('selectDemo(0, false);', ''), flags));
 }

@@ -1,6 +1,5 @@
-// Retain the specialised material renderers and both photographic feeds.
-// WebGPU rasterizes the room at display resolution and resolves its lighting
-// against the shading samples. On loss, the original canvas remains live.
+// Native WebGPU owns the full room. The original hybrid path remains
+// selectable for visual comparisons. On loss, return to the GL canvas.
 import { gpuView } from './gpuDevice.js';
 import * as THREE from 'three';
 import { roomRadiance } from './roomRadiance.js';
@@ -64,7 +63,7 @@ function bindings(device,pipeline,uniforms) {
   };
 }
 
-function outputSurface(device,source,format) {
+export function outputSurface(device,source,format) {
   const canvas=document.createElement('canvas');
   canvas.id='room-gpu';
   canvas.setAttribute('aria-hidden','true');
@@ -159,16 +158,36 @@ export function createRoomGPU(options) {
   function failed(error) {
     console.warn('Keeping WebGL room after WebGPU error',error);
     stats.backend='webgl';
+    stats.shadingBackend='webgl';
     stats.active=false;
     view?.dispose();
     view=null;
   }
   const selection=new URLSearchParams(location.search).get('renderer');
-  if(navigator.gpu && selection!=='webgl' && selection!=='hybrid') {
-    start(options,stats,failed).then(result=>{
-      if(result){view=result;stats.backend='webgpu';}
-    }).catch(failed);
+  async function initialize() {
+    if(!navigator.gpu || selection==='webgl') return;
+    const hybrid=selection==='hybrid';
+    if(hybrid) view=await start(options,stats,failed);
+    else {
+      const {nativeRoom}=await import('./nativeRoom.js');
+      view=await gpuView((device,format)=>{
+        const {vendor,architecture}=device.adapterInfo??{};
+        stats.adapter={vendor,architecture};
+        return nativeRoom(device,format,options,stats);
+      },failed);
+    }
+    if(view){
+      stats.backend='webgpu';
+      stats.shadingBackend=hybrid?'webgl':'webgpu';
+    }
   }
+  function draw(camera,info) {
+    try {
+      view.present(camera,native,info);
+      feed.nativeExposure(info);
+    } catch(error) {failed(error);}
+  }
+  const ready=initialize().catch(failed);
   function display(camera,info) {
     if(!view) return feed.display(renderer,info);
     const clean=post.uniforms.uClean;
@@ -189,7 +208,8 @@ export function createRoomGPU(options) {
     }
   }
   return {
-    stats,display,allowed:selection!=='webgl',
+    stats,display,ready,draw,allowed:selection!=='webgl',
+    get native(){return !!view && stats.shadingBackend==='webgpu';},
     get scale(){return view?scale:1;},
     size(width,height){native.width=width; native.height=height;},
     hide:()=>view?.hide(),

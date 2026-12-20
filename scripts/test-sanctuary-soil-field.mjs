@@ -2,8 +2,7 @@
 // Use the installed Windows Chrome (or CHROME_PATH) for hardware WebGPU.
 // The test serves two local modules through Playwright's route handler.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
-import { chromium } from '@playwright/test';
+import { launchBrowser, reportGPU } from './sanctuary-gpu-browser.mjs';
 import { FIELD_LEVELS, pitch, TILE_SAMPLES, TILE_SIDE } from '../site/experimental/src/v2/fieldTiles.js';
 
 async function sample({ jobs, checks }) {
@@ -73,11 +72,9 @@ const jobs = Array.from({ length: 128 }, (_, i) => ({
 jobs[FIELD_LEVELS].x = .164;
 jobs[FIELD_LEVELS].step = pitch(9);
 jobs[FIELD_LEVELS + 1].x = -.18;
-const installed = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH || (existsSync(installed) ? installed : undefined),
-});
+const browser = await launchBrowser();
 try {
+  await reportGPU(browser);
   const page = await browser.newPage();
   const warnings = [];
   page.on('console', m => {

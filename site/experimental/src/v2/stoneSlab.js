@@ -1,4 +1,5 @@
 import { pigmentResponse } from './microRelief.js';
+import { FEED_X } from './weirJoinery.js';
 import { dielectric } from './surfaceOptics.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
@@ -50,6 +51,10 @@ export function createSlab() {
   ];
   const shape = roundedPath(new THREE.Shape(), -0.777, 0.777, -0.413, 0.407, 0.006, flecks);
   shape.holes.push(roundedPath(new THREE.Path(), -0.523, 0.523, -0.368, -0.202, 0.007));
+  // 34 mm through the stone (30–43 mm rough-in range). The 3 mm
+  // eased edge stays inside the 45 mm underside seal.
+  const feed = new THREE.EllipseCurve(FEED_X, -.285, .020, .020);
+  shape.holes.push(new THREE.Path(feed.getPoints(24)));
   const stone = cutStone(shape, halfThickness, bevel, 0);
   // Two small conchoidal chips catch light on the sitter's edge. Only
   // deform the bevel, leaving the work surface completely planar.
@@ -129,6 +134,7 @@ export function polishedStone(slate, wear) {
     clearcoat: 0.045,
     clearcoatRoughness: 0.28,
   });
+  material.userData.slabWear = wear;
   material.onBeforeCompile = (shader) => {
     softenStoneNormals(shader);
     shader.uniforms.uSlabWear = { value: wear };

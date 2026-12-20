@@ -1,14 +1,13 @@
 // node scripts/test-sanctuary-occlusion.mjs [--require-gpu] [--uhd]
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
-import { chromium } from '@playwright/test';
+import { launchBrowser, reportGPU } from './sanctuary-gpu-browser.mjs';
 import { GRID_SAMPLES } from '../site/experimental/src/v2/fieldTiles.js';
 import { installRoutes, parseQaFlags } from './qa_sanctuary.mjs';
 
 // Isolate the native inspection without starting the room or its animation
 // loop. Both reference and culled draws consume the same live geometry.
 async function setup({width,height}) {
-  const adapter=await navigator.gpu?.requestAdapter();
+  const adapter=await navigator.gpu?.requestAdapter({powerPreference:'high-performance'});
   if(!adapter || adapter.info?.isFallbackAdapter) return false;
   const T=await import('three');
   const {loadGrove}=await import('/experimental/src/v2/botanicalDetail.js');
@@ -78,9 +77,9 @@ async function compare(page,fov) {
 
 const uhd=process.argv.includes('--uhd');
 const viewport=uhd?{width:2160,height:3840}:{width:1440,height:900};
-const chrome='C:/Program Files/Google/Chrome/Application/chrome.exe';
-const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || (existsSync(chrome)?chrome:undefined)});
+const browser=await launchBrowser();
 try {
+  await reportGPU(browser);
   const page=await browser.newPage({viewport});
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));

@@ -1,5 +1,7 @@
 import { carveGranite, stoneFinish, drainGrille, mineralFinish, sandFinish } from './gardenStone.js';
 import { coating } from './hardwareFinish.js';
+import { fitBookcase, fitEntry, fitStand } from './fittedFurniture.js';
+import { veneer } from './casework.js';
 import { brushedFinish } from './surfaceWear.js';
 import { createOilLamp } from './oilLamp.js';
 import { fillBooks } from './bookshelf.js';
@@ -266,15 +268,7 @@ function buildBonsaiDisplay(textures) {
   tableTop.receiveShadow = true;
   stand.add(tableTop);
 
-  for (const sx of [-0.26, 0.26]) {
-    for (const sz of [-0.2, 0.2]) {
-      const leg = new THREE.Mesh(createBeveledBox(0.036, 0.24, 0.036, 0.003, 1), steelMat);
-      leg.position.set(sx, 0.12, sz);
-      leg.castShadow = leg.receiveShadow = true;
-      stand.add(leg);
-    }
-  }
-
+  fitStand(stand, steelMat);
   stand.name = 'Redwood display stand';
   return { bonsai: interimRedwood(stand.position), stand };
 }
@@ -456,43 +450,11 @@ function buildRealBookcase(textures) {
   });
   addTactile(woodMat, 'walnut', walnutTactile);
 
-  const bcW = BOOKCASE.width, bcH = BOOKCASE.height, bcD = BOOKCASE.depth;
-  // Back panel + beveled side uprights + shelves
-  const back = new THREE.Mesh(new THREE.BoxGeometry(bcW - .072, bcH, 0.022), woodMat);
-  back.position.set(0, bcH * 0.5, -bcD * 0.5 + 0.011);
-  back.receiveShadow = true;
-  bc.add(back);
-
-  const sideGeo = createBeveledBox(0.036, bcH, bcD, 0.004, 2);
-  for (const sx of [-bcW * 0.5 + 0.018, bcW * 0.5 - 0.018]) {
-    const side = new THREE.Mesh(sideGeo, woodMat);
-    side.position.set(sx, bcH * 0.5, 0);
-    side.castShadow = true;
-    side.receiveShadow = true;
-    bc.add(side);
-  }
-
-  // Seven boards enclose the six bays.
-  const shelfYs = [0.05, 0.45, 0.85, 1.25, 1.65, 2.05, 2.46];
-  const shelfGeo = createBeveledBox(bcW - 0.072, 0.028, bcD - .022, 0.004, 2);
-  for (const sy of shelfYs) {
-    const sh = new THREE.Mesh(shelfGeo, woodMat);
-    sh.position.set(0, sy, .011);
-    sh.castShadow = true;
-    sh.receiveShadow = true;
-    bc.add(sh);
-  }
-
-  // Subtle warm shelf LED strips tucked under upper shelves
+  const shelfYs = [0.05, 0.45, 0.85, 1.25, 1.65, 2.05, BOOKCASE.height - .02];
   const ledMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 0.98, 0.58) });
   ledMat.userData.nightColor = ledMat.color.clone();
   bc.userData.emitters = [ledMat];
-  for (let i = 1; i < shelfYs.length; i++) {
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(bcW - 0.09, 0.006, 0.008), ledMat);
-    strip.position.set(0, shelfYs[i] - 0.017, bcD * 0.38);
-    bc.add(strip);
-  }
-
+  fitBookcase(bc, shelfYs, woodMat, ledMat);
   addShelfAccents(bc, shelfYs, woodMat);
   const library = fillBooks(bc, shelfYs, woodMat);
   if (library && typeof library === 'object') library.emitters = [ledMat];
@@ -513,7 +475,7 @@ function addShelfAccents(bc, shelfYs, woodMat) {
   bronze.color.setHex(0xb28248);
   bronze.roughness = .49;
   const base = shelfYs[1] + .014;
-  accent(createBeveledBox(.175,.026,.108,.004,2), woodMat, 0,base+.013,.042);
+  accent(veneer(createBeveledBox(.175,.026,.108,.004,2), 'width', 41), woodMat, 0,base+.013,.042);
   accent(new THREE.CylinderGeometry(.009,.012,.042,24), bronze, 0,base+.047,.042);
   accent(new THREE.TorusGeometry(.078,.011,14,72), bronze, 0,base+.145,.042);
   const stack = shelfYs[2] + .014;
@@ -646,13 +608,6 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   ceiling.position.set(0, ROOM_H, 0);
   ceiling.rotation.x = Math.PI / 2;
   room.add(ceiling);
-
-  // Sleek dark architectural baseboard trim along left & rear walls
-  const baseL = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.09, ROOM_D), frameMetalMat);
-  baseL.position.set(-HALF_W + 0.01, 0.045, 0);
-  const baseB = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W, 0.09, 0.02), frameMetalMat);
-  baseB.position.set(0, 0.045, HALF_D - 0.01);
-  room.add(baseL, baseB);
 
   // Subtle recessed architectural ceiling coves (warm dim ambient light strips)
   const coveMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.05, 0.78, 0.48) });
@@ -838,44 +793,32 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   aboveDoor.rotation.y = -Math.PI / 2;
   room.add(aboveDoor);
 
-  // Beveled solid wood door slab & recessed architectural panels (zero glass!)
-  const doorSlab = new THREE.Mesh(createBeveledBox(0.052, doorH, doorW, 0.005, 2), doorWoodMat);
-  doorSlab.position.set(HALF_W - 0.02, doorH * 0.5, doorZ);
-  doorSlab.castShadow = true;
-  doorSlab.receiveShadow = true;
+  // The leaf needs 3 mm of fitting clearance on the head and sides,
+  // plus an 11 mm undercut for the carpet and threshold.
+  const doorSlab = new THREE.Mesh(createBeveledBox(.052, doorH - .014, doorW - .006, .003, 2), doorWoodMat);
+  doorSlab.position.set(HALF_W - .02, (doorH + .008) / 2, doorZ);
+  doorSlab.castShadow = doorSlab.receiveShadow = true;
   room.add(doorSlab);
-
-  for (const [py, ph] of [[1.52, 0.86], [0.54, 0.72]]) {
-    const dp = new THREE.Mesh(createBeveledBox(0.018, ph, doorW - 0.16, 0.005, 2), doorWoodMat);
-    dp.position.set(HALF_W - 0.054, py, doorZ);
-    dp.castShadow = true;
-    dp.receiveShadow = true;
+  for (const [py, ph] of [[1.52, .86], [.54, .72]]) {
+    const dp = new THREE.Mesh(createBeveledBox(.018, ph, doorW - .16, .005, 2), doorWoodMat);
+    dp.position.set(HALF_W - .055, py, doorZ);
+    dp.castShadow = dp.receiveShadow = true;
     room.add(dp);
   }
 
-  // Beveled door header jamb & brushed stainless commercial cylinder lever handle
-  const doorFrameTop = new THREE.Mesh(createBeveledBox(0.08, 0.05, doorW + 0.06, 0.004, 2), doorWoodMat);
-  doorFrameTop.position.set(HALF_W - 0.02, doorH + 0.025, doorZ);
-  room.add(doorFrameTop);
-
-  const leverPlate = new THREE.Mesh(createBeveledBox(0.014, 0.145, 0.042, 0.003, 2), brightAlumMat);
-  leverPlate.position.set(HALF_W - 0.052, 0.98, doorZ - doorW * 0.38);
-  const leverPost = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.046, 14), brightAlumMat);
+  const lockZ = doorZ - doorW * .38;
+  fitEntry(room, { trim: frameMetalMat, walnut: doorWoodMat, alloy: brightAlumMat }, {
+    x: HALF_W, z: HALF_D, doorZ, doorW, doorH, lockZ,
+  });
+  const leverPost = new THREE.Mesh(new THREE.CylinderGeometry(.011, .012, .029, 20), brightAlumMat);
   leverPost.rotation.z = Math.PI / 2;
-  leverPost.position.set(HALF_W - 0.072, 0.98, doorZ - doorW * 0.38);
-  const leverBar = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.118, 14), brightAlumMat);
+  leverPost.position.set(HALF_W - .0775, .98, lockZ);
+  const leverBar = new THREE.Mesh(new THREE.CylinderGeometry(.009, .009, .118, 20), brightAlumMat);
   leverBar.rotation.x = Math.PI / 2;
-  leverBar.position.set(HALF_W - 0.092, 0.98, doorZ - doorW * 0.32);
-  for (const part of [leverPlate, leverPost, leverBar]) part.castShadow = part.receiveShadow = true;
-  room.add(leverPlate, leverPost, leverBar);
+  leverBar.position.set(HALF_W - .092, .98, lockZ + .05);
+  for (const part of [leverPost, leverBar]) part.castShadow = part.receiveShadow = true;
+  room.add(leverPost, leverBar);
 
-  // =========================================================================
-  // 4. FURNITURE & ORGANIC SANCTUARY FEATURES
-  // =========================================================================
-  // Seal the outer jamb between the door edge and the rear wall.
-  const jamb = new THREE.Mesh(new THREE.BoxGeometry(.067, doorH, .078), doorWoodMat);
-  jamb.position.set(HALF_W-.02, doorH*.5, HALF_D-.034);
-  room.add(jamb);
   // The carpet and concrete are the last opaque surfaces an interior ray
   // can reach. Let the desk, shelves and foliage write depth before these
   // large receivers, keeping the city at order 4 behind the whole room.

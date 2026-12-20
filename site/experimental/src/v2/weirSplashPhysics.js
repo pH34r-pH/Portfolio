@@ -370,6 +370,7 @@ export function createWeirSplashSystem(random = Math.random, finish) {
     },
     shareOptics(uniforms) {
       channel.optics = uniforms;
+      channel.fall.uBasinTex = { value: channel.waves.waveTex };
       channel.bubbles = createBubbles(channel.group);
       channel.bubbles.uniforms.uDayFactor = uniforms.uDayFactor;
       channel.bubbles.uniforms.uResolution = uniforms.uResolution;
