@@ -27,7 +27,7 @@ function pulse(t, start, end) {
 // has no scripted forces. Acceleration is applied before the constraint solve.
 function gust(t) {
   const swell = pulse(t, 0.015, 0.45),
-    swing = pulse(t, 0.27, 0.83),
+    swing = pulse(t, 0.20, 0.64),
     flip = 1.11 * pulse(t, 0.29, 0.695),
     collapse = 8 * pulse(t, 0.48, 0.87);
   for (let i = 0; i < COUNT; i++) {
