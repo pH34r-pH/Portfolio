@@ -73,20 +73,23 @@ async function prepare({ take: [name, hour, preset], production, moving }) {
     window.tick();
     if (i % 3 === 0) await new Promise(requestAnimationFrame);
   }
+  await qa.roomGPU.drain();
   qa.feed.select(0);
   window.tick();
   const raster = qa.post.uniforms.uRaster.value;
   return qa.cabinet.parked === !orbit && raster.x === 1280 && raster.y === 720;
 }
 
-function captureFrame(i) {
+async function captureFrame(i) {
+  await qa.roomGPU.drain();
   const before = qa.feed.samples;
   for (let j = 0; j < 2; j++) {
     window.positionAt((2 * i + j) / 239);
     window.tick();
   }
   if (qa.feed.samples - before !== 1) throw new Error('Unexpected exposure cadence');
-  return qa.renderer.domElement.toDataURL('image/png').split(',')[1];
+  const canvas=qa.roomGPU.stats.active ? document.getElementById('room-gpu') : qa.renderer.domElement;
+  return canvas.toDataURL('image/png').split(',')[1];
 }
 
 async function shoot(page, out, take, production, moving) {

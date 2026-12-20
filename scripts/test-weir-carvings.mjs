@@ -4,6 +4,7 @@ import * as THREE from '../site/assets/vendor/three@0.186.1/three.module.js';
 import { createBasalt, createJadeBoat } from '../site/experimental/src/v2/weirCarvings.js';
 import { BASALT_X, BASALT_Y, BASALT_Z, basaltRadius, boatBeam, boatWidth, boatCanopy }
   from '../site/experimental/src/v2/weirProfiles.js';
+import { tipBounds } from '../site/experimental/src/v2/weirFaucet.js';
 import { CENTRE, stoneRoll } from '../site/experimental/src/v2/weirStone.js';
 
 const boat = createJadeBoat();
@@ -25,7 +26,7 @@ function inspect(mesh) {
       const x = p.x * Math.cos(angle) - p.y * Math.sin(angle);
       const y = p.y * Math.cos(angle) + p.x * Math.sin(angle) + CENTRE;
       assert.ok(Math.abs(x) + .44 < .515, 'channel end clearance');
-      if (x - .44 <= -.485) assert.ok(y < .053, 'brass lip clearance');
+      if (x - .44 <= tipBounds.right) assert.ok(y < tipBounds.bottom, 'chrome lip clearance');
     }
   }
   assert.ok(Math.abs(geometry.boundingBox.min.y + CENTRE + .04) < .0002, 'rests on the gravel');

@@ -1,0 +1,154 @@
+import * as THREE from 'three';
+import { particleMaterial } from './nativeParticles.js';
+import { districtMaterial } from './nativeSky.js';
+import { opticsMaterial } from './nativeOptics.js';
+import { waterMaterial } from './nativeWater.js';
+import { stoneTextures } from './nativeStone.js';
+import { geometryCache, writeInstances } from './nativeGeometry.js';
+import { nativeTextures } from './nativeTextures.js';
+
+// Each record has the same layout as Material in nativeSurface.js. One
+// draw can reference many placements, e.g. needles, moss or brass pins.
+const words=80;
+
+function special(obj,mat) {
+  const u=mat.uniforms;
+  if(obj.isPoints || u.uStorm || u.daylight) return particleMaterial(u,mat);
+  if(u.uPlateDay) return {kind:2,...districtMaterial(mat)};
+  if(u.uSite || u.uDispersion) return {kind:u.uSite?4:3,...opticsMaterial(mat)};
+  const water=waterMaterial(mat);
+  if(water) return {kind:u.uWaveTex?5:6,...water};
+  return overlay(obj,mat,u);
+}
+
+function overlay(obj,mat,u) {
+  if(u.uMirrorVP) return {kind:7,params:[u.uFilm.value,u.uRainAmt.value,u.uSnowAmt.value,u.uNightVis.value]};
+  if(u.uWetTex) return {kind:12,textures:[u.uWetTex.value]};
+  if(u.strength) return {kind:13,params:[u.strength.value,...u.lean.value.toArray()]};
+  if(u.uGroveCoverage) return finish(obj,mat);
+  if(u.mask) return {kind:14,textures:[u.mask.value]};
+  return null;
+}
+
+const flag=(value,bit)=>value?bit:0;
+function uvTransform(t) {
+  return t?[t.repeat.x,t.repeat.y,t.offset.x,t.offset.y]:[1,1,0,0];
+}
+// Slate uses neither an emission nor a bump map. Reuse those two UV
+// transforms for the moving dial feet and the rotated notebook.
+function slabContacts(data,textures,params) {
+  textures[6]=data.slabWear;
+  const {clockBase,barometerBase,padBase,padAxis}=data.contacts;
+  const clock=clockBase.value,baro=barometerBase.value,book=padBase.value;
+  params.splice(20,8,clock.x,clock.z,clock.y,baro.y,book.x,book.z,padAxis.value.x,padAxis.value.y);
+}
+function finish(obj,mat) {
+  const a=obj.geometry.attributes;
+  const {map,normalMap,roughnessMap,aoMap,emissiveMap,bumpMap}=mat;
+  const flags=flag(map,1)+flag(normalMap,2)+flag(roughnessMap,4)+flag(aoMap,8)+flag(emissiveMap,16)+
+    flag(mat.vertexColors,32)+flag(map?.userData.reflectiveFinish,64)+flag(a.binding,128)+
+    flag(map?.wrapS===THREE.ClampToEdgeWrapping,256)+flag(a.aBlade || a.aPhyllid,512)+
+    flag(bumpMap,1024)+flag(a.moistureFold,2048)+flag(a.aPhyllid,4096)+flag(mat.userData.turningOxide,8192);
+  const textures=[map,normalMap,roughnessMap,aoMap,emissiveMap,bumpMap];
+  const params=[flags,mat.normalScale?.x??1,mat.normalScale?.y??1,mat.bumpScale??0,...textures.flatMap(uvTransform)];
+  params.push(mat.aoMapIntensity??1,mat.specularIntensity??1,mat.clearcoatRoughness??0,mat.transmission??0);
+  const stone=stoneTextures(mat.userData,textures);
+  if(mat.userData.slabWear) slabContacts(mat.userData,textures,params);
+  return {kind:mat.isMeshBasicMaterial?1:0,textures,params,stone};
+}
+
+const normal=new THREE.Matrix3();
+const white=new THREE.Color(0xffffff),black=new THREE.Color(0);
+function pack(dst,offset,obj,mat,{kind,params,stone}) {
+  obj.matrixWorld.toArray(dst,offset);
+  const n=normal.getNormalMatrix(obj.matrixWorld).elements;
+  for(let i=0;i<3;i++) dst.set(n.slice(i*3,i*3+3),offset+16+i*4);
+  const c=mat.color??white,e=mat.emissive??black;
+  dst.set([c.r,c.g,c.b,mat.opacity],offset+28);
+  dst.set([mat.roughness??.7,mat.metalness??0,mat.clearcoat??0,kind],offset+32);
+  dst.set([e.r,e.g,e.b,mat.emissiveIntensity??1],offset+36);
+  dst.set([mat.alphaTest??0,mat.side,Number(mat.transparent),Number(!!obj.isPoints)],offset+40);
+  dst[offset+44]=mat.userData.turningOxide??0;
+  dst[offset+45]=stone??0;
+  dst[offset+46]=Number(!!mat.userData.rosewood);
+  dst[offset+47]=Number(!!mat.userData.slabWear);
+  if(params) dst.set(params,offset+48);
+}
+
+function pool(device,size) {
+  return {buffer:device.createBuffer({size:size*4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST}),
+    data:new Float32Array(size),flush(length){if(length) device.queue.writeBuffer(this.buffer,0,this.data,0,length);}};
+}
+function listMaterials(obj,visit) {
+  if(!Array.isArray(obj.material)) visit(obj.material);
+  else for(const part of obj.geometry.groups) visit(obj.material[part.materialIndex],part);
+}
+
+function passFor(kind,mat) {
+  if(kind===2) return 'city';
+  if(kind===3 || kind===4) return 'optics';
+  if(kind===5 || kind===6) return 'water';
+  if(!mat.transparent && !mat.transmission) return 'solid';
+  return mat.blending===THREE.AdditiveBlending?'add':'glass';
+}
+function castsShadow(obj) {
+  const a=obj.geometry.attributes;
+  // The WebGL desk projector separately filters cotton. Include its
+  // simulated shape in the native maps, even behind the viewing frustum.
+  return !obj.isPoints && !!(obj.castShadow || obj.userData.groveCaster || a.aBlade || a.aPhyllid || a.moistureFold);
+}
+function describe(obj,mat) {
+  if(!mat?.visible || mat.opacity===0 || mat.colorWrite===false) return null;
+  return mat.isShaderMaterial?special(obj,mat):finish(obj,mat);
+}
+
+export function materialList(device,layout,stats) {
+  const materials=pool(device,words*2048),instances=pool(device,20*131072),optics=pool(device,4096);
+  const maps=nativeTextures(device,layout),geometry=geometryCache(device);
+  const frustum=new THREE.Frustum(),clip=new THREE.Matrix4(),point=new THREE.Vector3();
+  function list(scene,camera) {
+    frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    let id=0,first=0;
+    const solid=[],glass=[],casters=[];
+    function visit(obj) {
+      if(!obj.geometry?.attributes.position?.count || !obj.material || obj.isLine) return;
+      if(!obj.layers.test(camera.layers) || obj.count===0 || !obj.geometry.drawRange.count) return;
+      const visible=!obj.frustumCulled || frustum.intersectsObject(obj);
+      const casts=castsShadow(obj);
+      if(!visible && !casts) return;
+      listMaterials(obj,(mat,part)=>{
+        const def=describe(obj,mat);
+        if(!def) return;
+        const {kind,data}=def;
+        const item=geometry(obj,part);
+        if(item.count<=0) return;
+        pack(materials.data,id*words,obj,mat,def);
+        if(data) optics.data.set(data,kind===3?2048:0);
+        item.instances=writeInstances(instances.data,first,obj,id++);
+        item.first=first;
+        first+=item.instances;
+        item.kind=kind;
+        if(casts) casters.push(item);
+        if(!visible) return;
+        if(obj.geometry.attributes.binding && !mat.map?.image) {
+          obj.onBeforeRender({capabilities:{maxTextureSize:device.limits.maxTextureDimension2D}},scene,camera);
+        }
+        item.group=maps(mat,def.textures??[]);
+        item.distance=point.setFromMatrixPosition(obj.matrixWorld).distanceToSquared(camera.position);
+        item.order=obj.renderOrder;
+        item.pass=passFor(kind,mat);
+        (item.pass==='solid'||item.pass==='city'?solid:glass).push(item);
+      });
+    }
+    scene.traverseVisible(visit);
+    materials.flush(id*words);
+    instances.flush(first*20);
+    optics.flush(4096);
+    stats.draws=solid.length+glass.length;
+    stats.instances=first;
+    stats.casters=casters.length;
+    glass.sort((a,b)=>a.order-b.order || b.distance-a.distance);
+    return {solid,glass,casters};
+  }
+  return {list,view:maps.view,buffers:[materials.buffer,instances.buffer,optics.buffer]};
+}

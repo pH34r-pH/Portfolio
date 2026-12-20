@@ -1,55 +1,46 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { DESK_Y, WEIR_Z } from './deskBuilder.js';
+import { fixedParts } from './fixedParts.js';
+import { turned } from './weirJoinery.js';
 import { createBeveledBox } from './geoUtils.js';
 
-import { LIP, HEIGHT, WIDTH } from './weirStream.js';
 import { windowView } from './windowProbe.js';
+import { roomProjection } from './roomReflection.js';
 export const DRAIN_X = 0.491,
   DRAIN_Z = WEIR_Z + 0.047;
 
-export function addWeirCircuit(group, stream, finish = null) {
-  const brass = new THREE.MeshStandardMaterial({
-    color: 0xb58a48,
-    metalness: 0.89,
-    roughness: 0.41,
-    roughnessMap: finish,
-  });
-  const iron = new THREE.MeshStandardMaterial({ color: 0x272b30, metalness: 0.76, roughness: 0.31 });
-  function add(geo, material, x, y, z) {
-    const mesh = new THREE.Mesh(geo, material);
-    mesh.position.set(x, DESK_Y + y, z);
-    mesh.receiveShadow = true;
-    group.add(mesh);
-    return mesh;
-  }
-
-  // Scalloped brass lip and a narrow slot fed up through the left cheek.
-  add(createBeveledBox(0.043, 0.062, 0.052, 0.004, 3), iron, -0.546, 0.031, WEIR_Z);
-  add(createBeveledBox(0.048, 0.004, 0.056, 0.001), brass, -0.545, 0.002, WEIR_Z);
-  const nozzle = createBeveledBox(0.083, 0.016, 0.052, 0.003, 4);
-  const uv = nozzle.attributes.uv;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 3.9, 0.796 + uv.getY(i) * 1.25);
-  add(nozzle, brass, LIP - 0.043, HEIGHT, WEIR_Z);
-  add(createBeveledBox(0.077, 0.0022, 0.048, 0.0005), iron, LIP - 0.047, HEIGHT - 0.008, WEIR_Z);
-  add(createBeveledBox(0.003, 0.007, WIDTH + 0.002, 0.001), iron, LIP - 0.0015, HEIGHT, WEIR_Z);
-
-  const grating = add(new THREE.CylinderGeometry(0.019, 0.018, 0.004, 36), iron, DRAIN_X, -0.036, DRAIN_Z);
-  grating.name = 'Recessed drain';
-  const rim = add(new THREE.TorusGeometry(0.018, 0.0016, 8, 40), brass, DRAIN_X, -0.033, DRAIN_Z);
-  rim.rotation.x = Math.PI / 2;
-  const bars = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.0018, 0.0016), brass, 7);
-  const bar = new THREE.Matrix4();
+function basketDrain(add) {
+  const at = (geometry) => geometry.translate(DRAIN_X, 0, DRAIN_Z - WEIR_Z);
+  add('iron', at(turned([[20.7, -40], [20.7, -38.7], [20.22, -38], [0, -38]])));
+  add('brass', at(turned([
+    [20.22, -38], [20.2, -36.8], [19.85, -35.8], [19.72, -33.1], [19.6, -32.5],
+    [19.3, -32.1], [18.7, -31.9], [17.2, -31.9], [16.48, -32.1], [16.2, -32.74], [16.2, -38],
+  ])));
   for (let i = -3; i <= 3; i++) {
-    const z = i * 0.0045,
-      w = 2 * Math.sqrt(0.0175 ** 2 - z * z);
-    bars.setMatrixAt(i + 3, bar.makeScale(w, 1, 1).setPosition(DRAIN_X, DESK_Y - 0.033, DRAIN_Z + z));
+    const z = i * .0045;
+    const w = 2 * Math.sqrt(.0175 ** 2 - z * z);
+    add('brass', at(createBeveledBox(w, .0018, .0016, .00028).translate(0, -.0333, z)));
   }
-  group.add(bars);
-
-  return addFallingSheet(add, stream);
 }
 
-function addFallingSheet(add, stream) {
+export function addWeirCircuit(group, stream, finish = null) {
+  const brass = new THREE.MeshStandardMaterial({
+    name: 'Satin brass drain grille', color: 0xb58a48, metalness: .89, roughness: .41, roughnessMap: finish,
+  });
+  const iron = new THREE.MeshStandardMaterial({
+    name: 'Dark drain basket', color: 0x343940, metalness: .72, roughness: .46, roughnessMap: finish,
+  });
+  brass.userData.turningOxide = 1;
+  iron.userData.turningOxide = .21;
+  const fittings = fixedParts({ brass, iron }, 'Weir plumbing');
+  basketDrain(fittings.add);
+  const hardware = fittings.finish();
+  hardware.position.set(0, DESK_Y, WEIR_Z);
+  group.add(hardware);
+  return addFallingSheet(group, stream);
+}
+
+function addFallingSheet(group, stream) {
   const uniforms = {
     uTime: { value: 0 },
     uIntercepted: { value: 0 },
@@ -59,7 +50,7 @@ function addFallingSheet(add, stream) {
     uResolution: { value: new THREE.Vector2(1, 1) },
     uHasRefract: { value: 0 },
   };
-  const fall = add(
+  const fall = new THREE.Mesh(
     stream.mesh,
     new THREE.ShaderMaterial({
       uniforms,
@@ -78,11 +69,11 @@ function addFallingSheet(add, stream) {
       }
     `,
       fragmentShader: sheetFragment,
-    }),
-    0,
-    0,
-    WEIR_Z
+    })
   );
+  fall.position.set(0, DESK_Y, WEIR_Z);
+  fall.receiveShadow = true;
+  group.add(fall);
   fall.name = 'Spillway';
   fall.renderOrder = 7;
   fall.material.forceSinglePass = true;
@@ -91,6 +82,7 @@ function addFallingSheet(add, stream) {
 
 const sheetFragment = /* glsl */ `
       ${windowView}
+      ${roomProjection}
       uniform sampler2D uRefractTex;
       uniform float uHasRefract;
       uniform vec2 uResolution;
@@ -112,8 +104,9 @@ const sheetFragment = /* glsl */ `
         float fresnel = .02 + .98 * pow(1. - abs(dot(N, V)), 5.);
         vec3 R = reflect(-V, N);
         vec3 room = mix(vec3(.055,.051,.047), vec3(.88,.92,.96), smoothstep(.03,.91,R.y));
-        vec3 pane = cityLight(R, 1.2);
-        vec3 reflected = mix(room * (.14 + .74*uDay), pane, smoothstep(.16,.76,-R.z));
+        vec2 pane = reflectedPane(vWorld, R, .037);
+        vec3 reflected = room * (.14 + .74*uDay) * (1. - .94 * pane.x);
+        if (pane.y > 0.) reflected += cityLightAt(vWorld, R, 1.2) * pane.y;
         float sparkle = pow(max(dot(R,normalize(vec3(-.72,.79,-.17))),0.), 95.);
         float glint = edge * .21 + .083 * pow(max(0.,rib), 5.) + sparkle * .6;
         float alpha = clamp(.063 + .76 * fresnel + glint, .065, .89);

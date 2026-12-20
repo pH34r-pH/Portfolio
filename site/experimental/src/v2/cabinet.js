@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { SplatMesh } from '@sparkjsdev/spark';
 import { createWeirLid } from './stoneSlab.js';
-import { finishDrawer } from './drawerFinish.js';
+import { fitTray } from './fittedFurniture.js';
+import { cuts as walnutCuts, finishDrawer } from './drawerFinish.js';
+import { drawerReliefs } from './drawerRelief.js';
 import { createBeveledBox } from './geoUtils.js';
 import { DESK_Y, DESK_Z } from './deskBuilder.js';
 
@@ -58,26 +60,15 @@ function timber(parent, size, position, mat) {
 function makeTray(wood, brass) {
   const lining = new THREE.MeshStandardMaterial({ color: 0x15222e, roughness: 0.98 });
   const tray = new THREE.Group();
-  timber(tray, [0.364, 0.01, 0.48], [0, -0.05, -0.24], wood);
-  timber(tray, [0.34, 0.004, 0.45], [0, -0.043, -0.24], lining);
-  timber(tray, [0.363, 0.082, 0.009], [0, -0.004, -0.476], wood);
-  for (const side of [-1, 1]) {
-    timber(tray, [0.012, 0.081, 0.466], [0.175 * side, -0.004, -0.236], wood);
-    timber(tray, [0.004, 0.004, 0.462], [0.175 * side, 0.037, -0.236], brass);
-    part(
-      tray,
-      new THREE.CylinderGeometry(0.006, 0.007, 0.026, 12),
-      brass,
-      0.046 * side,
-      0,
-      0.031
-    ).rotation.x = Math.PI / 2;
-  }
-  const handle = part(tray, new THREE.CylinderGeometry(0.005, 0.005, 0.115, 20), brass, 0, 0, 0.044);
+  fitTray(tray, wood, brass, lining);
+  // The grip has turned ends and two narrow lathe grooves. Its entire
+  // profile moves with the user while the rosettes stay on the face.
+  const end = [[5, 50], [4.55, 50.5], [4.55, 51.2], [5.4, 51.8], [5.4, 56], [4.4, 57.5], [0, 57.5]];
+  const profile = [...end.map(([r, h]) => [r, -h]).reverse(), ...end];
+  const points = profile.map(([r, h]) => new THREE.Vector2(r / 1000, h / 1000));
+  const handle = part(tray, new THREE.LatheGeometry(points, 20), brass, 0, 0, .044);
   handle.name = 'brass pull';
   handle.rotation.z = Math.PI / 2;
-  // Recessed solid backer writes depth and closes gaps at grazing angles.
-  timber(tray, [0.368, 0.123, 0.013], [0, 0, -0.002], wood);
   return tray;
 }
 function buildDrawers(desk) {
@@ -110,7 +101,7 @@ function buildDrawers(desk) {
 
   return { drawers, proxies };
 }
-function attachSkins(drawers, wood) {
+function loadSplats(drawers, wood, native) {
   const skins = [];
   // One decoded source, four independent transforms. The raycaster never
   // traverses the splats. All movement is relative to the tray's local origin.
@@ -122,9 +113,10 @@ function attachSkins(drawers, wood) {
     .then(() => {
       drawers.forEach(({ group, fallback }, i) => {
         const panel = i === 0 ? first : new SplatMesh({ splats: first.splats, raycastable: false });
+        panel.visible = !native();
         group.add(panel);
         drawers[i].skin = panel;
-        skins.push({ panel, light: finishDrawer(panel, wood) });
+        skins.push({ panel, light: finishDrawer(panel, wood, i) });
         fallback.visible = false;
       });
     })
@@ -132,6 +124,30 @@ function attachSkins(drawers, wood) {
 
   return skins;
 }
+
+// Renderer selection finishes before the first placement. Keep the native
+// path free of Spark decode/sort work while retaining live device fallback.
+function attachSkins(drawers, wood, native) {
+  let reliefs, splats, previous;
+  return function panels() {
+    const active = native();
+    if (active !== previous) {
+      previous = active;
+      if (active && !reliefs) {
+        reliefs = drawerReliefs(wood, walnutCuts);
+        reliefs.forEach((mesh, i) => drawers[i].group.add(mesh));
+      }
+      if (!active && !splats) splats = loadSplats(drawers, wood, native);
+      drawers.forEach(({ skin, fallback }, i) => {
+        if (reliefs) reliefs[i].visible = active;
+        if (skin) skin.visible = !active;
+        fallback.visible = !active && !skin;
+      });
+    }
+    return active ? null : splats;
+  };
+}
+
 function cutSamples(drawers, hero) {
   const cuts = [];
   const sample = new THREE.MeshPhysicalMaterial({
@@ -281,7 +297,7 @@ function moveTrays(state, cloth, dt, finish) {
   });
 }
 
-function createPlacement(hero, state, skins) {
+function createPlacement(hero, state, panels) {
   const { origin } = state;
   const place = new THREE.Vector3();
   const dock = new THREE.Vector3(0, DESK_Y, DESK_Z - 0.05);
@@ -312,6 +328,8 @@ function createPlacement(hero, state, skins) {
       hero.prismGroup.quaternion.slerp(sample.quaternion, 1 - lift);
     }
     if (!travel && active === 3) pose(hero.incense.group, dock, 0.18);
+    const skins = panels();
+    if (!skins) return;
     for (const {panel: skin, light} of skins) {
       light(camera, ring);
       const brightness =
@@ -321,9 +339,9 @@ function createPlacement(hero, state, skins) {
   };
 }
 
-export function createCabinet(desk, hero, cloth, onChange, click) {
+export function createCabinet(desk, hero, cloth, onChange, click, native = () => false) {
   const { drawers, proxies } = buildDrawers(desk);
-  const skins = attachSkins(drawers, desk.woodTrimMat);
+  const panels = attachSkins(drawers, desk.woodTrimMat, native);
   const cuts = cutSamples(drawers, hero);
   const state = {
     drawers,
@@ -338,7 +356,7 @@ export function createCabinet(desk, hero, cloth, onChange, click) {
   };
   const { select, advance } = createSelection(state, hero, cloth, onChange, click);
   const park = createStowMotion(desk, hero, cloth, state);
-  const apply = createPlacement(hero, state, skins);
+  const apply = createPlacement(hero, state, panels);
   function update(dt, finish) {
     advance(dt);
     moveTrays(state, cloth, dt, finish);

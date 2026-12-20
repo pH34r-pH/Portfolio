@@ -1,3 +1,20 @@
+// Keep the light counts fixed when the ring, ember or lightning switches
+// off. The outer branch is uniform across the draw. The inner one also
+// rejects fragments outside a beam or blacked out by the light's mask.
+// Test colour after the receiver hooks: the hall can illuminate points
+// outside Three's spotlight, and a solar penumbra can reopen a black PCF tap.
+export function activeLighting(chunk) {
+  const light = /(get\w+LightInfo\( (\w+),[^;]+\);[\s\S]*?)(RE_Direct\( directLight,[^;]+\);)/g;
+  return chunk.replace(light, (_, evaluate, source, direct) => `
+    // source-normal
+    if (${source}.color != vec3(0.)) {
+      ${evaluate}
+      if (directLight.color != vec3(0.)) {
+        ${direct}
+      }
+    }`);
+}
+
 // Approximate the horizon around a grain from the opposing slopes one
 // filter footprint away. Four reads per fragment, shared across lights.
 // Each emitter tests the horizon in its own tangent-space direction.
@@ -38,6 +55,12 @@ export function microRelief(shader) {
   shader.microRelief = true;
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + slopes)
+    // The hemisphere reads the final geometryNormal. A skipped dark beam
+    // must leave the same grain response as evaluating it at zero flux.
+    .replaceAll('// source-normal', `
+      #ifdef USE_NORMALMAP_TANGENTSPACE
+        geometryNormal = normalize(mix(nonPerturbedNormal,normal,.23));
+      #endif`)
     .replace('#include <lights_fragment_maps>', `
       #ifdef USE_NORMALMAP_TANGENTSPACE
         // The hemisphere averages small facets. Preserve sharper reflected

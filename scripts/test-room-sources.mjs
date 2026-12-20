@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { finishConcrete } from '../site/experimental/src/v2/concrete.js';
 import { applyRoomLighting } from '../site/experimental/src/v2/roomLighting.js';
 import { attachRoomSources } from '../site/experimental/src/v2/roomSources.js';
+import { MAJOR_BLOCKERS, boxPenumbra, majorShadowGLSL, solarDirection } from '../site/experimental/src/v2/roomGeometrySpec.js';
 
 const room = new THREE.Group();
 function surface(height) {
@@ -80,8 +81,8 @@ function compile(mesh) {
   const shader = { ...THREE.ShaderLib.physical, uniforms: {} };
   mesh.material.onBeforeCompile(shader);
   assert.equal(shader.fragmentShader.split('float windowSun(').length, 2);
-  assert.match(shader.fragmentShader, /directLight.color \*= windowSun\(/);
-  assert.match(shader.fragmentShader, /indirectAt\(localUv,/);
+  assert.ok(shader.fragmentShader.includes('directLight.color *= windowSun('));
+  assert.ok(shader.fragmentShader.includes('indirectAt(localUv,'));
   assert.equal(shader.uniforms.resolved.value, 1);
   return shader;
 }
@@ -106,6 +107,42 @@ for (const { fragmentShader, uniforms } of variants) {
 }
 assert.equal(new Set(planes.map((m) => m.material.customProgramCacheKey())).size, 3);
 assert.equal(compile(ceiling).uniforms.roomSources, undefined);
+
+// Check the order of the actual light hooks. The hall can turn a dark
+// spot into an area source, likewise an analytic edge can reopen a PCF shadow.
+const wallCode = variants[1].fragmentShader;
+function ordered(...needles) {
+  let previous = -1;
+  for (const needle of needles) {
+    previous = wallCode.indexOf(needle, previous + 1);
+    assert.ok(previous !== -1, 'missing or misordered receiver hook: ' + needle);
+  }
+}
+const dark = 'geometryNormal = normalize(mix(nonPerturbedNormal,normal,.23));';
+const flux = 'if (directLight.color != vec3(0.))';
+ordered(dark, 'if (pointLight.color != vec3(0.) && !roomSource(', 'getPointLightInfo(', flux, 'RE_Direct(');
+ordered('spotLight = spotLights[ i ]', dark, 'if (spotLight.color !=', 'getSpotLightInfo(', 'hallF = hallIrradiance(',
+  'spotLightShadow.shadowIntensity > 0.', flux, 'vec3 localBeam', 'RE_Direct(');
+ordered('directionalLight = directionalLights[ i ]', dark, 'if (directionalLight.color !=', 'getDirectionalLightInfo(',
+  'directLight.color *= windowSun(', flux, 'roomMajor = majorSunShadow(', 'roomMajor.y < 1.',
+  'mix(directLight.color, roomSunOpen', flux, 'vec3 localBeam', 'RE_Direct(');
+
+// Ascending rays just above the generated cutoff must miss every skipped
+// box, including the rotated stand. The bookcase still casts from above it.
+const shadow = majorShadowGLSL();
+const guard = shadow.match(/if \(toSun.y < 0\. \|\| P.y <= ([\d.]+)\)/);
+assert.ok(guard);
+const limit = Number(guard[1]);
+const low = MAJOR_BLOCKERS.filter(b => b.centre[1] + b.size[1] / 2 < limit);
+assert.equal((shadow.slice(guard.index).match(/roomPenumbra\(/g) ?? []).length, low.length);
+assert.equal(MAJOR_BLOCKERS.length - low.length, 1);
+for (const box of low) {
+  const [x, , z] = box.centre;
+  for (const hour of [7, 10, 13, 16, 18]) {
+    const ray = solarDirection(hour);
+    if (ray[1] > 0) assert.deepEqual(boxPenumbra([x, limit, z], ray, box), [1, 0]);
+  }
+}
 
 const { data, info } = await sharp(bytes).raw().toBuffer({ resolveWithObject: true });
 assert.deepEqual([info.width, info.height, info.channels], [256, 1024, 3]);

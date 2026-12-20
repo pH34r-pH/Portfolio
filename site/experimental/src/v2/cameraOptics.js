@@ -45,6 +45,13 @@ export function scatterFraction(scatter, ring) {
   return Math.min(OPTICS.scatterMax, Math.max(0, scatter + Math.max(0, ring) * OPTICS.ringScatter));
 }
 
+// Bake the aperture points when building the shader. The two sensor
+// profiles share the same first six angles and use different radial scales.
+const aperturePoints = Array.from({ length: 9 }, (_, i) => {
+  const phase = i * 2.399963 + 0.21, r = Math.sqrt(i + 0.5);
+  return `vec2(${(r * Math.cos(phase)).toFixed(9)}, ${(r * Math.sin(phase)).toFixed(9)})`;
+});
+
 export const opticsGLSL = /* glsl */ `
 uniform float uFocusDist;
 uniform float uAperture;
@@ -58,13 +65,12 @@ const vec3 LUMA = vec3(.2126, .7152, .0722);
 
 // Lateral colour grows toward the corners and stays below half a pixel in
 // normal viewing. The area-filtered base is retained.
-vec3 lateralColor(vec3 col, vec2 uv, vec2 centered) {
+vec3 lateralColor(vec3 col, vec2 uv, vec2 centered, vec2 centerRB) {
   vec2 q = 2. * centered;
   float rn = length(q) * .70710678;
   float magnitude = uLensCA * pow(rn, ${OPTICS.caExponent.toFixed(1)});
   if (magnitude < .03) return col;
   vec2 offset = q / max(length(q), 1e-4) * magnitude / uRaster;
-  vec2 centerRB = texture(uSceneTex, uv).rb;
   col.rb += ${OPTICS.caBlend} * (vec2(texture(uSceneTex, uv + offset).r, texture(uSceneTex, uv - offset).b) - centerRB);
   return col;
 }
@@ -79,14 +85,14 @@ float defocusRadius(float z) {
 }
 
 vec3 defocusBlend(vec3 col, vec2 uv, float z, float radius) {
+  const vec2 points[9] = vec2[9](${aperturePoints.join(', ')});
   vec3 sum = col;
   float weight = 1.;
   int taps = uMobile > .5 ? 6 : 9;
+  vec2 spacing = (radius * inversesqrt(float(taps))) / uRaster;
   for (int i = 0; i < 9; i++) {
     if (i >= taps) break;
-    float phase = float(i) * 2.399963 + .21;
-    float r = radius * sqrt((float(i) + .5) / float(taps));
-    vec2 at = uv + vec2(cos(phase), sin(phase)) * r / uRaster;
+    vec2 at = uv + points[i] * spacing;
     float neighbor = linearizeDepth(texture(uDepthTex, at).r);
     // Don't drag the skyline over foreground edges or leave dark halos.
     float w = 1. - smoothstep(.065, .24, abs(neighbor - z) / max(z, .3));

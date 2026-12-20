@@ -7,8 +7,9 @@ import { writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import * as THREE from 'three';
+import { createZabutonMesh } from '../site/experimental/src/v2/zabuton.js';
 import {
-  REFLECTANCE, SUN_SAMPLES, blockerCorners, luminance, majorSunShadow, solarDirection, windowSun,
+  BLOCKERS, REFLECTANCE, SUN_SAMPLES, blockerCorners, luminance, majorSunShadow, solarDirection, windowSun,
 } from '../site/experimental/src/v2/roomGeometrySpec.js';
 
 const n = 256,
@@ -25,6 +26,30 @@ function box(x, y, z, w, h, d, yaw = 0) {
   solids.push(blockerCorners(entry));
 }
 
+// Sample support points of the actual rolled hem, shoulders and underside.
+// A box here leaves a rectangular black patch under each rounded seat.
+function cushion(entry) {
+  const large = entry.id === 'zabuton';
+  const { centre: [x, , z], yaw } = entry;
+  const mesh = createZabutonMesh(...(large ? [.56, .075, .52] : [.42, .062, .4]), new THREE.MeshPhysicalMaterial());
+  mesh.rotation.y = yaw;
+  mesh.position.set(x, -mesh.geometry.boundingBox.min.y, z);
+  mesh.updateMatrix();
+  const { position } = mesh.geometry.attributes;
+  const vertices = Array.from({length: position.count}, (_, i) =>
+    new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(mesh.matrix));
+  const hull = new Set();
+  for (const rise of [-8, -1, 0, 1, 8]) {
+    for (let i = 0; i < 18; i++) {
+      const a = i * PI / 9;
+      const d = new THREE.Vector3(cos(a), rise, sin(a));
+      hull.add(vertices.reduce((best, p) => p.dot(d) > best.dot(d) ? p : best));
+    }
+  }
+  boxes.push(entry);
+  solids.push(Array.from(hull, p => p.toArray()));
+}
+
 function furniture() {
   box(0, 0.396, -0.58, 1.55, 0.048, 0.82);
   box(0, 0.2, -0.911, 0.62, 0.284, 0.038);
@@ -35,18 +60,13 @@ function furniture() {
     box(x, 0.196, -0.58, 0.444, 0.352, 0.74);
     box(x, 0.018, -0.58, 0.48, 0.036, 0.78);
   }
-  box(0, 0.045, 0.14, 0.51, 0.09, 0.47, 0.04);
+  for (const entry of BLOCKERS) {
+    if (entry.id === 'zabuton' || entry.id.startsWith('cushion-')) cushion(entry);
+  }
   box(1.66, 1.258, -1.12, 0.3, 2.444, 1.12);
   for (const z of [-1.662, -0.578]) box(1.66, 0.025, z, 0.3, 0.05, 0.036);
   box(0.72, 0.19, 1.12, 1.044, 0.38, 1.044);
   box(0.72, 0.066, 1.12, 1.19, 0.132, 1.19);
-  for (const [x, z, yaw] of [
-    [0.1, 1.12, 0.14],
-    [0.74, 0.52, 0.05],
-    [1.3, 1.16, -0.12],
-  ]) {
-    box(x, 0.035, z, 0.43, 0.07, 0.4, yaw);
-  }
   box(-1.815, 1.34, 0.92, 0.028, 0.68, 0.54);
   box(-1.58, 0.696, 0.209, 0.22, 0.36, 0.24, 0.44 * PI);
   box(-1.58, 0.018, 0.209, 0.26, 0.018, 0.28, 0.44 * PI);

@@ -2,17 +2,25 @@
 // These are representative blocks lost in airlight, not surveyed addresses.
 // Evaluate only in the horizon strip. No depth buffer or clip-range penalty.
 export const distanceEffects = /* glsl */ `
-bool horizonRow(vec3 ray, float distanceM, float pitch, out vec3 color) {
-  float angle = atan(ray.x,-ray.z);
-  vec2 tangent = vec2(cos(angle),sin(angle));
-  float x = (angle*distanceM+dot(cameraPosition.xz,tangent))/pitch;
+bool horizonRow(vec4 viewArc, float distanceM, float pitch, out vec3 color) {
+  float x = (viewArc.x*distanceM+viewArc.y)/pitch;
   float seed = airNoise(vec2(floor(x),distanceM*.00191));
   float band = airNoise(vec2(.085*x, .0006*distanceM));
   float height = 24. + seed*55. + 124.*pow(seed,10.) + 48.*(band-.5);
-  float y = ray.y*distanceM+cameraPosition.y-EYE.y+102.;
+  float y = viewArc.z*distanceM+cameraPosition.y-EYE.y+102.;
   if (y>height || y<0.) return false;
-  float pane = airNoise(floor(vec2(x*6.,y*.27)));
-  float light = smoothstep(.69,.96,pane)*(.4+.61*seed);
+  // Blend a resolved floor into its mean before one pixel crosses a
+  // whole storey. The mean lit fraction is the integral of the lamp
+  // threshold over a uniform pane seed, 1 - (.69 + .96) / 2.
+  float floors = viewArc.w*distanceM*.27;
+  float pane = .5, light = .175;
+  if (floors<1.) {
+    float v = airNoise(floor(vec2(x*6.,y*.27)));
+    float detail = 1.-smoothstep(.35,1.,floors);
+    pane = mix(pane,v,detail);
+    light = mix(light,smoothstep(.69,.96,v),detail);
+  }
+  light *= .4+.61*seed;
   vec3 wall = vec3(.125,.147,.17)*(.48+.85*seed+.56*pane);
   vec3 night = vec3(.007,.014,.031)+light*vec3(.24,.155,.091);
   color = mix(night,wall,uDay*(1.-.64*uTwilight));
@@ -20,12 +28,16 @@ bool horizonRow(vec3 ray, float distanceM, float pitch, out vec3 color) {
 }
 
 void distantBlocks(vec3 ray, inout float rangeM, inout float sky, inout vec3 wall) {
+  float pixel = fwidth(ray.y);
   if (rangeM<2070. || ray.y>.06 || ray.y<-.051) return;
+  // All rows see the same angular footprint, including in the probe.
+  vec2 tangent = normalize(vec2(-ray.z,ray.x));
+  vec4 viewArc = vec4(atan(ray.x,-ray.z),dot(cameraPosition.xz,tangent),ray.y,pixel);
   vec3 row;
-  if (horizonRow(ray,2070.,36.,row)) rangeM = 2070.;
-  else if (rangeM>3260. && horizonRow(ray,3260.,31.,row)) rangeM = 3260.;
-  else if (sky==1. && horizonRow(ray,6100.,47.,row)) rangeM = 6100.;
-  else if (sky==1. && horizonRow(ray,11800.,48.,row)) rangeM = 11800.;
+  if (horizonRow(viewArc,2070.,36.,row)) rangeM = 2070.;
+  else if (rangeM>3260. && horizonRow(viewArc,3260.,31.,row)) rangeM = 3260.;
+  else if (sky==1. && horizonRow(viewArc,6100.,47.,row)) rangeM = 6100.;
+  else if (sky==1. && horizonRow(viewArc,11800.,48.,row)) rangeM = 11800.;
   else return;
   sky = 0.;
   wall = row;

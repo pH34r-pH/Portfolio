@@ -137,10 +137,13 @@ function finish(shape, texture) {
     clearcoatRoughness: .16,
   });
   const runoff = mat.userData.runoff = {value:null};
+  // The two renderers share the carving's exact pocket and inclusion fields.
+  mat.userData.mineral = mineralNoise();
+  if (isBasalt) mat.userData.vesicles = texture;
   mat.customProgramCacheKey = () => isBasalt ? 'weir-vesicles' : 'weir-sampan';
   mat.onBeforeCompile = shader => {
     shader.uniforms.uRunoff = runoff;
-    shader.uniforms.uMineral = {value:mineralNoise()};
+    shader.uniforms.uMineral = {value:mat.userData.mineral};
     if (isBasalt) shader.uniforms.uVesicles = {value:texture};
     const attribute = isBasalt ? '' : 'attribute vec3 aCarve;\n';
     const payload = isBasalt ? 'vec3(uv,0.)' : 'aCarve';

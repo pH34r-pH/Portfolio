@@ -119,10 +119,11 @@ vec2 sourcePoint(vec2 p) {
 // The ring output is the mean of the surrounding taps for display sharpening.
 uniform float uPsfSigma;
 uniform float uPsfEdge;
-vec3 sensorBase(vec2 uv, vec2 texel, float r2, out vec3 ring) {
+vec3 sensorBase(vec2 uv, float r2, out vec3 ring, out vec2 centerRB) {
   float sigma = uPsfSigma * (1. + uPsfEdge * smoothstep(.055,.48,r2));
   vec2 h = 1.7 * sigma / uRaster;
   vec3 c = texture(uSceneTex,uv).rgb;
+  centerRB = c.rb;
   vec3 axis = texture(uSceneTex,uv+vec2(h.x,0.)).rgb + texture(uSceneTex,uv-vec2(h.x,0.)).rgb +
               texture(uSceneTex,uv+vec2(0.,h.y)).rgb + texture(uSceneTex,uv-vec2(0.,h.y)).rgb;
   if (uMobile>.5) {

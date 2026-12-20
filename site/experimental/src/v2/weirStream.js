@@ -1,14 +1,15 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { deflect, stoneRoll } from './weirStone.js';
 
-export const LIP = -0.485,
-  HEIGHT = 0.062,
-  WIDTH = 0.039;
+import { LIP, HEIGHT, WIDTH } from './weirFaucet.js';
+export { LIP, HEIGHT, WIDTH };
 const count = 24,
   rows = 82,
   dt = 0.0055;
-const gravity = 9.81,
-  flight = Math.sqrt((2 * (HEIGHT + 0.015)) / gravity);
+// Both axes leave the rectangular outlet at 45 degrees. Solve the
+// ballistic time to the nominal surface for lateral sheet contraction.
+const gravity = 9.81, speedX = .57;
+const flight = (Math.sqrt(speedX**2 + 2*gravity*(HEIGHT+.015))-speedX)/gravity;
 const clamp = THREE.MathUtils.clamp;
 
 // Store the history of the splash in local coordinates so it stays on the
@@ -122,10 +123,10 @@ function trace(path, i, body, time, level, film, draw) {
   const { p, v } = body;
   const across = i / (count - 1) - 0.5;
   const wave = Math.sin(time * 22 + 3.6 * across);
-  const speed = 0.55 + 0.009 * wave;
+  const speed = speedX + 0.009 * wave;
   const z = WIDTH * across;
   p.set(LIP, HEIGHT, z);
-  v.set(speed, 0, 0);
+  v.set(speed, -speed, 0);
   if (draw) path[i * rows].copy(p);
   let touched = false;
   for (let j = 1; j < rows; j++) {

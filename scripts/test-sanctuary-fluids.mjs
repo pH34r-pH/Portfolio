@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../site/assets/vendor/three@0.186.1/three.module.js';
 import { WEIR_Z } from '../site/experimental/src/v2/deskBuilder.js';
 import { createWeirSplashSystem } from '../site/experimental/src/v2/weirSplashPhysics.js';
+import { SurfaceFilm } from '../site/experimental/src/v2/weirSurface.js';
 import { createIncenseDemo } from '../site/experimental/src/v2/incense.js';
 
 function checkConservation(s) {
@@ -44,6 +45,18 @@ function sweep(fps) {
   assert.ok(s.getVolumes().absorbed > 0);
   return agitated.meanDepth;
 }
+
+// Moving away pauses the basin but a damp patch should age, leaving its
+// core long enough to come back and wipe it. No stale ripples at rest.
+const film = new SurfaceFilm();
+film.addSplash(.1, -.62);
+const initialWet = film.sampleWetness(.1, -.62);
+for (let i = 0; i < 20; i++) film.evaporate(.5, true);
+const damp = film.sampleWetness(.1, -.62);
+assert.ok(damp > 0 && damp < initialWet);
+assert.ok(film.waves.height.every(v => v === 0));
+film.evaporate(100, true);
+assert.equal(film.wetActive, false);
 
 const d30 = sweep(30),
   d60 = sweep(60);

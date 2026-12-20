@@ -1,5 +1,6 @@
 import { worktopLight } from './deskVisibility.js';
 import { windowView } from './windowProbe.js';
+import { roomProjection } from './roomReflection.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { DESK_Y, DESK_Z, WEIR_Z } from './deskBuilder.js';
 
@@ -14,6 +15,7 @@ const vertexShader = /* glsl */ `
 
 const fragmentShader = /* glsl */ `
   ${windowView}
+  ${roomProjection}
   uniform sampler2D uWetTex;
   uniform float uDayFactor;
   uniform float uRingLight, uTaskLight;
@@ -47,15 +49,12 @@ const fragmentShader = /* glsl */ `
   // Project the reflected ray onto the real window and hallway planes.
   // Soft edges approximate reflection blur on the uneven stone substrate.
   vec3 roomLight(vec3 p, vec3 ray) {
-    vec2 pane = p.xy + ray.xy * ((1.825 + p.z) / max(.001, -ray.z));
-    float frame = max(abs(pane.x) - 1.76, abs(pane.y - 1.475) - 1.35);
-    float window = (1. - smoothstep(-.1, .1, frame)) * step(.001, -ray.z);
-    window *= mix(.52, 1., smoothstep(0., .09, abs(abs(pane.x) - 1.16)));
+    float window = reflectedPane(p, ray, .042).y;
     vec2 hall = p.zy + ray.zy * ((1.815 - p.x) / max(.001, ray.x));
     float border = max(abs(hall.x - .19) - .58, abs(hall.y - 1.475) - 1.35);
     float frosted = (1. - smoothstep(-.16, .16, border)) * step(.001, ray.x);
     vec3 sky = mix(vec3(.061, .082, .135), vec3(.72, .84, .96), uDayFactor);
-    sky = .38 * sky + 1.35 * cityLight(ray, 1.2);
+    if (window > 0.) sky = .38 * sky + 1.35 * cityLightAt(p, ray, 1.2);
     return vec3(.018, .017, .016) + sky * window + vec3(.31, .36, .42) * frosted;
   }
 

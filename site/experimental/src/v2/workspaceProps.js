@@ -3,6 +3,8 @@ import { createBeveledBox } from './geoUtils.js';
 import { DESK_Y as y } from './deskBuilder.js';
 import { coating } from './hardwareFinish.js';
 import { dielectric } from './surfaceOptics.js';
+import { pencilContact, restPencil } from './pencilRest.js';
+import { pruningSketch } from './pruningSketch.js';
 
 function obj(parent, geometry, mat, x, h, z) {
   const m = new THREE.Mesh(geometry, mat);
@@ -12,7 +14,7 @@ function obj(parent, geometry, mat, x, h, z) {
   return m;
 }
 
-function ruledPage() {
+function ruledPage(sketch = false) {
   const page = document.createElement('canvas');
   page.width = 450;
   page.height = 588;
@@ -36,6 +38,7 @@ function ruledPage() {
     ctx.fillStyle = hole;
     ctx.fillRect(x - 14, 10, 28, 28);
   }
+  if (sketch) pruningSketch(ctx);
   const map = new THREE.CanvasTexture(page);
   map.anisotropy = 4;
   map.colorSpace = THREE.SRGBColorSpace;
@@ -57,6 +60,14 @@ function pageEdges() {
   return map;
 }
 
+function underPencil(shader, { pencilBase, pencilShaft }) {
+  Object.assign(shader.uniforms, { pencilBase, pencilShaft });
+  shader.fragmentShader = pencilContact + shader.fragmentShader.replace(
+    '#include <aomap_fragment>',
+    '#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= pencilLight(surfacePoint);'
+  );
+}
+
 // Wetness is sampled in desk space. The coating stays glossy as the base
 // darkens, so highlights move with the observer even on a stationary puddle.
 function stationeryMaterials(desk, water) {
@@ -67,7 +78,9 @@ function stationeryMaterials(desk, water) {
   });
   const block = paper.clone();
   block.map = pageEdges();
+  const study = paper.clone();
   paper.map = ruledPage();
+  study.map = ruledPage(true);
   const graphite = new THREE.MeshStandardMaterial({ color: 0x41454a, roughness: 0.43, metalness: 0.31 });
   const barrel = new THREE.MeshPhysicalMaterial({
     color: 0x171922, roughness: 0.36, clearcoat: 0.63, clearcoatRoughness: 0.19,
@@ -75,12 +88,13 @@ function stationeryMaterials(desk, water) {
   const cedar = new THREE.MeshStandardMaterial({ color: 0xc0945b, roughness: 0.86, roughnessMap: coating });
   // The slab has its own film overlay. Its granite material also belongs
   // to the dry sliding lid above the trough, which must stay uncoated.
-  for (const material of [desk.woodTrimMat, brassMat, titaniumMat, cover, block, paper, barrel, graphite, cedar]) {
-    const porous = material === paper || material === block || material === cedar;
+  for (const material of [desk.woodTrimMat, brassMat, titaniumMat, cover, block, paper, study, barrel, graphite, cedar]) {
+    const porous = material === paper || material === study || material === block || material === cedar;
     const sealed = material.metalness > .5 || material === barrel;
     const prior = material.onBeforeCompile;
     const key = material.customProgramCacheKey();
-    material.customProgramCacheKey = () => key + '-wet-film-' + (porous ? 'fibre' : sealed ? 'sealed' : 'hide');
+    const finish = porous ? 'fibre' : sealed ? 'sealed' : 'hide';
+    material.customProgramCacheKey = () => key + '-wet-film-' + (material === study ? 'sketch' : finish);
     material.onBeforeCompile = function (shader, renderer) {
       prior.call(this, shader, renderer);
       shader.uniforms.wetFilm = { value: water.wetTex };
@@ -109,16 +123,18 @@ function stationeryMaterials(desk, water) {
         roughnessFactor=mix(roughnessFactor,min(roughnessFactor,${porous ? '.47' : '.18'}),film);`
         );
       if (porous) shader.fragmentShader = dielectric(shader.fragmentShader, 'mix(.016,.023,film)');
+      if (material === study) underPencil(shader, desk.graniteMat.userData.contacts);
     };
   }
-  return { cover, block, paper, barrel, graphite, cedar };
+  return { cover, block, paper, study, barrel, graphite, cedar };
 }
 function addNotepad(group, brassMat, stationery, deskItems) {
-  const { cover, block, paper } = stationery;
+  const { cover, block, paper, study } = stationery;
   // Open leather-bound pad, pages hinged at the rear binding.
   const book = new THREE.Group();
-  book.position.set(0.64, y, -0.675);
-  book.rotation.y = -0.12;
+  book.position.set(0.634, y, -0.662);
+  book.rotation.y = -0.235;
+  book.userData.axis = new THREE.Vector2(Math.cos(book.rotation.y), -Math.sin(book.rotation.y));
   book.userData.kind = 'paper';
   group.add(book);
   deskItems.push(book);
@@ -128,7 +144,7 @@ function addNotepad(group, brassMat, stationery, deskItems) {
   for (let i = 0; i < 6; i++) {
     const geo = new THREE.PlaneGeometry(0.15, 0.196, 6, 20);
     curlPage(geo, i, 2, 0);
-    const page = obj(book, geo, paper, 0, 0.01515 + i * 0.00026, 0);
+    const page = obj(book, geo, i === 5 ? study : paper, 0, 0.01515 + i * 0.00026, 0);
     pages.push(page);
   }
   const rings = new THREE.InstancedMesh(new THREE.TorusGeometry(0.008, 0.00095, 6, 20), brassMat, 7);
@@ -138,21 +154,27 @@ function addNotepad(group, brassMat, stationery, deskItems) {
   }
   rings.castShadow = rings.receiveShadow = true;
   book.add(rings);
-  return pages;
+  return { book, pages };
 }
 // Integrate the tangent of each strip so a page stays the same length
 // as it rises. The top leaves lift first and settle last.
-function curlPage(geometry, index, elapsed, riffle) {
+function curlPage(geometry, index, elapsed, riffle, pin) {
   const { position, uv } = geometry.attributes;
   const rise = THREE.MathUtils.smootherstep(elapsed - (5 - index) * 0.024, 0, 0.33);
   const fall = THREE.MathUtils.smootherstep(elapsed - index * 0.054, 0.38, 0.78);
   const angle = (0.53 + index * 0.09 + 0.105 * Math.sin(riffle)) * rise * (1 - fall);
-  const radius = angle > 0.00001 ? 0.196 / angle : 0;
   for (let i = 0; i < position.count; i++) {
     const t = 1 - uv.getY(i);
-    const corner = (t * uv.getX(i)) ** 5 * (index * 0.00034);
-    position.setY(i, radius * (1 - Math.cos(angle * t)) + corner);
-    position.setZ(i, -0.098 + (radius ? radius * Math.sin(angle * t) : 0.196 * t));
+    const z = -.098 + .196 * t;
+    const hinge = pin ? THREE.MathUtils.clamp(pin(position.getX(i)), -.098, .098) : -.098;
+    const free = Math.max(0, z - hinge);
+    // Keep the bend radius when pinned. Only the free corner flutters
+    // over the pencil, leaving its shaft visible even at a low desk view.
+    const turn = angle * free / .196;
+    const radius = turn > .00001 ? free / turn : 0;
+    const corner = (t * uv.getX(i)) ** 5 * (index * .00034) * THREE.MathUtils.smoothstep(free, 0, .027);
+    position.setY(i, radius * (1 - Math.cos(turn)) + corner);
+    position.setZ(i, radius ? hinge + radius * Math.sin(turn) : z);
   }
   position.needsUpdate = true;
   geometry.computeVertexNormals();
@@ -160,7 +182,6 @@ function curlPage(geometry, index, elapsed, riffle) {
 
 function addPencil(group, brassMat, { barrel, graphite, cedar }, deskItems) {
   const pencil = new THREE.Group();
-  pencil.position.set(0.601, y + 0.0055, -0.491);
   pencil.userData.kind = 'pencil';
   group.add(pencil);
   deskItems.push(pencil);
@@ -307,44 +328,35 @@ export function addDeskProps(desk, water) {
   const { group, brassMat, graniteMat } = desk;
   const deskItems = [];
   const stationery = stationeryMaterials(desk, water);
-  const pages = addNotepad(group, brassMat, stationery, deskItems);
+  const { book, pages } = addNotepad(group, brassMat, stationery, deskItems);
   const pencil = addPencil(group, brassMat, stationery, deskItems);
-  graniteMat.userData.contacts.pencilBase.value = pencil.position;
+  const rest = restPencil(pencil, book, graniteMat.userData.contacts);
   const tea = addCup(group);
   let shadowRevision = 0;
-  let riffle = 0,
-    elapsed = 2,
-    roll = 0;
-  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -y);
-  const point = new THREE.Vector3();
-  function interact(kind, ray, dx = 0) {
+  let riffle = 0, elapsed = 2;
+  function interact(kind, ray, dx) {
     if (kind === 'paper') {
       if (elapsed > 1.05) {
         tea.tap();
         elapsed = 0;
         riffle = 0;
       }
-      riffle = Math.min(Math.PI / 2, riffle + Math.abs(dx) * 0.018);
+      riffle = Math.min(Math.PI / 2, riffle + Math.abs(dx ?? 0) * 0.018);
       return;
     }
-    if (!ray.intersectPlane(plane, point)) return;
-    const x = THREE.MathUtils.clamp(point.x, -0.672, 0.672);
-    const z = THREE.MathUtils.clamp(point.z, -0.552, -0.418);
-    if (!dx) tea.tap();
-    roll += (z - pencil.position.z) / 0.005;
-    pencil.position.set(x, y + 0.0055, z);
+    if (dx === undefined) tea.tap();
+    rest.move(ray, dx === undefined);
     shadowRevision++;
   }
   function update(dt) {
     tea.step(dt);
-    pencil.rotation.x = roll;
     if (elapsed > 1.1) return;
     elapsed += dt;
     shadowRevision++;
-    for (const [i, page] of pages.entries()) curlPage(page.geometry, i, elapsed, riffle);
+    for (const [i, page] of pages.entries()) curlPage(page.geometry, i, elapsed, riffle, rest.pin);
   }
   return {
-    deskItems, interact, update,
+    deskItems, interact, update, savePencil: rest.save,
     get shadowRevision() {
       return shadowRevision;
     },

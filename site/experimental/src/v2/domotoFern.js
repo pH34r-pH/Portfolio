@@ -3,6 +3,7 @@
 // The pale front blade bends toward the viewer. The older ones behind it
 // are seen almost edge-on, with irregularly spaced, drooping pinnae.
 import * as THREE from 'three';
+import { foliageCells } from './foliageCells.js';
 
 const { PI, sin, cos, abs } = Math;
 const { lerp, smoothstep } = THREE.MathUtils;
@@ -123,22 +124,22 @@ function pinna(geo, node, leaf, random) {
   const { sign, length, width, age, hue, lead } = leaf;
   const axis = side.clone().multiplyScalar(sign).addScaledVector(tangent, lead).normalize();
   const across = normal.clone().cross(axis);
-  const curl = 0.18 + 0.124 * random();
-  const warp = (random() - 0.46) * 0.34;
-  const twist = (random() - 0.5) * 0.97;
+  const curl = 0.13 + 0.212 * random();
+  const warp = (random() - 0.46) * 0.47;
+  const twist = (random() - 0.5) * 1.21;
   const burn = age > 0.65 && random() < 0.16;
   const damage = burn || (age > 0.55 && random() < 0.08);
   const browning = [0.168, 0.081, 0.019];
   let prev;
   for (let j = 0; j <= 10; j++) {
-    const u = j / 10;
+    const u = .5 - .5 * cos(PI * j / 10);
     const arch = sin(PI * u);
     const center = base
       .clone()
       .addScaledVector(axis, length * u)
       .addScaledVector(normal, length * (0.077 * arch + u * (0.34 * (1 - age) - curl * u)))
       .addScaledVector(across, length * warp * u * (1 - u));
-    const broad = width * (0.043 + 0.974 * arch ** 0.61) * (1.14 - 0.38 * u);
+    const broad = width * (.032 + .91 * arch ** .53) * (1.21 - .49 * u);
     const tinting = hue.map((c, i) => lerp(c, browning[i], burn ? smoothstep(u, 0.72, 0.92) : 0));
     const row = [];
     const basis = { normal, axis, across, twist, broad, age };
@@ -146,14 +147,18 @@ function pinna(geo, node, leaf, random) {
       const edge = abs(s);
       const toothed = s < 0 ? j % 2 === 0 : j % 2 === 1;
       const bite = damage && s < 0 && j === 7 ? 0.79 : 1;
-      const w = broad * s * (1 + 0.13 * s * sign) * (edge === 1 ? (toothed ? 1 : 0.76) * bite : 1);
+      // Stagger the sinus and points of each margin. The centre vein
+      // continues through them, so a bite never kinks the spine.
+      const wave = sin(11.5*u + 3*s + 19*twist);
+      const tooth = toothed ? 1.02+.08*wave : .91+.05*wave;
+      const w = broad * s * (1 + .09 * s * sign) * (edge === 1 ? tooth * bite : 1);
       const p = center
         .clone()
         .addScaledVector(across, w)
-        .addScaledVector(axis, toothed ? edge * 0.16 * broad : 0)
-        .addScaledVector(normal, w * twist * u + broad * (0.15 * (1 - edge) + 0.085 * edge ** 2))
-        .addScaledVector(normal, arch * edge * broad * (0.084 * sin(20 * u + 3 * sign + s) - 0.038));
-      const vein = s === 0 ? 1.12 : 0.91 + 0.16 * random();
+        .addScaledVector(axis, edge**2 * broad * (.044*wave + (toothed ? .079 : -.035)))
+        .addScaledVector(normal, w * twist * u + broad * (.16 * (1 - edge) + .12 * edge ** 2))
+        .addScaledVector(normal, arch * edge * broad * (.11 * wave - .08));
+      const vein = s === 0 ? 1.04 : .85 + .22 * random();
       const pigment = tint(tinting, vein * (0.66 + 0.33 * u + 0.14 * arch));
       appendSection(geo, row, p, basis, pigment, u, s);
     }
@@ -266,46 +271,43 @@ const throughBlade = /* glsl */ `
 // A fan of secondary veins divides partway to each tooth. Suppress
 // relief below the pixel footprint but retain the sheet's optical depth.
 const bladeGrain = /* glsl */ `
-  float blade = step(.5,bladeUV.x);
-  float span = abs(bladeUV.y), axis = bladeUV.x-1.;
-  float phase = (axis-.087*span-.064*span*span)*5.6+.08*bladeUV.y;
-  float fork = smoothstep(.36,.92,span);
-  float split = abs(fract(phase)-.5);
-  float veins = 1.-smoothstep(.012,.09,abs(split-.17*fork));
-  float midrib = 1.-smoothstep(.01,.095,span);
-  float ribHeight = smoothstep(.0,.07,axis)*(1.-smoothstep(.74,.98,axis))*(midrib+.57*veins);
-  float resolved = 1.-smoothstep(.27,.74,fwidth(phase)+.32*fwidth(span));
-  float rib = resolved * ribHeight;
-  float rim = blade * smoothstep(.77,1.,span);
-  float underside = blade * (gl_FrontFacing ? 0. : 1.);
-  diffuseColor.rgb *= 1.+vec3(.39,.21,-.04)*rib + vec3(.09,.03,.18)*underside;
-  diffuseColor.rgb *= 1.-.13*rim;
-  // Denser veins shield the far side. The thinner outer membrane and
-  // young pale pinnae transmit more, with no alpha blending or depth loss.
-  float youth = smoothstep(.06,.27,diffuseColor.g);
-  fernPass = blade * (.17+.095*youth+.05*rim) * max(.21,1.-.71*rib);
+  float blade=step(.5,bladeUV.x);
+  float axis=bladeUV.x-1., span=abs(bladeUV.y);
+  float mottled=leafNoise(bladeSpace.xy*684.+bladeSpace.z*381.)-.5;
+  float phase=(axis-.078*span-.082*span*span)*5.6+.12*bladeUV.y+.064*mottled;
+  float fork=smoothstep(.27,.96,span);
+  float branch=abs(abs(fract(phase)-.5)-.185*fork);
+  float px=fwidth(phase)+.27*fwidth(span);
+  float resolved=(1.-smoothstep(.24,.67,px))*blade;
+  float veins=(1.-smoothstep(.005,.084+px*.33,branch))*(1.-.54*span);
+  float costa=(1.-smoothstep(.012,.11-.067*axis,span))*(1.-smoothstep(.76,.98,axis));
+  float rib=costa+.51*veins;
+  float rim=smoothstep(.76,1.,span);
+  float pores=(leafNoise(bladeSpace.xz*6750.+bladeSpace.y*3720.)-.5)*(1.-smoothstep(.021,.12,px));
+  float underside=blade*(gl_FrontFacing ? 0. : 1.);
+  float relief=resolved*(rib+.17*pores+.29*mottled);
+  vec3 pigmentShift=vec3(.46,.28,.06)*rib+.32*mottled+.37*pores-.12*rim;
+  float youth=smoothstep(.06,.27,diffuseColor.g);
+  diffuseColor.rgb*=1.+resolved*pigmentShift+vec3(.09,.03,.18)*underside;
+  fernPass=blade*(.17+.095*youth+.05*rim)*max(.21,1.-.71*resolved*rib);
 `;
 
 const bladeRelief = /* glsl */ `
-  vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
-  vec3 sx = cross(dy,normal), sy = cross(normal,dx);
-  float jac = dot(dx,sx);
-  vec3 slope = resolved * (sx*dFdx(ribHeight)+sy*dFdy(ribHeight));
-  normal = normalize(normal-sign(jac)*slope*.000029/max(1.e-12,abs(jac)));
-  roughnessFactor = mix(roughnessFactor,.47+.11*underside+.08*rim+.047*rib,blade);
+  normal=leafBump(normal,-vViewPosition,relief*.000034);
+  roughnessFactor=mix(roughnessFactor,.46+.08*rim+.08*rib+.15*mottled+.06*underside,blade);
 `;
 
 export function fernMaterial(mesh) {
   mesh.material.onBeforeCompile = (shader) => {
     shader.vertexShader =
-      'varying vec2 bladeUV;\n' +
-      shader.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nbladeUV=uv;');
+      'varying vec2 bladeUV; varying vec3 bladeSpace;\n' +
+      shader.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nbladeUV=uv; bladeSpace=position;');
     shader.fragmentShader =
-      'varying vec2 bladeUV;\n' +
+      'varying vec2 bladeUV; varying vec3 bladeSpace;\n' +
       shader.fragmentShader
         .replace(
           '#include <lights_physical_pars_fragment>',
-          '#include <lights_physical_pars_fragment>\n' + throughBlade
+          '#include <lights_physical_pars_fragment>\n' + throughBlade + foliageCells
         )
         .replace('#include <color_fragment>', '#include <color_fragment>\n' + bladeGrain)
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + bladeRelief)

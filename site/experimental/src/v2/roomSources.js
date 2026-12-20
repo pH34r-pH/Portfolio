@@ -1,12 +1,49 @@
-import { microRelief } from './microRelief.js';
+import { activeLighting, microRelief } from './microRelief.js';
 import { PHOTOMETRY } from './sourceBalance.js';
-import { HALL, LAMP, OIL, windowSunGLSL, majorShadowGLSL, hallAreaGLSL } from './roomGeometrySpec.js';
+import { HALL, LAMP, OIL, majorShadowGLSL, hallAreaGLSL } from './roomGeometrySpec.js';
+import { sunAperture } from './skylineLight.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 // Project the solar disk through both faces of the steel frame. The half-angle
 // is 0.266 degrees. Grazing incidence stretches the disk across the window.
 // Generated from roomGeometrySpec.js, so the bakes and dust share the frame.
-export const sunAperture = windowSunGLSL();
+export { sunAperture };
+
+// PBR pieces assembled after the static room (casework, tripod and speaker).
+// Some share metal or wood with the desktop projector. Resolve that once
+// at compile time, including materials whose light loop is already expanded.
+export function shadeOfficeExtras(...roots) {
+  const seen = new Set();
+  function attach(mat) {
+    if (!mat?.isMeshStandardMaterial || seen.has(mat)) return;
+    seen.add(mat);
+    const prior = mat.onBeforeCompile, key = mat.customProgramCacheKey();
+    mat.onBeforeCompile = function (shader, renderer) {
+      prior.call(this, shader, renderer);
+      if (shader.fragmentShader.includes('float windowSun(')) return;
+      // Resolve the slab over the cushion even when its geometry is
+      // culled from the mobile shadow pass. Keep the custom light loop
+      // on the casework, which has its own visibility inside the recess.
+      const include = '#include <lights_fragment_begin>';
+      if (shader.fragmentShader.includes(include)) {
+        shader.fragmentShader = sunAperture + common + shader.fragmentShader.replace(include, day);
+        return;
+      }
+      shader.fragmentShader = sunAperture + shader.fragmentShader.replace(sunlight, `${sunlight}
+          #if UNROLLED_LOOP_INDEX == 0
+            directLight.color *= windowSun(cameraPosition - vViewPosition * mat3(viewMatrix),
+              directLight.direction * mat3(viewMatrix));
+          #endif
+        `);
+    };
+    mat.customProgramCacheKey = () => key + '-sunlit';
+    mat.needsUpdate = true;
+  }
+  for (const root of roots) root.traverse(({ material }) => {
+    if (Array.isArray(material)) material.forEach(attach);
+    else attach(material);
+  });
+}
 
 const glsl = (v) => {
   const s = Number(v).toPrecision(7);
@@ -39,14 +76,6 @@ function insertBefore(source, after, anchor, text) {
   if (from < 0 || at < 0) throw new Error('Room lighting anchor missing: ' + anchor);
   return source.slice(0, at) + text + source.slice(at);
 }
-// Insert `text` after the statement that starts with `anchor`.
-function closeAfterStatement(source, after, anchor, text) {
-  const from = source.indexOf(after);
-  const at = source.indexOf(anchor, from);
-  const end = at < 0 ? -1 : source.indexOf(');', at);
-  if (from < 0 || end < 0) throw new Error('Room lighting anchor missing: ' + anchor);
-  return source.slice(0, end + 2) + text + source.slice(end + 2);
-}
 function replaceOnce(source, anchor, text) {
   if (!source.includes(anchor)) throw new Error('Room lighting anchor missing: ' + anchor);
   return source.replace(anchor, text);
@@ -58,29 +87,37 @@ function replaceOnce(source, anchor, text) {
 // map. Elsewhere the map keeps every moving contact (dials, pencil,
 // drawers, cloth, incense, weir) crisp.
 // Three unrolls the light loops by pasting the body once per light with no
-// enclosing braces. Open a block after the directional light's info and
-// close it after RE_Direct, so these declarations stay local to each light
-// (the sun and the lightning flash are both directional).
+// enclosing braces. Scope each test to the pixels that see the window.
 let day = replaceOnce(
   THREE.ShaderChunk.lights_fragment_begin,
   sunlight,
   `${sunlight}
-  {
+  #if UNROLLED_LOOP_INDEX == 0
   directLight.color *= windowSun(cameraPosition - vViewPosition * mat3(viewMatrix),
     directLight.direction * mat3(viewMatrix));
-  vec3 roomSunOpen = directLight.color;
-  vec2 roomMajor = majorSunShadow(cameraPosition - vViewPosition * mat3(viewMatrix),
-    directLight.direction * mat3(viewMatrix));`
+  #else
+  directLight.color *= windowFrameSun(cameraPosition - vViewPosition * mat3(viewMatrix),
+    directLight.direction * mat3(viewMatrix));
+  #endif
+  if (directLight.color != vec3(0.)) {
+    vec3 roomSunOpen = directLight.color;
+    vec2 roomMajor = majorSunShadow(cameraPosition - vViewPosition * mat3(viewMatrix),
+      directLight.direction * mat3(viewMatrix));`
 );
 day = insertBefore(
   day,
   'vec2 roomMajor',
   'RE_Direct(',
   `directLight.color = mix(directLight.color, roomSunOpen * roomMajor.x, roomMajor.y);
-		`
+  }
+  `
 );
-day = closeAfterStatement(day, 'vec2 roomMajor', 'RE_Direct(', `
-  }`);
+// An analytic shadow with full weight already replaces the complete PCF
+// result. The same applies to the stationary diffuser on covered surfaces.
+day = replaceOnce(day, 'receiveShadow ) ? getShadow( directionalShadowMap',
+  'receiveShadow && roomMajor.y < 1. ) ? getShadow( directionalShadowMap');
+day = replaceOnce(day, 'receiveShadow ) ? getShadow( spotShadowMap',
+  'receiveShadow && spotLightShadow.shadowIntensity > 0. ) ? getShadow( spotShadowMap');
 
 // The frosted hallway is an extended rectangle, not a spot. Its radiance
 // is the hall intensity (plus the former floor spill) over the pane area,
@@ -99,12 +136,10 @@ day = replaceOnce(
     }
     // room-hall-end`
 );
-day = replaceOnce(
-  day,
-  point,
-  `${point}
-    if (roomSource(pointLight.position,${vec3(HALL.spill)})) directLight.color *= 0.;`
-);
+// The extended pane already includes the hallway spill. Suppress that
+// point source before even computing attenuation on room receivers.
+day = replaceOnce(activeLighting(day), 'if (pointLight.color != vec3(0.))',
+  `if (pointLight.color != vec3(0.) && !roomSource(pointLight.position,${vec3(HALL.spill)}))`);
 
 // A single atlas holds three masks per plane and one RGB row for projected
 // sky irradiance. Sample by the contact UVs, clamped inside each island.
@@ -132,7 +167,6 @@ const emitters = day
   .replace(
     point,
     `${point}
-    if (roomSource(pointLight.position,${vec3(HALL.spill)})) directLight.color *= roomLight.r;
     if (roomSource(pointLight.position,${vec3(OIL.position)})) directLight.color *= roomLight.b;`
   );
 
@@ -176,7 +210,9 @@ function plane(shader, uniforms, row) {
   // residual environment, the Cycles bounce and contact visibility once.
   const sky = /* glsl */ `
     float windowFlux = texture2D(roomSources,vec2(roomUV.x,(roomUV.y+3.)*.25))[${row}];
-    vec3 roomWindowIrradiance = roomReady * sourceColor(vec4(0.,windowFlux * power.g,0.,0.));
+    vec3 roomWindowIrradiance = roomReady * windowFlux * cityDiffuse(
+      cameraPosition - vViewPosition * mat3(viewMatrix), inverseTransformDirection(normal, viewMatrix),
+      uWindowMap, cityFocal);
     #define ROOM_WINDOW_TERM
   `;
   shader.fragmentShader =

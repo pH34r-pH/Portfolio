@@ -23,6 +23,16 @@ void main() {
 }
 `;
 
+// Both AO tap counts repeat the same three radii on the opposite side
+// of the disk. Rotate a half-kernel per pixel and reuse each offset twice.
+function contactKernel(taps) {
+  return Array.from({ length: taps / 2 }, (_, i) => {
+    const a = i * 2 * Math.PI / taps, r = [1, 0.6, 0.32][i % 3];
+    const offset = `vec2(${(r * Math.cos(a)).toFixed(9)}, ${(r * Math.sin(a)).toFixed(9)})`;
+    return `    occ += contactPair(uv, centerZ, disk * ${offset});`;
+  }).join('\n');
+}
+
 const POST_FS = /* glsl */ `
 precision highp float;
 in vec2 imageUV;
@@ -65,36 +75,58 @@ float hashGrain(vec2 p) {
 }
 
 // Contact occlusion in the room only.
+float contactTap(vec2 uv, float centerZ) {
+  float dz = centerZ - linearizeDepth(texture(uDepthTex, clamp(uv, .002, .998)).r);
+  return smoothstep(.004, .052, dz) * (1. - smoothstep(.02, .24, abs(dz)));
+}
+float contactPair(vec2 uv, float centerZ, vec2 offset) {
+  return contactTap(uv + offset, centerZ) + contactTap(uv - offset, centerZ);
+}
 float computeContactAO(vec2 uv, float centerZ, vec2 texel) {
   if (centerZ > 5.2 || uResidualAo <= 0.001) return 1.0; // Skip distant city sky/towers
   float occ = 0.0;
   float radiusPx = clamp(22.0 / max(centerZ, 0.55), 5.0, 24.0);
   float rot = hashGrain(gl_FragCoord.xy) * 6.28318;
   float cR = cos(rot), sR = sin(rot);
-  mat2 spin = mat2(cR, -sR, sR, cR);
-  int tapCount = (uMobile > 0.5) ? 6 : 12;
-  float angStep = (uMobile > 0.5) ? 1.0471975 : 0.5235988;
-
-  for (int i = 0; i < 12; i++) {
-    if (i >= tapCount) break;
-    float a = float(i) * angStep;
-    vec2 dir = spin * vec2(cos(a), sin(a));
-    float stepScale = (i % 3 == 0) ? 1.0 : ((i % 3 == 1) ? 0.60 : 0.32);
-    vec2 suv = clamp(uv + dir * texel * radiusPx * stepScale, 0.002, 0.998);
-    float sz = linearizeDepth(texture(uDepthTex, suv).r);
-    float dz = centerZ - sz;
-    float rangeW = 1.0 - smoothstep(0.02, 0.24, abs(dz));
-    occ += smoothstep(0.004, 0.052, dz) * rangeW;
+  vec2 stepUV = texel * radiusPx;
+  mat2 disk = mat2(vec2(cR, -sR) * stepUV, vec2(sR, cR) * stepUV);
+  if (uMobile > .5) {
+${contactKernel(6)}
+    occ /= 6.;
+  } else {
+${contactKernel(12)}
+    occ /= 12.;
   }
-  return 1.0 - clamp((occ / float(tapCount)) * 0.64, 0.0, 0.54) * clamp(uResidualAo, 0.0, 1.0);
+  return 1.0 - clamp(occ * 0.64, 0.0, 0.54) * clamp(uResidualAo, 0.0, 1.0);
+}
+
+// The clean GL feed bypasses the temporal lens. Follow the luminance
+// gradient tangent for sloping edges and retain the full-rate texture.
+vec3 edgeSample(vec2 uv) {
+  vec2 px=1./uResolution;
+  vec2 d=px*vec2(.75,-.75);
+  vec3 base=texture(uSceneTex,uv).rgb;
+  vec3 y=vec3(.2126,.7152,.0722)*uAutoExposure;
+  vec4 t=vec4(dot(y,texture(uSceneTex,uv+d.yy).rgb),dot(y,texture(uSceneTex,uv+d.xy).rgb),
+              dot(y,texture(uSceneTex,uv+d.yx).rgb),dot(y,texture(uSceneTex,uv+d.xx).rgb));
+  t=1./(1.+t);
+  vec2 axis=vec2(t.x+t.y-t.z-t.w,t.x+t.z-t.y-t.w);
+  float energy=dot(axis,axis);
+  if(energy<.002) return base;
+  vec2 v=.67*px*axis*inversesqrt(energy);
+  vec3 a=texture(uSceneTex,uv+v).rgb;
+  vec3 b=texture(uSceneTex,uv-v).rgb;
+  float wa=1./(1.+dot(a,y)),wb=1./(1.+dot(b,y));
+  return mix(base,(a*wa+b*wb)/(wa+wb),.76*smoothstep(.002,.045,energy));
 }
 
 // Scene-linear light that reaches the sensor before exposure, per channel.
 vec3 opticalPath(vec2 vUv, vec2 centered, float r2, float z, float rawDepth, out vec3 ring) {
   vec2 texel = 1.0 / uResolution;
-  vec3 col = sensorBase(vUv, texel, r2, ring);
+  vec2 centerRB;
+  vec3 col = sensorBase(vUv, r2, ring, centerRB);
   if (uSubjectExposure > 0.) col = exposeSubject(col, vUv, z);
-  col = max(vec3(0.), lateralColor(col, vUv, centered));
+  col = max(vec3(0.), lateralColor(col, vUv, centered, centerRB));
   float radius = defocusRadius(z);
   if (radius > .44) {
     col = defocusBlend(col, vUv, z, radius);
@@ -117,8 +149,15 @@ void main() {
   float rawDepth = texture(uDepthTex, vUv).r;
   float z = linearizeDepth(rawDepth);
 
+  // For native room presentation the linear reference is transported
+  // in log space. The room fragment shader applies the display response.
+  if (uClean > 1.5) {
+    vec3 sensor = agxLog(texture(uSceneTex,vUv).rgb*uAutoExposure);
+    fragColor = vec4(sensor+(hashGrain(gl_FragCoord.xy)-.5)/255.,1.);
+    return;
+  }
   if (uClean > .5) {
-    vec3 direct = texture(uSceneTex, vUv).rgb * computeContactAO(vUv, z, 1.0 / uResolution);
+    vec3 direct = edgeSample(vUv) * computeContactAO(vUv, z, 1.0 / uResolution);
     fragColor = vec4(agxToneMap(direct * uAutoExposure), 1.);
     return;
   }

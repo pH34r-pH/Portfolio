@@ -44,23 +44,39 @@ export function downsample2(image, width, height) {
 
 const VERTEX = 'varying vec2 screen; void main(){screen=uv;gl_Position=vec4(position.xy,0.,1.);}';
 
-// Four bilinear taps, one per quadrant of the destination texel, average a
-// 4x4 source footprint with tent weights.
+// The first level caps each quadrant separately. Subsequent exact 2:1
+// reductions can average the four source centres with one bilinear fetch.
 const DOWN = /* glsl */ `
   uniform sampler2D source;
   uniform vec2 quarter;
-  uniform float cap;
+  uniform bool firstLevel, exactHalf, foldBox;
   varying vec2 screen;
   vec3 tap(vec2 uv) {
-    vec3 s = max(texture2D(source, uv).rgb, vec3(0.));
+    vec3 s = texture2D(source, uv).rgb;
+    if (!firstLevel) return s;
+    s = max(s, vec3(0.));
     float l = dot(s, vec3(.2126, .7152, .0722));
-    return s * min(1., cap / max(l, 1e-4));
+    return s * min(1., ${SCATTER.cap.toFixed(1)} / max(l, 1e-4));
+  }
+  vec3 reduceAt(vec2 uv) {
+    if (exactHalf) return texture2D(source, uv).rgb;
+    vec2 o = quarter;
+    return .25 * (tap(uv + o) + tap(uv - o) +
+                  tap(uv + vec2(o.x, -o.y)) + tap(uv + vec2(-o.x, o.y)));
   }
   void main() {
-    vec2 o = quarter;
-    vec3 c = .25 * (tap(screen + o) + tap(screen - o) +
-                    tap(screen + vec2(o.x, -o.y)) + tap(screen + vec2(-o.x, o.y)));
-    gl_FragColor = vec4(c, 1.);
+    if (!foldBox) {
+      gl_FragColor = vec4(reduceAt(screen), 1.);
+      return;
+    }
+    // The four half-texel-shifted reads of the original box all have
+    // their interpolation knots on cell corners. Store their mean once
+    // on that grid (one extra row and column), clamping at the boundary.
+    vec2 d = 2. * quarter;
+    vec2 corner = (gl_FragCoord.xy - .5) * 4. * quarter;
+    vec2 lo = max(d, corner - d), hi = min(1. - d, corner + d);
+    vec3 c = reduceAt(lo) + reduceAt(hi) + reduceAt(vec2(lo.x, hi.y)) + reduceAt(vec2(hi.x, lo.y));
+    gl_FragColor = vec4(.25 * c, 1.);
   }
 `;
 
@@ -71,14 +87,10 @@ uniform sampler2D uScatter3;
 uniform vec3 uScatterWeight;
 uniform vec2 uScatterPitch;
 
-// Normalised broad scatter around uv. The coarsest level is smoothed with a
-// small box so its bilinear footprint does not show.
+// Map the coarse cell boundaries to the centres of the stored box averages.
 vec3 scatterField(vec2 uv) {
   vec3 s = uScatterWeight.x * texture(uScatter1, uv).rgb + uScatterWeight.y * texture(uScatter2, uv).rgb;
-  vec2 p = .5 * uScatterPitch;
-  vec3 coarse = .25 * (texture(uScatter3, uv + p).rgb + texture(uScatter3, uv - p).rgb +
-                       texture(uScatter3, uv + vec2(p.x, -p.y)).rgb + texture(uScatter3, uv + vec2(-p.x, p.y)).rgb);
-  return s + uScatterWeight.z * coarse;
+  return s + uScatterWeight.z * texture(uScatter3, uv + (.5 - uv) * uScatterPitch).rgb;
 }
 `;
 
@@ -94,7 +106,9 @@ export function createScatter(uniforms, postCam) {
   const params = {
     source: { value: null },
     quarter: { value: new THREE.Vector2() },
-    cap: { value: SCATTER.cap },
+    firstLevel: { value: true },
+    exactHalf: { value: false },
+    foldBox: { value: false },
   };
   const quad = new THREE.Mesh(
     new THREE.PlaneGeometry(2, 2),
@@ -113,28 +127,23 @@ export function createScatter(uniforms, postCam) {
   uniforms.uScatterWeight = { value: new THREE.Vector3(...SCATTER.weights) };
   uniforms.uScatterPitch = { value: new THREE.Vector2(1, 1) };
 
-  function resize(raster) {
-    level.forEach((rt, i) => {
-      const [w, h] = levelSize([raster.x, raster.y], i);
-      if (rt.width !== w || rt.height !== h) rt.setSize(w, h);
-    });
-    uniforms.uScatterPitch.value.set(1 / level[2].width, 1 / level[2].height);
-  }
-
-  function pass(renderer, source, destination, cap) {
-    params.source.value = source;
-    params.quarter.value.set(0.25 / destination.width, 0.25 / destination.height);
-    params.cap.value = cap;
-    renderer.setRenderTarget(destination);
-    renderer.render(quad, postCam);
-  }
-
   // Run once per exposure, before the post pass that reads the pyramid.
   function render(renderer) {
-    resize(uniforms.uRaster.value);
-    const source = uniforms.uSceneTex.value;
-    pass(renderer, source, level[0], SCATTER.cap);
-    for (let i = 1; i < level.length; i++) pass(renderer, level[i - 1].texture, level[i], 1e6);
+    const { x, y } = uniforms.uRaster.value;
+    for (let i = 0; i < level.length; i++) {
+      const [w, h] = levelSize([x, y], i);
+      const previous = level[i - 1], target = level[i];
+      const corners = i === level.length - 1;
+      target.setSize(corners ? w + 1 : w, corners ? h + 1 : h);
+      params.source.value = previous ? previous.texture : uniforms.uSceneTex.value;
+      params.quarter.value.set(0.25 / w, 0.25 / h);
+      params.firstLevel.value = i === 0;
+      params.exactHalf.value = i > 0 && previous.width === 2 * w && previous.height === 2 * h;
+      params.foldBox.value = corners;
+      renderer.setRenderTarget(target);
+      renderer.render(quad, postCam);
+    }
+    uniforms.uScatterPitch.value.set(1 / level[2].width, 1 / level[2].height);
   }
 
   function release() {
