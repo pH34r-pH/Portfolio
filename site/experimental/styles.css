@@ -1007,6 +1007,8 @@ body {
   min-height:40px; display:flex; align-items:center;justify-content:center;
   backdrop-filter:blur(16px); cursor:pointer
 }
+#btn-tree-edge {position:absolute;top:46px;left:0;gap:6px}
+#btn-tree-edge span {font-size:20px;line-height:1}
 .main-tools summary {list-style:none;letter-spacing:.09em}
 .main-tools summary::-webkit-details-marker {display:none}
 #camera-menu .hud-telemetry {

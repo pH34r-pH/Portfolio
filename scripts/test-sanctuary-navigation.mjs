@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { PerspectiveCamera, Vector3 } from 'three';
+import { PerspectiveCamera, Raycaster, Vector3 } from 'three';
+import { interimRedwood } from '../site/experimental/src/v2/domotoProxy.js';
+import { STAND } from '../site/experimental/src/v2/roomGeometrySpec.js';
+import { createInspectionTap, createTreePicker } from '../site/experimental/src/v2/inspectionTargets.js';
 import {
   createGroveTransition,
   furniture,
@@ -29,6 +32,56 @@ assert.equal(gaze(0, 0, -2.5), true);
 assert.equal(below.visible, false, 'a steep view clips the road above the frame');
 assert.equal(gaze(0, 1.4, 1), false);
 assert.equal(below.visible, false);
+
+function checkTreePicks() {
+  const tree = interimRedwood(new Vector3(STAND.x, 0, STAND.z));
+  const pick = createTreePicker(tree);
+  const eye = new Vector3(0.08, 0.94, 1.28);
+  const ray = new Raycaster();
+  function aimAt(x, y, z, near = false) {
+    ray.set(eye, new Vector3(x,y,z).sub(eye).normalize());
+    return pick(ray,near)?.kind;
+  }
+  for (const visible of [true, false]) {
+    tree.visible = visible;
+    assert.equal(aimAt(STAND.x,0.45,STAND.z),'bonsai');
+    assert.equal(aimAt(STAND.x,0.84,STAND.z),'bonsai');
+    assert.equal(aimAt(STAND.x,0.33,STAND.z),'bonsai');
+    assert.equal(aimAt(STAND.x,0.33,STAND.z,true),'soil');
+    assert.equal(aimAt(STAND.x,0.58,STAND.z,true),undefined);
+    assert.equal(aimAt(STAND.x + 0.4,0.6,STAND.z),undefined);
+  }
+  eye.set(0,0.35,-0.04);
+  assert.equal(aimAt(STAND.x,0.33,STAND.z),undefined,'Desk should block taps on the pot');
+}
+
+function checkInspectionTap() {
+  let visits = 0;
+  const tap = createInspectionTap({ bonsai: () => visits++ });
+  const press = { button:0, pointerId:1, clientX:42, clientY:82 };
+  const up = { ...press, type:'pointerup' };
+  const start = () => tap.begin(press,'bonsai');
+  const release = () => tap.finish(up,()=>'bonsai');
+  start();
+  for (let i=1; i<=10; ++i) tap.move({...press,clientX:42+i});
+  release();
+  start();
+  tap.finish({...press,type:'pointercancel'},()=>'bonsai');
+  start();
+  tap.cancel(); // Second finger or loss of capture.
+  release();
+  start();
+  tap.finish(up,()=>'soil');
+  assert.equal(visits,0,'Drag, cancel and mismatched taps must not change view');
+  start();
+  tap.move({...press,clientX:45});
+  release();
+  release();
+  assert.equal(visits,1,'A slightly unsteady tap should open exactly one view');
+}
+
+checkTreePicks();
+checkInspectionTap();
 
 const fade = createGroveTransition();
 assert.equal(fade(1.5, 0), 0);

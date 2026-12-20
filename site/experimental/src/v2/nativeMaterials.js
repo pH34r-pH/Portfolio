@@ -35,12 +35,12 @@ function uvTransform(t) {
   return t?[t.repeat.x,t.repeat.y,t.offset.x,t.offset.y]:[1,1,0,0];
 }
 // Slate uses neither an emission nor a bump map. Reuse those two UV
-// transforms for the moving dial feet and the rotated notebook.
+// transforms for the instrument cradles and the rotated notebook.
 function slabContacts(data,textures,params) {
   textures[6]=data.slabWear;
   const {clockBase,barometerBase,padBase,padAxis}=data.contacts;
   const clock=clockBase.value,baro=barometerBase.value,book=padBase.value;
-  params.splice(20,8,clock.x,clock.z,clock.y,baro.y,book.x,book.z,padAxis.value.x,padAxis.value.y);
+  params.splice(20,8,clock.x,clock.z,-baro.x,baro.z,book.x,book.z,padAxis.value.x,padAxis.value.y);
 }
 function finish(obj,mat) {
   const a=obj.geometry.attributes;
@@ -48,7 +48,8 @@ function finish(obj,mat) {
   const flags=flag(map,1)+flag(normalMap,2)+flag(roughnessMap,4)+flag(aoMap,8)+flag(emissiveMap,16)+
     flag(mat.vertexColors,32)+flag(map?.userData.reflectiveFinish,64)+flag(a.binding,128)+
     flag(map?.wrapS===THREE.ClampToEdgeWrapping,256)+flag(a.aBlade || a.aPhyllid,512)+
-    flag(bumpMap,1024)+flag(a.moistureFold,2048)+flag(a.aPhyllid,4096)+flag(mat.userData.turningOxide,8192);
+    flag(bumpMap,1024)+flag(a.moistureFold,2048)+flag(a.aPhyllid,4096)+flag(mat.userData.turningOxide,8192)+
+    flag(mat.userData.instrumentGlass,16384)+flag(mat.userData.instrumentBrass,32768)+flag(mat.userData.dial,65536);
   const textures=[map,normalMap,roughnessMap,aoMap,emissiveMap,bumpMap];
   const params=[flags,mat.normalScale?.x??1,mat.normalScale?.y??1,mat.bumpScale??0,...textures.flatMap(uvTransform)];
   params.push(mat.aoMapIntensity??1,mat.specularIntensity??1,mat.clearcoatRoughness??0,mat.transmission??0);
@@ -97,12 +98,23 @@ function castsShadow(obj) {
   // simulated shape in the native maps, even behind the viewing frustum.
   return !obj.isPoints && !!(obj.castShadow || obj.userData.groveCaster || a.aBlade || a.aPhyllid || a.moistureFold);
 }
-function describe(obj,mat) {
+function describe(obj,mat,reflections) {
   if(!mat?.visible || mat.opacity===0 || mat.colorWrite===false) return null;
-  return mat.isShaderMaterial?special(obj,mat):finish(obj,mat);
+  const def=mat.isShaderMaterial?special(obj,mat):finish(obj,mat);
+  // Dial plates carry only a colour map. The normal and roughness
+  // transforms are free for the current directions of their hands.
+  const dial=mat.userData.dial;
+  if(dial) def.params.splice(8,8,...dial.axes.toArray(),...dial.extra.toArray());
+  if(mat.userData.instrumentBrass || mat.userData.instrumentGlass) {
+    const {sky,slate}=reflections;
+    def.textures[4]=sky.uPlateDay.value;
+    def.textures[5]=sky.uPlateNight.value;
+    def.textures[6]=slate;
+  }
+  return def;
 }
 
-export function materialList(device,layout,stats) {
+export function materialList(device,layout,stats,reflections) {
   const materials=pool(device,words*2048),instances=pool(device,20*131072),optics=pool(device,4096);
   const maps=nativeTextures(device,layout),geometry=geometryCache(device);
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4(),point=new THREE.Vector3();
@@ -117,7 +129,7 @@ export function materialList(device,layout,stats) {
       const casts=castsShadow(obj);
       if(!visible && !casts) return;
       listMaterials(obj,(mat,part)=>{
-        const def=describe(obj,mat);
+        const def=describe(obj,mat,reflections);
         if(!def) return;
         const {kind,data}=def;
         const item=geometry(obj,part);

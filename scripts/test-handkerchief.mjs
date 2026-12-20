@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import * as THREE from '../site/assets/vendor/three@0.186.1/three.module.js';
 import { createHandkerchief } from '../site/experimental/src/v2/handkerchief.js';
 import { createWeirSplashSystem } from '../site/experimental/src/v2/weirSplashPhysics.js';
+import { MOUNT } from '../site/experimental/src/v2/instrumentLayout.js';
 import { DESK_Y } from '../site/experimental/src/v2/deskBuilder.js';
 
 const weir = createWeirSplashSystem();
@@ -18,8 +19,8 @@ const deck = new THREE.Vector3(-0.53, 0.228, 0.031);
 const clock = new THREE.Group(),
   barometer = new THREE.Group(),
   pencil = new THREE.Group();
-clock.position.set(0.456, 0.498, -0.85);
-barometer.position.set(-0.456, 0.498, -0.85);
+clock.position.set(MOUNT.x, DESK_Y + MOUNT.axisHeight, MOUNT.z);
+barometer.position.set(-MOUNT.x, DESK_Y + MOUNT.axisHeight, MOUNT.z);
 pencil.userData.kind = 'pencil';
 pencil.position.set(0.601, 0.425, -0.491);
 cloth.setProps({ clockGroup: clock, baroGroup: barometer }, [pencil]);

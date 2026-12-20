@@ -171,7 +171,7 @@ export async function nativeRoom(device,format,options,stats) {
   const [pipelines,resolve]=await Promise.all([
     programs(device,groups,samples),nativeCamera(device,format,options,samples),
   ]);
-  const assets=materialList(device,groups.maps,stats);
+  const assets=materialList(device,groups.maps,stats,options.reflections);
   const target=targets(device,groups.light,options.plan.shadowSize,assets.view,options.officeIBL,samples);
   const words=new Float32Array(180);
   const frame=frameState(options,words);

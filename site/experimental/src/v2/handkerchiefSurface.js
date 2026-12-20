@@ -5,6 +5,7 @@ import { withFibres } from './textileFinish.js';
 import { COUNT, N, SIDE, settledGap, FREE_GAP } from './handkerchiefDynamics.js';
 
 const R = 2 * N - 1;
+const contactInset = 0.0027;
 const finishes = [
   // Base dye, grazing filament colour, roughness, sheen and metallic fraction.
   [0xf4dfc3, 0xe1ceb4, 0.9, 0.65, 0],
@@ -232,8 +233,8 @@ function subdivide(source, dest, components, vertical) {
 // on phones where secondary light shadow maps are disabled. A higher patch
 // casts a softer, broader, fainter footprint. The trough is outside this plane.
 function contactShadow(floor) {
-  const w = 192,
-    h = 108;
+  const w = 256,
+    h = 144;
   const pixels = new Uint8Array(w * h);
   const tex = new THREE.DataTexture(pixels, w, h, THREE.RedFormat);
   tex.minFilter = tex.magFilter = THREE.LinearFilter;
@@ -258,12 +259,16 @@ function contactShadow(floor) {
   function refresh(p) {
     pixels.fill(0);
     for (let i = 0; i < p.length; i += 3) {
-      const height = p[i + 1] - floor;
-      if (height > 0.34 || height < -0.001) continue;
-      const u = (0.5 + p[i] / 1.1) * w;
-      const v = (0.5 - (p[i + 2] - shadow.position.z) / 0.615) * h;
-      const r = 3.5 + height * 28;
-      const strength = (115 / (1 + height * 56)) * (1 - height / 0.34);
+      // Use the displayed hem, including its clearance, and centre each
+      // footprint on its texel. A broad offset halo makes the edge float.
+      const height = Math.max(0, p[i + 1] - (floor - contactInset));
+      if (height >= 0.14 || p[i + 1] < floor - 0.004) continue;
+      const u = (0.5 + p[i] / 1.1) * w - 0.5;
+      const v = (0.5 - (p[i + 2] - shadow.position.z) / 0.615) * h - 0.5;
+      const r = 2.5 + height * 32;
+      // Preserve integrated occlusion as the kernel widens. Directional
+      // shadows take over once the cloth lifts away from the counter.
+      const strength = (110 * 2.5 ** 2 / (r * r)) * (1 - height / 0.14) / (1 + height * 70);
       const y1 = Math.min(h - 1, Math.floor(v + r)),
         x1 = Math.min(w - 1, Math.floor(u + r));
       for (let y = Math.max(0, Math.ceil(v - r)); y <= y1; y++) {
@@ -320,7 +325,7 @@ export function createLinenSurface(hemp, floor, support = () => floor) {
       for (let i = 1; i < pos.array.length; i += 3) {
         const gap = pos.array[i] - floor;
         if (gap >= -1e-6 && gap < 0.025 && pos.array[i + 1] < -0.38)
-          pos.array[i] -= 0.0027 * (1 - THREE.MathUtils.smoothstep(gap, 0, 0.025));
+          pos.array[i] -= contactInset * (1 - THREE.MathUtils.smoothstep(gap, 0, 0.025));
       }
       pos.needsUpdate = true;
       geometry.computeVertexNormals();
@@ -339,7 +344,7 @@ export function createLinenSurface(hemp, floor, support = () => floor) {
         info[i * 4 + 1] = THREE.MathUtils.clamp(crease * 16, -0.62, 0.62);
       }
       occlusion(p, n, info);
-      refresh(p);
+      refresh(pos.array);
     }
     for (let i = 0; i < COUNT; i++) info[4 * i] = water[i];
     smoothGrid(info, tmp, aux.array, 4);

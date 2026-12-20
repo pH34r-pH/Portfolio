@@ -6,7 +6,7 @@ import { RX, RY, RZ, CENTRE, stoneRadius } from './weirStone.js';
 import { readingStack } from './readingStack.js';
 import { weirBed } from './weirBed.js';
 import { createSlab, polishedStone, softenStoneNormals } from './stoneSlab.js';
-import { createClockDialCanvas, createBarometerDialCanvas, pressureAngle } from './deskDials.js';
+import { installInstruments } from './marineInstruments.js';
 import { brushedFinish, makeSlabWear } from './surfaceWear.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createBeveledBox } from './geoUtils.js';
@@ -19,40 +19,6 @@ export const DESK_Z = -0.58;
 export const WEIR_MIN_X = -0.44;
 export const WEIR_MAX_X = 0.44;
 export const WEIR_Z = DESK_Z + 0.285;
-
-// Keep the foot seated on the stone even though the face tilts back.
-function addInstrumentFoot(group, finish, trim) {
-  const foot = new THREE.Group();
-  foot.quaternion.copy(group.quaternion).invert();
-  foot.position.set(0,-.078,0).applyQuaternion(foot.quaternion);
-  foot.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),group.rotation.y));
-  for (const [width,height,depth,y,mat] of [
-    [.086,.005,.062,.0025,trim], [.078,.017,.056,.0135,finish]
-  ]) {
-    const part = new THREE.Mesh(createBeveledBox(width,height,depth,.0015,2),mat);
-    part.position.y = y;
-    part.castShadow = part.receiveShadow = true;
-    foot.add(part);
-  }
-  group.add(foot);
-}
-
-// A single turned case includes the back cover seam, stepped bezel and
-// retaining lip. Radii and axial distances are in millimetres.
-function addDialCase(group, material, kind) {
-  const profile = [
-    [0, -16], [68, -16], [70.5, -15.7], [71.8, -14.4], [72, -13],
-    [72, -11.4], [71.6, -11], [70.7, -10.9], [70.7, -10], [71.6, -9.8],
-    [71.8, -9], [69.6, 10.5], [69, 12], [67.6, 12.6], [67.6, 13.5],
-    [68.4, 13.9], [68.4, 16.9], [68, 18.1], [65, 21.1], [63.4, 21.8],
-    [60, 21.8], [58.6, 21.2], [57.8, 19.8], [57.8, 16], [0, 16],
-  ].map(([r, z]) => new THREE.Vector2(r / 1000, z / 1000));
-  const housing = new THREE.Mesh(new THREE.LatheGeometry(profile, 64), material);
-  housing.rotation.x = Math.PI / 2;
-  housing.castShadow = housing.receiveShadow = true;
-  housing.userData.kind = kind;
-  group.add(housing);
-}
 
 function createOrganicStoneGeometry() {
   const geo = new THREE.SphereGeometry(1, 80, 52);
@@ -173,6 +139,7 @@ export function buildResoluteSittingDesk(textures) {
   deskGroup.add(riverbed);
 
   const mount = weirMount(titaniumMat, brassMat);
+  mount.userData.kind = 'inlet';
   mount.position.set(0, DESK_Y, .285);
   deskGroup.add(mount);
   const weirTicks = graduationPins(brassMat, WEIR_MIN_X, WEIR_MAX_X);
@@ -242,151 +209,8 @@ export function buildResoluteSittingDesk(textures) {
   group.add(weirStone);
 
   // =========================================================================
-  // 5. INTERACTIVE 3D EXECUTIVE DESK CLOCK (Right-Rear of Desk)
-  // =========================================================================
-  const clockDial = createClockDialCanvas();
-  clockDial.redraw(22.0, 0.0, 0.0);
-
-  const clockGroup = new THREE.Group();
-  clockGroup.position.set(0.390, DESK_Y + 0.078, DESK_Z - 0.27);
-  clockGroup.rotation.set(-0.22, -0.34, 0);
-  group.add(clockGroup);
-
-  addDialCase(clockGroup, titaniumMat, 'clock');
-  addInstrumentFoot(clockGroup, titaniumMat, woodTrimMat);
-
-  const clockFace = new THREE.Mesh(
-    new THREE.CircleGeometry(0.060, 40),
-    new THREE.MeshStandardMaterial({
-      map: clockDial.texture,
-      emissive: new THREE.Color(0xffffff),
-      emissiveMap: clockDial.texture,
-      emissiveIntensity: 0.18,
-      roughness: 0.62,
-      metalness: 0,
-    })
-  );
-  clockFace.material.name = 'Clock dial';
-  clockFace.position.z = 0.0163;
-  clockFace.receiveShadow = true;
-  clockFace.userData = { kind: 'clock' };
-  clockGroup.add(clockFace);
-
-  // Physical 3D metallic horological hands hovering 3mm above the dial face!
-  const steelHandMat = new THREE.MeshStandardMaterial({ color: 0xe6edf6, metalness: 0.92, roughness: 0.18 });
-  const blueHandMat = new THREE.MeshStandardMaterial({
-    color: 0x45b8ff,
-    emissive: new THREE.Color(0x1b78d6),
-    emissiveIntensity: 0.55,
-    metalness: 0.65,
-    roughness: 0.22,
-  });
-  steelHandMat.name = 'Polished steel hands';
-  blueHandMat.name = 'Blued seconds hand';
-  const clockHourPivot = new THREE.Group();
-  clockHourPivot.position.z = 0.0172;
-  const clockHourBlade = new THREE.Mesh(new THREE.BoxGeometry(0.0036, 0.032, 0.0012), steelHandMat);
-  clockHourBlade.position.y = 0.011;
-  clockHourPivot.add(clockHourBlade);
-  clockGroup.add(clockHourPivot);
-
-  const clockMinPivot = new THREE.Group();
-  clockMinPivot.position.z = 0.0184;
-  const clockMinBlade = new THREE.Mesh(new THREE.BoxGeometry(0.0024, 0.046, 0.0011), blueHandMat);
-  clockMinBlade.position.y = 0.017;
-  clockMinPivot.add(clockMinBlade);
-  clockGroup.add(clockMinPivot);
-
-  const clockSecPivot = new THREE.Group();
-  clockSecPivot.position.z = 0.0193;
-  const clockSecBlade = new THREE.Mesh(new THREE.BoxGeometry(0.0011, 0.050, 0.0008), steelHandMat);
-  clockSecBlade.position.y = 0.016;
-  clockSecPivot.add(clockSecBlade);
-  clockGroup.add(clockSecPivot);
-
-  const clockCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0038, 0.0044, 0.0048, 16), steelHandMat);
-  clockCap.rotation.x = Math.PI / 2;
-  clockCap.position.z = 0.0185;
-  clockGroup.add(clockCap);
-
-  // Curved domed sapphire crystal lens catching authentic specular highlights!
-  const sapphireMat = new THREE.MeshPhysicalMaterial({
-    color: 0x455567,
-    transparent: true,
-    opacity: 0.14,
-    depthWrite: false,
-    roughness: 0.025,
-    metalness: 0.0,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.02,
-    ior: 1.77,
-  });
-  sapphireMat.name = 'Sapphire watch crystal';
-  const domeGeo = new THREE.SphereGeometry(0.115, 48, 10, 0, Math.PI * 2, 0, 0.56);
-  domeGeo.rotateX(Math.PI / 2);
-  const clockGlass = new THREE.Mesh(domeGeo, sapphireMat);
-  clockGlass.position.z = -0.079;
-  clockGroup.add(clockGlass);
-
-  // =========================================================================
-  // 6. INTERACTIVE 3D BRASS & GUNMETAL DESK BAROMETER (Left-Rear of Desk!)
-  // =========================================================================
-  const baroDial = createBarometerDialCanvas();
-  baroDial.redraw(1018, 'CLEAR', 0.0);
-
-  const baroGroup = new THREE.Group();
-  baroGroup.position.set(-0.456, DESK_Y + 0.078, DESK_Z - 0.27);
-  baroGroup.rotation.set(-0.22, 0.34, 0);
-  group.add(baroGroup);
-
-  addDialCase(baroGroup, brassMat, 'barometer');
-  addInstrumentFoot(baroGroup, woodTrimMat, brassMat);
-
-  const baroFace = new THREE.Mesh(
-    new THREE.CircleGeometry(0.060, 40),
-    new THREE.MeshStandardMaterial({
-      map: baroDial.texture,
-      emissive: new THREE.Color(0xffffff),
-      emissiveMap: baroDial.texture,
-      emissiveIntensity: 0.18,
-      roughness: 0.62,
-      metalness: 0,
-    })
-  );
-  baroFace.material.name = 'Barometer dial';
-  baroFace.position.z = 0.0163;
-  baroFace.receiveShadow = true;
-  baroFace.userData = { kind: 'barometer' };
-  baroGroup.add(baroFace);
-
-  // Physical 3D tapered antique-bronze barometer needle + cap
-  const baroNeedlePivot = new THREE.Group();
-  baroNeedlePivot.position.z = 0.0180;
-  const baroNeedleBlade = new THREE.Mesh(new THREE.BoxGeometry(0.0024, 0.048, 0.0012), brassMat);
-  baroNeedleBlade.position.y = 0.015;
-  baroNeedlePivot.add(baroNeedleBlade);
-  baroGroup.add(baroNeedlePivot);
-
-  const baroCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0048, 0.0048, 16), brassMat);
-  baroCap.rotation.x = Math.PI / 2;
-  baroCap.position.z = 0.0185;
-  baroGroup.add(baroCap);
-
-  const baroGlass = new THREE.Mesh(domeGeo, sapphireMat);
-  baroGlass.position.z = -0.079;
-  baroGroup.add(baroGlass);
-
-  function updateInstruments(hourFloat, pressureHpa, timeSec) {
-    const norm = ((hourFloat % 24) + 24) % 24;
-    const hAngle = -((norm % 12) / 12) * Math.PI * 2;
-    const mAngle = -(norm - Math.floor(norm)) * Math.PI * 2;
-    const sAngle = -((timeSec % 60) / 60) * Math.PI * 2;
-    clockHourPivot.rotation.z = hAngle;
-    clockMinPivot.rotation.z = mAngle;
-    clockSecPivot.rotation.z = sAngle;
-
-    baroNeedlePivot.rotation.z = -pressureAngle(pressureHpa);
-  }
+  // 5–6. Fixed marine instruments with independently moving hands.
+  const { clockGroup, baroGroup, updateInstruments } = installInstruments(group, DESK_Y, textures);
 
   // =========================================================================
   // 7. TAILORED DARK ZABUTON SITTING CUSHION IN FRONT OF THE DESK
@@ -408,7 +232,7 @@ export function buildResoluteSittingDesk(textures) {
   zabuton.rotation.y = 0.04;
   group.add(zabuton, readingStack(textures));
 
-  // Live vectors keep the slab shadows attached while the dials or pencil move.
+  // Live vectors keep the slab shadows attached under the cradles and movable pencil.
   graniteMat.userData.contacts = {
     clockBase: { value: clockGroup.position },
     barometerBase: { value: baroGroup.position },
@@ -428,13 +252,12 @@ export function buildResoluteSittingDesk(textures) {
     brassMat,
     titaniumMat,
     deskGroup,
+    mount,
     zabuton,
     weirStone,
     weirTicks,
     clockGroup,
-    clockDial,
     baroGroup,
-    baroDial,
     cushionMat,
     setStaticVisible,
     updateInstruments,

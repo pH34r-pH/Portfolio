@@ -32,6 +32,7 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createTextureLibrary, DynamicOfficeIBL, materialBytes } from './pbrTextures.js';
 import { buildResoluteSittingDesk, DESK_Y, DESK_Z, WEIR_MIN_X, WEIR_MAX_X, WEIR_Z } from './deskBuilder.js';
 import { buildExecutiveOfficeRoom } from './roomBuilder.js';
+import { createTreePicker, createInspectionTap } from './inspectionTargets.js';
 import { gardenControls, gardenPose } from './gardenView.js';
 import { createSplatSanctuary } from './splatRoomLoader.js';
 import { createWeirSplashSystem } from './weirSplashPhysics.js';
@@ -286,6 +287,7 @@ async function bootstrap() {
   const hemiLight = new THREE.HemisphereLight(0x6e85a8, 0x12141a, 0.42);
   scene.add(hemiLight);
   const roomGPU=createRoomGPU({renderer,scene,desk,office,officeIBL,feed,post,plan,sun:sunLight,lamp:deskLamp,
+    reflections:{sky:city.sky.material.uniforms,slate:textures.slate.map},
     roots:[desk.group,office.room,acousticProps.group,tripod.group,hero.group,cloth.group]});
   const botanicalDetail = createBotanicalDetail(scene, textures, sunLight, deskLamp, renderer, isMobileGPU);
   const mirror = createDeskMirror({desk, cloth, hero, scene, sources:[sunLight, hemiLight, deskLamp], isMobileGPU});
@@ -452,8 +454,6 @@ async function bootstrap() {
   let clockPresetIdx = 0;
   let manualHour = getLocalHour();
   const clockHourSpring = new Spring1D(manualHour, 65, 16);
-  let lastClockDrawMinute = -1;
-  let lastBaroDrawKey = '';
 
   const daySpring = new Spring1D(0, 35, 11);
   const twilightSpring = new Spring1D(0, 35, 11);
@@ -509,6 +509,7 @@ async function bootstrap() {
   ];
   let viewIdx = 0;
   let walkMode = false;
+  const bonsaiLens = () => !walkMode && CAMERA_VIEWS[viewIdx].id==='bonsai';
   const soilLens = () => !walkMode && CAMERA_VIEWS[viewIdx].id==='soil';
   const awayFromDesk = () => walkMode || viewIdx !== 0;
   let closeUp=false;
@@ -536,6 +537,8 @@ async function bootstrap() {
     return Math.min(88,Math.max(70, 2*Math.atan(.379 / camera.aspect)*180/Math.PI));
   }
   focusButton.addEventListener('click',()=>{
+    if (bonsaiLens()) return inspectSoil();
+    if (soilLens()) return inspectBonsai();
     if(closeUp){applyCameraView(0);return;}
     closeUp=true;
     frameInspection(activeDemoIdx);
@@ -644,17 +647,34 @@ async function bootstrap() {
     }
   }
 
+  // Walk has its own position and heading. Seed the orbit springs from
+  // the current eye so tapping the tree doesn't jump back to the last lens.
+  function approachTree() {
+    const forward = camera.getWorldDirection(new THREE.Vector3());
+    const distance = camera.position.distanceTo(treeCenter);
+    const aim = camera.position.clone().addScaledVector(forward, distance);
+    camYawSpring.value = Math.atan2(-forward.x, -forward.z);
+    camPitchSpring.value = Math.asin(-forward.y);
+    camDistSpring.value = focusDistSpring.value = distance;
+    [camTgtX.value, camTgtY.value, camTgtZ.value] = aim.toArray();
+    for (const s of [camYawSpring,camPitchSpring,camDistSpring,focusDistSpring,camTgtX,camTgtY,camTgtZ]) {
+      s.velocity = 0;
+    }
+  }
   function applyCameraView(idx, lamp = false) {
+    const fromFov = deskFov();
+    const walking = walkMode;
     closeUp=false;
     weirView=hoteiView=false;
     walkMode = false;
     viewIdx = ((idx % CAMERA_VIEWS.length) + CAMERA_VIEWS.length) % CAMERA_VIEWS.length;
     const v = CAMERA_VIEWS[viewIdx];
     inspectionFeed(v.id==='soil');
-    // Normalize current yaw to nearest equivalent angle so returning from 360° spin takes the shortest path!
-    const twoPi = Math.PI * 2;
-    const curMod = ((camYawSpring.value % twoPi) + twoPi) % twoPi;
-    camYawSpring.value = curMod > Math.PI ? curMod - twoPi : curMod;
+    if (walking && v.id === 'bonsai') approachTree();
+    // Preserve the current field of view when changing portrait lenses.
+    camZoomSpring.value *= fromFov / deskFov();
+    const turn = camYawSpring.value - v.yaw;
+    camYawSpring.value = v.yaw + Math.atan2(Math.sin(turn), Math.cos(turn));
     camYawSpring.target = v.yaw;
     camPitchSpring.target = v.pitch;
     camDistSpring.target = isPortrait ? v.distP : v.distD;
@@ -680,6 +700,16 @@ async function bootstrap() {
   function inspectSoil() {
     menu.open = false;
     applyCameraView(CAMERA_VIEWS.findIndex(v=>v.id==='soil'));
+  }
+  const treeEdge = document.getElementById('btn-tree-edge');
+  const treeCenter = office.bonsai.position.clone().setY(.636);
+  treeEdge.addEventListener('click', inspectBonsai);
+  function updateInspectionButtons(atDesk) {
+    const p = atDesk && !closeUp && !menu.open && projectToScreen(treeCenter,camera,vpWidth,vpHeight);
+    treeEdge.hidden = !p || p.x > -0.06 * vpWidth || p.y < 0 || p.y > vpHeight;
+    focusButton.hidden = !atDesk && !bonsaiLens() && !soilLens();
+    const label = bonsaiLens() ? 'Soil' : soilLens() ? 'Bonsai' : closeUp ? 'Drawers' : 'Inspect';
+    if (focusButton.textContent !== label) focusButton.textContent = label;
   }
   document.getElementById('btn-soil').addEventListener('click', inspectSoil);
   document.getElementById('btn-bonsai').addEventListener('click', inspectBonsai);
@@ -819,7 +849,6 @@ async function bootstrap() {
     if(awayFromDesk()) applyCameraView(0);
     else enterWalkModeFromCurrentCamera();
   });
-  let clockDialHeld=false;
   let baroAccum=0, instrumentUntil=0, instrumentKind='';
   function instrument(kind){
     instrumentUntil=performance.now()+1700;
@@ -1014,7 +1043,8 @@ async function bootstrap() {
     else if (e.key === '7') enterGarden();
     else if (e.key === '8') inspectSoil();
     else if (e.key === '9') inspectHotei();
-    else if (e.key === 'Escape' && hoteiView) applyCameraView(0);
+    else if (e.key === 'Escape' && soilLens()) inspectBonsai();
+    else if (e.key === 'Escape' && (closeUp || bonsaiLens())) applyCameraView(0);
     else if (e.key === 'Escape' && garden.active) {
       if (garden.lamp) enterGarden();
       else applyCameraView(0);
@@ -1109,7 +1139,11 @@ async function bootstrap() {
 
   // Multi-touch Pinch-to-Zoom tracking!
   const activeTouches = new Map();
-  let gardenTap = null;
+  const pickTree = createTreePicker(office.bonsai);
+  const viewTap = createInspectionTap({
+    bonsai: inspectBonsai, soil: inspectSoil, inlet: inspectWeir, hotei: inspectHotei,
+    lamp: () => enterGarden(true), sand: () => enterGarden(),
+  });
   let lastPinchDist = 0;
 
   function setWeir(x){
@@ -1127,6 +1161,7 @@ async function bootstrap() {
   const pickables = [
     ...cabinet.proxies,...cabinet.cuts,...props.deskItems,displayStand,
     cloth.mesh,
+    desk.mount,
     desk.weirStone,
     hero.waterMesh,
 
@@ -1140,44 +1175,69 @@ async function bootstrap() {
     pointerNdc.x = (clientX / vpWidth) * 2 - 1;
     pointerNdc.y = -(clientY / vpHeight) * 2 + 1;
     aimFrame(raycaster,pointerNdc,camera);
+    if (hoteiView || garden.active) return null;
+    const tree = soilLens() ? null : pickTree(raycaster, bonsaiLens());
     if (awayFromDesk() || cabinet.paused) {
-      if (tripod.group.visible && raycaster.intersectObject(tripod.group,true).length) return {kind:'tripod'};
-      return null;
+      const cameraHit = tripod.group.visible && raycaster.intersectObject(tripod.group,true)[0];
+      if (cameraHit && (!tree || cameraHit.distance < tree.distance)) return {kind:'tripod'};
+      return tree;
     }
-    if(hoteiView) return null; // Allow orbit and pinch over the whole carving.
+    return pickDesk(clientX, clientY, pointerType, tree);
+  }
+
+  function pickDeskControl(clientX, clientY) {
     for (const [obj,kind] of [[desk.clockGroup,'clock'],[desk.baroGroup,'barometer']]){
       const p=projectToScreen(obj.position,camera,vpWidth,vpHeight);
       if(p && camera.position.z>-.4 && Math.hypot(p.x-clientX,p.y-clientY)<25) return {kind,point:obj.position};
     }
-    const hits = raycaster.intersectObjects(pickables.filter(m=>{
-      if(m===cloth.mesh)return !cabinet.busy && activeDemoIdx===0;
-      if(m===hero.heroHitMesh)return !cabinet.busy && activeDemoIdx!==0;
-      if(m.userData.kind==='cut')return m.visible && activeDemoIdx===2 && !cabinet.busy;
-      return true;
-    }),true);
     // The tiny stone stays grabbable with a thumb even at portrait scale.
     const stone=projectToScreen(desk.weirStone.position,camera,vpWidth,vpHeight);
     if(stone && Math.hypot(stone.x-clientX,stone.y-clientY)<(isPortrait?20:13)
         && camera.position.y>DESK_Y && camera.position.z>WEIR_Z){
       return {kind:'weir',point:desk.weirStone.position,data:desk.weirStone.userData};
     }
+    return null;
+  }
+  function pickable(m) {
+    if (m === desk.mount) return !weirView;
+    if (m === tripod.group) return m.visible;
+    if (m === cloth.mesh) return !cabinet.busy && activeDemoIdx === 0;
+    if (m === hero.heroHitMesh) return !cabinet.busy && activeDemoIdx !== 0;
+    if (m.userData.kind === 'cut') return m.visible && activeDemoIdx === 2 && !cabinet.busy;
+    return true;
+  }
+  function pickSurface(tree) {
+    const hits = raycaster.intersectObjects(pickables.filter(pickable), true);
     // The forgiving smoke/magnet target can cover the trough. Direct
     // touches of real desk objects always take priority over empty air.
     let heroHit = null;
     for (const h of hits) {
+      if (tree && h.distance > tree.distance) return tree;
       if (h.object === hero.heroHitMesh) {
         heroHit = {kind:'hero',data:h.object.userData,point:h.point};
         continue;
       }
       let obj = h.object;
-      while (obj && !obj.userData?.kind) obj = obj.parent;
-      if (obj?.userData?.kind === 'tripod' && !tripod.group.visible) continue;
-      if (obj?.userData?.kind) return { kind: obj.userData.kind, data: obj.userData, point: h.point, uv:h.uv };
+      while (obj && !obj.userData.kind) obj = obj.parent;
+      if (obj) return { kind: obj.userData.kind, data: obj.userData, point: h.point, uv:h.uv };
     }
-    if (activeDemoIdx === 1 && !cabinet.busy) {
-      return weirView ? null : magnetPointer.pick(raycaster.ray, pointerType, vpHeight);
+    return tree || (weirView ? null : heroHit);
+  }
+  function pickDesk(clientX, clientY, pointerType, tree) {
+    const hit = pickDeskControl(clientX, clientY) || pickSurface(tree);
+    if (!weirView && activeDemoIdx === 1 && !cabinet.busy && (!hit || hit.kind === 'hero')) {
+      return magnetPointer.pick(raycaster.ray, pointerType, vpHeight);
     }
-    return weirView ? null : heroHit;
+    return hit;
+  }
+
+  function sceneTarget(e) {
+    const hit = raycastScene(e.clientX, e.clientY, e.pointerType);
+    if (walkMode && (!hit || hit.kind === 'bonsai')) {
+      const kind = garden.target(e);
+      if (kind) return { kind };
+    }
+    return hit;
   }
 
   function tryCapture(pid) {
@@ -1194,9 +1254,8 @@ async function bootstrap() {
     audio.init();
     if (garden.active) return garden.press(e);
     activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    gardenTap = walkMode && activeTouches.size === 1 && garden.target(e)
-      ? {x:e.clientX,y:e.clientY, id:e.pointerId} : null;
     if (activeTouches.size >= 2) {
+      viewTap.cancel();
       if(dragMode==='handkerchief') cloth.release();
       if(dragMode==='weir' && activeDemoIdx===0) cloth.resume();
       dragStrengthSpring.target=0;
@@ -1209,18 +1268,17 @@ async function bootstrap() {
     lastPtr.y = e.clientY;
     dragMoved = false;
     dialTravel = 0;
-    const hit = raycastScene(e.clientX, e.clientY, e.pointerType);
+    const hit = sceneTarget(e);
 
     menu.open=false;
-    if (!hit) {
+    if (!hit || viewTap.accepts(hit.kind)) {
+      viewTap.begin(e, hit?.kind);
       dragMode = 'orbit';
       tryCapture(e.pointerId);
       return;
     }
 
-    if (hit.kind === 'hotei') {
-      inspectHotei();
-    } else if (hit.kind === 'tripod') {
+    if (hit.kind === 'tripod') {
       // Tapping the physical 3D camera-on-tripod smoothly glides you back into its optical lens!
       applyCameraView(0);
       audio.playHoverPing();
@@ -1275,7 +1333,7 @@ async function bootstrap() {
 
   canvas.addEventListener('pointermove', (e) => {
     if (garden.active) return garden.move(e);
-    if (gardenTap && Math.hypot(gardenTap.x-e.clientX,gardenTap.y-e.clientY)>7) gardenTap=null;
+    if (viewTap.move(e)) return;
     if (activeTouches.has(e.pointerId)) {
       activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
@@ -1391,20 +1449,13 @@ async function bootstrap() {
     }
 
     // Hover cursor & diegetic label peek feedback
-    const h = raycastScene(e.clientX, e.clientY, e.pointerType);
+    const h = sceneTarget(e);
     hoveredHit = h ? { kind: h.kind, index: h.data?.index } : null;
     canvas.style.cursor = h
-      ? (h.kind === 'drawer' || h.kind === 'tripod') ? 'pointer' : 'grab'
+      ? (h.kind === 'drawer' || h.kind === 'tripod' || viewTap.accepts(h.kind)) ? 'pointer' : 'grab'
       : 'default';
   });
 
-  function finishGardenTap(e) {
-    const tap = gardenTap;
-    gardenTap = null;
-    if (tap?.id !== e.pointerId || !walkMode || dragMode !== 'orbit' || e.type !== 'pointerup') return;
-    const dest = garden.target(e);
-    if (dest) enterGarden(dest === 'lamp');
-  }
   function finishDeskGesture(e) {
     if (dragMode === 'clock' && !dragMoved && e.type!=='pointercancel') cycleClockPreset();
     if (dragMode === 'barometer' && !dragMoved && e.type!=='pointercancel') {
@@ -1420,7 +1471,7 @@ async function bootstrap() {
   function onPointerRelease(e) {
     if (garden.active) garden.release(e);
     if(!activeTouches.delete(e.pointerId)) return;
-    finishGardenTap(e);
+    if (dragMode === 'orbit') viewTap.finish(e, event => sceneTarget(event)?.kind);
     hoveredHit = null;
     if (dragMode === 'pinch') {
       if (activeTouches.size < 2) {
@@ -1436,6 +1487,11 @@ async function bootstrap() {
   }
   window.addEventListener('pointerup', onPointerRelease);
   window.addEventListener('pointercancel', onPointerRelease);
+  canvas.addEventListener('lostpointercapture', () => viewTap.cancel());
+  window.addEventListener('blur', () => {
+    viewTap.cancel();
+    for (const pointerId of activeTouches.keys()) onPointerRelease({pointerId, type:'pointercancel'});
+  });
 
   canvas.addEventListener(
     'wheel',
@@ -1469,9 +1525,9 @@ async function bootstrap() {
   const fogTwi = new THREE.Color(0x8a5238);
   const deskBounds = new THREE.Box3(new THREE.Vector3(-.8, .4, -1), new THREE.Vector3(.8, .69, -.14));
   const worktopView = new THREE.Frustum(), worktopVP = new THREE.Matrix4();
-  function shadowKey(weirX) {
+  function shadowKey(weirX, hour, pressure, second) {
     const roomKey = [office.garden.visible, activeCamId, tripod.group.visible, props.shadowRevision,
-      Math.round(desk.clockGroup.scale.x * 512), Math.round(desk.baroGroup.scale.x * 512)];
+      Math.floor(hour * 60), Math.round(pressure), second];
     if (cabinet.parked) return roomKey.join('/');
     if (cabinet.busy || activeDemoIdx === 1) return null;
     if (activeDemoIdx === 3) roomKey.push(hero.incense.shadowRevision);
@@ -1558,25 +1614,14 @@ async function bootstrap() {
     const twilight = Math.max(0, Math.min(1, twilightSpring.step(dt)));
     const nightFactor = Math.max(0, Math.min(1, nightSpring.step(dt)));
 
-    const minuteBucket = Math.floor(activeHour * 60);
-    if (minuteBucket !== lastClockDrawMinute || (dragMode==='clock') !== clockDialHeld) {
-      clockDialHeld=dragMode==='clock';
-      lastClockDrawMinute = minuteBucket;
-      desk.clockDial.redraw(activeHour, dayFactor, dragMode === 'clock' ? 1 : 0);
-    }
-
     // 2. Update Weather System & Interactive Physical 3D Desk Clock + Brass Barometer
     const solarHour = THREE.MathUtils.clamp(activeHour, 5.5, 20);
     sunLight.position.fromArray(solarPosition(solarHour));
     weather.state.sunDir.subVectors(sunLight.position, sunLight.target.position).normalize();
     const wx = weather.update(dt, time, dayFactor, activeHour);
     if (wx.strikeStart) audio.playThunder(wx.strike, camera.position);
-    desk.updateInstruments(activeHour, wx.pressure, time);
-    const baroKey = `${Math.round(wx.pressure)}_${wx.label}_${dragMode === 'barometer' ? 1 : 0}`;
-    if (baroKey !== lastBaroDrawKey) {
-      lastBaroDrawKey = baroKey;
-      desk.baroDial.redraw(wx.pressure, wx.label, dragMode === 'barometer' ? 1 : 0);
-    }
+    const second = Math.floor(Date.now() / 1000) % 60;
+    desk.updateInstruments(activeHour, wx.pressure, second, weather.target);
 
     // 3. Update the environment map and switch to the decoded regions once sorted.
     if(!roomGPU.native) scene.environment = officeIBL.update(dayFactor, twilight, wx.cloudCover, wx.lightning);
@@ -1879,7 +1924,7 @@ async function bootstrap() {
       needsSnapshot=wx.film>.02 || (!paused && (!!pVis || !isMobileGPU || weirView));
       hero.waterUniforms.uHasRefract.value=needsSnapshot?1:0;
       // Keep moving light filters independent of the full-room depth maps.
-      const nextPose = splatReady ? shadowKey(weirX) : null;
+      const nextPose = splatReady ? shadowKey(weirX, activeHour, wx.pressure, second) : null;
       worktopView.setFromProjectionMatrix(worktopVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       projectDesk(hero.waterUniforms.uSunDir.value, activeDemoIdx, nextPose, cabinet.parked,
         !cabinet.parked || worktopView.intersectsBox(deskBounds));
@@ -1906,8 +1951,7 @@ async function bootstrap() {
     const atDesk=!away;
     labelsContainer.hidden=away || hoteiView;
     glassUI.paneEl.hidden=away || hoteiView;
-    focusButton.hidden=!atDesk;
-    focusButton.textContent=closeUp?'Drawers':'Inspect';
+    updateInspectionButtons(atDesk);
     document.body.classList.toggle('walking',walkMode);
     walkButton.textContent=away?'Desk':'Walk';
     const gemTray=document.getElementById('gem-tray');
@@ -1944,14 +1988,7 @@ async function bootstrap() {
     }
     syncWeir(weirParam, glassUI.weirReadoutEl.textContent, away || hoteiView || cabinet.busy);
     const hint=instrumentUntil>now?instrumentKind:'';
-    for(const [kind,dial] of [['clock',desk.clockGroup],['barometer',desk.baroGroup]]){
-      const active=dragMode===kind || hint===kind;
-      const size=THREE.MathUtils.damp(dial.scale.x,active?1.43:1,10,dt);
-      dial.scale.setScalar(size);
-      dial.position.y=DESK_Y+.078*size;
-      dial.position.z=DESK_Z-.27+.16*(size-1);
-    }
-    const cp = projectToScreen(new THREE.Vector3(desk.clockGroup.position.x, desk.clockGroup.position.y + 0.095*desk.clockGroup.scale.x, desk.clockGroup.position.z), camera, vpWidth, vpHeight);
+    const cp = projectToScreen(new THREE.Vector3(desk.clockGroup.position.x, desk.clockGroup.position.y + 0.082, desk.clockGroup.position.z), camera, vpWidth, vpHeight);
     if (cp) {
       clockLabelEl.style.display = '';
       clockLabelEl.style.transform = `translate3d(${Math.max(54, Math.min(vpWidth - 54, cp.x)).toFixed(1)}px, ${cp.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
@@ -1962,7 +1999,7 @@ async function bootstrap() {
       clockLabelEl.style.display = 'none';
     }
 
-    const bp = projectToScreen(new THREE.Vector3(desk.baroGroup.position.x, desk.baroGroup.position.y + 0.095*desk.baroGroup.scale.x, desk.baroGroup.position.z), camera, vpWidth, vpHeight);
+    const bp = projectToScreen(new THREE.Vector3(desk.baroGroup.position.x, desk.baroGroup.position.y + 0.082, desk.baroGroup.position.z), camera, vpWidth, vpHeight);
     if (bp) {
       baroLabelEl.style.display = '';
       baroLabelEl.style.transform = `translate3d(${Math.max(58, Math.min(vpWidth - 58, bp.x)).toFixed(1)}px, ${bp.y.toFixed(1)}px, 0) translate(-50%, -100%)`;

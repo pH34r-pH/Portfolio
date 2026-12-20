@@ -1,3 +1,5 @@
+import { clearInstrument } from './instrumentLayout.js';
+
 // Same metric, fixed-step simulation for the recorded drop and the live handoff.
 // The renderer subdivides this cage. No RGB video quantisation or readback is needed.
 export const N = 25,
@@ -222,20 +224,9 @@ function createPropContact(p, floor) {
     const ridge = (pencil.position.y ?? floor + 0.0015) + s * (shaft?.y || 0) - floor + 0.0104;
     return floor + ridge * Math.max(0, 1 - d2 / 0.0009);
   }
-  // Keep the hem inside the two dials with clearance for the beveled stands.
-  // A moving pencil raises the sheet locally along the length of its shaft.
   function avoidProps(a, k) {
-    const dial = a[k] < 0 ? barometer : clock;
-    if (dial && Math.abs(a[k]) > Math.abs(dial.position.x) - .087 * dial.scale.x) {
-      const size = dial.scale.x;
-      const dz = Math.abs(a[k + 2] - dial.position.z);
-      const over = a[k + 1] - dial.position.y;
-      if (dz < 0.083 * size && over < 0.09 * size) {
-        const inset = Math.min(0.087 * size, (0.083 * size - dz) * 5, (0.09 * size - over) * 6);
-        a[k] =
-          dial === clock ? Math.min(a[k], dial.position.x - inset) : Math.max(a[k], dial.position.x + inset);
-      }
-    }
+    if (a[k] < 0) clearInstrument(a, k, barometer, -1);
+    else clearInstrument(a, k, clock, 1);
     if (pencil && a[k + 1] < floor + 0.04) a[k + 1] = Math.max(a[k + 1], support(a[k], a[k + 2]));
   }
   function contacts(points = p, recorded = false) {
@@ -252,7 +243,7 @@ function createPropContact(p, floor) {
   return { contacts, setProps, avoidProps, support };
 }
 
-function createGrip(p, avoidProps) {
+function createGrip(p, avoidProps, floor) {
   let grip = -1;
   const handle = new Float32Array(3),
     target = new Float32Array(3),
@@ -272,7 +263,9 @@ function createGrip(p, avoidProps) {
     const x = target[0] - handle[0],
       y = target[1] - handle[1],
       z = target[2] - handle[2];
-    const s = Math.min(0.22, (1.65 * H) / (1e-9 + Math.sqrt(x * x + y * y + z * z)));
+    // A wipe works against the desk. Ease back to full speed as the pinch lifts.
+    const speed = 1.15 + 0.5 * clamp((handle[1] - floor) / 0.07, 0, 1);
+    const s = Math.min(0.22, (speed * H) / (1e-9 + Math.sqrt(x * x + y * y + z * z)));
     handle[0] += s * x;
     handle[1] += s * y;
     handle[2] += s * z;
@@ -338,7 +331,9 @@ function trappedAir(p, prev, water, floor) {
       z = p[i + 2] - cz;
     const rim = clamp(0.72 + (cy - p[i + 1]) * 3, 0.3, 1.15);
     const lift = (impulse * rim) / (1 + water[i / 3] * 0.7);
-    const side = lift / Math.sqrt(0.0004 + x * x + z * z);
+    // Air pressure supports the canopy mostly vertically. A strong radial
+    // impulse would pull even the interior creases taut before landing.
+    const side = (0.3 * lift) / Math.sqrt(0.0004 + x * x + z * z);
     prev[i] -= side * x;
     prev[i + 1] -= 0.87 * lift;
     prev[i + 2] -= side * z;
@@ -394,19 +389,53 @@ function integrate(p, prev, water, massInv, normal, grip) {
   }
 }
 
-function constrainToDesk(p, prev, water, floor, lastIteration) {
-  for (let i = 0; i < p.length; i += 3) {
-    // Keep the handkerchief on the working surface and behind the weir.
-    p[i] = clamp(p[i], -0.465, 0.465);
-    p[i + 2] = clamp(p[i + 2], -0.975, -0.384);
-    if (p[i + 1] < floor) {
-      p[i + 1] = floor;
-      if (lastIteration) {
-        const friction = 0.22 + 0.32 * water[i / 3];
-        prev[i] += (p[i] - prev[i]) * friction;
-        prev[i + 1] = floor;
-        prev[i + 2] += (p[i + 2] - prev[i + 2]) * friction;
+// Keep the normal corrections from every weave pass. A fold can be
+// supported on the first pass even if the last one barely clears the stone.
+function createDeskContact(p, prev, water, floor, massInv) {
+  const load = new Float32Array(COUNT);
+  function resistSlip(i, k) {
+    const dx = p[k] - prev[k],
+      dz = p[k + 2] - prev[k + 2];
+    const slip = Math.sqrt(dx * dx + dz * dz);
+    const grip = load[i] * (0.76 + 0.24 * water[i]);
+    // A resting patch sticks. A pull above breakaway can still gather
+    // the cloth. Dissipate residual sliding speed just once per step.
+    const slide = slip <= grip ? 0 : 1 - 0.72 * grip / slip;
+    const retained = slide * (0.72 - 0.14 * water[i]);
+    p[k] = prev[k] + dx * slide;
+    p[k + 2] = prev[k + 2] + dz * slide;
+    prev[k] = p[k] - dx * retained;
+    prev[k + 2] = p[k + 2] - dz * retained;
+    prev[k + 1] = Math.min(prev[k + 1], p[k + 1]);
+  }
+  return function constrainToDesk(first, last) {
+    if (first) load.fill(0);
+    let contacts = 0;
+    for (let i = 0; i < COUNT; i++) {
+      const k = i * 3;
+      p[k] = clamp(p[k], -0.465, 0.465);
+      p[k + 2] = clamp(p[k + 2], -0.975, -0.384);
+      if (p[k + 1] < floor) {
+        load[i] += floor - p[k + 1];
+        p[k + 1] = floor;
       }
+      if (last && load[i] > 0 && massInv[i]) {
+        contacts++;
+        resistSlip(i, k);
+      }
+    }
+    if (contacts) dampFolds(Math.min(1, (5 * contacts) / COUNT));
+  };
+  // The lowest three cage layers represent about 15 mm of compressed
+  // fabric. Transfer some shear loss through the stack in proportion to
+  // the supported area. No drag in flight or on the upper part of a lift.
+  function dampFolds(weight) {
+    for (let k = 0; k < p.length; k += 3) {
+      const t = (p[k + 1] - floor) / (3 * DS);
+      if (t >= 1) continue;
+      const loss = 0.14 * (1 - t) * weight;
+      prev[k] += (p[k] - prev[k]) * loss;
+      prev[k + 2] += (p[k + 2] - prev[k + 2]) * loss;
     }
   }
 }
@@ -420,9 +449,10 @@ export function createClothSolver(floor) {
     massInv = new Float32Array(COUNT);
   const normal = new Float32Array(p.length);
   const { solve, lambda, limitStretch } = createWeave(p, massInv);
+  const constrainToDesk = createDeskContact(p, prev, water, floor, massInv);
   const separate = createSelfContact(p, prev, massInv, water);
   const { contacts, setProps, avoidProps, support } = createPropContact(p, floor);
-  const grip = createGrip(p, avoidProps);
+  const grip = createGrip(p, avoidProps, floor);
 
   function collisionPass(iter, iterations) {
     return iter === 0 || iter === iterations - 1 ||
@@ -446,7 +476,7 @@ export function createClothSolver(floor) {
         // propagate tension back towards the opposite edge of the grip.
         if (pinned && iterations <= 3) limitStretch(true);
       }
-      constrainToDesk(p, prev, water, floor, iter === iterations - 1);
+      constrainToDesk(iter === 0, iter === iterations - 1);
     }
     contacts();
   }
