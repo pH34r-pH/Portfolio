@@ -173,6 +173,7 @@ export function buildResoluteSittingDesk(textures) {
   deskGroup.add(riverbed);
 
   const mount = weirMount(titaniumMat, brassMat);
+  mount.userData.kind = 'inlet';
   mount.position.set(0, DESK_Y, .285);
   deskGroup.add(mount);
   const weirTicks = graduationPins(brassMat, WEIR_MIN_X, WEIR_MAX_X);
@@ -428,6 +429,7 @@ export function buildResoluteSittingDesk(textures) {
     brassMat,
     titaniumMat,
     deskGroup,
+    mount,
     zabuton,
     weirStone,
     weirTicks,

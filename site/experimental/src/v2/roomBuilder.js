@@ -870,6 +870,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
 
   return {
     room,
+    bonsai,
     architecture,
     indirect,
     windowGlass,

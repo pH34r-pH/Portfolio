@@ -3,6 +3,7 @@
 // --baseline selects WebGL explicitly. --fallback hides WebGPU from the app.
 // --finishes revisits the spout and checks the selectable stone finishes.
 // --spout isolates the moving inspection, --single compares single-sample shading.
+// --interactions checks direct inspection taps, drags and lens transitions.
 // --quick skips the drawers and walk. Use --target=120 or --target=144 for a budget.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -19,7 +20,7 @@ const wantsGPU = !baseline && !fallback;
 const shading=Number(process.argv.find(x=>x.startsWith('--shading='))?.split('=')[1] ?? 1);
 assert.ok(shading>=.5 && shading<=1);
 const tag = [phone ? 'phone' : 'desktop', uhd && 'uhd', target, shading<1 && 's'+shading, baseline && 'baseline', fallback && 'fallback',
-  args.has('--spout') && 'spout', args.has('--hotei') && 'hotei', args.has('--single') && 'single'];
+  args.has('--interactions') && 'interactions', args.has('--spout') && 'spout', args.has('--hotei') && 'hotei', args.has('--single') && 'single'];
 const out = 'target/room-native-' + tag.filter(Boolean).join('-');
 const [width, height] = phone ? (uhd ? [432,768] : [412,892]) : uhd ? [3840,2160] : [1440,900];
 const phoneOptions = {
@@ -267,6 +268,122 @@ async function inspectCarving(page,shot) {
   await page.evaluate(settle);
 }
 
+async function swipe(page, {x,y}, dx) {
+  if (!phone) {
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x+dx,y,{steps:16});
+    return page.mouse.up();
+  }
+  const session = await page.context().newCDPSession(page);
+  for (let i=0; i<=9; ++i) {
+    const type = i===0 ? 'touchStart' : i===9 ? 'touchEnd' : 'touchMove';
+    const touchPoints = i===9 ? [] : [{x:x+dx*i/8,y,id:1}];
+    await session.send('Input.dispatchTouchEvent',{type,touchPoints});
+  }
+  await session.detach();
+}
+
+async function checkWipe(page,at,shot) {
+  await button(page,'focus');
+  await page.evaluate(settle);
+  const p = await at(.16,.425,-.64);
+  assert.equal(p.kind,'handkerchief');
+  const center = () => page.evaluate(() => {
+    const pos = qa.cloth.mesh.geometry.attributes.position;
+    let x = 0;
+    for (let i=0; i<pos.count; ++i) x += pos.getX(i);
+    return x / pos.count;
+  });
+  const start = await center();
+  await swipe(page,p,(await at(.02,.425,-.64)).x-p.x);
+  const released = await center();
+  await shot('wipe');
+  const end = await center();
+  assert.ok(start-end>.008,'Wipe did not move the folded cloth');
+  assert.ok(Math.abs(released-end)<.04,'Cloth slid after release');
+  assert.equal(await page.evaluate(()=>qa.cloth.progress),1);
+  await button(page,'focus');
+  await page.evaluate(settle);
+}
+
+async function checkWalkTap(page,tap,tree,lens) {
+  await page.evaluate(()=>qa.plant(-1.22,-.08,.06,.76,-.29));
+  await page.evaluate(settle);
+  await page.evaluate(() => {
+    window.addEventListener('pointerup', () => {
+      const eye = qa.camera.position.clone();
+      requestAnimationFrame(() => { qa.firstStep = eye.distanceTo(qa.camera.position); });
+    },{once:true});
+  });
+  await tap(await tree(),'bonsai');
+  await lens('BONSAI');
+  await page.evaluate(settle);
+  assert.ok(await page.evaluate(()=>qa.firstStep<.12),'View jumped from the walk position');
+}
+
+async function inspectTargets(page,shot) {
+  const at = (x,y,z) => page.evaluate(xyz => {
+    const p = qa.project(qa.camera.position.clone().fromArray(xyz));
+    return {...p,kind:p && qa.raycastScene(p.x,p.y)?.kind};
+  },[x,y,z]);
+  const tap = async (p,kind) => {
+    assert.equal(p.kind,kind,JSON.stringify(p));
+    if (phone) await page.touchscreen.tap(p.x,p.y);
+    else await page.mouse.click(p.x,p.y);
+  };
+  const lens = name => page.waitForFunction(n=>document.querySelector('#btn-view').textContent==='VIEW: '+n,name);
+  const parked = () => page.waitForFunction(()=>qa.cabinet.parked && !qa.cloth.group.visible);
+  const tree = () => at(-1.32,.45,-.78);
+  const soil = () => at(-1.32,.33,-.78);
+  if (phone) {
+    await button(page,'tree-edge');
+    await lens('BONSAI');
+    await parked();
+    await button(page,'walk');
+    await page.waitForFunction(()=>!qa.cabinet.busy && qa.cloth.group.visible);
+    await page.evaluate(settle);
+  }
+  await checkWipe(page,at,shot);
+  await tap(await at(-.585,.53,-.295),'inlet');
+  await page.waitForFunction(()=>qa.camera.position.y<.9 && qa.camera.position.z<.35);
+  await shot('inlet-tap');
+  await button(page,'focus');
+  await page.evaluate(settle);
+  await swipe(page,{x:width*.7,y:height*.21},-145);
+  await shot('tree-orbit');
+  await tap(await tree(),'bonsai');
+  await lens('BONSAI');
+  await parked();
+  await shot('tree-tap');
+  const pot = await soil();
+  assert.equal(pot.kind,'soil');
+  await swipe(page,pot,18);
+  await page.evaluate(settle);
+  assert.equal(await page.locator('#btn-view').textContent(),'VIEW: BONSAI');
+  await tap(await soil(),'soil');
+  await lens('SOIL');
+  await page.evaluate(settle);
+  await page.waitForFunction(native => {
+    const field = qa.scene.getObjectByName('Redwood | near field')?.userData.field?.stats;
+    return native ? field?.active && field.finest >= 9 && !field.pending : field?.backend === 'mesh';
+  },wantsGPU);
+  assert.equal(await page.locator('#inspection-view').isVisible(),wantsGPU);
+  assert.equal(await page.evaluate(()=>qa.roomGPU.stats.active),false);
+  await picture(page,'soil-tap');
+  await button(page,'focus');
+  await lens('BONSAI');
+  await page.evaluate(settle);
+  await button(page,'focus');
+  await lens('SOIL');
+  await page.keyboard.press('Escape');
+  await lens('BONSAI');
+  await checkWalkTap(page,tap,tree,lens);
+  await button(page,'walk');
+  await page.waitForFunction(()=>!qa.cabinet.busy && qa.cloth.group.visible);
+  await shot('desk-return');
+}
+
 async function replay(page,shot) {
   if(args.has('--spout')) {
     await page.keyboard.press('4');
@@ -274,6 +391,7 @@ async function replay(page,shot) {
     return inspectWeir(page,shot);
   }
   await shot('desk');
+  if(args.has('--interactions')) return inspectTargets(page,shot);
   if(args.has('--finishes') || args.has('--hotei')) await inspectCarving(page,shot);
   if(args.has('--hotei')) return;
   if (!quick) await toys(page,shot);
