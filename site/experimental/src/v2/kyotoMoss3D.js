@@ -8,6 +8,64 @@ const V4_BASE = new URL('../../assets/v4/', import.meta.url).href;
 // length. Encode spread in the tuft itself to keep that estimate stable.
 const spread = 1.57;
 
+// In the inspection lens each phyllid has an arched centre line and a
+// shallow keel. Sweep the two margins in the plane normal to the tangent
+// so even the hooked tips keep their width when seen end on.
+function phyllid(g, i, noise) {
+  const a = i * 2.399963 + 0.28 * noise();
+  const c = Math.cos(a), s = Math.sin(a);
+  const age = i / 10;
+  const reach = 0.94 - 0.67 * age + 0.19 * noise();
+  const height = 0.48 + 0.72 * age + 0.22 * noise();
+  const arch = 0.93 - 0.73 * age + 0.35 * noise();
+  const width = (0.15 - 0.073 * age) * (0.87 + 0.31 * noise());
+  const hook = 0.34 * (noise() - 0.5);
+  const roll = 1.5 * (noise() - 0.5);
+  const tone = 0.39 + 0.22 * age + 0.39 * noise();
+
+  function vertex(t, side) {
+    const span = t === 0 || t === 1 ? 0 : Math.sin(Math.PI * t ** 0.8) ** 0.78 * (1.07 - 0.25 * t);
+    const w = width * span;
+    const u = reach * (0.4 + 0.6 * t) * t, y = height * t + arch * t * (1 - t);
+    const du = reach * (0.4 + 1.2 * t) * spread, dy = height + arch * (1 - 2 * t);
+    const angle = roll * (t - 0.27);
+    const ridge = w * spread * ((side === 0 ? 0.27 : 0) + side * Math.sin(angle)) / Math.hypot(du, dy);
+    const long = u - ridge * dy / spread, across = hook * t * t + side * w * Math.cos(angle);
+    const id = g.xyz.length / 3;
+    g.xyz.push(spread * (long * c - across * s), y + ridge * du, spread * (long * s + across * c));
+    g.leaf.push(side * span, span);
+    g.color.push(t, tone, 0);
+    return id;
+  }
+  const base = vertex(0, 0), tip = vertex(1, 0);
+  let prev;
+  for (const t of [0.15, 0.33, 0.54, 0.74, 0.91]) {
+    const row = [-1, 0, 1].map(side => vertex(t, side));
+    for (let j = 0; j < 2; j++) {
+      if (!prev) g.faces.push(base, row[j + 1], row[j]);
+      else g.faces.push(prev[j], prev[j + 1], row[j], row[j], prev[j + 1], row[j + 1]);
+    }
+    prev = row;
+  }
+  g.faces.push(prev[0], prev[1], tip, prev[1], prev[2], tip);
+}
+
+// Only the inspection batch uses this topology. The shadow maps and
+// offline visibility bake retain the much smaller ordinary crown.
+export function mossInspectionGeometry() {
+  const g = { xyz: [], color: [], leaf: [], faces: [] };
+  let state = 46913;
+  const noise = () => (state = (Math.imul(1664525, state) + 1013904223) >>> 0) / 4294967296;
+  for (let i = 0; i < 11; i++) phyllid(g, i, noise);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(g.xyz, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(g.color, 3));
+  geo.setAttribute('aPhyllid', new THREE.Float32BufferAttribute(g.leaf, 2));
+  geo.setIndex(g.faces);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function createMossTuftGeometry() {
   const positions = [];
   const colors = [];
@@ -62,6 +120,7 @@ function createMossTuftGeometry() {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('aPhyllid', new THREE.BufferAttribute(new Float32Array(positions.length / 3 * 2), 2));
   geo.userData.folded = new Uint16Array(folded);
   geo.setIndex(indices);
   geo.computeVertexNormals();

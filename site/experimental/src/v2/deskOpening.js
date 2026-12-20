@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { microRelief } from './microRelief.js';
+import { activeLighting, microRelief } from './microRelief.js';
+
+const lighting = activeLighting(THREE.ShaderChunk.lights_fragment_begin);
 
 // The two pedestals, underside and back form a deep, open-front recess.
 // Test each light ray against the actual 620 x 372 mm mouth. The tiny
@@ -22,7 +24,7 @@ function shadeBase(shader) {
   shader.fragmentShader =
     aperture +
     shader.fragmentShader
-      .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin)
+      .replace('#include <lights_fragment_begin>', lighting)
       .replace(
         '#include <lights_physical_fragment>',
         `

@@ -1,4 +1,4 @@
-import { microRelief } from './microRelief.js';
+import { activeLighting, microRelief } from './microRelief.js';
 import { PHOTOMETRY } from './sourceBalance.js';
 import { HALL, LAMP, OIL, majorShadowGLSL, hallAreaGLSL } from './roomGeometrySpec.js';
 import { sunAperture } from './skylineLight.js';
@@ -76,14 +76,6 @@ function insertBefore(source, after, anchor, text) {
   if (from < 0 || at < 0) throw new Error('Room lighting anchor missing: ' + anchor);
   return source.slice(0, at) + text + source.slice(at);
 }
-// Insert `text` after the statement that starts with `anchor`.
-function closeAfterStatement(source, after, anchor, text) {
-  const from = source.indexOf(after);
-  const at = source.indexOf(anchor, from);
-  const end = at < 0 ? -1 : source.indexOf(');', at);
-  if (from < 0 || end < 0) throw new Error('Room lighting anchor missing: ' + anchor);
-  return source.slice(0, end + 2) + text + source.slice(end + 2);
-}
 function replaceOnce(source, anchor, text) {
   if (!source.includes(anchor)) throw new Error('Room lighting anchor missing: ' + anchor);
   return source.replace(anchor, text);
@@ -95,14 +87,11 @@ function replaceOnce(source, anchor, text) {
 // map. Elsewhere the map keeps every moving contact (dials, pencil,
 // drawers, cloth, incense, weir) crisp.
 // Three unrolls the light loops by pasting the body once per light with no
-// enclosing braces. Open a block after the directional light's info and
-// close it after RE_Direct, so these declarations stay local to each light
-// (the sun and the lightning flash are both directional).
+// enclosing braces. Scope each test to the pixels that see the window.
 let day = replaceOnce(
   THREE.ShaderChunk.lights_fragment_begin,
   sunlight,
   `${sunlight}
-  {
   #if UNROLLED_LOOP_INDEX == 0
   directLight.color *= windowSun(cameraPosition - vViewPosition * mat3(viewMatrix),
     directLight.direction * mat3(viewMatrix));
@@ -110,19 +99,25 @@ let day = replaceOnce(
   directLight.color *= windowFrameSun(cameraPosition - vViewPosition * mat3(viewMatrix),
     directLight.direction * mat3(viewMatrix));
   #endif
-  vec3 roomSunOpen = directLight.color;
-  vec2 roomMajor = majorSunShadow(cameraPosition - vViewPosition * mat3(viewMatrix),
-    directLight.direction * mat3(viewMatrix));`
+  if (directLight.color != vec3(0.)) {
+    vec3 roomSunOpen = directLight.color;
+    vec2 roomMajor = majorSunShadow(cameraPosition - vViewPosition * mat3(viewMatrix),
+      directLight.direction * mat3(viewMatrix));`
 );
 day = insertBefore(
   day,
   'vec2 roomMajor',
   'RE_Direct(',
   `directLight.color = mix(directLight.color, roomSunOpen * roomMajor.x, roomMajor.y);
-		`
+  }
+  `
 );
-day = closeAfterStatement(day, 'vec2 roomMajor', 'RE_Direct(', `
-  }`);
+// An analytic shadow with full weight already replaces the complete PCF
+// result. The same applies to the stationary diffuser on covered surfaces.
+day = replaceOnce(day, 'receiveShadow ) ? getShadow( directionalShadowMap',
+  'receiveShadow && roomMajor.y < 1. ) ? getShadow( directionalShadowMap');
+day = replaceOnce(day, 'receiveShadow ) ? getShadow( spotShadowMap',
+  'receiveShadow && spotLightShadow.shadowIntensity > 0. ) ? getShadow( spotShadowMap');
 
 // The frosted hallway is an extended rectangle, not a spot. Its radiance
 // is the hall intensity (plus the former floor spill) over the pane area,
@@ -141,12 +136,10 @@ day = replaceOnce(
     }
     // room-hall-end`
 );
-day = replaceOnce(
-  day,
-  point,
-  `${point}
-    if (roomSource(pointLight.position,${vec3(HALL.spill)})) directLight.color *= 0.;`
-);
+// The extended pane already includes the hallway spill. Suppress that
+// point source before even computing attenuation on room receivers.
+day = replaceOnce(activeLighting(day), 'if (pointLight.color != vec3(0.))',
+  `if (pointLight.color != vec3(0.) && !roomSource(pointLight.position,${vec3(HALL.spill)}))`);
 
 // A single atlas holds three masks per plane and one RGB row for projected
 // sky irradiance. Sample by the contact UVs, clamped inside each island.
@@ -174,7 +167,6 @@ const emitters = day
   .replace(
     point,
     `${point}
-    if (roomSource(pointLight.position,${vec3(HALL.spill)})) directLight.color *= roomLight.r;
     if (roomSource(pointLight.position,${vec3(OIL.position)})) directLight.color *= roomLight.b;`
   );
 

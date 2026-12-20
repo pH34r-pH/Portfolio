@@ -1,5 +1,5 @@
 import { weatherBark } from './redwoodBark.js';
-import { createCanopyView } from './canopyView.js';
+import { createCanopyView, cropWood } from './canopyView.js';
 import { canopyMaterial, loadGroveVisibility } from './canopyLight.js';
 import { unit, yaw, tiers, pendantForks } from './domotoStudy.js';
 import { potDisplay, mossCover, soilHeight } from './domotoPot.js';
@@ -402,11 +402,12 @@ export async function buildGroveGeometry(textures, uniforms) {
 }
 
 export async function loadGrove(textures, uniforms) {
-  const [{ group, moss, needles }, applyVisibility] = await Promise.all([
+  const [{ group, moss, needles, trunks }, applyVisibility] = await Promise.all([
     buildGroveGeometry(textures, uniforms),
     loadGroveVisibility(),
   ]);
   applyVisibility(moss, needles, group);
+  cropWood(trunks);
   shadeGrove(moss, needles);
   await yieldFrame();
   const materials = new Set();

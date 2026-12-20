@@ -11,7 +11,7 @@ import { solarPosition, SUN_TARGET } from './roomGeometrySpec.js';
  */
 import { createShadowRefresh } from './shadowRefresh.js';
 import { createDeskProjector } from './deskProjector.js';
-import { allocationPlan, createRenderBudget, renderRatio, hdrAvailable,
+import { allocationPlan, createRenderBudget, renderRatio, hdrAvailable, setRenderProfile,
   createRenderInstrumentation, instrumentShadows } from './renderBudget.js';
 import { prepareMaterials } from './prepareMaterials.js';
 import { createWeirTray } from './weirTray.js';
@@ -128,6 +128,8 @@ async function bootstrap() {
   const plan = allocationPlan(isMobileGPU, { deviceMemory: navigator.deviceMemory,
     maxTextures: renderer.capabilities.maxTextures, maxTextureSize: renderer.capabilities.maxTextureSize,
     materialBytes: materialBytes(isMobileGPU) });
+  // Explicit native-raster benchmark. Normal visits retain the phone memory cap.
+  const benchmark = setRenderProfile(plan,location.search);
   const instrumentation = createRenderInstrumentation(renderer);
   instrumentShadows(renderer, instrumentation);
 
@@ -493,9 +495,11 @@ async function bootstrap() {
     { id: 'office', label: 'OFFICE', yaw: -0.94, pitch: 0.24,  distD: 2.38, distP: 2.48, focus: 2.42, tgtD: [0.62, 0.72, 0.36],                         tgtP: [0.48, 0.72, 0.36] },
     { id: 'garden', label: 'GARDEN', yaw: 1.04,  pitch: 0.38,  distD: 1.92, distP: 2.10, focus: 1.94, tgtD: [-1.08, 0.28, 0.88],                        tgtP: [-1.08, 0.28, 0.88] },
     { id: 'street', label: 'STREET', yaw: 0.0,   pitch: 0.21,  distD: 0.72, distP: 0.80, focus: 38.0, tgtD: [0.0, 0.56, -2.28],                         tgtP: [0.0, 0.56, -2.28] },
+    { id: 'soil', label: 'SOIL', yaw: .84, pitch: .47, distD: .75, distP: .75, focus: .75, tgtD: [-1.272,.357,-.709], tgtP: [-1.272,.357,-.709] },
   ];
   let viewIdx = 0;
   let walkMode = false;
+  const soilLens = () => !walkMode && CAMERA_VIEWS[viewIdx].id==='soil';
   const awayFromDesk = () => walkMode || viewIdx !== 0;
   let closeUp=false;
   let weirView = false;
@@ -563,7 +567,7 @@ async function bootstrap() {
   const camYawSpring = new Spring1D(0.0, 58, 13);
   const camPitchSpring = new Spring1D(0.247, 58, 13);
   const camDistSpring = new Spring1D(1.92, 58, 13);
-  const camZoomSpring = new Spring1D(1.0, 64, 15); // Pinch-to-zoom / wheel optical zoom factor (0.44..1.28)
+  const camZoomSpring = new Spring1D(1.0, 64, 15); // Optical zoom, including the soil inspection lens.
   const camTgtX = new Spring1D(TRIPOD_LENS_POS.x, 58, 13);
   const camTgtY = new Spring1D(DESK_Y + 0.05, 58, 13);
   const camTgtZ = new Spring1D(DESK_Z, 58, 13);
@@ -580,7 +584,7 @@ async function bootstrap() {
     walkMode = true;
     // Release the inspection lens before navigating. Otherwise Walk
     // inherits the tighter framing of a drawer or the bonsai portrait.
-    if (closeUp || CAMERA_VIEWS[viewIdx]?.id === 'bonsai') {
+    if (closeUp || ['bonsai','soil'].includes(CAMERA_VIEWS[viewIdx]?.id)) {
       closeUp = false;
       weirView = false;
       camZoomSpring.target = 1;
@@ -614,7 +618,7 @@ async function bootstrap() {
     camDistSpring.target = isPortrait ? v.distP : v.distD;
     // Framing the tree against the plaster keeps the window mullion
     // out of its silhouette. Approach with a longer inspection lens.
-    camZoomSpring.target = v.id === 'bonsai' ? (isPortrait ? .923 : .96) : 1.0;
+    camZoomSpring.target = v.id==='soil' ? .108 : v.id === 'bonsai' ? (isPortrait ? .923 : .96) : 1.0;
     focusDistSpring.target = v.focus;
     const t = isPortrait ? v.tgtP : v.tgtD;
     camTgtX.target = t[0];
@@ -631,6 +635,11 @@ async function bootstrap() {
     menu.open = false;
     applyCameraView(CAMERA_VIEWS.findIndex(v => v.id === 'bonsai'));
   }
+  function inspectSoil() {
+    menu.open = false;
+    applyCameraView(CAMERA_VIEWS.findIndex(v=>v.id==='soil'));
+  }
+  document.getElementById('btn-soil').addEventListener('click', inspectSoil);
   document.getElementById('btn-bonsai').addEventListener('click', inspectBonsai);
   if (viewBtn) {
     viewBtn.addEventListener('click', () => {
@@ -868,14 +877,19 @@ async function bootstrap() {
   let ringLightOn = false;
   const ringLightSpring = new Spring1D(0.0, 140, 20); // Fast ~0.12s LED snap-on so AE visibly reacts!
 
-  function toggleFeedMode() {
-    audio.init();
-    feed.select((feed.mode+1)%profiles.length);
+  function selectFeed(index) {
+    feed.select(index);
     const live = feed.mode===0;
     audio.setLiveFeedMode(live);
     feedBtn.textContent = 'Feed · '+profiles[feed.mode].name;
     feedBtn.classList.toggle('is-active',live);
     osdEl.classList.toggle('is-hidden',!live);
+  }
+  if (benchmark) selectFeed(2);
+
+  function toggleFeedMode() {
+    audio.init();
+    selectFeed((feed.mode+1)%profiles.length);
     audio.playHoverPing();
   }
 
@@ -948,6 +962,7 @@ async function bootstrap() {
     else if (e.key === '5') inspectBonsai();
     else if (e.key === '6') inspectWeir();
     else if (e.key === '7') enterGarden();
+    else if (e.key === '8') inspectSoil();
     else if (e.key === 'Escape' && garden.active) {
       if (garden.lamp) enterGarden();
       else applyCameraView(0);
@@ -1203,6 +1218,11 @@ async function bootstrap() {
     }
   });
 
+  function scaleLens(ratio) {
+    const minimum = soilLens() ? .047 : .42;
+    camZoomSpring.target = THREE.MathUtils.clamp(camZoomSpring.target * ratio, minimum, 1.28);
+  }
+
   canvas.addEventListener('pointermove', (e) => {
     if (garden.active) return garden.move(e);
     if (gardenTap && Math.hypot(gardenTap.x-e.clientX,gardenTap.y-e.clientY)>7) gardenTap=null;
@@ -1214,8 +1234,7 @@ async function bootstrap() {
     if (activeTouches.size >= 2 || dragMode === 'pinch') {
       const dist = computePinchDistance();
       if (dist > 10 && lastPinchDist > 10) {
-        const ratio = lastPinchDist / dist;
-        camZoomSpring.target = Math.max(0.42, Math.min(1.28, camZoomSpring.target * ratio));
+        scaleLens(lastPinchDist / dist);
       }
       lastPinchDist = dist;
       return;
@@ -1373,7 +1392,9 @@ async function bootstrap() {
     (e) => {
       e.preventDefault();
       if (garden.active) return;
-      if (walkMode) {
+      if (soilLens()) {
+        scaleLens(Math.exp(e.deltaY*.002));
+      } else if (walkMode) {
         camZoomSpring.target = Math.max(0.42, Math.min(1.28, camZoomSpring.target + e.deltaY * 0.0007));
       } else {
         camDistSpring.target = Math.max(0.65, Math.min(2.65, camDistSpring.target + e.deltaY * 0.0011));
@@ -1427,7 +1448,7 @@ async function bootstrap() {
     contextLost = false;
   });
   let fpsAccum = 0;
-  let fpsFrames = 0;
+  let fpsFrames = 0, lastExposure = 0;
   const camFwdVec = new THREE.Vector3(0, 0, -1);
   const ringTargetPos = new THREE.Vector3();
 
@@ -1442,7 +1463,9 @@ async function bootstrap() {
     fpsAccum += elapsed;
     fpsFrames++;
     if (fpsAccum >= 0.45) {
-      fpsEl.textContent = `${Math.round(fpsFrames / fpsAccum)} FPS`;
+      const fps = Math.round((feed.samples-lastExposure)/fpsAccum);
+      lastExposure = feed.samples;
+      fpsEl.textContent = `${fps} FPS \u00b7 ${sceneRT.width}\u00d7${sceneRT.height}`;
       const idle = !document.hidden && dragMode === 'none' && (!cabinet.busy || cabinet.parked);
       const ratio = sampleBudget(fpsFrames / fpsAccum, idle && usingSplatRoom && fpsAccum < .75,
         instrumentation.gpuPressure());
@@ -1665,7 +1688,7 @@ async function bootstrap() {
     weather.group.visible = city.group.visible;
     renderDetail = THREE.MathUtils.damp(renderDetail, sampleBudget.detail, 5, dt);
     const groveCoverage = botanicalDetail(camera, dayFactor, twilight, wx.lightning, ringVal, renderDetail,
-      { wind: wx.wind, time, sky, prepareView, instrumentation, walkMode });
+      { wind: wx.wind, time, sky, prepareView, instrumentation, walkMode, height:soilLens() ? sceneRT.height : 0 });
     cloth.setDetail(renderDetail);
     hero.incense.setDetail(renderDetail);
     hero.optics.setDetail(renderDetail);
@@ -1783,7 +1806,7 @@ async function bootstrap() {
     mirror.render(renderer, camera, paused || weirView ? -1 : activeDemoIdx, cabinet.lift, renderDetail);
     const focus = walkMode ? 0 : focusDistSpring.step(dt) + .94*reveal;
     instrumentation.measure('frame', () => {
-      post.capture(renderer,scene,camera,elapsed,focus,closeUp || CAMERA_VIEWS[viewIdx]?.id==='bonsai');
+      post.capture(renderer,scene,camera,elapsed,focus,closeUp || soilLens() || CAMERA_VIEWS[viewIdx]?.id==='bonsai');
       feed.display(renderer,{now,hour:activeHour,local:clockMode==='local'});
     }, frameIndex++ % 20 === 0);
 

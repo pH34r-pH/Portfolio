@@ -51,6 +51,13 @@ assert.equal(slate.uniforms.worktopAtlas, worktopAtlas);
 assert.ok(slate.fragmentShader.includes('windowSun(worktopPoint,worktopSun) * throughDesk(worktopPoint,0)'));
 assert.ok(slate.fragmentShader.includes('directLight.color *= throughDesk(worktopPoint,1)'));
 assert.ok(slate.fragmentShader.includes('directLight.color *= worktopLED;'));
+for (const type of ['pointLight', 'spotLight', 'directionalLight']) {
+  const section = slate.fragmentShader.split(`${type} = ${type}s[ i ];`)[1].split('#pragma unroll_loop_end')[0];
+  const gate = section.indexOf(`if (${type}.color != vec3(0.))`);
+  const sample = section.indexOf('LightInfo(');
+  const ready = section.indexOf('if (directLight.color != vec3(0.))');
+  assert.ok(gate >= 0 && gate < sample && sample < ready && ready < section.indexOf('RE_Direct('));
+}
 assert.ok(!slate.fragmentShader.includes('uniform highp sampler3D officeVolume'));
 assert.equal(slate.uniforms.pencilBase.value, pencil);
 const desktopSlate = new THREE.MeshPhysicalMaterial();

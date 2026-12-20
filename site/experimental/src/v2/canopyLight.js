@@ -43,7 +43,10 @@ const needle = /* glsl */ `
 
 const mossShape = /* glsl */ `
   attribute float aTuftAO, aTuftHue;
+  attribute vec2 aPhyllid;
+  varying vec4 vMoss;
   vec3 plant(inout vec3 p, inout vec3 n, out float ao, out float wax) {
+    vMoss = vec4(aPhyllid, color.r, fract(19.4*aTuftHue+7.1*color.g));
     p.xz *= mix(.84,1.13,aTuftHue);
     p.x += .12*p.y*p.y*(aTuftHue-.5);
     ao = clamp(aTuftAO, .16, 1.) * mix(.32, 1., color.r);
@@ -180,7 +183,36 @@ const lighting = /* glsl */ `
 // solid ones. Blade material remains opaque to the depth buffer.
 const anatomy = /* glsl */ `
   ${tissue}
-  #ifndef MOSS
+  #ifdef MOSS
+    varying vec4 vMoss;
+    // Rows of translucent cells radiate from a single thick costa. Fine
+    // granulation fades into the ground pigment below sensor resolution.
+    vec3 mossSkin(vec3 pigment, inout float pass, inout float polish) {
+      float span = max(.025,vMoss.y);
+      float across = vMoss.x/span;
+      float widthPx = fwidth(across);
+      float resolved = smoothstep(.02,.23,vMoss.y)*(1.-smoothstep(.23,.55,widthPx));
+      if (resolved <= .001) return pigment;
+      float t = vMoss.z;
+      float rib = 1.-smoothstep(.026,.098+widthPx,abs(across));
+      float edge = smoothstep(.78,.99,abs(across));
+      vec2 cell = vec2(11.*across,35.*t-1.7*abs(across)) + vMoss.w*40.;
+      vec2 id = floor(cell);
+      vec3 h = fract(id.xyx*vec3(.1031,.103,.0973));
+      h += dot(h,h.yzx+33.33);
+      float fleck = fract((h.x+h.y)*h.z);
+      vec2 d = fract(cell)-.5;
+      float granule = (fleck-.52)*(.56+.44*(1.-smoothstep(.05,.33,dot(d,d))));
+      granule *= 1.-smoothstep(.035,.16,widthPx);
+      float dry = smoothstep(.76,.99,vMoss.w)*smoothstep(.6,.98,t);
+      vec3 coat = mix(pigment,vec3(.23,.114,.026),dry*.69);
+      coat *= 1.+.22*granule + edge*vec3(.27,.19,.07);
+      coat += vec3(.084,.073,.013)*rib*smoothstep(.03,.32,t);
+      pass *= 1.+resolved*(.55+1.8*edge-.92*rib);
+      polish *= 1.+resolved*(.37*granule+.41*rib-.37*dry);
+      return mix(pigment,coat,resolved);
+    }
+  #else
     varying vec4 vBlade;
   #endif
   uniform float uGroveDetail, uGroveRing;
@@ -188,7 +220,9 @@ const anatomy = /* glsl */ `
 
   vec3 cuticle(inout float transmittance, inout float polish) {
     vec3 pigment = vPigment.rgb;
-    #ifndef MOSS
+    #ifdef MOSS
+      pigment = mossSkin(pigment,transmittance,polish);
+    #else
       float span=max(.015,vBlade.w);
       float widthCoord=vBlade.x/span;
       float across = abs(widthCoord);

@@ -5,7 +5,7 @@ import { parse } from 'acorn';
 import sharp from 'sharp';
 import * as THREE from '../site/assets/vendor/three@0.186.1/three.module.js';
 import { prepareMaterials, computeVariantKey, withSavedRendererState } from '../site/experimental/src/v2/prepareMaterials.js';
-import { allocationPlan, createRenderBudget, renderRatio, createRenderInstrumentation, hdrAvailable }
+import { allocationPlan, setRenderProfile, createRenderBudget, renderRatio, createRenderInstrumentation, hdrAvailable }
   from '../site/experimental/src/v2/renderBudget.js';
 import { createTextureLibrary, materialBytes } from '../site/experimental/src/v2/pbrTextures.js';
 import { parseQaFlags, replaceChecked, transformMainForQa, dispatchSuite, stampBenchmarkResults } from './qa_sanctuary.mjs';
@@ -176,6 +176,28 @@ async function checkTextures() {
   }
 }
 
+function checkProfiles() {
+  const plan=allocationPlan(true);
+  assert.equal(setRenderProfile(plan,'?target=1000'),false);
+  for (const target of [120,144]) {
+    const p={...plan};
+    assert.ok(setRenderProfile(p,'?target='+target));
+    assert.equal(p.pixels,plan.pixels);
+    const budget=createRenderBudget(432,768,1.72,p);
+    for (let i=0; i<3; i++) assert.equal(budget(target,true,12),null);
+    assert.ok(budget(target,true,12)<1.72,'Reduce resolution if GPU time misses the refresh budget');
+    assert.ok(budget.detail<1);
+    for (let i=0; i<24; i++) budget(target,true,5);
+    assert.equal(budget.detail,1);
+  }
+  assert.ok(setRenderProfile(plan,'?render=4k&target=120'));
+  assert.equal(renderRatio(432,768,5,true,plan),5);
+  assert.equal(renderRatio(432,768,2,true,plan),2,'Respect the real panel');
+  const fixed=createRenderBudget(432,768,5,plan);
+  for(let i=0; i<12; i++) assert.equal(fixed(16,true),null);
+  assert.ok(fixed.detail<1);
+}
+
 function checkBudget() {
   const plan = allocationPlan(true, { deviceMemory: 4 });
   assert(plan.temporalBytes <= 24 * 1024 ** 2 && plan.shadowSize === 1024 && plan.reflectionLimit <= 300);
@@ -219,6 +241,7 @@ await checkAnchors();
 await checkPanDispatch();
 await checkQueue();
 await checkTextures();
+checkProfiles();
 checkBudget();
 checkTimers();
 console.log('PASS QA anchors, variant prewarm, context recovery, disjoint timers and mobile map budget.');

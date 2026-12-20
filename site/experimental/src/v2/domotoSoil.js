@@ -1,3 +1,5 @@
+import * as THREE from 'three';
+
 // Everything is in metres in the unrotated crown frame. Keep small fragments
 // and partly buried roots in the soil's draw call and the Cycles export.
 const { sin, cos, max, PI } = Math;
@@ -135,6 +137,9 @@ function crumb(geo, x, y, z, r, random) {
   const squash = 0.53 + random() * 0.54;
   const base = [],
     shoulder = [];
+  // Register the large clumps with the detail field without disturbing the
+  // vertex order of the ambient-light bake or consuming another random.
+  if (r>.0012) geo.clods?.push({x,y,z,r,ca,sa,height,squash,red:col[0]});
   const facets = r > 0.00185 ? 5 : 4;
   for (let i = 0; i < facets; i++) {
     const theta = ((i + random() * 0.38) * 2 * PI) / facets;
@@ -185,63 +190,68 @@ export async function crumble(geo, height, cover, random, pause) {
   }
 }
 
-// Soil UV is local planar position. A second scale of pitted grains fills
-// the gaps left by the solid aggregate. The nearest two sites give a dark
-// narrow valley where the crumbs meet. Fade below the pixel footprint.
+// The mesh remains visible between samples and on WebGL-only devices.
+// Bake a toroidal field of buried grains once, instead of searching the
+// neighbouring cells for each fragment on each frame. A second rotated
+// lookup decorrelates the mineral and humus layers. The mip chain averages
+// away features smaller than a pixel.
+function stamp(data, cx, cy, r, height, pigment) {
+  const radius=Math.ceil(r);
+  for (let j=-radius; j<=radius; j++) {
+    for (let i=-radius; i<=radius; i++) {
+      const d=1-(i*i+1.4*j*j)/(r*r);
+      if (d<=0) continue;
+      const k=4*(((cy+j)&255)*256+((cx+i)&255));
+      const h=height*Math.sqrt(d);
+      if (h<data[k]) continue;
+      data[k]=h;
+      data[k+1]=pigment;
+    }
+  }
+}
+
+export function soilTexture() {
+  const data=new Uint8Array(256*256*4);
+  let state=1143521;
+  const random=()=> (state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296;
+  for (let k=0; k<data.length; k+=4) {
+    data[k+1]=128;
+    data[k+2]=random()*256;
+    data[k+3]=random()*256;
+  }
+  for (let k=0; k<2600; k++) {
+    const r=1.4+4.9*random()**2;
+    stamp(data,Math.floor(random()*256),Math.floor(random()*256),r,75+180*random(),255*random());
+  }
+  const map=new THREE.DataTexture(data,256,256);
+  map.name='Domoto | mineral and humus relief';
+  map.wrapS=map.wrapT=THREE.RepeatWrapping;
+  map.magFilter=THREE.LinearFilter;
+  map.minFilter=THREE.LinearMipmapLinearFilter;
+  map.generateMipmaps=true;
+  map.needsUpdate=true;
+  return map;
+}
+
 const pores = /* glsl */ `
   varying vec2 soilPosition;
-  vec2 soilJitter(vec2 cell) {
-    vec3 q = fract(cell.xyx*vec3(.1031,.103,.0973));
-    q += dot(q, q.yzx+33.33);
-    return fract((q.xx+q.yz)*q.zy);
-  }
-
-  vec2 soilNoise(vec2 p) {
-    vec2 cell = floor(p), u = fract(p);
-    return mix(mix(soilJitter(cell),soilJitter(cell+vec2(1.,0.)),u.x),
-      mix(soilJitter(cell+vec2(0.,1.)),soilJitter(cell+1.),u.x),u.y);
-  }
-
-  vec2 soilRelief(vec2 p) {
-    vec2 origin=floor(p);
-    vec2 d=vec2(8.);
-    float tint=0.;
-    for(int j=-1; j<=1; j++) {
-      for(int i=-1; i<=1; i++) {
-        vec2 cell=origin+vec2(float(i),float(j));
-        vec2 seed=soilJitter(cell);
-        vec2 v=cell+.09+.82*seed-p;
-        float r=dot(v,v);
-        if(r<d.x) { d.y=d.x; d.x=r; tint=seed.x; }
-        else d.y=min(d.y,r);
-      }
-    }
-    vec2 dist=sqrt(d);
-    float solid=smoothstep(.0,.34,dist.y-dist.x);
-    float mound=solid*(1.-smoothstep(.04,.91,dist.x));
-    return vec2(mound, tint);
-  }
+  varying float soilElevation;
+  uniform sampler2D soilFines;
 `;
 
 const soilPigment = /* glsl */ `
-  vec2 coord=soilPosition*415.;
-  float resolve=1.-smoothstep(.3,1.28,max(fwidth(coord).x,fwidth(coord).y));
-  float relief=0., cavity=0.;
-  if (resolve>.001) {
-    vec2 pockets=soilNoise(coord*.43);
-    vec2 fines=soilNoise(coord*1.93);
-    // Root fibres, litter and mesh bags occupy the adjacent UV tile.
-    if (soilPosition.x>.5) {
-      relief=.46*pockets.y+.32*fines.x;
-      diffuseColor.rgb*=1.+(.58*(pockets.x-.5)+.35*(fines.y-.5))*resolve;
-    } else {
-      vec2 grain=soilRelief(coord+.94*pockets+.39*fines);
-      relief=grain.x*(.43+.71*grain.y)+.37*fines.x;
-      cavity=1.-grain.x;
-      float fleck=smoothstep(.63,.93,fines.y)*resolve;
-      diffuseColor.rgb*=mix(1.,.47+.87*relief+.43*fleck+.23*(pockets.x-.5),resolve);
-    }
-  }
+  // Carry the texture over vertical pebble edges and individual fibres.
+  vec2 coord=(soilPosition+vec2(.73,-.42)*soilElevation)*34.;
+  vec4 clay=texture2D(soilFines,coord);
+  vec4 fines=texture2D(soilFines,mat2(1.86,-1.38,1.38,1.86)*coord+.013*clay.ba);
+  float resolve=1.-smoothstep(.009,.042,max(fwidth(coord).x,fwidth(coord).y));
+  float cavity=1.-clay.r;
+  float relief=.67*clay.r+.21*fines.r+.12*clay.a;
+  // Adjacent UV tile holds the roots, litter and tea sachets.
+  float fibre=step(.5,soilPosition.x);
+  float tone=.54+.94*relief+.37*(clay.g-.5)+.31*(fines.b-.5)+.47*smoothstep(.8,.98,clay.b);
+  diffuseColor.rgb*=mix(1.,tone,resolve*(1.-.56*fibre));
+  relief*=1.-.55*fibre;
 `;
 
 // Screen-space derivatives of the same height used by the albedo. Holes
@@ -251,16 +261,19 @@ const soilNormal = /* glsl */ `
   vec3 dx=cross(dpdy,normal), dy=cross(normal,dpdx);
   float determinantSoil=dot(dpdx,dx);
   vec3 slope=dx*dFdx(relief)+dy*dFdy(relief);
-  normal=normalize(normal-sign(determinantSoil)*slope*.00054*resolve/max(1e-10,abs(determinantSoil)));
+  normal=normalize(normal-sign(determinantSoil)*slope*.00021*resolve/max(1e-10,abs(determinantSoil)));
   roughnessFactor-=.18*cavity*resolve;
 `;
 
 export function soilMaterial(mesh) {
   const material = mesh.material;
+  const map = soilTexture();
+  material.addEventListener('dispose',()=>map.dispose());
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.soilFines={value:map};
     shader.vertexShader =
-      'varying vec2 soilPosition;\n' +
-      shader.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nsoilPosition=uv;');
+      'varying vec2 soilPosition; varying float soilElevation;\n' +
+      shader.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nsoilPosition=uv; soilElevation=position.y;');
     shader.fragmentShader =
       pores +
       shader.fragmentShader

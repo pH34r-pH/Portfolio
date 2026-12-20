@@ -360,19 +360,22 @@ async function soil(pause, textures) {
   const geo = batch();
   let seed = 201505;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  geo.clods=[];
   soilBed(geo, random);
   await crumble(geo, soilHeight, mossCover, random, pause);
   await pause();
   surfaceRoots(geo, soilHeight);
   for (const bag of sachets) sachet(geo, ...bag, random);
   litter(geo, random);
-  return soilMaterial(
+  const land = soilMaterial(
     geo.mesh('soil', {
       roughness: 0.96,
       normalMap: textures.slate?.normalMap ?? null,
       normalScale: new THREE.Vector2(0.61, 0.61),
     })
   );
+  land.userData.clods = geo.clods;
+  return land;
 }
 
 function fern() {

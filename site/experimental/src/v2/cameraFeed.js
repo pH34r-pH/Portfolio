@@ -107,7 +107,7 @@ export function focusField(fov,distance,mode) {
 export function createCameraFeed(post,camera) {
   const signal = createSignal(), due = createFeedClock(), report = telemetry();
   const u = post.uniforms;
-  let mode=0, invalid=true, width=0, height=0;
+  let mode=0, invalid=true, width=0, height=0, direct=false;
   let motion = 0, samples=0;
   post.temporal.trackMotion=true;
   // Drop the accumulated exposure and micro-motion state, so nothing from the
@@ -130,7 +130,11 @@ export function createCameraFeed(post,camera) {
       restart();
       const [w,h]=rasterSize(width,height,profiles[mode]);
       u.uRaster.value.set(w,h);
-      signal.size(mode===2 ? 1:w,mode===2 ? 1:h,mode===0);
+      // At 1:1 the professional image is already display-referred. Skip
+      // storing and re-sampling an identical RGBA8 frame on every refresh.
+      // Live still needs a retained picture between its 30 Hz exposures.
+      direct = mode===2 || (mode===1 && w===width && h===height);
+      signal.size(direct ? 1:w,direct ? 1:h,mode===0);
     }
     optics(u,lens,mode,ring);
     post.micro.configure({rms:opticsOf(lens).shake});
@@ -144,18 +148,18 @@ export function createCameraFeed(post,camera) {
       u.uNoiseSeed.value=samples+1;
       u.uNear.value=camera.near;
       u.uFar.value=camera.far;
-      if (mode===2) {
+      if (mode!==2) post.prepare(renderer);
+      if (direct) {
         renderer.setRenderTarget(null);
         renderer.render(post.postScene,post.postCam);
       } else {
-        post.prepare(renderer);
         signal.expose(renderer,post,mode===0,motion);
       }
       rememberLens(camera,profile.barrel,post.displayShift);
       motion=0;
       samples++;
     }
-    if (mode!==2) signal.present(renderer,post);
+    if (!direct) signal.present(renderer,post);
     if (mode===0) report(info,u.uAutoExposure.value,u.uRaster.value.x,u.uRaster.value.y,expose,invalid);
     invalid=false;
   }

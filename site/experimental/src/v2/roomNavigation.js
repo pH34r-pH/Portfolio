@@ -203,6 +203,21 @@ function approachTest() {
   };
 }
 
+function updateSoil(group,uniforms,mobile,camera,height) {
+  const data = group.userData;
+  if (!group.visible || !height || camera.fov>=31) return data.field?.hide?.();
+  if (!data.field) {
+    data.field = { stats:{backend:'loading'} };
+    import('./soilField.js').then(({createSoilField})=>{
+      data.field = createSoilField(group,uniforms,mobile);
+    }).catch(error=>{
+      data.field = { stats:{backend:'mesh'} };
+      console.warn('Keeping mesh soil',error);
+    });
+  }
+  data.field.update?.(camera,height);
+}
+
 export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobile = false) {
   const uniforms = treeUniforms(lamp);
   const fade = createGroveTransition();
@@ -259,6 +274,8 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
     const inView = (coverage > 0 || distance < 1.52) && visible;
     group.visible = coverage > 0 && inView;
     updateShadowsAndWarm(air, coverage, inView, imminent || walkWarm);
+    uniforms.uGroveCoverage.value = coverage;
+    updateSoil(group,uniforms,mobile,camera,air.height);
     if (!group.visible) return coverage;
     updateTreeWeather(uniforms, lamp, air, day);
     uniforms.uGroveDetail.value = detail;
@@ -266,7 +283,6 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
     uniforms.uCyclesDay.value = day;
     uniforms.uCyclesTwilight.value = twilight;
     uniforms.uCyclesLightning.value = lightning;
-    uniforms.uGroveCoverage.value = coverage;
     group.userData.updateView(camera, frustum, detail);
     return coverage;
   }

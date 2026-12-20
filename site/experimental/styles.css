@@ -1007,6 +1007,8 @@ body {
 }
 #camera-menu .hud-btn,#camera-menu .hud-pill {font:500 10px var(--font-mono);padding:0 4px;border-radius:8px}
 #camera-menu .hud-btn:disabled {opacity:.45}
+#camera-menu .hud-fps {display:flex;justify-content:center;align-items:center;letter-spacing:0}
+
 #camera-menu .district-sources {
   grid-column:1/-1; padding:5px 7px; font:11px/1.5 system-ui,sans-serif;
   white-space:normal; color:#ced9df; text-align:left; pointer-events:auto;

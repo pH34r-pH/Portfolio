@@ -29,16 +29,32 @@ export function renderRatio(width, height, dpr, mobile, plan = allocationPlan(mo
   return Math.min(dpr, scale, plan.maxTextureSize / Math.max(1, width, height));
 }
 
+// High refresh is an explicit testing profile. Keep ordinary visits on
+// the original thresholds. A frame target is a budget, never a clock.
+export function setRenderProfile(plan, search) {
+  const params = new URLSearchParams(search);
+  const target = Number(params.get('target'));
+  if (target === 120 || target === 144) plan.target = target;
+  if (params.get('render')==='4k') {
+    plan.pixels = 3840 * 2160;
+    plan.fixed = true;
+  }
+  return Boolean(plan.target || plan.fixed);
+}
+
 // Evaluate half-second intervals. Reduce samples before resizing. Only
 // sustained headroom recovers allocations, and gestures reset both clocks.
 export function createRenderBudget(width, height, nativeRatio, plan = allocationPlan(false)) {
   const floor = Math.min(nativeRatio, Math.max(0.72, Math.sqrt(640000 / (width * height))));
+  const limits = plan.target ? {
+    shed:.90*plan.target, recover:.975*plan.target, resize:.80*plan.target, grow:.99*plan.target,
+  } : {shed:38,recover:49,resize:28,grow:54};
   let ratio = nativeRatio, slow = 0, spare = 0, pressure = 0, recovery = 0;
   function sample(fps, eligible, gpuMs = 0) {
     if (plan.locked) return null;
     const rate = gpuMs > 0 ? Math.min(fps, 1000 / gpuMs) : fps;
-    pressure = eligible && rate < 38 ? pressure + 1 : 0;
-    recovery = eligible && rate > 49 ? recovery + 1 : 0;
+    pressure = eligible && rate < limits.shed ? pressure + 1 : 0;
+    recovery = eligible && rate > limits.recover ? recovery + 1 : 0;
     if (pressure >= 2) {
       sample.detail = Math.max(0.34, sample.detail - 0.23);
       pressure = 0;
@@ -51,8 +67,8 @@ export function createRenderBudget(width, height, nativeRatio, plan = allocation
     return resize(eligible ? rate : null);
   }
   function resize(rate) {
-    slow = rate !== null && rate < 28 ? slow + 1 : 0;
-    spare = rate > 54 ? spare + 1 : 0;
+    slow = rate !== null && rate < limits.resize ? slow + 1 : 0;
+    spare = rate > limits.grow ? spare + 1 : 0;
     let next = ratio;
     if (slow >= 4) next = Math.max(floor, ratio * 0.78);
     if (spare >= 24) next = Math.min(nativeRatio, ratio / 0.78);

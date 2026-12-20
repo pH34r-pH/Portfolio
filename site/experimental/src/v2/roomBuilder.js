@@ -876,6 +876,12 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   const jamb = new THREE.Mesh(new THREE.BoxGeometry(.067, doorH, .078), doorWoodMat);
   jamb.position.set(HALF_W-.02, doorH*.5, HALF_D-.034);
   room.add(jamb);
+  // The carpet and concrete are the last opaque surfaces an interior ray
+  // can reach. Let the desk, shelves and foliage write depth before these
+  // large receivers, keeping the city at order 4 behind the whole room.
+  for (const plane of [floor, leftWall, rearWall, ceiling, rWallFront, rWallPier, aboveDoor]) {
+    plane.renderOrder = 3;
+  }
   const indirect = applyRoomLighting({ floor, leftWall, rearWall, ceiling });
   finishCarpet(carpetMat);
   addTactile(carpetMat, 'carpet', carpetTactile);
