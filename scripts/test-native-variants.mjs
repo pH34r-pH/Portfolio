@@ -10,7 +10,9 @@ const source = name => readFileSync(new URL(`../site/experimental/src/v2/${name}
 
 // A by-value Material is 320 bytes. Passing one into a call or keeping a
 // local copy spills registers, which cost more than the shading itself.
-for (const name of ['nativeSurface', 'nativeFinish', 'nativeOptics', 'nativeWater', 'nativeParticles', 'nativeSky', 'nativeStone']) {
+const shaders = ['nativeSurface', 'nativeFinish', 'nativeArchitecture', 'nativeShadow', 'nativeOptics', 'nativeWater', 'nativeParticles',
+  'nativeSky', 'nativeStone'];
+for (const name of shaders) {
   const code = source(name);
   assert.ok(!/\w\s*:\s*Material\b/.test(code), name + ' passes a material by value');
   // Reading one field through the index is fine. Loading the record is not.

@@ -295,6 +295,7 @@ fn particle_street(v: Varying, m: u32) -> vec4f {
 }
 
 fn parcel(v: Varying, m: u32, kind: i32) -> vec4f {
+  crispShadow = true;
   if (kind == 10) { return particle_rain(v,m); }
   if (kind == 16) { return particle_street(v,m); }
   if (kind == 17) { return photonLight(v); }

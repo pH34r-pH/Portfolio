@@ -7,6 +7,7 @@ import { stoneTextures } from './nativeStone.js';
 import { geometryCache, writeInstances } from './nativeGeometry.js';
 import { nativeTextures } from './nativeTextures.js';
 import { opaqueVariant } from './nativeVariants.js';
+import { CONCRETE, PILE } from './nativeArchitecture.js';
 
 // Each record has the same layout as Material in nativeSurface.js. One
 // draw can reference many placements, e.g. needles, moss or brass pins.
@@ -50,7 +51,8 @@ function finish(obj,mat) {
     flag(mat.vertexColors,32)+flag(map?.userData.reflectiveFinish,64)+flag(a.binding,128)+
     flag(map?.wrapS===THREE.ClampToEdgeWrapping,256)+flag(a.aBlade || a.aPhyllid,512)+
     flag(bumpMap,1024)+flag(a.moistureFold,2048)+flag(a.aPhyllid,4096)+flag(mat.userData.turningOxide,8192)+
-    flag(mat.userData.instrumentGlass,16384)+flag(mat.userData.instrumentBrass,32768)+flag(mat.userData.dial,65536);
+    flag(mat.userData.instrumentGlass,16384)+flag(mat.userData.instrumentBrass,32768)+flag(mat.userData.dial,65536)+
+    flag(mat.userData.loopPile,PILE)+flag(mat.userData.concrete,CONCRETE);
   const textures=[map,normalMap,roughnessMap,aoMap,emissiveMap,bumpMap];
   const params=[flags,mat.normalScale?.x??1,mat.normalScale?.y??1,mat.bumpScale??0,...textures.flatMap(uvTransform)];
   params.push(mat.aoMapIntensity??1,mat.specularIntensity??1,mat.clearcoatRoughness??0,mat.transmission??0);
@@ -59,6 +61,10 @@ function finish(obj,mat) {
   return {kind:mat.isMeshBasicMaterial?1:0,textures,params,stone};
 }
 
+// See SCAN_GAIN in roomGeometrySpec.js. Carved stones go without: they mix
+// their own pigment into the slate scan.
+const scanGain=({map,userData})=>userData.gain??map?.userData.gain??1;
+
 const normal=new THREE.Matrix3();
 const white=new THREE.Color(0xffffff),black=new THREE.Color(0);
 function pack(dst,offset,obj,mat,{kind,params,stone}) {
@@ -66,7 +72,8 @@ function pack(dst,offset,obj,mat,{kind,params,stone}) {
   const n=normal.getNormalMatrix(obj.matrixWorld).elements;
   for(let i=0;i<3;i++) dst.set(n.slice(i*3,i*3+3),offset+16+i*4);
   const c=mat.color??white,e=mat.emissive??black;
-  dst.set([c.r,c.g,c.b,mat.opacity],offset+28);
+  const gain=stone?1:scanGain(mat);
+  dst.set([c.r*gain,c.g*gain,c.b*gain,mat.opacity],offset+28);
   dst.set([mat.roughness??.7,mat.metalness??0,mat.clearcoat??0,kind],offset+32);
   dst.set([e.r,e.g,e.b,mat.emissiveIntensity??1],offset+36);
   dst.set([mat.alphaTest??0,mat.side,Number(mat.transparent),Number(!!obj.isPoints)],offset+40);

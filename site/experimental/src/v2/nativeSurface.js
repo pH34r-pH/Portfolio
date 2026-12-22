@@ -1,3 +1,6 @@
+import { HALL } from './roomGeometrySpec.js';
+import { CITY } from './bounceVolume.js';
+
 // Linear HDR. Distances are metres. Projection matrices retain Three's
 // clip convention until rasterization, including the three shadow views.
 export const declarations = /* wgsl */ `
@@ -6,7 +9,7 @@ struct Source { point:vec4f, radiance:vec4f }
 struct Frame {
   vp:mat4x4f, view:mat4x4f, lightVP:array<mat4x4f,3>,
   eye:vec4f, sun:vec4f, lamp:vec4f, ring:vec4f, size:vec4f, time:vec4f,
-  solar:vec4f, task:vec4f, studio:vec4f, local:array<Source,8>,
+  solar:vec4f, task:vec4f, studio:vec4f, local:array<Source,8>, pane:vec4f,
 }
 struct Material {
   model:mat4x4f, normal:mat3x3f, base:vec4f, finish:vec4f, emission:vec4f,
@@ -140,38 +143,24 @@ fn windowEdge(p:vec3f,d:vec3f)->f32{
   let bar=abs(abs(at.x)-1.16)-.031;
   return select(0.,smoothstep(-width,width,min(bar,min(edge.x,edge.y))),d.z<0.);
 }
-fn tapShadow(p:vec3f,i:i32)->f32 {
-  let clip=frame.lightVP[i]*vec4f(p,1.);
-  let c=clip.xyz/clip.w;
-  if(clip.w<=0. || max(abs(c.x),max(abs(c.y),abs(c.z)))>1.){return 1.;}
-  let uv=c.xy*vec2f(.5,-.5)+.5;
-  let z=c.z*.5+.5-.00007;
-  let d=vec2f(.64,-.64)/vec2f(textureDimensions(shadows));
-  return .25*(textureSampleCompareLevel(shadows,compare,uv+d.xx,i,z)+
-    textureSampleCompareLevel(shadows,compare,uv+d.xy,i,z)+
-    textureSampleCompareLevel(shadows,compare,uv+d.yx,i,z)+
-    textureSampleCompareLevel(shadows,compare,uv+d.yy,i,z));
-}
 fn visibility(p:vec3f,n:vec3f)->vec3f {
   let q=p+n*.00135;
   var s=vec3f(0.);
-  if(frame.sun.w>.0001){s.x=windowEdge(p,frame.sun.xyz)*tapShadow(q,0)*frame.solar.w;}
+  // Look for blockers only where a source can reach. That is a small part
+  // of the room for the sun.
+  if(frame.sun.w>.0001){
+    let beam=windowEdge(p,frame.sun.xyz);
+    if(beam>0.){s.x=beam*tapShadow(q,0)*frame.solar.w;}
+  }
   if(frame.lamp.w>.0001){
     let axis=dot(normalize(p-frame.lamp.xyz),frame.task.xyz);
-    s.y=smoothstep(frame.task.w,.973,axis)*tapShadow(q,1);
+    if(axis>frame.task.w){s.y=smoothstep(frame.task.w,.973,axis)*tapShadow(q,1);}
   }
   if(frame.ring.w>.0001){
     let axis=dot(normalize(p-frame.ring.xyz),frame.studio.xyz);
-    s.z=smoothstep(frame.studio.w,.965,axis)*tapShadow(q,2);
+    if(axis>frame.studio.w){s.z=smoothstep(frame.studio.w,.965,axis)*tapShadow(q,2);}
   }
   return s;
-}
-fn ambientRoom(pos:vec3f)->vec3f {
-  let under=1.-.88*(1.-smoothstep(.31,.43,pos.y))*(1.-smoothstep(.60,.83,abs(pos.x)))*
-    (1.-smoothstep(.25,.39,abs(pos.z+.58)));
-  let sky=vec3f(.68,.82,1.)*frame.time.y*(.24+.20*saturate(.6-pos.z*.4));
-  let bounce=vec3f(.045,.022,.010)*frame.lamp.w/(1.+2.*distance(pos,frame.lamp.xyz));
-  return (sky+bounce)*under;
 }
 fn probeRGBM(t:texture_2d<f32>,uv:vec2f,lod:f32)->vec3f{
   if(textureDimensions(t).x<2u){return vec3f(0.);}
@@ -190,20 +179,43 @@ fn reflectedRoom(p:vec3f,d:vec3f,rough:f32)->vec3f{
   let mixed=mix(ambient,probeRGBM(duskProbe,uv,level),frame.time.w*.88);
   return min(mixed,vec3f(.12+frame.time.y*1.22));
 }
-// The large area source is limited by the real opening and its mullions.
-// Rough finishes see a much wider, dimmer lobe than polished fittings.
+// The two large sources are limited by their real openings. Rough finishes
+// see a much wider, dimmer lobe than polished fittings.
 fn environment(pos:vec3f,dir:vec3f,rough:f32)->vec3f {
+  return roomView(bounceAt(pos),pos,dir,rough);
+}
+fn opening(at:vec2f,extent:vec2f,w:f32)->f32 {
+  let edge=extent-abs(at);
+  return smoothstep(-w,w,min(edge.x,edge.y));
+}
+fn windowView(pos:vec3f,dir:vec3f,lobe:f32)->f32 {
   let t=(pos.z+1.81)/max(.0001,-dir.z);
   let at=pos.xy+dir.xy*t;
-  let w=.008+rough*rough*(1.4+.58*t);
-  let edge=vec2f(1.76,1.37)-abs(at-vec2f(0.,1.46));
+  let w=.008+lobe*(1.4+.58*t);
   let bars=1.-smoothstep(.03-w,.03+w,abs(abs(at.x)-1.16));
-  let vis=smoothstep(-w,w,min(edge.x,edge.y))*(1.-bars*.9)*smoothstep(.0,.15,-dir.z);
-  let window=vec3f(.67,.83,1.)*frame.time.y*(1.15+1.5*max(dir.y,0.));
-  let sky=mix(ambientRoom(pos)*.53,window,vis/(1.+rough*rough*4.));
+  return opening(at-vec2f(0.,1.46),vec2f(1.76,1.37),w)*(1.-bars*.9)*smoothstep(.0,.15,-dir.z);
+}
+fn corridorView(pos:vec3f,dir:vec3f,lobe:f32)->f32 {
+  let t=(${HALL.x}-pos.x)/max(.0001,dir.x);
+  let at=pos.zy+dir.zy*t-vec2f(${HALL.z},${((HALL.bottom + HALL.top) / 2).toFixed(3)});
+  return opening(at,vec2f(${(HALL.width / 2).toFixed(3)},${((HALL.top - HALL.bottom) / 2).toFixed(3)}),.008+lobe*(1.4+.58*t))*smoothstep(.0,.15,dir.x);
+}
+fn roomView(soft:Bounce,pos:vec3f,dir:vec3f,rough:f32)->vec3f {
+  let lobe=rough*rough;
+  let dim=1./(1.+4.*lobe);
+  let window=vec3f(.67,.83,1.)*frame.time.y*(1.15+1.5*max(dir.y,0.))+vec3f(${CITY.join()})*(1.-frame.time.z);
+  // The volume smears both sources over every direction, which only a very
+  // rough surface would. Anything smoother sees the dark room beside them.
+  let smeared=bounceView(soft,dir);
+  let room=mix(min(smeared,.45*soft.mean),smeared,smoothstep(.45,.9,rough));
+  let outside=windowView(pos,dir,lobe);
+  let corridor=corridorView(pos,dir,lobe);
+  let sky=mix(mix(room,window,dim*outside),frame.pane.rgb,dim*corridor);
   if(rough>.51){return sky;}
   let amount=(1.-smoothstep(.21,.51,rough))*.57;
-  return mix(sky,reflectedRoom(pos,dir,rough),amount);
+  // The probe was rendered with much lighter walls. Only its view of the two
+  // sources is still true to scale.
+  return mix(sky,reflectedRoom(pos,dir,rough)*mix(.2,1.,max(outside,corridor)),amount);
 }
 fn brdf(l:vec3f,n:vec3f,v:vec3f,albedo:vec3f,f0:vec3f,r:f32)->vec3f {
   let nl=saturate(dot(n,l));
@@ -219,6 +231,19 @@ fn brdf(l:vec3f,n:vec3f,v:vec3f,albedo:vec3f,f0:vec3f,r:f32)->vec3f {
   let f=mix(f0,vec3f(1.),pow(1.-vh,5.));
   return nl*((1.-f)*albedo*.31831+f*g*dist);
 }
+// Step off a surface by about half a cell, clear of its own shadow in the
+// volume. Checked against path-traced surfaces in test-room-bounce.mjs.
+var<private> bounceReach:f32=.12;
+// How squarely the unmapped surface faces the eye. A normal map must not turn
+// a groove past the silhouette, where every finish becomes a mirror.
+var<private> facing:f32=0.;
+
+// The window and the room probe know nothing of the furniture. Take their
+// occlusion from the soft light, relative to the middle of the room.
+fn openness(soft:Bounce)->f32 {
+  let open=textureSampleLevel(bounceGreen,clampSampler,vec3f(.55,.5,.6),0.).x;
+  return saturate(1.6*soft.mean.g/max(open,1e-5));
+}
 fn lightSurface(p:vec3f,n:vec3f,base:vec3f,r:f32,metal:f32,ao:f32,s:vec3f,polish:f32,instrument:bool)->vec3f {
   let v=normalize(frame.eye.xyz-p);
   let f0=mix(vec3f(.04*polish),base,metal);
@@ -231,18 +256,20 @@ fn lightSurface(p:vec3f,n:vec3f,base:vec3f,r:f32,metal:f32,ao:f32,s:vec3f,polish
   var direct=key*brdf(frame.sun.xyz,n,v,diffuse,f0,r);
   direct+=lamp*brdf(normalize(l),n,v,diffuse,f0,max(r,.22));
   direct+=led*brdf(normalize(ring),n,v,diffuse,f0,max(r,.28));
-  var fill=ambientRoom(p)*(.76+.19*n.y-.23*n.z);
+  let soft=bounceAt(p+bounceReach*n);
+  var fill=bounceFill(soft,n);
   for(var i=0;i<8;i++) {
     let a=frame.local[i];
     let delta=a.point.xyz-p;
     let d=dot(delta,delta);
     fill+=a.radiance.rgb*(.32*saturate(dot(n,normalize(delta)))/max(.003,d))*saturate(1.-d*a.point.w);
   }
-  let f=mix(f0,vec3f(1.),pow(1.-saturate(dot(n,v)),5.)*(1.-r));
+  let f=mix(f0,vec3f(1.),pow(1.-saturate(max(dot(n,v),.8*facing)),5.)*(1.-r));
   let d=reflect(-v,n);
   var env:vec3f;
   if(instrument){env=instrumentRoom(p,d,r);}
-  else{env=environment(p,d,r)*mix(.14,1.,max(s.x,max(s.y,s.z)));}
-  return direct+ao*(diffuse*fill+env*f*(1.-.64*r));
+  else{env=roomView(soft,p,d,r)*openness(soft);}
+  // A crease that hides half the room hides most of its reflections.
+  return direct+ao*(diffuse*fill+ao*env*f*(1.-.64*r));
 }
 `;

@@ -10,6 +10,10 @@ import { materialList } from './nativeMaterials.js';
 import { nativeCamera } from './nativeCamera.js';
 import { roomOutput, outputSurface } from './roomGPU.js';
 import { variantPipelines } from './nativeVariants.js';
+import { bounceVolume } from './nativeBounce.js';
+import { bounceWGSL, PANE } from './bounceVolume.js';
+import { HALL } from './roomGeometrySpec.js';
+import { shadowTaps, shadowWGSL } from './nativeShadow.js';
 
 const hdr='rgba16float',depthFormat='depth32float';
 const usages=()=>GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING;
@@ -23,7 +27,7 @@ function layouts(device) {
   const scene=group(['uniform',...Array(3).fill('read-only-storage')].map(type=>({buffer:{type}})));
   const maps=group([{sampler:{}},{sampler:{}},...Array(7).fill({texture:{}})]);
   const light=group([{texture:{}},{texture:{sampleType:'depth',viewDimension:'2d-array'}},{sampler:{type:'comparison'}},
-    {texture:{}},{texture:{}},{texture:{}}]);
+    {texture:{}},{texture:{}},{texture:{}},...Array(3).fill({texture:{viewDimension:'3d'}})]);
   return {scene,maps,light,depth:device.createPipelineLayout({bindGroupLayouts:[scene]}),
     full:device.createPipelineLayout({bindGroupLayouts:[scene,maps,light]})};
 }
@@ -43,8 +47,9 @@ async function settle(promises) {
   return Object.fromEntries(entries);
 }
 
-async function programs(device,groups,samples) {
-  const code=[declarations,illumination,skyWGSL,opticsWGSL,waterWGSL,particlesWGSL,vertices,finishWGSL].join('\n');
+async function programs(device,groups,samples,mobile) {
+  const lighting=bounceWGSL+shadowWGSL(shadowTaps(mobile))+illumination;
+  const code=[declarations,lighting,skyWGSL,opticsWGSL,waterWGSL,particlesWGSL,vertices,finishWGSL].join('\n');
   const module=device.createShaderModule({code,label:'Sanctuary materials'});
   const compilation=await module.getCompilationInfo();
   const errors=compilation.messages.filter(m=>m.type==='error');
@@ -71,7 +76,7 @@ async function programs(device,groups,samples) {
   return {...ready,solid:ready.generic.none,variant};
 }
 
-function targets(device,layout,size,view,ibl,samples) {
+function targets(device,layout,size,probe,volume,samples) {
   const shadow=device.createTexture({size:[size,size,3],format:depthFormat,usage:usages()});
   const layers=[0,1,2].map(baseArrayLayer=>shadow.createView({dimension:'2d',baseArrayLayer,arrayLayerCount:1}));
   const sample=device.createSampler({minFilter:'linear',magFilter:'linear',compare:'less-equal'});
@@ -91,10 +96,10 @@ function targets(device,layout,size,view,ibl,samples) {
       if(samples>1) coverage=multi(hdr,GPUTextureUsage.RENDER_ATTACHMENT);
       binding=null;
     }
-    const next=[ibl?.iblDayTex,ibl?.iblNightTex,ibl?.iblGoldenTex].map(view);
+    const next=probe();
     if(!binding || next.some((map,i)=>map!==probes[i])){
       probes=next;
-      const lighting=[shadow.createView(),sample,...probes];
+      const lighting=[shadow.createView(),sample,...probes,...volume];
       binding=bind(device,layout,[snapshot.createView(),...lighting]);
       // A resolve target cannot be present anywhere in the sampled group.
       if(coverage) opaque=bind(device,layout,[light.createView(),...lighting]);
@@ -104,7 +109,7 @@ function targets(device,layout,size,view,ibl,samples) {
   return {fit,release};
 }
 
-function frameState({sun,lamp,scene},words) {
+function frameState({sun,lamp,scene,office},words) {
   const matrix=new THREE.Matrix4(),point=new THREE.Vector3();
   function source(light,index) {
     light.shadow.updateMatrices(light);
@@ -133,9 +138,13 @@ function frameState({sun,lamp,scene},words) {
     sun.color.toArray(words,104);
     words[107]=info.aperture;
     words.fill(0,116);
+    const corridor=office.hallwaySpot.intensity/HALL.nightIntensity;
+    words.set(PANE.map(c=>c*corridor),180);
     let cursor=116;
     scene.traverseVisible(node=>{
-      if(!node.isPointLight || node.intensity<=0 || cursor>=180 || node===info.fill) return;
+      if(!node.isPointLight || node.intensity<=0 || cursor>=180) return;
+      // The bounce volume carries the light of the corridor pane.
+      if(node===info.fill || node===office.spillLight) return;
       point.setFromMatrixPosition(node.matrixWorld).toArray(words,cursor);
       words[cursor+3]=node.distance>0?1/(node.distance*node.distance):0;
       point.set(node.color.r,node.color.g,node.color.b).multiplyScalar(node.intensity).toArray(words,cursor+4);
@@ -199,12 +208,14 @@ export async function nativeRoom(device,format,options,stats) {
   const params=new URLSearchParams(location.search);
   const lowMemory=options.plan.mobile && navigator.deviceMemory<=4;
   const samples=stats.samples=options.plan.fixed || lowMemory || params.get('msaa')==='1' ? 1 : 4;
-  const [pipelines,resolve]=await Promise.all([
-    programs(device,groups,samples),nativeCamera(device,format,options,samples),
+  const [pipelines,resolve,bounce]=await Promise.all([
+    programs(device,groups,samples,options.plan.mobile),nativeCamera(device,format,options,samples),bounceVolume(device,options),
   ]);
   const assets=materialList(device,groups.maps,stats,options.reflections);
-  const target=targets(device,groups.light,options.plan.shadowSize,assets.view,options.officeIBL,samples);
-  const words=new Float32Array(180);
+  const {officeIBL:ibl,plan}=options;
+  const probes=()=>[ibl?.iblDayTex,ibl?.iblNightTex,ibl?.iblGoldenTex].map(assets.view);
+  const target=targets(device,groups.light,plan.shadowSize,probes,bounce.views,samples);
+  const words=new Float32Array(184);
   const frame=frameState(options,words);
   const uniform=device.createBuffer({size:words.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const binding=bind(device,groups.scene,[uniform,...assets.buffers].map(buffer=>({buffer})));
@@ -229,6 +240,7 @@ export async function nativeRoom(device,format,options,stats) {
       const rt=target.fit(width,height);
       const {solid,glass,casters}=assets.list(options.scene,camera,info.backdrop);
       const encoder=device.createCommandEncoder();
+      bounce.update(encoder,info);
       drawShadows(encoder,pipelines,binding,rt,casters,words);
       drawSurfaces(encoder,pipelines,binding,rt,solid,'clear',!glass.length);
       if(glass.length) {

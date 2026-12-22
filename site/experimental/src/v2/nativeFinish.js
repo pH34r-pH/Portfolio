@@ -4,8 +4,9 @@ import { standContact } from './hotei.js';
 import { rosewoodWGSL } from './rosewood.js';
 import { stoneWGSL } from './nativeStone.js';
 import { variantWGSL } from './nativeVariants.js';
+import { architectureWGSL, CONCRETE, PILE } from './nativeArchitecture.js';
 
-export const finishWGSL = variantWGSL + rosewoodWGSL + stoneWGSL + instrumentWGSL + /* wgsl */ `
+export const finishWGSL = variantWGSL + rosewoodWGSL + stoneWGSL + instrumentWGSL + architectureWGSL + /* wgsl */ `
 ${standContact(true)}
 fn footAccess(d:vec2f,extent:vec2f,axis:vec2f,reach:f32)->f32 {
   let p=vec2f(dot(d,axis),dot(d,vec2f(-axis.y,axis.x)));
@@ -73,6 +74,7 @@ fn brushedNormal(v:Varying,n:vec3f,uv:vec2f,slope:f32)->vec3f {
   return normalize(n+axis*sign(dot(a,dpdx(v.world)))*.035*(slope-.5));
 }
 fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
+  facing=dot(n0,normalize(frame.eye.xyz-v.world));
   let flags=finishFlags(materials[m].p[0].x);
   let uv=mapped(v.uv,materials[m].p[1]);
   var base=materials[m].base*v.color;
@@ -87,6 +89,11 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
     let pigment=textureSample(tex6,clampSampler,v.uv+.00048*slub).rgb;
     base=vec4f(mix(pigment*2.6,base.rgb,.017),base.a);
   }
+  if((flags&${CONCRETE}u)!=0u) {
+    let panel=concrete(v.world,n0,base.rgb,r,materials[m].p[0].y,(flags&4u)!=0u);
+    return vec4f(lightSurface(v.world,panel.normal,panel.color,panel.rough,0.,1.,visibility(v.world,n0),panel.polish,false),1.);
+  }
+  var fibre=vec3f(1.);
   if((flags&1u)!=0u) {
     var sample=textureSample(tex0,repeatSampler,uv);
     if((flags&256u)!=0u){sample=textureSample(tex0,clampSampler,uv);}
@@ -96,6 +103,7 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
       metal=book.a*.85;
       r=mix(fract(v.trim.z),.25,book.a);
     }else{
+      fibre=sample.rgb;
       base*=sample;
     }
   }
@@ -133,10 +141,19 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
     polish=mix(.725,1.025,hone);
     if(v.world.y>.416){ao*=worktopAccess(v.world.xz,materials[m].p[5],materials[m].p[6]);}
   }
+  let dye=materials[m].base.rgb*v.color.rgb;
   if((flags&64u)!=0u){
-    let open=1.-smoothstep(.012,.22,dot(base.rgb,vec3f(.25,.66,.09)));
-    r+=open*.18;
-    polish*=1.-open*.52;
+    let scanned=select(.57,r/max(.01,materials[m].finish.x),(flags&4u)!=0u);
+    let oiled=oiled_walnut(uv,fibre,dye,r,scanned,n,polish);
+    base=vec4f(oiled.color,base.a);
+    r=oiled.rough;
+    polish=oiled.polish;
+  }
+  if((flags&${PILE}u)!=0u){
+    let wool=loop_pile(v.world,n0,n,uv,dye,fibre,r);
+    base=vec4f(wool.color,1.);
+    r=wool.rough;
+    polish=wool.polish;
   }
   if((flags&2048u)!=0u){
     base*=vec4f(vec3f(1.-.26*saturate(v.extra.x)),1.);
@@ -148,9 +165,17 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
   polish+=.44*materials[m].finish.z;
   var emission=materials[m].emission.rgb*materials[m].emission.w;
   if((flags&16u)!=0u){emission*=textureSample(tex4,repeatSampler,mapped(v.uv,materials[m].p[5])).rgb;}
+  // Needles and moss are finer than any penumbra they receive.
+  crispShadow=(flags&512u)!=0u;
   let s=visibility(v.world,n0);
   if((flags&16384u)!=0u){return dialGlass(v,n,s);}
-  if((flags&65536u)!=0u){ao*=faceAccess(v.uv,materials[m].p[2],materials[m].p[3]);}
+  if((flags&65536u)!=0u){
+    ao*=faceAccess(v.uv,materials[m].p[2],materials[m].p[3]);
+    // Reach past the red cradle, which fills the nearest cells. By day the
+    // window backlights both dials. Return some light, as a card would.
+    bounceReach=.2;
+    base*=vec4f(vec3f(1.+1.3*frame.time.z),1.);
+  }
   var c=lightSurface(v.world,n,base.rgb,r,metal,ao,s,polish,(flags&32768u)!=0u);
   if((flags&128u)!=0u){
     let shelfY=fract((v.world.y-.059)*2.5)*.4;

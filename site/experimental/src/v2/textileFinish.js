@@ -78,6 +78,7 @@ const pile = /* glsl */ `
 `;
 
 export function finishCarpet(material) {
+  material.userData.loopPile = true;
   const prior = material.onBeforeCompile;
   const key = material.customProgramCacheKey();
   material.onBeforeCompile = function (shader, renderer) {

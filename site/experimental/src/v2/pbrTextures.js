@@ -6,6 +6,7 @@
  */
 
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { SCAN_GAIN } from './roomGeometrySpec.js';
 
 const TEX_V2 = new URL('../../assets/textures/', import.meta.url).href;
 const TEX_V3 = new URL('../../assets/textures_v3/', import.meta.url).href;
@@ -146,6 +147,7 @@ export function createTextureLibrary(renderer, isMobile = false) {
     tex.repeat.set(repeat[0], repeat[1]);
     tex.anisotropy = maxAniso;
     if (filename === 'walnut_albedo.webp') tex.userData.reflectiveFinish = true;
+    if (SCAN_GAIN[filename]) tex.userData.gain = SCAN_GAIN[filename];
     cache.set(key, tex);
     return tex;
   }

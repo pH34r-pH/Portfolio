@@ -496,6 +496,8 @@ async function replay(page,shot) {
   await page.waitForFunction(() => qa.sunLight.intensity<.01);
   const night = await shot('night');
   assert.ok(night.sun<day.sun && night.picture.floor<day.picture.floor*.9,'Office floor did not darken at night');
+  // Lamplight should reach the carpet without lifting the room around it.
+  assert.ok(night.picture.floor>6 && night.picture.floor<38,'Office at night should be dark, not black: '+night.picture.floor);
   await page.keyboard.press('7');
   await page.waitForFunction(() => qa.office.garden.visible && qa.office.lanternLight.intensity>.05);
   await shot('garden');
