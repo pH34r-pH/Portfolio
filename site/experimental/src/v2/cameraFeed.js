@@ -11,6 +11,10 @@ export const profiles = [
   {name:'Unfiltered', barrel:0, rate:0},
 ];
 
+// Open in Professional: full resolution and motion with a real lens. Live
+// Tokyo gives up both for the look of a remote webcam.
+const DEFAULT_FEED = 1;
+
 export function rasterSize(w,h,profile) {
   if (!profile.long) return [w,h];
   const scale = Math.min(1,profile.long/Math.max(w,h),profile.short/Math.min(w,h));
@@ -109,9 +113,7 @@ export function focusField(fov,distance,mode) {
 export function createCameraFeed(post,camera) {
   const signal = createSignal(), due = createFeedClock(), report = telemetry();
   const u = post.uniforms;
-  // Professional: full resolution and motion with a real lens. Live Tokyo
-  // gives up both for the look of a remote webcam.
-  let mode=1, invalid=true, width=0, height=0, direct=false;
+  let mode=DEFAULT_FEED, invalid=true, width=0, height=0, direct=false;
   let motion = 0, samples=0;
   post.temporal.trackMotion=true;
   function restart() {
