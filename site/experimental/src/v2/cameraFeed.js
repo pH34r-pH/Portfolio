@@ -109,7 +109,9 @@ export function focusField(fov,distance,mode) {
 export function createCameraFeed(post,camera) {
   const signal = createSignal(), due = createFeedClock(), report = telemetry();
   const u = post.uniforms;
-  let mode=0, invalid=true, width=0, height=0, direct=false;
+  // Professional: full resolution and motion with a real lens. Live Tokyo
+  // gives up both for the look of a remote webcam.
+  let mode=1, invalid=true, width=0, height=0, direct=false;
   let motion = 0, samples=0;
   post.temporal.trackMotion=true;
   function restart() {

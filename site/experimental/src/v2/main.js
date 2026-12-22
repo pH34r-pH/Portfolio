@@ -963,7 +963,7 @@ async function bootstrap() {
     feedBtn.classList.toggle('is-active',live);
     osdEl.classList.toggle('is-hidden',!live);
   }
-  if (benchmark) selectFeed(2);
+  selectFeed(benchmark ? 2 : feed.mode);
 
   function toggleFeedMode() {
     audio.init();

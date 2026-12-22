@@ -2,8 +2,8 @@
 
 Open the camera menu in **Experimental** and tap **Feed**, or press **F**. Switching feeds preserves your viewpoint, drawer, weather and focus. **C** changes the camera hardware and lens separately.
 
-- **Live Tokyo** starts at up to 1280 × 720 and 30 exposures per second. The scene, input and interface continue at the device's rendering cadence. The status overlay on a wide display shows the actual transmitted dimensions and measured cadence. The clock follows the scene and identifies local or manual time.
-- **Professional** retains the optical response with a shorter shutter, milder processing, full chroma and up to 1920 × 1080 at render cadence.
+- **Professional** is the default. It keeps the optical response with a shorter shutter, milder processing, full chroma and up to 1920 × 1080 at render cadence.
+- **Live Tokyo** runs at up to 1280 × 720 and 30 exposures per second. The scene, input and interface continue at the device's rendering cadence. The status overlay on a wide display shows the actual transmitted dimensions and measured cadence. The clock follows the scene and identifies local or manual time.
 - **Unfiltered** uses the current scene resolution without simulated lens, sensor or transmission effects. It retains temporal antialiasing, contact shading, automatic exposure and the display tone curve.
 
 The caps rotate in portrait. Framing follows the viewport and the feed never upscales the sensor to reach a cap. A 1440 × 900 scene gives 1152 × 720 in Live Tokyo. A 645 × 1398 portrait sensor gives 590 × 1280. The existing render budget still governs the sensor. Interface text remains at display resolution.

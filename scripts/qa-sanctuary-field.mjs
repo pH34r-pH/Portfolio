@@ -103,7 +103,7 @@ try {
   await page.waitForFunction(()=>window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy && qa.cloth.progress===1);
   await page.evaluate(()=>qa.setSky(13,0));
   if(!uhd && !target) {
-    await page.keyboard.press('f');
+    // Visits start in Professional.
     await page.waitForFunction(()=>qa.feed.mode===1);
     await page.waitForTimeout(1200);
     await page.keyboard.press('f');

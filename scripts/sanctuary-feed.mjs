@@ -26,6 +26,9 @@ async function measureCadence() {
 
 async function controls(page,shot) {
   const sizes=[];
+  // Visits start in Professional. Go round to Live Tokyo first.
+  assert.equal(await page.evaluate(()=>qa.feed.mode),1);
+  for(let i=0;i<2;i++) await page.keyboard.press('f');
   for (const [index,name] of ['live','professional','unfiltered'].entries()) {
     await page.evaluate(settle,10);
     const data = await page.evaluate(measureCadence);
