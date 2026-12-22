@@ -3,8 +3,9 @@ import { cradleFootprint } from './instrumentLayout.js';
 import { standContact } from './hotei.js';
 import { rosewoodWGSL } from './rosewood.js';
 import { stoneWGSL } from './nativeStone.js';
+import { variantWGSL } from './nativeVariants.js';
 
-export const finishWGSL = rosewoodWGSL + stoneWGSL + instrumentWGSL + /* wgsl */ `
+export const finishWGSL = variantWGSL + rosewoodWGSL + stoneWGSL + instrumentWGSL + /* wgsl */ `
 ${standContact(true)}
 fn footAccess(d:vec2f,extent:vec2f,axis:vec2f,reach:f32)->f32 {
   let p=vec2f(dot(d,axis),dot(d,vec2f(-axis.y,axis.x)));
@@ -33,14 +34,14 @@ fn mappedNormal(n:vec3f,p:vec3f,uv:vec2f,tangent:vec3f)->vec3f{
   let signUV=select(-1.,1.,dot(a,dpdx(p))>=0.);
   return normalize(n*tangent.z+signUV*scale*(t*tangent.x+u*tangent.y));
 }
-fn normalAt(v:Varying,m:Material,n:vec3f,flags:u32)->vec3f{
+fn normalAt(v:Varying,m:u32,n:vec3f,flags:u32)->vec3f{
   if((flags&2u)!=0u){
-    let uv=mapped(v.uv,m.p[2]);
+    let uv=mapped(v.uv,materials[m].p[2]);
     let sample=textureSample(tex1,repeatSampler,uv).xyz*2.-1.;
-    return mappedNormal(n,v.world,uv,vec3f(sample.xy*m.p[0].yz,max(sample.z,.25)));
+    return mappedNormal(n,v.world,uv,vec3f(sample.xy*materials[m].p[0].yz,max(sample.z,.25)));
   }
   if((flags&1024u)!=0u){
-    let h=textureSample(tex5,repeatSampler,mapped(v.uv,m.p[6])).r*m.p[0].w;
+    let h=textureSample(tex5,repeatSampler,mapped(v.uv,materials[m].p[6])).r*materials[m].p[0].w;
     let scale=max(.00002,length(fwidth(v.world)));
     return mappedNormal(n,v.world,v.uv,vec3f(-dpdx(h)/scale,dpdy(h)/scale,1.));
   }
@@ -71,13 +72,13 @@ fn brushedNormal(v:Varying,n:vec3f,uv:vec2f,slope:f32)->vec3f {
   let axis=across*inverseSqrt(max(1e-18,dot(across,across)));
   return normalize(n+axis*sign(dot(a,dpdx(v.world)))*.035*(slope-.5));
 }
-fn solidFinish(v:Varying,m:Material,n0:vec3f)->vec4f {
-  let flags=u32(m.p[0].x);
-  let uv=mapped(v.uv,m.p[1]);
-  var base=m.base*v.color;
-  var r=m.finish.x;
-  var metal=m.finish.y;
-  var polish=m.p[7].y;
+fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
+  let flags=finishFlags(materials[m].p[0].x);
+  let uv=mapped(v.uv,materials[m].p[1]);
+  var base=materials[m].base*v.color;
+  var r=materials[m].finish.x;
+  var metal=materials[m].finish.y;
+  var polish=materials[m].p[7].y;
   var ao=1.;
   if((flags&131072u)!=0u){
     // Match printedDye in handkerchiefPrint.js. The print spans the whole
@@ -98,11 +99,11 @@ fn solidFinish(v:Varying,m:Material,n0:vec3f)->vec4f {
       base*=sample;
     }
   }
-  if(base.a<m.flags.x){discard;}
-  if(m.finish.w==1.){return base;}
+  if(cutoutFeature() && base.a<materials[m].flags.x){discard;}
+  if(unlitFeature(materials[m].finish.w)){return base;}
   var n=normalAt(v,m,n0,flags);
-  if(m.extra.y>.5){return stone_finish(v,m.extra.y,n,base.rgb,uv);}
-  if(m.extra.z>.5){
+  if(stoneFeature(materials[m].extra.y)){return stone_finish(v,materials[m].extra.y,n,base.rgb,uv);}
+  if(rosewoodFeature(materials[m].extra.z)){
     let timber=rosewood(v.local);
     ao=base.r;
     base*=vec4f(timber.rgb,1.);
@@ -110,27 +111,27 @@ fn solidFinish(v:Varying,m:Material,n0:vec3f)->vec4f {
     polish=.79+.29*ao;
   }
   if((flags&4u)!=0u){
-    let metalUV=mapped(v.uv,m.p[3]);
+    let metalUV=mapped(v.uv,materials[m].p[3]);
     let finish=textureSample(tex2,repeatSampler,metalUV);
     r*=finish.g;
     if((flags&8192u)!=0u){
-      let patina=finish.r*m.extra.x;
+      let patina=finish.r*materials[m].extra.x;
       base*=vec4f(mix(vec3f(1.),vec3f(.43,.24,.16),patina),1.);
       metal-=.37*patina;
       r+=.15*patina*smoothstep(.18,.31,r);
       n=brushedNormal(v,n,metalUV,finish.b);
     }
   }
-  if((flags&8u)!=0u){ao=mix(1.,textureSample(tex3,repeatSampler,mapped(v.uv,m.p[4])).r,m.p[7].x);}
-  if(m.extra.w>.5){
+  if((flags&8u)!=0u){ao=mix(1.,textureSample(tex3,repeatSampler,mapped(v.uv,materials[m].p[4])).r,materials[m].p[7].x);}
+  if(slabFeature(materials[m].extra.w)){
     let wear=textureSample(tex6,clampSampler,uv*vec2f(1.,2.)-vec2f(0.,.5)).r-128./255.;
     let average=textureSampleBias(tex0,repeatSampler,uv,3.7).g;
-    let flats=smoothstep(.53,1.59,base.g/max(.007,m.base.g*average));
+    let flats=smoothstep(.53,1.59,base.g/max(.007,materials[m].base.g*average));
     let hone=saturate(.51+(.95-r/.41)*3.4+.29*(flats-.5)-wear);
     r=clamp(r+.105*(.5-hone)+wear*.31,.225,.57);
-    base=vec4f(mix(base.rgb,m.base.rgb*vec3f(.020,.023,.027),.28)*(1.+min(0.,wear)*.26),base.a);
+    base=vec4f(mix(base.rgb,materials[m].base.rgb*vec3f(.020,.023,.027),.28)*(1.+min(0.,wear)*.26),base.a);
     polish=mix(.725,1.025,hone);
-    if(v.world.y>.416){ao*=worktopAccess(v.world.xz,m.p[5],m.p[6]);}
+    if(v.world.y>.416){ao*=worktopAccess(v.world.xz,materials[m].p[5],materials[m].p[6]);}
   }
   if((flags&64u)!=0u){
     let open=1.-smoothstep(.012,.22,dot(base.rgb,vec3f(.25,.66,.09)));
@@ -143,13 +144,13 @@ fn solidFinish(v:Varying,m:Material,n0:vec3f)->vec4f {
   }
   let spread=dot(fwidth(n),fwidth(n));
   r=clamp(sqrt(r*r+min(.13,.07*spread)),.105,1.);
-  r=mix(r,max(.14,m.p[7].z),.29*m.finish.z);
-  polish+=.44*m.finish.z;
-  var emission=m.emission.rgb*m.emission.w;
-  if((flags&16u)!=0u){emission*=textureSample(tex4,repeatSampler,mapped(v.uv,m.p[5])).rgb;}
+  r=mix(r,max(.14,materials[m].p[7].z),.29*materials[m].finish.z);
+  polish+=.44*materials[m].finish.z;
+  var emission=materials[m].emission.rgb*materials[m].emission.w;
+  if((flags&16u)!=0u){emission*=textureSample(tex4,repeatSampler,mapped(v.uv,materials[m].p[5])).rgb;}
   let s=visibility(v.world,n0);
   if((flags&16384u)!=0u){return dialGlass(v,n,s);}
-  if((flags&65536u)!=0u){ao*=faceAccess(v.uv,m.p[2],m.p[3]);}
+  if((flags&65536u)!=0u){ao*=faceAccess(v.uv,materials[m].p[2],materials[m].p[3]);}
   var c=lightSurface(v.world,n,base.rgb,r,metal,ao,s,polish,(flags&32768u)!=0u);
   if((flags&128u)!=0u){
     let shelfY=fract((v.world.y-.059)*2.5)*.4;
@@ -161,11 +162,11 @@ fn solidFinish(v:Varying,m:Material,n0:vec3f)->vec4f {
     let through=saturate(dot(-n,frame.sun.xyz))*s.x*frame.sun.w;
     c+=base.rgb*vec3f(.126,.153,.061)*through;
   }
-  let transparency=base.a*(1.-.83*m.p[7].w);
+  let transparency=base.a*(1.-.83*materials[m].p[7].w);
   return vec4f(c+emission,transparency);
 }
-fn pane(v:Varying,m:Material)->vec4f{
-  let params=m.p[0];
+fn pane(v:Varying,m:u32)->vec4f{
+  let params=materials[m].p[0];
   let cell=v.world.xy*vec2f(162.,94.)+vec2f(0.,frame.time.x*2.);
   let seed=fract(sin(dot(floor(cell),vec2f(21.4,78.4)))*1431.13);
   let drop=step(1.-.47*params.x,seed)*(1.-smoothstep(.12,.30,length(fract(cell)-.5)));
@@ -174,7 +175,7 @@ fn pane(v:Varying,m:Material)->vec4f{
   let tint=mix(vec3f(.83,.9,1.),vec3f(1.,.84,.63),params.w);
   return vec4f(scene*tint+(.05+.37*drop)*frame.time.y, .14+.32*params.x+.46*drop);
 }
-fn overlay(v:Varying,m:Material,kind:i32)->vec4f{
+fn overlay(v:Varying,m:u32,kind:i32)->vec4f{
   if(kind==7){return pane(v,m);}
   if(kind==12){
     let wet=textureSample(tex0,clampSampler,v.uv).r;
@@ -188,35 +189,41 @@ fn overlay(v:Varying,m:Material,kind:i32)->vec4f{
     let cone=smoothstep(.08,.4,h+.46*(1.-depth));
     let c=mix(vec3f(.17,.33,1.7),vec3f(3.8,.62,.035),smoothstep(.06,.24,h));
     let alpha=smoothstep(.01,.42,depth)*(.2+.78*cone)*(1.-smoothstep(.68,1.,h));
-    return vec4f(c+vec3f(10.,4.7,.95)*mantle*cone,smoothstep(.02,.35,m.p[0].x)*alpha);
+    return vec4f(c+vec3f(10.,4.7,.95)*mantle*cone,smoothstep(.02,.35,materials[m].p[0].x)*alpha);
   }
   if(kind==14){return vec4f(.008,.006,.004,textureSample(tex0,clampSampler,v.uv).r);}
   return parcel(v,m,kind);
 }
 
 @fragment fn ordinary(v:Varying,@builtin(front_facing) face:bool)->@location(0) vec4f{
-  let m=materials[v.id];
-  let kind=i32(m.finish.w);
-  if(kind>1){return overlay(v,m,kind);}
-  if((m.flags.y==0. && !face) || (m.flags.y==1. && face)){discard;}
+  let m=v.id;
+  // Variants are opaque and leave hidden faces to the rasterizer.
+  if(VARIANT==GENERIC){
+    let kind=i32(materials[m].finish.w);
+    if(kind>1){return overlay(v,m,kind);}
+    let side=materials[m].flags.y;
+    if((side==0. && !face) || (side==1. && face)){discard;}
+  }
   return solidFinish(v,m,select(-1.,1.,face)*normalize(v.normal));
 }
 @fragment fn crystalline(v:Varying,@builtin(front_facing) face:bool)->@location(0) vec4f{
   if(!face){discard;}
-  let m=materials[v.id];
-  if(m.finish.w==4.){
+  let m=v.id;
+  if(materials[m].finish.w==4.){
     let crest=optics_crest(v,m);
     return ferro(v,m,crest,visibility(v.world,crest));
   }
   let n=normalize(v.normal);
   return gem(v,m,n,visibility(v.world,n));
 }
+// Depth pre-pass. The colour target is masked off.
+@fragment fn nothing() {}
 @fragment fn liquid(v:Varying)->@location(0) vec4f{
-  let m=materials[v.id];
+  let m=v.id;
   let n=normalize(v.normal);
   return water(v,m,n,visibility(v.world,n));
 }
 @fragment fn exterior(v:Varying)->@location(0) vec4f{
-  return district(v,materials[v.id]);
+  return district(v,v.id);
 }
 `;

@@ -59,12 +59,12 @@ export function opticsMaterial(material) {
 export const magneticWGSL = /* wgsl */ `
 // The two halves of the shared buffer hold pairs of vec4s per magnetic
 // site, then the active gem's plane equations in four-plane batches.
-fn optics_rotation(m: Material) -> mat3x3f {
-  return mat3x3f(normalize(m.model[0].xyz), normalize(m.model[1].xyz), normalize(m.model[2].xyz));
+fn optics_rotation(m: u32) -> mat3x3f {
+  return mat3x3f(normalize(materials[m].model[0].xyz), normalize(materials[m].model[1].xyz), normalize(materials[m].model[2].xyz));
 }
-fn magnetic(pos: vec3f, sites: vec3f, m: Material) -> vec3f {
+fn magnetic(pos: vec3f, sites: vec3f, m: u32) -> vec3f {
   let axis = normalize(pos);
-  var p = axis * m.p[2].x;
+  var p = axis * materials[m].p[2].x;
   for (var k = 0u; k < 3u; k++) {
     let index = u32(round(sites[k])) * 2u;
     let r = sqrt(max(0., 1. - dot(axis, opticsData[index].xyz)) / .038 + .0025);
@@ -79,13 +79,13 @@ fn magnetic(pos: vec3f, sites: vec3f, m: Material) -> vec3f {
 export const opticsWGSL = magneticWGSL + /* wgsl */ `
 // Differentiate the smooth peak, not the tessellated silhouette. A ray
 // reflected across two adjacent triangles must see the same diffuser.
-fn optics_crest(v: Varying, m: Material) -> vec3f {
+fn optics_crest(v: Varying, m: u32) -> vec3f {
   let axis = normalize(v.local);
   let helper = select(vec3f(0.,1.,0.), vec3f(1.,0.,0.), abs(axis.y) > .9);
   let t = normalize(cross(helper,axis));
   let b = cross(axis,t);
-  var dx = t * m.p[2].x;
-  var dy = b * m.p[2].x;
+  var dx = t * materials[m].p[2].x;
+  var dy = b * materials[m].p[2].x;
   for (var k = 0u; k < 3u; k++) {
     let index = u32(round(v.extra[k])) * 2u;
     let site = opticsData[index].xyz;
@@ -135,15 +135,15 @@ fn optics_ring(p: vec3f, d: vec3f, width: f32) -> f32 {
   return coverage * min(1., .0164 / blur);
 }
 const optics_white = vec3f(1., .963, .91);
-fn optics_sources(p: vec3f, d: vec3f, width: f32, m: Material, shadow: vec3f) -> vec3f {
+fn optics_sources(p: vec3f, d: vec3f, width: f32, m: u32, shadow: vec3f) -> vec3f {
   let lamp = frame.lamp.xyz - p;
   let soft = max(.013, width * length(lamp));
   let bulb = (1.-smoothstep(.063-soft,.063+soft,length(cross(lamp,d)))) * step(0.,dot(lamp,d));
-  let warm = vec3f(1.,.625,.315) * (6.3 * m.p[1].w * bulb * shadow.y);
+  let warm = vec3f(1.,.625,.315) * (6.3 * materials[m].p[1].w * bulb * shadow.y);
   let solar = 1.-smoothstep(max(0.,.00465-width),.00465+width,length(d-frame.sun.xyz));
   let disk = max(.00465,width);
-  let sun = max(m.p[1].xyz-.055,vec3f(0.)) * (.0056 * solar * shadow.x / (disk * disk));
-  let ring = optics_white * (68. * m.p[0].w * shadow.z * optics_ring(p,d,width));
+  let sun = max(materials[m].p[1].xyz-.055,vec3f(0.)) * (.0056 * solar * shadow.x / (disk * disk));
+  let ring = optics_white * (68. * materials[m].p[0].w * shadow.z * optics_ring(p,d,width));
   return warm + sun + ring;
 }
 
@@ -163,29 +163,29 @@ fn optics_smallRing(p: vec3f, d: vec3f) -> f32 {
 fn optics_fresnel(cosine: f32) -> f32 {
   return .046 + .954 * pow(1.-clamp(cosine,0.,1.),5.);
 }
-fn ferro(v: Varying, m: Material, n: vec3f, shadow: vec3f) -> vec4f {
+fn ferro(v: Varying, m: u32, n: vec3f, shadow: vec3f) -> vec4f {
   let normal = optics_crest(v,m);
   let view = normalize(frame.eye.xyz - v.world);
   let d = reflect(-view,normal);
   let width = clamp(.38 * (length(dpdx(d)) + length(dpdy(d))), .005, .14);
-  let radial = v.world - m.model[3].xyz;
-  let radius = m.p[2].x * length(m.model[0].xyz);
+  let radial = v.world - materials[m].model[3].xyz;
+  let radius = materials[m].p[2].x * length(materials[m].model[0].xyz);
   let openness = smoothstep(-.14,.25,dot(d,normalize(radial)));
   let ao = .20 + .80 * max(openness,smoothstep(0.,.045,length(radial)-radius));
   let key = optics_sources(v.world,d,width,m,shadow)
-          + optics_white * (68. * m.p[0].w * shadow.z * optics_smallRing(v.world,d));
+          + optics_white * (68. * materials[m].p[0].w * shadow.z * optics_smallRing(v.world,d));
   var light = (1.45 * optics_room(v.world,d,width) + key) * ao;
   // A ray between spikes may hit the fluid again before leaving the pool.
   let approach = -dot(radial,d);
   let discriminant = approach * approach + radius * radius - dot(radial,radial);
-  if (m.p[0].x > .48 && approach > 0. && discriminant > 0.) {
+  if (materials[m].p[0].x > .48 && approach > 0. && discriminant > 0.) {
     let delta = sqrt(discriminant);
     let hit = v.world + d * max(0.,approach-delta);
-    let bounce = reflect(d,normalize(hit-m.model[3].xyz));
+    let bounce = reflect(d,normalize(hit-materials[m].model[3].xyz));
     let second = optics_room(hit,bounce,width+.007) + optics_sources(hit,bounce,width+.007,m,shadow);
     light = mix(light, second * optics_fresnel(delta/radius), smoothstep(0.,.055+width,delta/radius));
   }
-  return vec4f(vec3f(.0016,.0019,.0026) + light * optics_fresnel(dot(normal,view)),m.p[0].y);
+  return vec4f(vec3f(.0016,.0019,.0026) + light * optics_fresnel(dot(normal,view)),materials[m].p[0].y);
 }
 
 // The ray originates inside the convex cut. Four transposed plane
@@ -223,28 +223,28 @@ fn optics_dielectric(air: f32, stone: f32, eta: f32) -> f32 {
 // Each launch site expands to one indexed quad. At full detail three
 // instances share an entry point and split according to the stone's IOR.
 // Early exits leave all four vertices outside the clip volume.
-fn photon(in: Vertex, m: Material) -> Varying {
+fn photon(in: Vertex, m: u32) -> Varying {
   var v: Varying;
   let inst = placements[in.index];
   v.id = u32(inst.color.w);
   v.position = vec4f(3.,3.,3.,1.);
-  let gain = m.p[5].w;
+  let gain = materials[m].p[5].w;
   if (gain <= 0.) { return v; }
   let source = (in.vertexID / 4u) % 5u;
-  let origin = (m.model*vec4f(in.pos,1.)).xyz;
+  let origin = (materials[m].model*vec4f(in.pos,1.)).xyz;
   let rotation = optics_rotation(m);
   let normal = normalize(in.normal);
   var ray = -frame.sun.xyz;
-  var light = m.p[1].rgb;
+  var light = materials[m].p[1].rgb;
   var sourceId = 0;
   if (source == 4u) {
     sourceId = 2;
     ray = normalize(origin-frame.ring.xyz);
-    light = vec3f(1.,.96,.91) * (1.4*m.p[0].w*smoothstep(frame.studio.w,.965,dot(ray,frame.studio.xyz)));
+    light = vec3f(1.,.96,.91) * (1.4*materials[m].p[0].w*smoothstep(frame.studio.w,.965,dot(ray,frame.studio.xyz)));
   } else if (source >= 2u) {
     sourceId = 1;
     ray = normalize(origin-frame.lamp.xyz);
-    light = vec3f(1.,.56,.23) * (m.p[1].w*smoothstep(frame.task.w,.973,dot(ray,frame.task.xyz)));
+    light = vec3f(1.,.56,.23) * (materials[m].p[1].w*smoothstep(frame.task.w,.973,dot(ray,frame.task.xyz)));
   } else {
     light *= windowEdge(origin,frame.sun.xyz);
   }
@@ -253,31 +253,31 @@ fn photon(in: Vertex, m: Material) -> Varying {
   if (cosine <= 0. || dot(light,light) < .0001) { return v; }
   light *= tapShadow(origin + (rotation*normal)*.00135,sourceId);
   if (dot(light,light) < .0001) { return v; }
-  let spectral = m.p[0].x > .65;
+  let spectral = materials[m].p[0].x > .65;
   let band = select(1u,u32(inst.transform[0].w),spectral);
   if (spectral) {
     light *= select(vec3f(0.),vec3f(1.),vec3u(0u,1u,2u)==vec3u(band));
   }
-  let axis = refract(incoming,normal,1./m.p[2].y).y;
-  let eta = m.p[2][band]+.5*m.p[2].w*(1.-axis*axis);
+  let axis = refract(incoming,normal,1./materials[m].p[2].y).y;
+  let eta = materials[m].p[2][band]+.5*materials[m].p[2].w*(1.-axis*axis);
   var d = refract(incoming,normal,1./eta);
   var p = in.pos;
   let entry = 1.-optics_dielectric(cosine,-dot(d,normal),eta);
   var path = 0.;
   for (var i = 0u; i < 4u; i++) {
-    let face = optics_exit(p,d,m.p[4]);
+    let face = optics_exit(p,d,materials[m].p[4]);
     p += d*face.w;
     path += face.w;
     let escape = refract(d,-face.xyz,eta);
     if (dot(escape,escape) > .01) {
       let outgoing = rotation*escape;
-      let exitPoint = (m.model*vec4f(p,1.)).xyz;
+      let exitPoint = (materials[m].model*vec4f(p,1.)).xyz;
       if (outgoing.y >= -.05 || exitPoint.y <= .422) { return v; }
       let center = exitPoint + outgoing*((.422-exitPoint.y)/outgoing.y);
       let radius = select(.04,.026,spectral);
       let scale = .04/radius;
       let transmission = 1.-optics_dielectric(dot(escape,face.xyz),dot(d,face.xyz),eta);
-      let energy = light * exp(-4.*path*m.p[3].xyz) * (cosine*entry*transmission*scale*scale*gain);
+      let energy = light * exp(-4.*path*materials[m].p[3].xyz) * (cosine*entry*transmission*scale*scale*gain);
       // Rasterize on the slab itself. Perspective and hardware depth
       // resolve the footprint and occlusion without writing frag_depth.
       v.uv = in.uv;
@@ -332,19 +332,19 @@ fn optics_defects(p: vec3f, d: vec3f, path: f32, pixel: f32, spec: vec4f) -> vec
 
 // Trace one wavelength, splitting transmitted energy from each partially
 // reflecting face. xy returns indirect and direct radiance, zw inclusions.
-fn optics_trace(v: Varying, m: Material, band: u32, eta: f32, absorption: f32,
+fn optics_trace(v: Varying, m: u32, band: u32, eta: f32, absorption: f32,
                 start: vec3f, pixel: f32, shadow: vec3f) -> vec4f {
   let rotation = optics_rotation(m);
-  let fine = m.p[0].x > .72;
+  let fine = materials[m].p[0].x > .72;
   var d = start;
   var p = v.local;
   var radiance = vec2f(0.);
   var defects = vec2f(0.);
   var weight = 1.;
   for (var i = 0u; i < select(6u,9u,fine); i++) {
-    let face = optics_exit(p,d,m.p[4]);
+    let face = optics_exit(p,d,materials[m].p[4]);
     if (pixel > 0. && i < 2u) {
-      defects += optics_defects(p,d,face.w,pixel,m.p[5]) * select(.58*weight,1.,i==0u);
+      defects += optics_defects(p,d,face.w,pixel,materials[m].p[5]) * select(.58*weight,1.,i==0u);
     }
     p += d * face.w;
     weight *= exp(-4.*absorption*face.w);
@@ -352,7 +352,7 @@ fn optics_trace(v: Varying, m: Material, band: u32, eta: f32, absorption: f32,
     let outRay = refract(d,-face.xyz,eta);
     if (dot(outRay,outRay) > .01) {
       let f = optics_dielectric(dot(face.xyz,outRay),dot(face.xyz,d),eta);
-      let origin = (m.model * vec4f(p,1.)).xyz;
+      let origin = (materials[m].model * vec4f(p,1.)).xyz;
       let ray = rotation * outRay;
       let room = optics_room(origin,ray,.003);
       let direct = optics_sources(origin,ray,.003,m,shadow);
@@ -376,15 +376,15 @@ const optics_response = array<vec3f,6>(
   vec3f(.47,.008,0.), vec3f(.10,.427,.005), vec3f(0.,.055,.51),
   vec3f(.409,.2,0.), vec3f(0.,.31,.13), vec3f(.021,0.,.355)
 );
-fn gem(v: Varying, m: Material, n: vec3f, shadow: vec3f) -> vec4f {
+fn gem(v: Varying, m: u32, n: vec3f, shadow: vec3f) -> vec4f {
   let rotation = optics_rotation(m);
   let incoming = normalize(v.world - frame.eye.xyz);
   let local = transpose(rotation) * incoming;
   let normal = normalize(transpose(rotation) * n);
-  let axis = refract(local,normal,1./m.p[2].y).y;
-  let split = .5 * m.p[2].w * (1.-axis*axis);
-  let index = m.p[2].xyz + split;
-  let absorb = m.p[3].xyz + m.p[3].w * vec3f(.88,-.24,-.035) * (local.x*local.x-local.y*local.y);
+  let axis = refract(local,normal,1./materials[m].p[2].y).y;
+  let split = .5 * materials[m].p[2].w * (1.-axis*axis);
+  let index = materials[m].p[2].xyz + split;
+  let absorb = materials[m].p[3].xyz + materials[m].p[3].w * vec3f(.88,-.24,-.035) * (local.x*local.x-local.y*local.y);
   let pixel = max(.00001,fwidth(v.extra.w));
   let edge = (1.-smoothstep(0.,.00058+.5*pixel,v.extra.w)) * min(1.,.00116/pixel);
   let polished = normalize(mix(normal,v.extra.xyz,edge));
@@ -393,8 +393,8 @@ fn gem(v: Varying, m: Material, n: vec3f, shadow: vec3f) -> vec4f {
   let reflected = optics_room(v.world,d,width) + optics_sources(v.world,d,width,m,shadow);
   let air = clamp(dot(-local,polished),0.,1.);
   let footprint = max(length(dpdx(v.local)),length(dpdy(v.local)));
-  let resolve = m.p[5].x > 0. && footprint < .009;
-  let paired = m.p[0].x > .85;
+  let resolve = materials[m].p[5].x > 0. && footprint < .009;
+  let paired = materials[m].p[0].x > .85;
   var f = vec3f(0.);
   var transmitted = vec3f(0.);
   var defects = vec2f(0.);
@@ -402,7 +402,7 @@ fn gem(v: Varying, m: Material, n: vec3f, shadow: vec3f) -> vec4f {
     let i = j % 3u;
     let stone = sqrt(1.-(1.-air*air)/(index[i]*index[i]));
     f[i] = optics_dielectric(air,stone,index[i]);
-    let spectral = m.p[4].w * vec3f(.063,.078,.126)[i];
+    let spectral = materials[m].p[4].w * vec3f(.063,.078,.126)[i];
     let offset = length(vec2f(split,spectral));
     let eta = index[i] + select(0.,select(offset,-offset,j < 3u),paired);
     let inside = refract(local,normal,1./eta);
@@ -414,10 +414,10 @@ fn gem(v: Varying, m: Material, n: vec3f, shadow: vec3f) -> vec4f {
     let tint = mix(.5*band,optics_response[j],spectral/max(offset,.00001));
     transmitted += light.y * select(band,tint,paired);
   }
-  let fill = vec3f(.10,.075,.057)*m.p[1].w*shadow.y + .105*m.p[1].xyz*shadow.x
-           + .20*m.p[0].z + .26*m.p[0].w*shadow.z;
+  let fill = vec3f(.10,.075,.057)*materials[m].p[1].w*shadow.y + .105*materials[m].p[1].xyz*shadow.x
+           + .20*materials[m].p[0].z + .26*materials[m].p[0].w*shadow.z;
   transmitted *= 1.-min(.82,defects.x);
   transmitted += defects.y * fill * exp(-absorb*.48);
-  return vec4f(mix(transmitted,reflected,f),m.p[0].y);
+  return vec4f(mix(transmitted,reflected,f),materials[m].p[0].y);
 }
 `;

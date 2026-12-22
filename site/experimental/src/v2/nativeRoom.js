@@ -9,6 +9,7 @@ import { particlesWGSL } from './nativeParticles.js';
 import { materialList } from './nativeMaterials.js';
 import { nativeCamera } from './nativeCamera.js';
 import { roomOutput, outputSurface } from './roomGPU.js';
+import { variantPipelines } from './nativeVariants.js';
 
 const hdr='rgba16float',depthFormat='depth32float';
 const usages=()=>GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING;
@@ -27,6 +28,21 @@ function layouts(device) {
     full:device.createPipelineLayout({bindGroupLayouts:[scene,maps,light]})};
 }
 
+function pipelineCompiler(device,groups,module,samples) {
+  const vertex={module,buffers:[vertexLayout],entryPoint:'surface'};
+  return (entryPoint,{blend,writeMask,constants,cullMode='none',depthWriteEnabled=!blend}={})=>
+    device.createRenderPipelineAsync({layout:groups.full,multisample:{count:samples},primitive:{cullMode},vertex,
+      fragment:{module,entryPoint,constants,targets:[{format:hdr,blend,writeMask}]},
+      depthStencil:{format:depthFormat,depthWriteEnabled,depthCompare:'less-equal'}});
+}
+function blendInto(dstFactor) {
+  return {color:{srcFactor:'src-alpha',dstFactor},alpha:{srcFactor:'one',dstFactor}};
+}
+async function settle(promises) {
+  const entries=await Promise.all(Object.entries(promises).map(async([key,p])=>[key,await p]));
+  return Object.fromEntries(entries);
+}
+
 async function programs(device,groups,samples) {
   const code=[declarations,illumination,skyWGSL,opticsWGSL,waterWGSL,particlesWGSL,vertices,finishWGSL].join('\n');
   const module=device.createShaderModule({code,label:'Sanctuary materials'});
@@ -34,25 +50,25 @@ async function programs(device,groups,samples) {
   const errors=compilation.messages.filter(m=>m.type==='error');
   if(errors.length) throw new Error(errors.slice(0,6).map(e=>e.message+' '+code.split('\n')[e.lineNum-1]).join('\n'));
   const depth=device.createShaderModule({code:declarations+magneticWGSL+depthVertex});
-  const buffers=[vertexLayout],depthState={format:depthFormat,depthWriteEnabled:true,depthCompare:'less-equal'};
   const caster=lightIndex=>device.createRenderPipelineAsync({layout:groups.depth,
-    vertex:{module:depth,buffers,entryPoint:'caster',constants:{lightIndex}},
-    depthStencil:{...depthState,depthBias:1,depthBiasSlopeScale:1.35}});
-  const pipelines={casters:Promise.all([0,1,2].map(caster))};
-  function make(entryPoint,transparent=false,add=false,depthWriteEnabled=!transparent) {
-    const dstFactor=add?'one':'one-minus-src-alpha';
-    const blend=transparent?{color:{srcFactor:'src-alpha',dstFactor},alpha:{srcFactor:'one',dstFactor}}:undefined;
-    return device.createRenderPipelineAsync({layout:groups.full,multisample:{count:samples},vertex:{module,buffers,entryPoint:'surface'},
-      fragment:{module,entryPoint,targets:[{format:hdr,blend}]},depthStencil:{...depthState,depthWriteEnabled}});
-  }
-  pipelines.solid=make('ordinary');
-  pipelines.city=make('exterior');
-  pipelines.glass=make('ordinary',true);
-  pipelines.add=make('ordinary',true,true);
-  pipelines.water=make('liquid',true);
-  pipelines.optics=make('crystalline',true,false,true);
-  const entries=await Promise.all(Object.entries(pipelines).map(async([key,p])=>[key,await p]));
-  return Object.fromEntries(entries);
+    vertex:{module:depth,buffers:[vertexLayout],entryPoint:'caster',constants:{lightIndex}},
+    depthStencil:{format:depthFormat,depthWriteEnabled:true,depthCompare:'less-equal',depthBias:1,depthBiasSlopeScale:1.35}});
+  const make=pipelineCompiler(device,groups,module,samples);
+  const over=blendInto('one-minus-src-alpha');
+  // Both face-culling modes of the depth pre-pass and of the generic shader.
+  const culled=(entryPoint,options)=>settle({none:make(entryPoint,options),back:make(entryPoint,{...options,cullMode:'back'})});
+  const ready=await settle({
+    casters:Promise.all([0,1,2].map(caster)),
+    depth:culled('nothing',{writeMask:0}),
+    generic:culled('ordinary'),
+    city:make('exterior'),
+    glass:make('ordinary',{blend:over}),
+    add:make('ordinary',{blend:blendInto('one')}),
+    water:make('liquid',{blend:over}),
+    optics:make('crystalline',{blend:over,depthWriteEnabled:true}),
+  });
+  const variant=variantPipelines((bits,cullMode)=>make('ordinary',{cullMode,constants:{VARIANT:bits}}),ready.generic);
+  return {...ready,solid:ready.generic.none,variant};
 }
 
 function targets(device,layout,size,view,ibl,samples) {
@@ -139,6 +155,26 @@ function drawShadows(encoder,programs,binding,rt,casters,words) {
     pass.end();
   }
 }
+// Draw consecutive items that share a pipeline without rebinding it.
+function drawWith(pass,items,choose) {
+  let current;
+  for(const item of items) {
+    const pipeline=choose(item);
+    if(!pipeline) continue;
+    if(pipeline!==current) pass.setPipeline(pipeline);
+    current=pipeline;
+    pass.setBindGroup(1,item.group);
+    issue(pass,item);
+  }
+}
+// Resolve the opaque surfaces in depth first. Each sample of the room is
+// then shaded once, by the surface that ends up visible.
+function layDepth(pass,programs,items) {
+  drawWith(pass,items,({variant})=>variant && !variant.cutout && programs.depth[variant.cull]);
+}
+function shade(pass,programs,items) {
+  drawWith(pass,items,item=>item.variant?programs.variant(item.variant):programs[item.pass]);
+}
 // Keep per-sample colour and depth across the refractive pass. Water
 // reads the opaque resolve, then the camera gets the complete HDR resolve.
 function drawSurfaces(encoder,programs,binding,rt,items,loadOp,lastPass) {
@@ -151,13 +187,8 @@ function drawSurfaces(encoder,programs,binding,rt,items,loadOp,lastPass) {
     depthStencilAttachment:{view:rt.depth.createView(),depthClearValue:1,depthLoadOp:loadOp,depthStoreOp:'store'}});
   pass.setBindGroup(0,binding);
   pass.setBindGroup(2,!lastPass && rt.coverage ? rt.opaque : rt.binding);
-  let last;
-  for(const item of items) {
-    if(last!==item.pass) pass.setPipeline(programs[item.pass]);
-    last=item.pass;
-    pass.setBindGroup(1,item.group);
-    issue(pass,item);
-  }
+  if(loadOp==='clear') layDepth(pass,programs,items);
+  shade(pass,programs,items);
   pass.end();
 }
 

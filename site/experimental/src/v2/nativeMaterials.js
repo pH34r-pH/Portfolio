@@ -6,6 +6,7 @@ import { waterMaterial } from './nativeWater.js';
 import { stoneTextures } from './nativeStone.js';
 import { geometryCache, writeInstances } from './nativeGeometry.js';
 import { nativeTextures } from './nativeTextures.js';
+import { opaqueVariant } from './nativeVariants.js';
 
 // Each record has the same layout as Material in nativeSurface.js. One
 // draw can reference many placements, e.g. needles, moss or brass pins.
@@ -119,6 +120,14 @@ function describe(obj,mat,reflections) {
   return def;
 }
 
+// Distance to the near side of an object's bounds. Many fittings are
+// modelled in room coordinates, so their origins say nothing about depth.
+const centre=new THREE.Vector3();
+function nearDistance(obj,eye) {
+  const bounds=obj.isInstancedMesh?obj.boundingSphere:obj.geometry.boundingSphere;
+  return bounds?centre.copy(bounds.center).applyMatrix4(obj.matrixWorld).distanceTo(eye)-bounds.radius:0;
+}
+
 export function materialList(device,layout,stats,reflections) {
   const materials=pool(device,words*2048),instances=pool(device,20*131072),optics=pool(device,4096);
   const maps=nativeTextures(device,layout),geometry=geometryCache(device);
@@ -157,7 +166,10 @@ export function materialList(device,layout,stats,reflections) {
         item.distance=point.setFromMatrixPosition(obj.matrixWorld).distanceToSquared(camera.position);
         item.order=obj.renderOrder;
         item.pass=passFor(kind,mat);
-        (item.pass==='solid'||item.pass==='city'?solid:glass).push(item);
+        item.variant=opaqueVariant(def,mat);
+        if(item.pass!=='solid' && item.pass!=='city') return void glass.push(item);
+        item.near=item.pass==='city'?Infinity:nearDistance(obj,camera.position);
+        solid.push(item);
       });
     }
     scene.traverseVisible(visit);
@@ -168,6 +180,8 @@ export function materialList(device,layout,stats,reflections) {
     stats.instances=first;
     stats.casters=casters.length;
     glass.sort((a,b)=>a.order-b.order || b.distance-a.distance);
+    // The skyline fills whatever the room leaves uncovered.
+    solid.sort((a,b)=>a.near-b.near || 0);
     return {solid,glass,casters};
   }
   return {list,view:maps.view,buffers:[materials.buffer,instances.buffer,optics.buffer]};

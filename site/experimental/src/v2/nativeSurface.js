@@ -12,6 +12,8 @@ struct Material {
   model:mat4x4f, normal:mat3x3f, base:vec4f, finish:vec4f, emission:vec4f,
   flags:vec4f, extra:vec4f, p:array<vec4f,8>,
 }
+// Pass materials by index. Copying this 320-byte struct into each call makes
+// the compiler spill registers, which costs more than the shading itself.
 struct Placement { transform:mat4x4f, color:vec4f }
 struct Vertex {
   @location(0) pos:vec3f, @location(1) normal:vec3f, @location(2) uv:vec2f,
@@ -19,7 +21,7 @@ struct Vertex {
   @builtin(instance_index) index:u32, @builtin(vertex_index) vertexID:u32,
 }
 struct Varying {
-  @builtin(position) position:vec4f, @location(0) @interpolate(perspective,centroid) world:vec3f,
+  @invariant @builtin(position) position:vec4f, @location(0) @interpolate(perspective,centroid) world:vec3f,
   @location(1) @interpolate(perspective,centroid) normal:vec3f,
   @location(2) uv:vec2f, @location(3) color:vec4f, @location(4) extra:vec4f,
   @location(5) @interpolate(flat) flatExtra:vec4f, @location(6) local:vec3f,
@@ -68,27 +70,27 @@ fn organic(c:vec3f,mark:vec3f,moss:bool)->vec3f {
   let inst=placements[in.index];
   var v:Varying;
   v.id=u32(inst.color.w);
-  let m=materials[v.id];
+  let m=v.id;
   v.uv=in.uv;
   v.local=in.pos;
   v.extra=in.extra;
   v.flatExtra=in.extra;
   v.trim=in.trim;
   var p=in.pos;
-  let kind=i32(m.finish.w);
+  let kind=i32(materials[m].finish.w);
   if(kind==17){return photon(in,m);}
   if(kind==13){
     let h=p.y*.5+.5;
-    let power=max(m.p[0].x,0.);
-    let edge=p.xz*(.012-.010*h)*sqrt(power)+m.p[0].yz*h*h;
+    let power=max(materials[m].p[0].x,0.);
+    let edge=p.xz*(.012-.010*h)*sqrt(power)+materials[m].p[0].yz*h*h;
     p=vec3f(edge.x,.362+.043*h*power,edge.y);
   }
-  if(kind==16 && m.p[1].z>.5){
+  if(kind==16 && materials[m].p[1].z>.5){
     if(in.trim.w==1.){p.x+=inst.transform[2].w*sign(p.z)*.28*max(0.,1.-p.y/.75);}
-    if(in.trim.w==6.){p*=vec3f(1.,1.,1.)-vec3f(1.,0.,1.)*(1.-smoothstep(.2,.53,m.p[1].y));}
+    if(in.trim.w==6.){p*=vec3f(1.,1.,1.)-vec3f(1.,0.,1.)*(1.-smoothstep(.2,.53,materials[m].p[1].y));}
   }
   if(kind==4){p=magnetic(p,in.extra.xyz,m);}
-  v.world=(m.model*inst.transform*vec4f(p,1.)).xyz;
+  v.world=(materials[m].model*inst.transform*vec4f(p,1.)).xyz;
   if(kind==5){v.world.y+=waveHeight(v.uv,m);}
   if(kind==10){
     v.extra=inst.transform[3];
@@ -98,14 +100,14 @@ fn organic(c:vec3f,mark:vec3f,moss:bool)->vec3f {
   if(kind==16){v.extra=vec4f(inst.transform[0].w,inst.transform[1].w,inst.transform[2].w,0.);}
   let mat=mat3x3f(inst.transform[0].xyz,inst.transform[1].xyz,inst.transform[2].xyz);
   let scale=vec3f(dot(mat[0],mat[0]),dot(mat[1],mat[1]),dot(mat[2],mat[2]));
-  v.normal=normalize(m.normal*(mat*(in.normal/max(vec3f(1e-16),scale))));
+  v.normal=normalize(materials[m].normal*(mat*(in.normal/max(vec3f(1e-16),scale))));
   v.color=vec4f(inst.color.rgb,1.);
-  if(kind<=1 && (u32(m.p[0].x)&32u)!=0u){v.color*=in.color;}
-  if(kind==0 && (u32(m.p[0].x)&512u)!=0u){
-    v.color=vec4f(organic(in.color.rgb,inst.color.rgb,(u32(m.p[0].x)&4096u)!=0u),1.);
+  if(kind<=1 && (u32(materials[m].p[0].x)&32u)!=0u){v.color*=in.color;}
+  if(kind==0 && (u32(materials[m].p[0].x)&512u)!=0u){
+    v.color=vec4f(organic(in.color.rgb,inst.color.rgb,(u32(materials[m].p[0].x)&4096u)!=0u),1.);
   }
   v.position=gpuClip(frame.vp*vec4f(v.world,1.));
-  if(m.flags.w>.5){
+  if(materials[m].flags.w>.5){
     let extent=footprint(in,m,kind);
     if(kind==9){v.color*=in.color;}
     let clip=extent*frame.size.zw;
@@ -122,10 +124,10 @@ export const depthVertex = /* wgsl */ `
 override lightIndex:u32=0u;
 @vertex fn caster(in:Vertex)->@builtin(position) vec4f {
   let inst=placements[in.index];
-  let m=materials[u32(inst.color.w)];
+  let m=u32(inst.color.w);
   var p=in.pos;
-  if(m.finish.w==4.){p=magnetic(in.pos,in.extra.xyz,m);}
-  return gpuClip(frame.lightVP[lightIndex]*m.model*inst.transform*vec4f(p,1.));
+  if(materials[m].finish.w==4.){p=magnetic(in.pos,in.extra.xyz,m);}
+  return gpuClip(frame.lightVP[lightIndex]*materials[m].model*inst.transform*vec4f(p,1.));
 }
 `;
 
