@@ -39,7 +39,8 @@ fn project(t:Patch)->Box {
   // Match the screen-space blend disc. Expand by a pixel for rounding.
   let size=frame.raster.xy;
   let margin=2./size;
-  if(length(clamp(vec2f(0.),low.xy-margin,high.xy+margin))>FADE_RADIUS){
+  let nearest=clamp(vec2f(0.),low.xy-margin,high.xy+margin);
+  if(any(abs(nearest)>vec2f(1.)) || length(nearest)>FADE_RADIUS){
     box.state=OUTSIDE;
     return box;
   }

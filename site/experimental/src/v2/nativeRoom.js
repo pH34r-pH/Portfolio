@@ -9,6 +9,11 @@ import { particlesWGSL } from './nativeParticles.js';
 import { materialList } from './nativeMaterials.js';
 import { nativeCamera } from './nativeCamera.js';
 import { roomOutput, outputSurface } from './roomGPU.js';
+import { variantPipelines } from './nativeVariants.js';
+import { bounceVolume } from './nativeBounce.js';
+import { bounceWGSL, PANE } from './bounceVolume.js';
+import { HALL } from './roomGeometrySpec.js';
+import { shadowTaps, shadowWGSL } from './nativeShadow.js';
 
 const hdr='rgba16float',depthFormat='depth32float';
 const usages=()=>GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING;
@@ -22,40 +27,56 @@ function layouts(device) {
   const scene=group(['uniform',...Array(3).fill('read-only-storage')].map(type=>({buffer:{type}})));
   const maps=group([{sampler:{}},{sampler:{}},...Array(7).fill({texture:{}})]);
   const light=group([{texture:{}},{texture:{sampleType:'depth',viewDimension:'2d-array'}},{sampler:{type:'comparison'}},
-    {texture:{}},{texture:{}},{texture:{}}]);
+    {texture:{}},{texture:{}},{texture:{}},...Array(3).fill({texture:{viewDimension:'3d'}})]);
   return {scene,maps,light,depth:device.createPipelineLayout({bindGroupLayouts:[scene]}),
     full:device.createPipelineLayout({bindGroupLayouts:[scene,maps,light]})};
 }
 
-async function programs(device,groups,samples) {
-  const code=[declarations,illumination,skyWGSL,opticsWGSL,waterWGSL,particlesWGSL,vertices,finishWGSL].join('\n');
+function pipelineCompiler(device,groups,module,samples) {
+  const vertex={module,buffers:[vertexLayout],entryPoint:'surface'};
+  return (entryPoint,{blend,writeMask,constants,cullMode='none',depthWriteEnabled=!blend}={})=>
+    device.createRenderPipelineAsync({layout:groups.full,multisample:{count:samples},primitive:{cullMode},vertex,
+      fragment:{module,entryPoint,constants,targets:[{format:hdr,blend,writeMask}]},
+      depthStencil:{format:depthFormat,depthWriteEnabled,depthCompare:'less-equal'}});
+}
+function blendInto(dstFactor) {
+  return {color:{srcFactor:'src-alpha',dstFactor},alpha:{srcFactor:'one',dstFactor}};
+}
+async function settle(promises) {
+  const entries=await Promise.all(Object.entries(promises).map(async([key,p])=>[key,await p]));
+  return Object.fromEntries(entries);
+}
+
+async function programs(device,groups,samples,mobile) {
+  const lighting=bounceWGSL+shadowWGSL(shadowTaps(mobile))+illumination;
+  const code=[declarations,lighting,skyWGSL,opticsWGSL,waterWGSL,particlesWGSL,vertices,finishWGSL].join('\n');
   const module=device.createShaderModule({code,label:'Sanctuary materials'});
   const compilation=await module.getCompilationInfo();
   const errors=compilation.messages.filter(m=>m.type==='error');
   if(errors.length) throw new Error(errors.slice(0,6).map(e=>e.message+' '+code.split('\n')[e.lineNum-1]).join('\n'));
   const depth=device.createShaderModule({code:declarations+magneticWGSL+depthVertex});
-  const buffers=[vertexLayout],depthState={format:depthFormat,depthWriteEnabled:true,depthCompare:'less-equal'};
   const caster=lightIndex=>device.createRenderPipelineAsync({layout:groups.depth,
-    vertex:{module:depth,buffers,entryPoint:'caster',constants:{lightIndex}},
-    depthStencil:{...depthState,depthBias:1,depthBiasSlopeScale:1.35}});
-  const pipelines={casters:Promise.all([0,1,2].map(caster))};
-  function make(entryPoint,transparent=false,add=false,depthWriteEnabled=!transparent) {
-    const dstFactor=add?'one':'one-minus-src-alpha';
-    const blend=transparent?{color:{srcFactor:'src-alpha',dstFactor},alpha:{srcFactor:'one',dstFactor}}:undefined;
-    return device.createRenderPipelineAsync({layout:groups.full,multisample:{count:samples},vertex:{module,buffers,entryPoint:'surface'},
-      fragment:{module,entryPoint,targets:[{format:hdr,blend}]},depthStencil:{...depthState,depthWriteEnabled}});
-  }
-  pipelines.solid=make('ordinary');
-  pipelines.city=make('exterior');
-  pipelines.glass=make('ordinary',true);
-  pipelines.add=make('ordinary',true,true);
-  pipelines.water=make('liquid',true);
-  pipelines.optics=make('crystalline',true,false,true);
-  const entries=await Promise.all(Object.entries(pipelines).map(async([key,p])=>[key,await p]));
-  return Object.fromEntries(entries);
+    vertex:{module:depth,buffers:[vertexLayout],entryPoint:'caster',constants:{lightIndex}},
+    depthStencil:{format:depthFormat,depthWriteEnabled:true,depthCompare:'less-equal',depthBias:1,depthBiasSlopeScale:1.35}});
+  const make=pipelineCompiler(device,groups,module,samples);
+  const over=blendInto('one-minus-src-alpha');
+  // Both face-culling modes of the depth pre-pass and of the generic shader.
+  const culled=(entryPoint,options)=>settle({none:make(entryPoint,options),back:make(entryPoint,{...options,cullMode:'back'})});
+  const ready=await settle({
+    casters:Promise.all([0,1,2].map(caster)),
+    depth:culled('nothing',{writeMask:0}),
+    generic:culled('ordinary'),
+    city:make('exterior'),
+    glass:make('ordinary',{blend:over}),
+    add:make('ordinary',{blend:blendInto('one')}),
+    water:make('liquid',{blend:over}),
+    optics:make('crystalline',{blend:over,depthWriteEnabled:true}),
+  });
+  const variant=variantPipelines((bits,cullMode)=>make('ordinary',{cullMode,constants:{VARIANT:bits}}),ready.generic);
+  return {...ready,solid:ready.generic.none,variant};
 }
 
-function targets(device,layout,size,view,ibl,samples) {
+function targets(device,layout,size,probe,volume,samples) {
   const shadow=device.createTexture({size:[size,size,3],format:depthFormat,usage:usages()});
   const layers=[0,1,2].map(baseArrayLayer=>shadow.createView({dimension:'2d',baseArrayLayer,arrayLayerCount:1}));
   const sample=device.createSampler({minFilter:'linear',magFilter:'linear',compare:'less-equal'});
@@ -75,10 +96,10 @@ function targets(device,layout,size,view,ibl,samples) {
       if(samples>1) coverage=multi(hdr,GPUTextureUsage.RENDER_ATTACHMENT);
       binding=null;
     }
-    const next=[ibl?.iblDayTex,ibl?.iblNightTex,ibl?.iblGoldenTex].map(view);
+    const next=probe();
     if(!binding || next.some((map,i)=>map!==probes[i])){
       probes=next;
-      const lighting=[shadow.createView(),sample,...probes];
+      const lighting=[shadow.createView(),sample,...probes,...volume];
       binding=bind(device,layout,[snapshot.createView(),...lighting]);
       // A resolve target cannot be present anywhere in the sampled group.
       if(coverage) opaque=bind(device,layout,[light.createView(),...lighting]);
@@ -88,7 +109,7 @@ function targets(device,layout,size,view,ibl,samples) {
   return {fit,release};
 }
 
-function frameState({sun,lamp,scene},words) {
+function frameState({sun,lamp,scene,office},words) {
   const matrix=new THREE.Matrix4(),point=new THREE.Vector3();
   function source(light,index) {
     light.shadow.updateMatrices(light);
@@ -117,9 +138,13 @@ function frameState({sun,lamp,scene},words) {
     sun.color.toArray(words,104);
     words[107]=info.aperture;
     words.fill(0,116);
+    const corridor=office.hallwaySpot.intensity/HALL.nightIntensity;
+    words.set(PANE.map(c=>c*corridor),180);
     let cursor=116;
     scene.traverseVisible(node=>{
-      if(!node.isPointLight || node.intensity<=0 || cursor>=180 || node===info.fill) return;
+      if(!node.isPointLight || node.intensity<=0 || cursor>=180) return;
+      // The bounce volume carries the light of the corridor pane.
+      if(node===info.fill || node===office.spillLight) return;
       point.setFromMatrixPosition(node.matrixWorld).toArray(words,cursor);
       words[cursor+3]=node.distance>0?1/(node.distance*node.distance):0;
       point.set(node.color.r,node.color.g,node.color.b).multiplyScalar(node.intensity).toArray(words,cursor+4);
@@ -139,6 +164,26 @@ function drawShadows(encoder,programs,binding,rt,casters,words) {
     pass.end();
   }
 }
+// Draw consecutive items that share a pipeline without rebinding it.
+function drawWith(pass,items,choose) {
+  let current;
+  for(const item of items) {
+    const pipeline=choose(item);
+    if(!pipeline) continue;
+    if(pipeline!==current) pass.setPipeline(pipeline);
+    current=pipeline;
+    pass.setBindGroup(1,item.group);
+    issue(pass,item);
+  }
+}
+// Resolve the opaque surfaces in depth first. Each sample of the room is
+// then shaded once, by the surface that ends up visible.
+function layDepth(pass,programs,items) {
+  drawWith(pass,items,({variant})=>variant && !variant.cutout && programs.depth[variant.cull]);
+}
+function shade(pass,programs,items) {
+  drawWith(pass,items,item=>item.variant?programs.variant(item.variant):programs[item.pass]);
+}
 // Keep per-sample colour and depth across the refractive pass. Water
 // reads the opaque resolve, then the camera gets the complete HDR resolve.
 function drawSurfaces(encoder,programs,binding,rt,items,loadOp,lastPass) {
@@ -151,13 +196,8 @@ function drawSurfaces(encoder,programs,binding,rt,items,loadOp,lastPass) {
     depthStencilAttachment:{view:rt.depth.createView(),depthClearValue:1,depthLoadOp:loadOp,depthStoreOp:'store'}});
   pass.setBindGroup(0,binding);
   pass.setBindGroup(2,!lastPass && rt.coverage ? rt.opaque : rt.binding);
-  let last;
-  for(const item of items) {
-    if(last!==item.pass) pass.setPipeline(programs[item.pass]);
-    last=item.pass;
-    pass.setBindGroup(1,item.group);
-    issue(pass,item);
-  }
+  if(loadOp==='clear') layDepth(pass,programs,items);
+  shade(pass,programs,items);
   pass.end();
 }
 
@@ -168,27 +208,39 @@ export async function nativeRoom(device,format,options,stats) {
   const params=new URLSearchParams(location.search);
   const lowMemory=options.plan.mobile && navigator.deviceMemory<=4;
   const samples=stats.samples=options.plan.fixed || lowMemory || params.get('msaa')==='1' ? 1 : 4;
-  const [pipelines,resolve]=await Promise.all([
-    programs(device,groups,samples),nativeCamera(device,format,options,samples),
+  const [pipelines,resolve,bounce]=await Promise.all([
+    programs(device,groups,samples,options.plan.mobile),nativeCamera(device,format,options,samples),bounceVolume(device,options),
   ]);
   const assets=materialList(device,groups.maps,stats,options.reflections);
-  const target=targets(device,groups.light,options.plan.shadowSize,assets.view,options.officeIBL,samples);
-  const words=new Float32Array(180);
+  const {officeIBL:ibl,plan}=options;
+  const probes=()=>[ibl?.iblDayTex,ibl?.iblNightTex,ibl?.iblGoldenTex].map(assets.view);
+  const target=targets(device,groups.light,plan.shadowSize,probes,bounce.views,samples);
+  const words=new Float32Array(184);
   const frame=frameState(options,words);
   const uniform=device.createBuffer({size:words.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const binding=bind(device,groups.scene,[uniform,...assets.buffers].map(buffer=>({buffer})));
   const source=options.renderer.domElement;
   return ()=>{
     const surface=outputSurface(device,source,format);
-    let pending=0;
+    let pending=0,releaseTimer=0;
+    function hide() {
+      if(!stats.active) return;
+      stats.active=false;
+      surface.hide();
+      // Don't continually reallocate the room's MSAA targets when
+      // the camera rocks back and forth across the pot silhouette.
+      releaseTimer=setTimeout(()=>{target.release();releaseTimer=0;},750);
+    }
     function present(camera,native,info) {
+      if(releaseTimer) {clearTimeout(releaseTimer);releaseTimer=0;}
       const [w,h]=roomOutput(source,native,device.limits.maxTextureDimension2D);
       const {width,height}=source;
       frame(camera,info,width,height);
       device.queue.writeBuffer(uniform,0,words);
       const rt=target.fit(width,height);
-      const {solid,glass,casters}=assets.list(options.scene,camera);
+      const {solid,glass,casters}=assets.list(options.scene,camera,info.backdrop);
       const encoder=device.createCommandEncoder();
+      bounce.update(encoder,info);
       drawShadows(encoder,pipelines,binding,rt,casters,words);
       drawSurfaces(encoder,pipelines,binding,rt,solid,'clear',!glass.length);
       if(glass.length) {
@@ -206,7 +258,7 @@ export async function nativeRoom(device,format,options,stats) {
       surface.show();
     }
     return {present,busy:()=>pending>=2,drain:()=>device.queue.onSubmittedWorkDone(),
-      hide(){stats.active=false; surface.hide();target.release();},
-      dispose(){surface.dispose();target.release();device.destroy();}};
+      hide,
+      dispose(){clearTimeout(releaseTimer);surface.dispose();target.release();device.destroy();}};
   };
 }

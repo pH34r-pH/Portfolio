@@ -1,22 +1,22 @@
 /* Keep the question and the measurement together before the archive. */
-.research-index > .research-lead { padding:clamp(40px,6vw,76px) 0 24px; }
+.research-index > .research-lead { padding:clamp(var(--sp-8),6vw,var(--sp-11)) 0 var(--sp-6); }
 .probe-study {
   display:grid;
   grid-template-columns:1fr 1fr;
-  gap:clamp(28px,5vw,68px);
+  gap:clamp(var(--sp-7),5vw,var(--sp-10));
   align-items:center;
 }
 html body .probe-study .page-title {
   font-size:clamp(2.35rem,4.6vw,4rem);
-  margin:16px 0;
+  margin:var(--sp-5) 0;
 }
-.probe-study .lede { font-size:clamp(1rem,1.4vw,1.15rem); margin:0 0 24px; }
-.probe-study .actions a { min-height:48px; gap:10px; }
+.probe-study .lede { font-size:clamp(1rem,1.4vw,1.15rem); margin:0 0 var(--sp-6); }
+.probe-study .actions a { min-height:48px; gap:var(--sp-3); }
 
 /* Both bars start at zero and share the same 0.8 nat scale. */
 .probe-chart {
   margin:0;
-  padding:clamp(20px,2.5vw,36px);
+  padding:clamp(var(--sp-6),2.5vw,var(--sp-8));
   border:1px solid var(--line);
   border-top:2px solid var(--accent);
   background:linear-gradient(135deg,var(--signal-soft),transparent 52%),var(--panel);
@@ -24,7 +24,7 @@ html body .probe-study .page-title {
 }
 .probe-chart figcaption strong {
   display:block;
-  margin-top:8px;
+  margin-top:var(--sp-3);
   font:550 clamp(1.4rem,2vw,1.9rem)/1.2 var(--display);
   letter-spacing:-.035em;
   text-wrap:balance;
@@ -33,10 +33,10 @@ html body .probe-study .page-title {
   display:flex;
   justify-content:space-between;
   flex-wrap:wrap;
-  gap:2px 12px;
+  gap:var(--sp-1) var(--sp-4);
   align-items:baseline;
 }
-.probe-row p { margin:20px 0 6px; font-size:15px; }
+.probe-row p { margin:var(--sp-6) 0 var(--sp-3); font-size:15px; }
 .probe-row span,.probe-scale {
   font:500 14px/1.5 ui-monospace,Consolas,monospace;
   color:var(--accent-strong);
@@ -48,31 +48,31 @@ html body .probe-study .page-title {
   background:var(--signal-soft);
   fill:var(--accent);
 }
-.probe-scale { color:var(--muted); font-size:12px; margin-top:6px; }
+.probe-scale { color:var(--muted); font-size:12px; margin-top:var(--sp-3); }
 .probe-scale span { flex:1; }
 .probe-scale span:nth-child(2) { text-align:center; }
 .probe-scale span:last-child { text-align:right; }
-.probe-chart > p { margin:20px 0 0; }
+.probe-chart > p { margin:var(--sp-6) 0 0; }
 .probe-method {
-  margin-top:32px;
+  margin-top:var(--sp-7);
   border-block:1px solid var(--line);
 }
 .probe-method summary {
   cursor:pointer;
-  padding:14px 0;
+  padding:var(--sp-5) 0;
   color:var(--accent-strong);
   font-weight:600;
 }
 .probe-method summary:is(:hover,:focus-visible) { text-decoration:underline; }
-.probe-method dl { display:grid; grid-template-columns:auto 1fr; gap:16px 40px; margin:8px 0 24px; }
+.probe-method dl { display:grid; grid-template-columns:auto 1fr; gap:var(--sp-5) var(--sp-8); margin:var(--sp-3) 0 var(--sp-6); }
 .probe-method dt { font-weight:600; }
 .probe-method dd { margin:0; max-width:78ch; }
 .research-entry a:is(:hover,:focus-visible) { background:var(--signal-soft); border-color:var(--accent); }
-.research-jumps { display:flex; flex-wrap:wrap; column-gap:24px; margin:0; }
+.research-jumps { display:flex; flex-wrap:wrap; column-gap:var(--sp-6); margin:0; }
 .research-jumps a { display:flex; min-height:48px; align-items:center; color:var(--accent-strong); }
 .research-index > section > p { max-width:76ch; }
-.research-index > section > h2 { margin:0 0 16px; }
-.research-index .grid { margin-top:28px; }
+.research-index > section > h2 { margin:0 0 var(--sp-5); }
+.research-index .grid { margin-top:var(--sp-7); }
 .research-index .card::before { font-size:12px; }
 /* The authored title already includes the milestone number. */
 .research-index .card[data-index^="Milestone"]::before { content:none; }
@@ -82,16 +82,16 @@ html body .probe-study .page-title {
   font:550 14px/1.4 var(--display);
   text-transform:none;
 }
-@media(max-width:900px) {
+@media(max-width:839px) {
   .probe-study { grid-template-columns:1fr; }
   .probe-study .lede { max-width:65ch; }
   .research-index .research-entry { grid-template-columns:1fr; }
 }
-@media(max-width:600px) {
+@media(max-width:599px) {
   html body .research-index { padding-inline:var(--gutter); width:100%; }
   .probe-method dl { display:block; }
-  .probe-method dt { margin-top:16px; }
-  .probe-chart { padding:16px; }
+  .probe-method dt { margin-top:var(--sp-5); }
+  .probe-chart { padding:var(--sp-5); }
 }
 @media(max-width:350px) {
   .probe-row span { width:100%; }

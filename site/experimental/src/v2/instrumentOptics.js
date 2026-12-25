@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { MOUNT, cradleFootprint } from './instrumentLayout.js';
+import { SCAN_GAIN } from './roomGeometrySpec.js';
 
 // Diffuse occlusion from the small gap under each hand. Shadow maps handle
 // the directional light sources but cannot resolve half-millimetre blades.
@@ -93,14 +94,14 @@ fn reflectedWorktop(hit:vec3f,blur:f32)->vec3f {
   let uv=vec2f(.5)+(hit.xz+vec2f(0.,.58))*vec2f(1.,-1.)/1.68;
   let level=log2(max(1.,blur*f32(textureDimensions(tex6).x)/1.68));
   let albedo=textureSampleLevel(tex6,clampSampler,uv,level).rgb;
-  let slate=.68*mix(albedo,vec3f(.020,.023,.027),.28);
+  let slate=${(.68*SCAN_GAIN['grey_slate_albedo.webp']).toFixed(3)}*mix(albedo,vec3f(.020,.023,.027),.28);
   let s=visibility(hit,vec3f(0.,1.,0.));
   let sun=frame.solar.rgb*(frame.sun.w*frame.sun.y*s.x);
-  let light=ambientRoom(hit)+.31831*sun;
+  let light=bounceFill(bounceAt(hit+vec3f(0.,.09,0.)),vec3f(0.,1.,0.))+.31831*sun;
   let delta=vec2f(abs(hit.x)-${MOUNT.x},hit.z-(${MOUNT.z}));
   let base=overBase(delta,${cradleFootprint('vec2f')},blur);
   let glancing=overBase(delta,${cradleFootprint('vec2f')},blur+.027);
-  return mix(light*slate*(1.-.76*glancing),ambientRoom(hit)*vec3f(.20,.038,.025),base);
+  return mix(light*slate*(1.-.76*glancing),bounceAt(hit).mean*vec3f(.20,.038,.025),base);
 }
 fn instrumentRoom(p:vec3f,d:vec3f,r:f32)->vec3f {
   let spread=max(.002,r*r);

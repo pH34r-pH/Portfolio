@@ -14,7 +14,7 @@ const assets = join(root, 'site', 'assets');
 // Entry points of the recording page and its Node-side driver.
 const JS_ENTRIES = ['model-machine.js', 'model-inference.js', 'model-topology.js'];
 // Loaded at runtime rather than imported, so the import walk cannot see them.
-const RUNTIME_ASSETS = ['site.css', 'material-system.css', 'model-glass.css', 'model-machine.css', 'lm/manifest.json', 'lm/unit-hypersphere.f32',
+const RUNTIME_ASSETS = ['site.css', 'tokens.css', 'material-system.css', 'model-glass.css', 'model-machine.css', 'lm/manifest.json', 'lm/unit-hypersphere.f32',
   'vendor/three@0.186.1/three.module.js', 'vendor/three@0.186.1/three.core.js'];
 const SCRIPTS = ['scripts/build-homepage-loop.mjs', 'scripts/render-homepage-recording.mjs', 'scripts/homepage-recorded-run.mjs',
   'scripts/homepage-media-inputs.mjs', 'scripts/verify-homepage-recording.mjs'];

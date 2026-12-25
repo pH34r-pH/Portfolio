@@ -24,6 +24,7 @@ export function finishConcrete({ leftWall, rearWall, right, ceiling }) {
     for (const map of [mat.map, mat.normalMap, mat.roughnessMap]) {
       if (map) map.channel = 1;
     }
+    mat.userData.concrete = true;
     const previous = mat.onBeforeCompile;
     const key = mat.customProgramCacheKey();
     mat.onBeforeCompile = function (shader, renderer) {

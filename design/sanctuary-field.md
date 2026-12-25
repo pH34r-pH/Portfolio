@@ -52,13 +52,49 @@ context with renderable half-float textures at startup so it can return
 to the fallback after device loss. `?renderer=webgl` explicitly selects
 the WebGL2 reference throughout, including the pot.
 
-Sun, task light and ring each have an independent visibility map. Cast
-shadows include animated cloth and magnetic deformation. Rough surfaces
-integrate a broader highlight. Polished surfaces sample box-projected
-room probes and a window model. These are approximations, especially
-for reflections of nearby moving objects. Cotton casts an opaque shadow.
-The camera measures the room on the GPU and reads back 256 samples
-for focus, exposure and white balance.
+**Pipelines.** Shaders address materials by index. Passing the 320-byte
+record by value spilled registers and cost more than the shading. Each
+opaque material compiles to its own pipeline in the background while a
+generic one draws the same pixels. Hidden faces are culled by the
+rasterizer, solids are sorted front to back and depth is laid down first,
+so each visible sample is shaded once.
+
+**Shadows.** Sun, task light and ring each have an independent visibility
+map. Cast shadows include animated cloth and magnetic deformation. The
+filter for the sun and lamp widens with the distance to the blocker, so a
+shadow is sharp at a contact and soft further away. Phones take half the
+samples. Foliage and particles keep a fixed filter. Cotton casts an opaque
+shadow.
+
+**Soft light.** Skylight, the corridor pane, small fittings and everything
+that arrives after a bounce come from `room-bounce.bin`, 18 × 15 × 18
+cells of first-order directional light. The bake path-traces the furnished
+room once for each of eight sources. A compute pass blends them when the
+hour, weather or lamps change. At nine reference points the result is
+within three quarters of a stop of a direct trace. The corridor and the
+city cast the light they appear to give off in the finished picture. Small
+props that move, and the bonsai, are not in the bake.
+
+**Surfaces.** The scans of the carpet, concrete, slate and walnut are far
+darker than any real finish. `SCAN_GAIN` in `roomGeometrySpec.js` brings
+each to a plausible reflectance, all of them still charcoal. The WebGL2
+path keeps its own balance and does not apply it. After changing a gain, a
+large finish or the furniture, run the bake again:
+
+```sh
+node scripts/bake-room-bounce.mjs
+node scripts/bake-room-bounce.mjs --check
+```
+
+**Reflections.** Rough surfaces integrate a broader highlight. Polished
+surfaces sample box-projected room probes and models of the window and
+corridor. These are approximations, especially for reflections of nearby
+moving objects.
+
+**Exposure.** The camera measures the room on the GPU and reads back 256
+samples for focus, exposure and white balance. By day a guided filter
+lifts broad shaded regions and holds back the window, as a phone merges a
+bracket. It fades out with the sun, so the room stays dark at night.
 
 Ordinary WebGPU profiles use four coverage samples per pixel. The
 opaque resolve feeds water and glass while the multisampled targets
@@ -169,6 +205,8 @@ Playwright routing. Set `CHROME_PATH` to select a hardware-enabled Chrome.
 
 ```sh
 node scripts/test-sanctuary-gpu-browser.mjs --compare
+node scripts/test-native-variants.mjs
+node scripts/test-room-bounce.mjs
 node scripts/test-sanctuary-hotei.mjs
 node scripts/test-sanctuary-native-grove.mjs
 node scripts/test-sanctuary-fittings.mjs

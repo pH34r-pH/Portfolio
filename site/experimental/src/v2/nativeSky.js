@@ -38,10 +38,10 @@ struct SkyWeather {
   sun:vec3f, flash:f32, strike:vec3f, distantRain:f32, front:f32,
 }
 
-fn sky_weather(m:Material) -> SkyWeather {
-  let a=m.p[0]; let b=m.p[1]; let c=m.p[2];
+fn sky_weather(m:u32) -> SkyWeather {
+  let a=materials[m].p[0]; let b=materials[m].p[1]; let c=materials[m].p[2];
   return SkyWeather(a.x,a.y,a.z,a.w,b.x,b.y,b.z,b.w,c.x,
-    vec2f(1.75*c.y-1.7*c.x,.4*c.y),c.z,c.w,m.p[3].xyz,m.p[3].w,m.p[4].xyz,m.p[4].w,m.p[5].x);
+    vec2f(1.75*c.y-1.7*c.x,.4*c.y),c.z,c.w,materials[m].p[3].xyz,materials[m].p[3].w,materials[m].p[4].xyz,materials[m].p[4].w,materials[m].p[5].x);
 }
 
 fn sky_noise(p:vec2f) -> f32 {
@@ -414,7 +414,7 @@ fn sky_surface(v:Varying,ray:vec3f,rangeM:f32,w:SkyWeather) -> vec3f {
   return wall;
 }
 
-fn district(v:Varying,m:Material) -> vec4f {
+fn district(v:Varying,m:u32) -> vec4f {
   let w=sky_weather(m);
   let delta=v.world-frame.eye.xyz;
   let rangeM=length(delta);
@@ -433,7 +433,7 @@ fn district(v:Varying,m:Material) -> vec4f {
   let roof=select(max(v.flatExtra.z,0.),0.,v.flatExtra.x==7.);
   let color=sky_air(wall,ray,select(d,1800.,dome),dome,roof,w);
   let steam=mix(vec3f(.10,.092,.083),vec3f(.88,.96,1.03),w.day);
-  let alpha=select(1.,select(1.,0.,dome)/max(.1,-delta.z),m.p[5].y>.5);
+  let alpha=select(1.,select(1.,0.,dome)/max(.1,-delta.z),materials[m].p[5].y>.5);
   return vec4f(mix(color,steam,sky_exhaust(ray,d,w)),alpha);
 }
 `;

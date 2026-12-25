@@ -6,6 +6,8 @@ import { waterMaterial } from './nativeWater.js';
 import { stoneTextures } from './nativeStone.js';
 import { geometryCache, writeInstances } from './nativeGeometry.js';
 import { nativeTextures } from './nativeTextures.js';
+import { opaqueVariant } from './nativeVariants.js';
+import { CONCRETE, PILE } from './nativeArchitecture.js';
 
 // Each record has the same layout as Material in nativeSurface.js. One
 // draw can reference many placements, e.g. needles, moss or brass pins.
@@ -49,7 +51,8 @@ function finish(obj,mat) {
     flag(mat.vertexColors,32)+flag(map?.userData.reflectiveFinish,64)+flag(a.binding,128)+
     flag(map?.wrapS===THREE.ClampToEdgeWrapping,256)+flag(a.aBlade || a.aPhyllid,512)+
     flag(bumpMap,1024)+flag(a.moistureFold,2048)+flag(a.aPhyllid,4096)+flag(mat.userData.turningOxide,8192)+
-    flag(mat.userData.instrumentGlass,16384)+flag(mat.userData.instrumentBrass,32768)+flag(mat.userData.dial,65536);
+    flag(mat.userData.instrumentGlass,16384)+flag(mat.userData.instrumentBrass,32768)+flag(mat.userData.dial,65536)+
+    flag(mat.userData.loopPile,PILE)+flag(mat.userData.concrete,CONCRETE);
   const textures=[map,normalMap,roughnessMap,aoMap,emissiveMap,bumpMap];
   const params=[flags,mat.normalScale?.x??1,mat.normalScale?.y??1,mat.bumpScale??0,...textures.flatMap(uvTransform)];
   params.push(mat.aoMapIntensity??1,mat.specularIntensity??1,mat.clearcoatRoughness??0,mat.transmission??0);
@@ -58,6 +61,10 @@ function finish(obj,mat) {
   return {kind:mat.isMeshBasicMaterial?1:0,textures,params,stone};
 }
 
+// See SCAN_GAIN in roomGeometrySpec.js. Carved stones go without: they mix
+// their own pigment into the slate scan.
+const scanGain=({map,userData})=>userData.gain??map?.userData.gain??1;
+
 const normal=new THREE.Matrix3();
 const white=new THREE.Color(0xffffff),black=new THREE.Color(0);
 function pack(dst,offset,obj,mat,{kind,params,stone}) {
@@ -65,7 +72,8 @@ function pack(dst,offset,obj,mat,{kind,params,stone}) {
   const n=normal.getNormalMatrix(obj.matrixWorld).elements;
   for(let i=0;i<3;i++) dst.set(n.slice(i*3,i*3+3),offset+16+i*4);
   const c=mat.color??white,e=mat.emissive??black;
-  dst.set([c.r,c.g,c.b,mat.opacity],offset+28);
+  const gain=stone?1:scanGain(mat);
+  dst.set([c.r*gain,c.g*gain,c.b*gain,mat.opacity],offset+28);
   dst.set([mat.roughness??.7,mat.metalness??0,mat.clearcoat??0,kind],offset+32);
   dst.set([e.r,e.g,e.b,mat.emissiveIntensity??1],offset+36);
   dst.set([mat.alphaTest??0,mat.side,Number(mat.transparent),Number(!!obj.isPoints)],offset+40);
@@ -101,6 +109,11 @@ function castsShadow(obj) {
 function describe(obj,mat,reflections) {
   if(!mat?.visible || mat.opacity===0 || mat.colorWrite===false) return null;
   const def=mat.isShaderMaterial?special(obj,mat):finish(obj,mat);
+  // Plain keeps the last canvas for reuse. Only bind it while a print is selected.
+  if(mat.ink?.uPrinted.value) {
+    def.textures[6]=mat.ink.uHandPrint.value;
+    def.params[0]|=131072;
+  }
   // Dial plates carry only a colour map. The normal and roughness
   // transforms are free for the current directions of their hands.
   const dial=mat.userData.dial;
@@ -114,18 +127,29 @@ function describe(obj,mat,reflections) {
   return def;
 }
 
+// Distance to the near side of an object's bounds. Many fittings are
+// modelled in room coordinates, so their origins say nothing about depth.
+const centre=new THREE.Vector3();
+function nearDistance(obj,eye) {
+  const bounds=obj.isInstancedMesh?obj.boundingSphere:obj.geometry.boundingSphere;
+  return bounds?centre.copy(bounds.center).applyMatrix4(obj.matrixWorld).distanceTo(eye)-bounds.radius:0;
+}
+
 export function materialList(device,layout,stats,reflections) {
   const materials=pool(device,words*2048),instances=pool(device,20*131072),optics=pool(device,4096);
   const maps=nativeTextures(device,layout),geometry=geometryCache(device);
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4(),point=new THREE.Vector3();
-  function list(scene,camera) {
+  function list(scene,camera,backdrop=false) {
     frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     let id=0,first=0;
     const solid=[],glass=[],casters=[];
     function visit(obj) {
       if(!obj.geometry?.attributes.position?.count || !obj.material || obj.isLine) return;
       if(!obj.layers.test(camera.layers) || obj.count===0 || !obj.geometry.drawRange.count) return;
-      const visible=!obj.frustumCulled || frustum.intersectsObject(obj);
+      // The foreground pass owns these pixels, but the plant must still
+      // cast shadows on the stand and the desk behind it.
+      const visible=!(backdrop && obj.userData.inspectionSurface) &&
+        (!obj.frustumCulled || frustum.intersectsObject(obj));
       const casts=castsShadow(obj);
       if(!visible && !casts) return;
       listMaterials(obj,(mat,part)=>{
@@ -149,7 +173,10 @@ export function materialList(device,layout,stats,reflections) {
         item.distance=point.setFromMatrixPosition(obj.matrixWorld).distanceToSquared(camera.position);
         item.order=obj.renderOrder;
         item.pass=passFor(kind,mat);
-        (item.pass==='solid'||item.pass==='city'?solid:glass).push(item);
+        item.variant=opaqueVariant(def,mat);
+        if(item.pass!=='solid' && item.pass!=='city') return void glass.push(item);
+        item.near=item.pass==='city'?Infinity:nearDistance(obj,camera.position);
+        solid.push(item);
       });
     }
     scene.traverseVisible(visit);
@@ -160,6 +187,8 @@ export function materialList(device,layout,stats,reflections) {
     stats.instances=first;
     stats.casters=casters.length;
     glass.sort((a,b)=>a.order-b.order || b.distance-a.distance);
+    // The skyline fills whatever the room leaves uncovered.
+    solid.sort((a,b)=>a.near-b.near || 0);
     return {solid,glass,casters};
   }
   return {list,view:maps.view,buffers:[materials.buffer,instances.buffer,optics.buffer]};

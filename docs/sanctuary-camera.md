@@ -2,8 +2,8 @@
 
 Open the camera menu in **Experimental** and tap **Feed**, or press **F**. Switching feeds preserves your viewpoint, drawer, weather and focus. **C** changes the camera hardware and lens separately.
 
-- **Live Tokyo** starts at up to 1280 × 720 and 30 exposures per second. The scene, input and interface continue at the device's rendering cadence. The status overlay on a wide display shows the actual transmitted dimensions and measured cadence. The clock follows the scene and identifies local or manual time.
-- **Professional** retains the optical response with a shorter shutter, milder processing, full chroma and up to 1920 × 1080 at render cadence.
+- **Professional** is the default. It keeps the optical response with a shorter shutter, milder processing, full chroma and up to 1920 × 1080 at render cadence.
+- **Live Tokyo** runs at up to 1280 × 720 and 30 exposures per second. The scene, input and interface continue at the device's rendering cadence. The status overlay on a wide display shows the actual transmitted dimensions and measured cadence. The clock follows the scene and identifies local or manual time.
 - **Unfiltered** uses the current scene resolution without simulated lens, sensor or transmission effects. It retains temporal antialiasing, contact shading, automatic exposure and the display tone curve.
 
 The caps rotate in portrait. Framing follows the viewport and the feed never upscales the sensor to reach a cap. A 1440 × 900 scene gives 1152 × 720 in Live Tokyo. A 645 × 1398 portrait sensor gives 590 × 1280. The existing render budget still governs the sensor. Interface text remains at display resolution.
@@ -12,7 +12,7 @@ The caps rotate in portrait. Framing follows the viewport and the feed never ups
 
 The HDR resolve reprojects history through the previous view, rejects depth changes and clamps the surviving energy against current neighbours. A camera cut, large time gap or resize clears history. The camera integrates up to six depth-tested offsets along the projected path for a nominal 1/60 s exposure in Live Tokyo and 1/110 s in Professional. On a stationary view, moving subjects draw on two successive HDR instants. This approximation suppresses stale highlights and double edges. It cannot reconstruct continuous motion for a fast occluding subject.
 
-Metering reuses the existing 16 × 16 asynchronous readback to estimate white balance from midtones, exclude highly saturated samples and slowly adapt. Focus changes the actual field of view. Pointer picking, projected labels and garden tools share the last displayed lens and pose. Mild lateral colour separation, corner softness, gain-dependent noise, highlight clipping and local contrast operate before transmission.
+Metering reuses the existing 16 × 16 asynchronous readback to estimate white balance from midtones, exclude highly saturated samples and slowly adapt. Under WebGPU, inspecting something in near darkness, such as the bonsai at night, holds the exposure up to 0.7 stops longer. Daylight also gets a local exposure that lifts shaded parts of the room and fades out with the sun. Focus changes the actual field of view. Pointer picking, projected labels and garden tools share the last displayed lens and pose. Mild lateral colour separation, corner softness, gain-dependent noise, highlight clipping and local contrast operate before transmission.
 
 Live Tokyo separates luma and half-width, half-height chroma on the GPU. A motion-dependent residual filter approximates compression. No real video is sent or encoded during play. The only H.264 encoder is in the optional, offline comparison below.
 

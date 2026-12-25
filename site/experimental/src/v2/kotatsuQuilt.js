@@ -238,7 +238,8 @@ export function addKotatsuQuilt(room, textures, cushionMat) {
     cushion.rotation.y = yaw;
     lounge.add(cushion);
   }
-  const heater = new THREE.PointLight(0xff7d3a, 0.3, 1.2, 2);
+  // The light casts no shadow. End it at the hem, short of the walls and door.
+  const heater = new THREE.PointLight(0xff7d3a, 0.3, 0.7, 2);
   heater.position.y = 0.14;
   lounge.add(heater);
   room.add(lounge);
