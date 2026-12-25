@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Public engineering projects: Long Haul and Experiment Compiler, with architecture, implementation evidence, and developer entry points.">
-  <title>Engineering projects — Tyler Harbin-Giuntoli</title>
+  <meta name="description" content="Play Pulse, a MIDI drum machine, or explore the physics of Sanctuary. Read how Tyler Harbin-Giuntoli built Long Haul and Experiment Compiler.">
+  <title>Selected projects — Tyler Harbin-Giuntoli</title>
   <link rel="canonical" href="https://tyharbin.com/projects/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Tyler J.H.G.">
-  <meta property="og:title" content="Engineering projects — Tyler Harbin-Giuntoli">
-  <meta property="og:description" content="Public engineering projects: Long Haul and Experiment Compiler, with architecture, implementation evidence, and developer entry points.">
+  <meta property="og:title" content="Selected projects — Tyler Harbin-Giuntoli">
+  <meta property="og:description" content="Play Pulse, a MIDI drum machine, or explore the physics of Sanctuary. Read how Tyler Harbin-Giuntoli built Long Haul and Experiment Compiler.">
   <meta property="og:url" content="https://tyharbin.com/projects/">
   <meta property="og:image" content="https://tyharbin.com/assets/images/tyler-harbin-giuntoli.jpg">
   <meta name="twitter:card" content="summary">
@@ -17,19 +17,129 @@
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to content</a>
-  <header class="topbar"><a class="wordmark" href="/">TJHG <span>/ projects</span></a><nav class="primary-nav" aria-label="Primary"><a href="/projects/" aria-current="page">Projects</a><a href="/research/">Research</a><a href="https://experiments.tyharbin.com/">Experiments ↗</a><a href="/experimental/">Experimental</a><a href="/about/">About</a><a href="/resume/">Résumé</a></nav><button class="search-toggle" type="button" aria-haspopup="dialog">Search <kbd>⌘K</kbd></button><button class="menu-toggle" aria-expanded="false" aria-controls="site-menu">Menu</button><div id="site-menu" class="site-menu" hidden><nav aria-label="Site"><a href="/projects/" aria-current="page">Projects</a><a href="/research/">Research</a><a href="https://experiments.tyharbin.com/">Experiments ↗</a><a href="/experimental/">Experimental</a><a href="/about/">About</a><a href="/resume/">Résumé</a><a href="https://www.linkedin.com/in/tylerharbin" rel="me">LinkedIn ↗</a><a href="mailto:harbin.giuntoli@gmail.com">Email</a></nav><div class="appearance" role="group" aria-label="Theme"><span class="appearance-label">Theme</span><button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button><button type="button" data-theme-choice="light" aria-pressed="false">Light</button><button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button></div></div><script src="/assets/appearance.js"></script></header>
+  <header class="topbar">
+    <a class="wordmark" href="/" aria-label="Tyler Harbin-Giuntoli home">TJHG</a>
+    <nav class="primary-nav" aria-label="Primary">
+      <a href="/projects/" aria-current="page" class="nav-projects">Projects</a>
+      <a href="/research/" class="nav-research">Research</a>
+      <a href="/about/" class="nav-about">About</a>
+      <a href="/resume/" class="nav-resume">Résumé</a>
+    </nav>
+    <button class="search-toggle" type="button" aria-haspopup="dialog" aria-label="Search" aria-keyshortcuts="Control+k Meta+k /">Search <kbd>⌘K</kbd></button>
+    <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-menu">Menu</button>
+    <div id="site-menu" class="site-menu" hidden>
+      <nav aria-label="Site">
+        <div>
+          <span>Portfolio</span>
+          <a href="/projects/" aria-current="page" data-search="code engineering projects source">Projects</a>
+          <a href="/research/" data-search="machine learning articles notebooks">Research</a>
+          <a href="/about/" data-search="bio Microsoft scheduling agents">About</a>
+          <a href="/resume/" data-search="cv experience print PDF contact">Résumé</a>
+          <a href="https://experiments.tyharbin.com/">Experiments ↗</a>
+        </div>
+        <div>
+          <span>Open work</span>
+          <a href="/experimental/" data-search="physics Shinjuku zen garden">Sanctuary</a>
+          <a href="https://midi.tyharbin.com/" data-search="music drum machine sequencer MIDI WAV">Pulse ↗</a>
+          <a href="/projects/long-haul/" data-search="runtime inference scheduling">Long Haul</a>
+          <a href="/projects/experiment-compiler/" data-search="Experiment Compiler reproducibility">Compiler</a>
+          <a href="/projects/#arcc" data-search="calling card">ARCC</a>
+        </div>
+        <div class="menu-contact">
+          <a href="mailto:harbin.giuntoli@gmail.com">Email Tyler</a>
+          <a href="https://www.linkedin.com/in/tylerharbin" rel="me">LinkedIn ↗</a>
+          <a href="https://github.com/pH34r-pH" rel="me">GitHub ↗</a>
+        </div>
+      </nav>
+      <div class="appearance" role="group" aria-label="Theme">
+        <span class="appearance-label">Theme</span>
+        <button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button>
+        <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+        <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+      </div>
+    </div>
+    <script src="/assets/appearance.js"></script>
+  </header>
   <main id="main-content" class="project-page" data-pagefind-body data-pagefind-meta="type:Project" tabindex="-1">
     <header class="project-intro">
-      <p class="eyebrow">INDEPENDENT / PUBLIC SOFTWARE</p>
-      <h1>Engineering projects</h1>
-      <p class="lede">Systems for doing research under real constraints: allocating work across different machines, preserving the evidence, and making results inspectable.</p>
-      <p>These are my independent public projects. For my production scheduling and agent work at Microsoft, see <a href="/about/#production">professional experience</a> or my <a href="/resume/">résumé</a>.</p>
+      <p class="eyebrow">Independent work</p>
+      <h1>Selected projects</h1>
+      <p class="lede">I build instruments and simulations for the browser, plus research tools for scheduling model runs and sharing reproducible experiments.</p>
     </header>
-    <div class="project-grid">
-      <article><p class="eyebrow">LONG HAUL · IN DEVELOPMENT</p><h2><a href="/projects/long-haul/">Work that survives its runtime</a></h2><p>A topology-aware runtime for heterogeneous inference and persistent agent work. Explicit resource identities, external acceptance, and recoverable history keep the plan grounded in the machine that must execute it.</p><a href="/projects/long-haul/">Architecture, tradeoffs, and code →</a></article>
-      <article><p class="eyebrow">EXPERIMENT COMPILER · PUBLIC IMPLEMENTATION</p><h2><a href="/projects/experiment-compiler/">An inspectable path from source to artifact</a></h2><p>Deterministic experiment packages bind declared inputs, provenance, and execution records. Byte verification and scientific conclusions remain separate claims.</p><a href="/projects/experiment-compiler/">Architecture and a minimal example →</a></article>
+    <nav class="reader-contents" aria-label="Jump to a project">
+      <a href="#pulse">Pulse</a>
+      <a href="#sanctuary">Sanctuary</a>
+      <a href="#research-tools">Research tools</a>
+      <a href="#arcc">ARCC</a>
+    </nav>
+    <div class="project-grid side-projects" id="side-projects">
+      <article id="pulse">
+        <img class="work-cover" loading="lazy" decoding="async" width="1672" height="941" src="/assets/images/pulse-800.webp" srcset="/assets/images/pulse-800.webp 800w, /assets/images/pulse-1672.webp 1672w" sizes="(max-width: 680px) 87vw, (max-width: 1080px) 44vw, 476px" alt="">
+        <p class="eyebrow">Music · MIDI drum machine</p>
+        <h2><a href="https://midi.tyharbin.com/">Pulse</a></h2>
+        <p>Record a loop on 16 pads, then swap in your own samples. Turn up Swing in the sequencer and listen for the offbeats moving later.</p>
+        <p>Export the loop twice. The WAV captures the sound of your kit. The MIDI file carries the timing and velocity of each hit so you can play it on a different instrument.</p>
+        <div class="actions"><a class="primary" href="https://midi.tyharbin.com/">Play Pulse ↗</a></div>
+      </article>
+      <article id="sanctuary">
+        <img class="work-cover" loading="lazy" decoding="async" width="1672" height="941" src="/assets/images/garden-800.webp" srcset="/assets/images/garden-800.webp 800w, /assets/images/garden-1672.webp 1672w" sizes="(max-width: 680px) 87vw, (max-width: 1080px) 44vw, 476px" alt="">
+        <p class="eyebrow">3D · Interactive physics</p>
+        <h2><a href="/experimental/">Sanctuary</a></h2>
+        <p>Rake the sand in a room above Shinjuku, then try a river stone and a carved jade boat in the current at the desk.</p>
+        <p>Drag the wide rake quickly. Even if the pointer jumps a meter between frames, the simulation fills in the stroke so all seven teeth leave continuous furrows.</p>
+        <div class="actions">
+          <a class="primary" href="/experimental/">Enter Sanctuary →</a>
+          <a href="https://github.com/pH34r-pH/Portfolio/blob/d65a3404c3238d7ae9520537ef9e9a791ffa059a/site/experimental/src/v2/zenSand.js#L119">Sand model ↗</a>
+          <a href="https://github.com/pH34r-pH/Portfolio/blob/d65a3404c3238d7ae9520537ef9e9a791ffa059a/scripts/test-zen-garden.mjs#L42">Rake tests ↗</a>
+        </div>
+      </article>
     </div>
-    <section><h2>Follow the evidence</h2><p>The <a href="/research/">research articles</a> develop the scientific argument. The <a href="https://experiments.tyharbin.com/">experiment catalog</a> exposes exact packages and their declared provenance. A case study explains the engineering choices; it does not substitute for a measured research result.</p></section>
+    <div class="project-grid" id="research-tools">
+      <article>
+        <p class="eyebrow">Local inference · In development</p>
+        <h2><a href="/projects/long-haul/">Long Haul</a></h2>
+        <p>Long Haul checks where a model fits before it schedules work. A new agent can resume an interrupted task. What happens if it inherits passing tests for an older version of the code?</p>
+        <div class="actions">
+          <a href="/projects/long-haul/">How the runtime works →</a>
+          <a href="/projects/long-haul/#code">Trace a stale test result</a>
+        </div>
+      </article>
+      <article>
+        <p class="eyebrow">Research · Reproducibility</p>
+        <h2><a href="/projects/experiment-compiler/">Experiment Compiler</a></h2>
+        <p>Package an experiment with its code, inputs and run record. Verify the files offline, then see how a successful run can still leave a research question open.</p>
+        <div class="actions">
+          <a href="/projects/experiment-compiler/">How the compiler works →</a>
+          <a href="/projects/experiment-compiler/#example">Verify a sample ZIP</a>
+        </div>
+      </article>
+    </div>
+    <section id="arcc" aria-labelledby="arcc-title">
+      <div>
+        <p class="eyebrow">ARCC / Agent-Readable Calling Card</p>
+        <h2 id="arcc-title">What survives a screenshot?</h2>
+        <p>Metadata can disappear when you share a screenshot. I put the address of my public profile recipe in the pixels instead. Zoom in on the curved line trailing the swallow.</p>
+        <p>Can an assistant still read the URL in a compressed copy? Compare the <a href="https://github.com/pH34r-pH/agent-readable-calling-card/blob/c5b7c736ace99533f33cebb0d581b2ccfb614d94/research/studies/2026-12-04-cross-assistant/README.md">reading tests ↗</a> or try the card yourself.</p>
+        <div class="actions">
+          <a href="/card.md">Read the recipe</a>
+          <a href="https://github.com/pH34r-pH/agent-readable-calling-card">Toolkit ↗</a>
+        </div>
+      </div>
+      <figure>
+        <a href="/assets/images/tyler-arcc-flight.png" aria-label="Open Tyler’s Flight calling card at full resolution">
+          <img src="/assets/images/tyler-arcc-flight.png" loading="lazy" decoding="async" width="2100" height="1200" alt="Tyler J.H.G., software engineer and researcher. A swallow’s trail carries the link to tyharbin.com/card.md.">
+        </a>
+        <figcaption>
+          <span>Flight / 2100 × 1200</span>
+          <a href="/assets/images/tyler-arcc-flight.png" download>Download PNG ↓</a>
+        </figcaption>
+      </figure>
+    </section>
+    <section>
+      <h2>Further reading</h2>
+      <p>Follow the <a href="/research/">research articles</a> and inspect available packages in the <a href="https://experiments.tyharbin.com/">experiment catalog ↗</a>.</p>
+      <p>For my scheduling and agent work at Microsoft, see my <a href="/about/#production">professional experience</a> or <a href="/resume/">résumé</a>.</p>
+    </section>
     <footer id="provenance">
       <div><strong>Tyler J.H.G.</strong><p>Machine learning · research engineering · systems.</p></div>
       <details><summary>Build provenance <span id="build-id" aria-label="portfolio build revision"></span></summary><pre id="provenance-data">Loading…</pre></details>

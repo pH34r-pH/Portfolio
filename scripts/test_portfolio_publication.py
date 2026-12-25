@@ -46,6 +46,20 @@ class ReaderPublicationTest(unittest.TestCase):
             self.assertIn('Prerequisite: foundation & <topic>', nav.get_text())
             self.assertIsNone(nav.find('topic'))
 
+    def test_research_readout_chart_matches_public_evidence(self):
+        site = Path(__file__).parent.parent / 'site'
+        page = BeautifulSoup((site / 'research/index.html').read_text(encoding='utf-8'), 'html.parser')
+        evidence = json.loads((site / 'data/atlas-evidence.json').read_text(encoding='utf-8'))
+        series = next(s for s in evidence['series'] if s['id'] == 'revision-branch-utilization')
+        rows = {r['data-metric']: r for r in page.select('#probe-result [data-metric]')}
+        self.assertEqual(set(rows), {'affine-probe-gain', 'native-consumer-gain'})
+        for key, row in rows.items():
+            metric = next(m for m in series['metrics'] if m['id'] == key)
+            self.assertEqual(row.span.get_text(), f"{metric['value']:.6f} {metric['unit']}")
+            self.assertEqual(row.svg['viewbox'], '0 0 0.8 1')
+            self.assertEqual(float(row.rect['width']), metric['value'])
+            self.assertLessEqual(metric['value'], 0.8)
+
     def test_research_catalog_is_readable_without_javascript(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -473,6 +487,20 @@ class ReaderPublicationTest(unittest.TestCase):
         with patch.object(sys, 'argv', args):
             build_bundle()
 
+    def test_notebook_reader_links_only_to_declared_articles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args, _, _, bundle, _ = self._article_bundle_fixture(root)
+            source = root / 'research-notes/articles/sample-article.md'
+            source.write_text(source.read_text().replace(
+                'title: Sample article', 'title: Sample article\nsource_notebook: 001_reader'))
+            self._build_fixture_bundle(args)
+            reader = bundle / 'notebooks/001_reader/index.html'
+            page = BeautifulSoup(reader.read_text(encoding='utf-8'), 'html.parser')
+            links = page.select('nav[aria-label="Notebook navigation"] a')
+            self.assertEqual([a['href'] for a in links], ['/research/', '/articles/sample-article/'])
+            self.assertIn('Sample article', links[1].get_text())
+
     def test_public_candidate_v2_carries_articles_and_exact_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             args, schema, revisions, bundle, _ = self._article_bundle_fixture(Path(directory))
@@ -491,6 +519,23 @@ class ReaderPublicationTest(unittest.TestCase):
                 'latex': '/article-exports/sample-article-latex.zip',
                 'jats': '/article-exports/sample-article.xml',
             })
+
+    def test_shared_tokens_stay_layered_beneath_portfolio_styles(self):
+        assets = Path(__file__).parents[1] / 'site/assets'
+        css = (assets / 'site.css').read_text(encoding='utf-8')
+        tokens = css.index("@import url('./tokens.css') layer(tokens);")
+        self.assertLess(tokens, css.index("@import url('./material-system.css');"))
+        self.assertIn('--sp-13: 160px;', (assets / 'tokens.css').read_text(encoding='utf-8'))
+
+    def test_public_project_boundaries(self):
+        site = Path(__file__).parents[1] / "site"
+        for page in [*site.rglob("*.html"), site / "llms.txt", site / "card.md"]:
+            with self.subTest(page=page):
+                text = page.read_text(encoding="utf-8").lower()
+                self.assertNotIn("ph34r.dev", text)
+                if page in (site / "index.html", site / "projects/index.html"):
+                    self.assertIn('href="https://midi.tyharbin.com/"', text)
+                    self.assertIn('href="/experimental/"', text)
 
     def test_brand_favicon_assets_and_generated_reader_links(self):
         site = Path(__file__).parent.parent/'site'
@@ -537,6 +582,7 @@ class ReaderPublicationTest(unittest.TestCase):
             self.assertIn('https://tyharbin.com/articles/sample-article/', sitemap)
             self.assertIn('https://tyharbin.com/notebooks/001_reader/', sitemap)
             self.assertIn('https://tyharbin.com/resume/', sitemap)
+            self.assertIn('https://tyharbin.com/experimental/', sitemap)
             self.assertIn('<h1 id="sample-article">Sample article</h1>', article_page)
             self.assertIn('href="/notebooks/001_reader/"', article_page)
             self.assertIn('href="/articles/sample-article-second/"', article_page)

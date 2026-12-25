@@ -1,6 +1,6 @@
 # Portfolio 2071 interface constitution
 
-Status: canonical art direction for the Portfolio redesign.
+This is the canonical art direction for Portfolio. [Shinjuku at night](portfolio-landscape.md) applies it to the public shell, homepage and projects.
 
 ## Thesis
 
@@ -65,6 +65,18 @@ a physical aperture, or a focus halo.
 
 Avoid stacks of bordered rectangles. Prefer one continuous field divided by
 alignment, light, depth, and thin structural rails.
+
+### Shared scales
+
+`site/assets/tokens.css` is a copy of the house tokens in
+`multimedia/style-archetypes`. `site.css` imports it into the `tokens` cascade
+layer, so the 2071 palette and geometry here always win. Take spacing from
+`--sp-1`..`--sp-13` and keep monospace metadata at 10px or larger. Layout
+breakpoints follow the 600, 840 and 1200/1600px window classes. Three
+exceptions stay: 720px (model composition, shared with JavaScript), 640px (the
+topology renderer) and the narrow phone fit guards below 415px. Model
+composition spacing and `material-system.css` are unchanged because poster
+provenance and the article audits measure them.
 
 ### Light theme
 

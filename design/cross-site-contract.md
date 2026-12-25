@@ -8,14 +8,15 @@ runtime dependency.
 
 ## Shared design language
 
-- Use the `TJHG / …` wordmark and a fixed, 58px top navigation bar.
-- Use the Nacre family values as the light default: background `#e8e3d8`, panel
+- Use the `TJHG` wordmark and a fixed, 58px desktop navigation bar.
+- The Compiler uses Nacre for its light default with background `#e8e3d8`, panel
   `#f2eee5`, ink `#17191a`, muted text `#62615c`, rule `#aaa497`, and accent
   `#765466`. Keep contrast and state legible without relying on accent color.
-- Use compact monospace labels for navigation, metadata, and identifiers; keep
-  reading text open and comfortably sized.
-- Frame content with paper-like panels and fine rules. Article figures and
-  reported measurements remain authored content, not decorative surfaces.
+- Portfolio uses [blue and ice](portfolio-landscape.md) with electric blue
+  `#006ce0` on `#f4f9fd` in daylight and sky blue `#31a8ff` on `#00070d` at
+  night. Both sites keep labels compact and give reading text plenty of space.
+- Use fine rules to group related content. Reserve the colors in article
+  figures and the model for the measurements they represent.
 - Keep site navigation and buttons at least 44px tall, increasing to 48px for
   coarse pointers. Provide a visible keyboard focus ring, reduced-motion
   support, narrow-screen layouts, and forced-colors behavior.
