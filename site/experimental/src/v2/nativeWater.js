@@ -86,13 +86,13 @@ fn water_sdf(p: vec3f) -> f32 {
   return (mix(a,b,fract(q.z))*255.-128.)*.00025;
 }
 
-fn water_contact(local: vec2f, h: f32, m: Material, slopes: bool) -> vec3f {
-  let pose = m.p[1];
+fn water_contact(local: vec2f, h: f32, m: u32, slopes: bool) -> vec3f {
+  let pose = materials[m].p[1];
   let xy = vec2f(local.x-pose.x,h-.015-pose.y);
   let turn = mat2x2f(pose.z,-pose.w,pose.w,pose.z)*xy;
   let p = vec3f(turn.x,local.y,turn.y)*vec3f(1000.,1000.,500.)+vec3f(72.,60.,18.);
   let outside = max(vec3f(0.),abs(p-vec3f(72.,60.,14.))-vec3f(72.,60.,14.))*vec3f(.001,.001,.002);
-  if (m.p[0].z == 0. || max(outside.x,outside.y)>.026 || outside.z>.004) {
+  if (materials[m].p[0].z == 0. || max(outside.x,outside.y)>.026 || outside.z>.004) {
     return vec3f(0.,0.,.1);
   }
   let gap = water_sdf(p)+length(outside);
@@ -104,7 +104,7 @@ fn water_contact(local: vec2f, h: f32, m: Material, slopes: bool) -> vec3f {
   return vec3f(g/max(.0025,length(g)),gap);
 }
 
-fn waveHeight(uv: vec2f, m: Material) -> f32 {
+fn waveHeight(uv: vec2f, m: u32) -> f32 {
   let local = (uv-.5)*vec2f(water_extent.x,-water_extent.y);
   let gap = max(.5*water_extent-abs(local),vec2f(0.));
   let h = water_grid(uv).r;
@@ -113,10 +113,10 @@ fn waveHeight(uv: vec2f, m: Material) -> f32 {
   return min(h+meniscus,.019+.019*smoothstep(0.,.006,min(gap.x,gap.y)));
 }
 
-fn water_packets(local: vec2f, m: Material) -> vec2f {
+fn water_packets(local: vec2f, m: u32) -> vec2f {
   var sum = vec2f(0.);
   for (var k=0u; k<8u; k++) {
-    let entry = m.p[3u+k/2u];
+    let entry = materials[m].p[3u+k/2u];
     let pair = vec2u(select(entry.xy,entry.zw,k%2u==1u));
     let age = f32(pair.y & 4095u)/4096.;
     if (age>.72) { continue; }
@@ -146,9 +146,9 @@ fn water_swell(q: vec2f, t: f32, shift: f32) -> vec2f {
   return q/max(.004,d)*(.031*wave+.014*tail)*exp(-d*1.34);
 }
 
-fn water_normal(local: vec2f, m: Material, w: vec4f, hull: vec3f, walls: vec2f) -> vec3f {
-  let land = m.p[2];
-  let t = m.p[0].y;
+fn water_normal(local: vec2f, m: u32, w: vec4f, hull: vec3f, walls: vec2f) -> vec3f {
+  let land = materials[m].p[2];
+  let t = materials[m].p[0].y;
   let source = (land.xy+land.zw)*.5;
   let mirror = vec2f(source.x,sign(local.y)*water_extent.y-source.y);
   let current = smoothstep(0.,.021,min(walls.x,walls.y));
@@ -219,19 +219,19 @@ fn water_light(p: vec3f, ray: vec3f, shadow: vec3f, fresnel: f32) -> vec3f {
   return fresnel*(ring*shadow.z+vec3f(1.,.79,.52)*warm*shadow.y*4.+frame.solar.rgb*sun*shadow.x*23.);
 }
 
-fn water_lens(v: Varying, m: Material, n: vec3f, shadow: vec3f, view: vec3f) -> vec4f {
-  let sheet = m.p[0].x == 1.;
+fn water_lens(v: Varying, m: u32, n: vec3f, shadow: vec3f, view: vec3f) -> vec4f {
+  let sheet = materials[m].p[0].x == 1.;
   var normal = faceForward(n,-view,n);
   var coverage = 1.;
   var roll = 0.;
   var rib = 0.;
   if (sheet) {
-    if (m.p[0].w > .5 && v.world.y < water_level+.045) {
+    if (materials[m].p[0].w > .5 && v.world.y < water_level+.045) {
       let gridUV = (v.world.xz-water_centre)/vec2f(water_extent.x,-water_extent.y)+.5;
       let height = water_level+water_grid(gridUV).r;
       coverage = smoothstep(-.001,.006,v.world.y-height);
     }
-    let t = 49.*(m.p[0].y-v.uv.y);
+    let t = 49.*(materials[m].p[0].y-v.uv.y);
     rib = sin(33.*v.uv.x+.82*sin(t+11.*v.uv.x)+.51*sin(t*1.72+v.uv.x*23.)+.2*sin(19.*v.uv.x+.41*t));
     // Surface tension rounds each free edge. Disturbances travel with
     // the sheet. The back surface bends the background a second time.
@@ -258,9 +258,9 @@ fn water_lens(v: Varying, m: Material, n: vec3f, shadow: vec3f, view: vec3f) -> 
   return vec4f(mix(transmission,reflected,fresnel)+hot+edgeSky,alpha);
 }
 
-fn water(v: Varying, m: Material, n: vec3f, shadow: vec3f) -> vec4f {
+fn water(v: Varying, m: u32, n: vec3f, shadow: vec3f) -> vec4f {
   let view = normalize(frame.eye.xyz-v.world);
-  if (m.p[0].x != 0.) { return water_lens(v,m,n,shadow,view); }
+  if (materials[m].p[0].x != 0.) { return water_lens(v,m,n,shadow,view); }
   let local = v.world.xz-water_centre;
   let walls = max(.5*water_extent-abs(local),vec2f(0.));
   let w = water_grid(v.uv);

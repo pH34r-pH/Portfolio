@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { cameraResolve } from './roomResolve.js';
-import { createExposureAdapter, createWhiteBalanceAdapter } from './cameraExposure.js';
-import { meterReadings } from './cameraMeter.js';
+import { createExposureAdapter, createWhiteBalanceAdapter, EXPOSURE } from './cameraExposure.js';
+import { METER_LAW, meterReadings } from './cameraMeter.js';
 import { scatterFraction } from './cameraOptics.js';
 import { isoShot, isoRead } from './cameraSensor.js';
+import { localTone, toneStrength, toneWGSL } from './nativeTone.js';
 
 const fields = `
   stops:vec4f,   // automatic gain, profile gain, full well and its display white
@@ -12,9 +13,11 @@ const fields = `
   focus:vec4f,   // diopters, aperture, defocus, scatter
   noise:vec4f,   // shot, read, seed, Live
   display:vec4f, // swapchain dimensions, anamorphic streak and motion
+  tone:vec4f,    // strength of the local exposure
 `;
 const sensorShader = /* wgsl */ `
 const luma = vec3f(.2126,.7152,.0722);
+${toneWGSL}
 @group(1) @binding(0) var<storage,read_write> samples: array<u32,256>;
 
 // Same sparse measurement and byte layout consumed by cameraMeter.js.
@@ -169,7 +172,7 @@ fn edgeColor(p:vec2f,base:vec3f)->vec3f {
   let p=sensor(pixel.xy);
   let z=metres(p);
   let color=edgeColor(p,resolve(p,p,z));
-  let gain=shading(p,z);
+  let gain=shading(p,z)*localExposure(p,color);
   if(f.lens.w>.5){return vec4f(agx(color*gain*f.stops.x),1.);}
   return vec4f(photograph(p,pixel.xy,z,color,gain),1.);
 }
@@ -193,14 +196,21 @@ fn edgeColor(p:vec2f,base:vec3f)->vec3f {
 }
 `;
 
+// A tripod can hold the shutter open longer. Inspecting a subject in near
+// darkness, such as the bonsai at night, earns up to 0.7 stops. A subject the
+// lamp reaches meters above the limit and keeps its exposure.
+export function inspectionGain(subject) {
+  return Math.min(.7,Math.max(0,.8*(METER_LAW.target-3-subject)));
+}
+
 function createMeter(device, pipeline, uniforms) {
-  const exposure=createExposureAdapter(),whiteBalance=createWhiteBalanceAdapter();
+  const exposure=createExposureAdapter({max:EXPOSURE.max+.7}),whiteBalance=createWhiteBalanceAdapter();
   const result=device.createBuffer({size:1024,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
   const buffer=device.createBuffer({size:1024,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
   const output=device.createBindGroup({layout:pipeline.getBindGroupLayout(1),
     entries:[{binding:0,resource:{buffer:result}}]});
   let ready=0, pending=false, last=0;
-  let aim={ev:0,red:1,blue:1,confidence:0,iso:.36,depth:1.9};
+  let aim={ev:0,red:1,blue:1,confidence:0,iso:.36,depth:1.9,subject:METER_LAW.target};
   function sample(encoder,group,info) {
     if(pending || info.now<ready) return;
     pending=true;
@@ -231,7 +241,8 @@ function createMeter(device, pipeline, uniforms) {
     last=info.now;
     const white=whiteBalance.update(aim,dt);
     uniforms.uBalance.value.set(white.red,white.blue);
-    uniforms.uAutoExposure.value=2**exposure.update(aim.ev,dt);
+    const longer=info.inspect?inspectionGain(aim.subject):0;
+    uniforms.uAutoExposure.value=2**exposure.update(aim.ev+longer,dt);
     const damp=(key,value,speed)=>{uniforms[key].value=THREE.MathUtils.damp(uniforms[key].value,value,speed,dt);};
     damp('uIsoNoise',aim.iso,2);
     const locked=info.focus>0;
@@ -244,11 +255,11 @@ function createMeter(device, pipeline, uniforms) {
 }
 
 function cameraState({post,feed,sun,lamp,plan}) {
-  const words=new Float32Array(48);
+  const words=new Float32Array(52);
   const point=new THREE.Vector3(),previous=new THREE.Vector3();
   const u=post.uniforms;
   let frame=0;
-  return (camera,light,dt,size)=>{
+  return (camera,light,dt,size,strength)=>{
     const [w,h,outputW,outputH]=size;
     const mat=camera.projectionMatrix.elements;
     const clean=feed.mode===2;
@@ -272,15 +283,16 @@ function cameraState({post,feed,sun,lamp,plan}) {
       scatterFraction(u.uScatter.value,u.uRingGlare.value)],36);
     const iso=u.uIsoNoise.value;
     words.set([u.uShotScale.value*isoShot(iso),u.uReadVar.value*isoRead(iso),(++frame%1024)*.7311,u.uLiveFeed.value],40);
-    words.set([outputW,outputH,u.uAnamorphic.value,motion],44);
+    words.set([outputW,outputH,u.uAnamorphic.value,motion,strength],44);
     return words;
   };
 }
 
-function draw(encoder,pipeline,group,view) {
+function draw(encoder,pipeline,group,view,regions) {
   const pass=encoder.beginRenderPass({colorAttachments:[{view,loadOp:'clear',storeOp:'store'}]});
   pass.setPipeline(pipeline);
   pass.setBindGroup(0,group);
+  if(regions) pass.setBindGroup(2,regions);
   pass.draw(3);
   pass.end();
 }
@@ -321,13 +333,21 @@ export async function nativeCamera(device,format,options,samples) {
   const pipeline=entryPoint=>device.createRenderPipelineAsync({
     layout:'auto',vertex:{module,entryPoint:'cover'},fragment:{module,entryPoint,targets:[{format}]},
   });
-  const pipelines=await Promise.all([pipeline('expose'),pipeline('present'),
+  const [tone,...pipelines]=await Promise.all([localTone(device),pipeline('expose'),pipeline('present'),
     device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'meter'}})]);
   const [expose,present,compute]=pipelines;
-  const buffer=device.createBuffer({size:192,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  const buffer=device.createBuffer({size:208,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const bind=cameraBindings(device,buffer,pipelines,format);
   const meter=createMeter(device,compute,options.post.uniforms);
   const state=cameraState(options);
+  let map,regions;
+  function regionsOf(encoder,light,strength) {
+    const next=tone(encoder,light,strength);
+    if(next!==map) regions=device.createBindGroup({layout:expose.getBindGroupLayout(2),
+      entries:[{binding:0,resource:next.createView()}]});
+    map=next;
+    return regions;
+  }
   // The full-resolution unfiltered view goes directly to the swapchain.
   // A capped sensor or Live transmission needs one intermediate target.
   return (encoder,camera,info,light,depth,view,...output)=>{
@@ -338,8 +358,9 @@ export async function nativeCamera(device,format,options,samples) {
     const offscreen=options.feed.mode===0 || w!==size[0] || h!==size[1];
     const groups=bind(light,depth,size,offscreen);
     const dt=meter(encoder,groups.meter,info);
-    device.queue.writeBuffer(buffer,0,state(camera,light,dt,size));
-    draw(encoder,expose,groups.input,offscreen?groups.sensor:view);
+    const strength=toneStrength(info.dayFactor);
+    device.queue.writeBuffer(buffer,0,state(camera,light,dt,size,strength));
+    draw(encoder,expose,groups.input,offscreen?groups.sensor:view,regionsOf(encoder,light,strength));
     if(offscreen) draw(encoder,present,groups.receiver,view);
   };
 }

@@ -78,5 +78,5 @@ assert.ok(!insidePot(lens));
 view(1440,900,5);
 lens.rotateY(.17);
 lens.updateMatrixWorld();
-assert.ok(!insidePot(lens),'Leave the native view as soon as a corner can see the room');
+assert.ok(!insidePot(lens),'The room must supply uncovered corners even at a tight zoom');
 console.log('Native inspection coverage, residency, reuse and 25/50/100 micron selection passed.');

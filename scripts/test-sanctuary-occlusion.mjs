@@ -29,7 +29,12 @@ async function setup({width,height}) {
   field.update(camera,height);
   for(let i=0;i<800 && field.stats.backend==='loading';i++) await new Promise(r=>setTimeout(r,10));
   if(field.stats.backend!=='native') throw Error('Native inspection unavailable');
-  window.inspect=async({fov,disable=false,hideMoss=false})=>{
+  const above=camera.position.clone();
+  const rim=v(-.851525,.405865,-1.328123);
+  window.inspect=async({fov,disable=false,hideMoss=false,grazing=false})=>{
+    camera.position.copy(grazing?rim:above);
+    camera.lookAt(-1.272,.357,-.709);
+    camera.updateMatrixWorld();
     camera.fov=fov;
     camera.updateProjectionMatrix();
     const vp=camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse);
@@ -42,7 +47,8 @@ async function setup({width,height}) {
       }
     });
     field.stats.disableOcclusion=disable;
-    if(field.present(camera,width,height)!==true) throw Error('Expected the pot to fill the viewport');
+    const frame=field.present(camera,width,height);
+    if(frame!==(grazing?'composite':true)) throw Error('Unexpected background coverage');
     for(const [mesh,n] of counts) mesh.count=n;
     await field.drain();
     return field.stats;
@@ -75,6 +81,25 @@ async function compare(page,fov) {
   console.log(fov+' degrees, '+first.drawn+'/'+all.drawn+' drawn, '+first.occluded+' hidden, '+first.outside+' outside');
 }
 
+// Change only the backdrop. The top left sees through to the room at
+// the rim, while the pot itself must stay opaque in both poses.
+async function checkBackdrop(page,fov) {
+  const {width,height}=page.viewportSize();
+  const corner={x:0,y:0,width:160,height:100};
+  const pot={...corner,x:Math.floor(width/2)-80,y:Math.floor(height*.82)};
+  for(const grazing of [false,true,false]) {
+    await page.evaluate(p=>inspect(p),{fov,grazing});
+    const read=async color=>{
+      await page.evaluate(c=>{document.body.style.backgroundColor=c;},color);
+      return [await page.screenshot({clip:corner}),await page.screenshot({clip:pot})];
+    };
+    const [skyA,potA]=await read('red');
+    const [skyB,potB]=await read('blue');
+    assert.equal(!skyA.equals(skyB),grazing,'Background must only show beyond the pot');
+    assert.ok(potA.equals(potB),'Background leaked through the pot');
+  }
+}
+
 const uhd=process.argv.includes('--uhd');
 const viewport=uhd?{width:2160,height:3840}:{width:1440,height:900};
 const browser=await launchBrowser();
@@ -92,6 +117,7 @@ try {
   await page.goto('https://test.invalid/index.html');
   if(await page.evaluate(setup,viewport)){
     for(const fov of (uhd?[4.12,6.696,4.12]:[4.86,3.07,4.86])) await compare(page,fov);
+    await checkBackdrop(page,uhd?6.696:4.86);
   } else {
     assert.ok(!process.argv.includes('--require-gpu'),'No WebGPU adapter');
     console.log('Skipping native occlusion checks because WebGPU is unavailable');

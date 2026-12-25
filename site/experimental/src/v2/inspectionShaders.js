@@ -10,7 +10,9 @@ struct Frame {
   eye:vec4f, sun:vec4f, lamp:vec4f, axis:vec4f,
   weather:vec4f, raster:vec4f, air:vec4f,
 }
-const FADE_RADIUS=.94;
+// Let side views retain grit along the rim. The shared cut still
+// excludes the far corners, where the coarser bed takes over.
+const FADE_RADIUS=1.16;
 fn pot(v:vec3f)->vec3f {
   let xz=mat2x2f(${Math.cos(yaw)},${-Math.sin(yaw)},${Math.sin(yaw)},${Math.cos(yaw)})*v.xz;
   return vec3f(xz.x,v.y,xz.y);
@@ -159,15 +161,23 @@ fn position(a:Vertex)->vec3f {
 `;
 
 const solid = /* wgsl */ `
+// Share the same world-space grain between the bed and the finer
+// displaced pages. A top projection alone streaks down steep clods.
+fn mineral(st:vec3f,n:vec3f)->vec4f {
+  let w=n*n;
+  return w.x*textureSample(fines,linearSampler,st.zy)
+        +w.y*textureSample(fines,linearSampler,st.xz)
+        +w.z*textureSample(fines,linearSampler,st.xy);
+}
 fn material(a:Leaf,n:vec3f)->Skin {
   let col=a.pigment.xyz; let p=a.world;
   if (kind==1u || kind==3u) {return leafSkin(kind==1u,p,n,a.uv,col,a.traits);}
   if (kind==2u) {return Skin(col,n,.5,.19);}
   if (kind==7u) {return rootSkin(p,n,a.uv,col);}
   if (kind==4u) {
-    let uv=(a.uv+vec2f(.73,-.42)*p.y)*34.;
-    let clay=textureSample(fines,linearSampler,uv);
-    let fine=textureSample(fines,linearSampler,mat2x2f(1.86,-1.38,1.38,1.86)*uv+.013*clay.ba);
+    let st=(p-vec3f(-1.32,.36,-.78))*34.;
+    let clay=mineral(st,n);
+    let fine=textureSample(fines,linearSampler,mat2x2f(1.86,-1.38,1.38,1.86)*st.xz+.013*clay.ba);
     let relief=.67*clay.r+.21*fine.r+.12*clay.a;
     let value=.52+.94*relief+.37*(clay.g-.5)+.31*(fine.b-.5)+.47*smoothstep(.8,.98,clay.b);
     return Skin(col*value,bump(n,p,relief*.00021),.74+.16*clay.r,0.);
@@ -199,6 +209,7 @@ fn material(a:Leaf,n:vec3f)->Skin {
 const surface = /* wgsl */ `
 struct Fleck {
  @builtin(position) clip:vec4f, @location(0) uv:vec2f, @location(1) light:vec3f,
+ @location(2) st:vec3f, @location(3) normal:vec3f,
 }
 @vertex fn surface(@builtin(vertex_index) vertex:u32,@builtin(instance_index) i:u32)->Fleck {
   let sample=grains[pages[i]*${GRID_SAMPLES}u+vertex];
@@ -209,14 +220,18 @@ struct Fleck {
   let n=pot(vec3f(xz.x,sqrt(max(.0,1.-dot(xz,xz))),xz.y));
   let rgb=illuminate(Skin(sample.look.yzw,n,.74,0.),p,.87);
 
-  return Fleck(clip,d,film(rgb));
+  return Fleck(clip,d,rgb,(p-vec3f(-1.32,.36,-.78))*34.,n);
 }
 @fragment fn grain(a:Fleck)->@location(0) vec4f {
   let d=dot(a.uv,a.uv);
   // Keep coverage continuous across pages with different sample spacing.
   let radius=length(2.*a.clip.xy/frame.raster.xy-1.);
-  let coverage=(1.-smoothstep(.20,FADE_RADIUS,radius))*(1.-smoothstep(.97,1.,d));
-  return vec4f(a.light,coverage);
+  let coverage=(1.-smoothstep(.42,FADE_RADIUS,radius))*(1.-smoothstep(.97,1.,d));
+  // Preserve the fine pigment even where a single triangle spans
+  // several pixels. Centre on the texture mean so distant mips are neutral.
+  let clay=mineral(a.st,normalize(a.normal));
+  let pigment=1.+dot(clay-vec4f(.337,.506,.5,.5),vec4f(.54,.28,.26,.18));
+  return vec4f(film(a.light*pigment),coverage);
 }
 `;
 

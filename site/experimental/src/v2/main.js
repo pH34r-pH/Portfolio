@@ -5,7 +5,7 @@ import { sourceBalance } from './sourceBalance.js';
 import { createRoomAir } from './roomAir.js';
 import { skylineFlux } from './skylineLight.js';
 import { shadeOfficeExtras } from './roomSources.js';
-import { solarPosition, SUN_TARGET } from './roomGeometrySpec.js';
+import { LAMP, solarPosition, SUN_TARGET } from './roomGeometrySpec.js';
 /**
  * Sanctuary. Mesh architecture and interactive subjects share a linear HDR
  * scene with the streamed botanical captures and rigid drawer panels.
@@ -271,12 +271,12 @@ async function bootstrap() {
   scene.add(sunLight, sunLight.target);
 
   // 2. Warm Executive Architect Lamp (aligned 1:1 with the physical Poly Haven lampshade & Cycles bake!)
-  const deskLamp = new THREE.SpotLight(0xffb46e, 5.4, 6.2, Math.PI * 0.34, 0.80, 2);
+  const deskLamp = new THREE.SpotLight(0xffb46e, 5.4, LAMP.reach, Math.PI * 0.34, 0.80, 2);
   deskLamp.position.set(-1.24, 1.18, -0.18);
   deskLamp.target.position.set(0.05, 0.36, DESK_Z);
   deskLamp.castShadow = !isMobileGPU;
   deskLamp.shadow.mapSize.set(shadowRes, shadowRes);
-  deskLamp.shadow.camera.near = 0.22;
+  deskLamp.shadow.camera.near = LAMP.near;
   deskLamp.shadow.camera.far = 4.2;
   deskLamp.shadow.bias = -0.00018;
   deskLamp.shadow.normalBias = 0.0035;
@@ -963,7 +963,7 @@ async function bootstrap() {
     feedBtn.classList.toggle('is-active',live);
     osdEl.classList.toggle('is-hidden',!live);
   }
-  if (benchmark) selectFeed(2);
+  selectFeed(benchmark ? 2 : feed.mode);
 
   function toggleFeedMode() {
     audio.init();
@@ -1900,20 +1900,26 @@ async function bootstrap() {
     }
 
     const focus = walkMode ? 0 : focusDistSpring.step(dt) + .94*reveal;
-    const nativeFrame=botanicalDetail.present(camera,sceneRT,soilLens() && feed.mode===2 && paused);
-    if (nativeFrame) roomGPU.hide();
-    if (nativeFrame===true) feed.nativeExposure();
+    // Advance both layers together. If either queue is full, keep the
+    // last complete pose on screen, including any visible background.
+    const nativeFrame=roomDue ? botanicalDetail.present(camera,sceneRT,soilLens() && feed.mode===2 && paused) : 'busy';
+    const backdrop=nativeFrame==='composite';
+    const drawRoom=!nativeFrame || backdrop;
+    if (nativeFrame===true) {
+      roomGPU.hide();
+      feed.nativeExposure();
+    }
     cameraElapsed+=elapsed;
     garden.update(dt);
-    if (!nativeFrame && roomDue && roomGPU.native) {
+    if (drawRoom && roomGPU.native) {
       textures.warmBatch({native:true});
       splatRoom.solid(groveCoverage);
       splatRoom.overlay.visible = weirSplash.wet;
-      roomGPU.draw(camera,{now,time,dayFactor,twilight,sky,focus,aperture,flash:wx.lightning,
+      roomGPU.draw(camera,{backdrop,now,time,dayFactor,twilight,sky,focus,aperture,flash:wx.lightning,cloud:overcast,
         ring:ringSpotLight,fill:ringFillLight,hour:activeHour,local:clockMode==='local',
         inspect:closeUp || soilLens() || CAMERA_VIEWS[viewIdx]?.id==='bonsai'});
       cameraElapsed=0;
-    } else if (!nativeFrame && roomDue) {
+    } else if (drawRoom) {
       splatRoom.overlay.visible = weirSplash.wet;
       instrumentation.measure('sparkPreparation', () => splatRoom.update(dayFactor, twilight, wx.lightning, ringVal, camera, {
         coverage: groveCoverage,

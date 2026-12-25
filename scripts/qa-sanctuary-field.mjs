@@ -1,5 +1,6 @@
 // Local fixture replay. No server, no remote assets. Timings count exposures,
 // never just animation callbacks (Live Tokyo captures at most 30 per second).
+// --orbit [--phone] moves the soil lens across the pot silhouette and back.
 import { launchBrowser, reportGPU } from './sanctuary-gpu-browser.mjs';
 import { installRoutes, parseQaFlags } from './qa_sanctuary.mjs';
 import assert from 'node:assert/strict';
@@ -9,7 +10,71 @@ const has = flag => process.argv.includes('--' + flag);
 const phone = has('phone'), uhd = has('uhd');
 const viewport = phone ? (uhd?{width:432,height:768}:{width:412,height:892}) : uhd ? {width:3840,height:2160} : {width:1440,height:900};
 const target=has('target=144')?144:has('target=120')?120:0;
-const out = (has('hybrid')?'target/hybrid-':'target/inspection-') + (phone ? (uhd?'phone-uhd':'phone') : uhd ? 'uhd' : 'desktop') + (has('fallback') ? '-fallback' : '')+(target?'-'+target:'');
+const prefix=has('orbit')?'target/orbit-':has('hybrid')?'target/hybrid-':'target/inspection-';
+const out = prefix + (phone ? (uhd?'phone-uhd':'phone') : uhd ? 'uhd' : 'desktop') + (has('fallback') ? '-fallback' : '')+(target?'-'+target:'');
+
+async function orbitDrag(page,dx,dy) {
+  const x=(viewport.width-dx)/2, y=viewport.height/2;
+  if(!phone) {
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:10});
+    return page.mouse.up();
+  }
+  const session=await page.context().newCDPSession(page);
+  try {
+    for(let i=0;i<=10;i++) {
+      const type=i?'touchMove':'touchStart';
+      await session.send('Input.dispatchTouchEvent',{type,touchPoints:[{x:x+dx*i/10,y:y+dy*i/10,id:1}]});
+    }
+    await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  } finally {await session.detach();}
+}
+
+async function orbit(page,capture,results) {
+  assert.equal(results.soil.field.backend,'native','--orbit requires native WebGPU');
+  // At .47 rad elevation the old full-screen test lost the bed at ~1.50
+  // rad yaw in landscape, ~1.89 in portrait. Cross the edge in a small drag.
+  const turn=phone?180:110;
+  // Clear the book stack before lowering the camera. At the rim, timber
+  // panelling is visible behind the fronds and along the outside of the pot.
+  const path=[
+    ['near-edge',-turn,0],['past-edge',-22,0],['side',turn+22-310,0],
+    ['rim',0,-92],['low',310,48],['restored',0,44],
+  ];
+  // A dropped frame while the camera is moving would pass settled checks.
+  const monitor=await page.evaluateHandle(()=>{
+    const {stats}=qa.scene.getObjectByName('Redwood | near field').userData.field;
+    let request, missed=0;
+    function sample() {
+      if(!stats.active || !stats.fineTiles) missed++;
+      request=requestAnimationFrame(sample);
+    }
+    sample();
+    return ()=>{cancelAnimationFrame(request);return missed;};
+  });
+  for(const [name,dx,dy] of path) {
+    await orbitDrag(page,dx,dy);
+    await capture(name);
+  }
+  const missed=await monitor.evaluate(stop=>stop());
+  await monitor.dispose();
+  const start=results.soil, end=results.restored;
+  assert.ok(results['past-edge'].yaw>start.yaw+.6 && results.low.pitch<start.pitch-.15);
+  assert.ok(Math.abs(end.yaw-start.yaw)<.02 && Math.abs(end.pitch-start.pitch)<.02);
+  let frames=start.field.frames;
+  for(const [name] of path) {
+    const {field}=results[name];
+    assert.ok(field.active && field.frames>frames && field.fineTiles>0 && field.drawn>0,name+' lost the detailed soil');
+    frames=field.frames;
+  }
+  assert.ok(results['past-edge'].field.composite,'Missing mixed room and soil view');
+  const {rim}=results;
+  assert.ok(rim.pitch<.12 && rim.field.composite && rim.room.active && rim.room.draws>0,'Missing room beyond the rim');
+  assert.ok(!end.field.composite && !end.room.active,'Did not restore exclusive inspection');
+  assert.equal(missed,0,'Soil detail disappeared while orbiting');
+}
+
 await fs.mkdir(out, { recursive:true });
 const browser = await launchBrowser();
 try {
@@ -38,7 +103,7 @@ try {
   await page.waitForFunction(()=>window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy && qa.cloth.progress===1);
   await page.evaluate(()=>qa.setSky(13,0));
   if(!uhd && !target) {
-    await page.keyboard.press('f');
+    // Visits start in Professional.
     await page.waitForFunction(()=>qa.feed.mode===1);
     await page.waitForTimeout(1200);
     await page.keyboard.press('f');
@@ -55,7 +120,10 @@ try {
       const pixel = new Uint8Array(4);
       const field=qa.scene.getObjectByName('Redwood | near field')?.userData.field;
       function drain(){
-        if(field?.stats?.active) return field.drain();
+        if(field?.stats?.active) {
+          const work=field.drain();
+          return qa.roomGPU.stats.active?Promise.all([work,qa.roomGPU.drain()]):work;
+        }
         if(qa.roomGPU.stats.active) return qa.roomGPU.drain();
         gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
       }
@@ -74,11 +142,13 @@ try {
       const rendered=qa.feed.samples-samples;
       await drain();
       const elapsed=performance.now()-start;
+      const forward=qa.camera.getWorldDirection(qa.camera.position.clone());
       return {gpu:dbg&&gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL),scene:[qa.sceneRT.width,qa.sceneRT.height],
         display:[gl.drawingBufferWidth,gl.drawingBufferHeight],quality:qa.getDetail(),
         rendered,elapsed,fps:1000*rendered/elapsed,
         rafP95:deltas.sort((a,b)=>a-b)[Math.floor(.95*deltas.length)],field:qa.scene.getObjectByName('Redwood | near field')?.userData.field?.stats,
-        camera:qa.camera.position.toArray(),fov:qa.camera.fov};
+        camera:qa.camera.position.toArray(),fov:qa.camera.fov,room:qa.roomGPU.stats,
+        yaw:Math.atan2(-forward.x,-forward.z),pitch:-Math.asin(forward.y)};
     },uhd?24:72);
     console.log(name,JSON.stringify(data));
     results[name]=data;
@@ -121,6 +191,7 @@ try {
     assert.equal(results.soil.field.pending,0);
   }
   else assert.ok(!has('require-gpu'),'No WebGPU field');
+  if(has('orbit')) await orbit(page,capture,results);
   if(phone) {
     const session=await page.context().newCDPSession(page);
     for (const d of [40,48,57,65,0]) {

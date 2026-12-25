@@ -57,6 +57,9 @@ export const LAMP = Object.freeze({
   angle: 0.34 * PI,
   penumbra: 0.8,
   diffuserRadius: 0.1,
+  // Depth range of its shadow map. Three takes the far plane from `reach`.
+  near: 0.22,
+  reach: 6.2,
 });
 
 export const OIL = Object.freeze({
@@ -94,6 +97,17 @@ export const REFLECTANCE = Object.freeze({
   quilt: finish([0.154, 0.154, 0.132], [0.1, 0.35]),
   sand: finish([0.42, 0.4, 0.36], [0.3, 0.55]),
   steel: finish([0.04, 0.045, 0.05], [0.03, 0.12]),
+});
+
+// The scans are photographs of dark samples, far below the reflectance of the
+// finish itself. The native renderer applies these gains, which keep the hue
+// and the relative stain of every piece that shares a scan. The carpet's own
+// charcoal tint multiplies its scan, hence the large number.
+export const SCAN_GAIN = Object.freeze({
+  'carpet_albedo.webp': 320,
+  'wall_albedo.webp': 6,
+  'walnut_albedo.webp': 2.3,
+  'grey_slate_albedo.webp': 3.2,
 });
 
 // Reflectances used by the legacy Cycles atlas before this calibration.

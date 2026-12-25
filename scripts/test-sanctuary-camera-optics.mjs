@@ -168,7 +168,7 @@ await section('Track B modules parse, link and expose a backward-compatible API'
   const feed = mod.feed.createCameraFeed(post, new THREE.PerspectiveCamera());
   for (const key of ['configure', 'display', 'select', 'setInteraction', 'setResidualAo'])
     assert.equal(typeof feed[key], 'function', `feed.${key}`);
-  assert.equal(feed.mode, 0);
+  assert.equal(mod.feed.profiles[feed.mode].name, 'Professional', 'the default camera');
   assert.deepEqual(mod.profiles.CAMERA_ORDER, ['camcorder', 's26ultra', 'iphonepro', 'pixelpro']);
   assert.equal(typeof mod.profiles.detectUserCameraProfile, 'function');
 });
@@ -282,6 +282,8 @@ function makeFeed(width = 1440, height = 900) {
   const target = new THREE.WebGLRenderTarget(1240, 800, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(1240, 800) });
   const post = mod.post.createCameraPostPass(target.texture, target.depthTexture, width, height);
   const feed = mod.feed.createCameraFeed(post, camera);
+  // Live Tokyo runs every stage. Sections about another feed select it.
+  feed.select(0);
   return { camera, target, post, feed, u: post.uniforms, scene: new THREE.Scene() };
 }
 

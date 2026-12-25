@@ -39,22 +39,25 @@ function presentation(device,pass,format,stats,failed) {
     canvas.hidden=true;
     context.unconfigure();
     pass.release();
-    Object.assign(stats,{active:false,samples:0,finest:-1,fineTiles:0,stepMm:null,drawn:0,newPages:0,outside:0,occluded:0,reused:false});
+    Object.assign(stats,{active:false,composite:false,samples:0,finest:-1,fineTiles:0,stepMm:null,drawn:0,newPages:0,outside:0,occluded:0,reused:false});
   }
   function present(camera,width,height) {
-    if(!insidePot(camera)) {hide();return false;}
+    if(outstanding>=2) return 'busy';
     if(canvas.hidden || canvas.width!==width || canvas.height!==height) {
       canvas.width=width;
       canvas.height=height;
-      context.configure({device,format,alphaMode:'opaque'});
-    } else if(outstanding>=2) return 'busy';
+      context.configure({device,format,alphaMode:'premultiplied'});
+    }
     pass.render(camera,context,width,height);
     outstanding++;
     device.queue.onSubmittedWorkDone().then(()=>{outstanding--;},failed);
     canvas.hidden=false;
     stats.active=true;
     stats.frames++;
-    return true;
+    // A missed corner only means we need a backdrop. Keep the same
+    // geometry, lighting and resident grain pages throughout the orbit.
+    stats.composite=!insidePot(camera);
+    return stats.composite ? 'composite' : true;
   }
   return {present,hide,drain:pass.drain,dispose(){
     hide();canvas.remove();device.destroy();

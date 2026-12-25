@@ -1,7 +1,7 @@
 .resume {
   width: min(1020px, calc(100% - 2 * var(--gutter)));
 }
-.resume-intro { padding: clamp(24px, 4vw, 60px) 0 24px; }
+.resume-intro { padding: clamp(var(--sp-6), 4vw, var(--sp-10)) 0 var(--sp-6); }
 .resume :is(h1, h2, h3, p) { margin: 0; }
 .resume h1 {
   font: 530 clamp(2.1rem, 7.5vw, 4.75rem)/1.06 var(--display);
@@ -13,21 +13,21 @@
 .resume h2 {
   font: 520 clamp(1.8rem, 3.4vw, 2.6rem)/1.1 var(--display);
   letter-spacing: -.045em;
-  margin: 14px 0 12px;
+  margin: var(--sp-5) 0 var(--sp-4);
 }
 .resume h3 {
   font: 580 clamp(1.2rem, 2vw, 1.45rem)/1.25 var(--display);
   letter-spacing: -.03em;
 }
-.resume .lede { margin-top: 12px; max-width: none; }
+.resume .lede { margin-top: var(--sp-4); max-width: none; }
 .resume address {
   display: flex;
   flex-wrap: wrap;
   gap: 0 1.5em;
-  margin-top: 10px;
+  margin-top: var(--sp-3);
   font-style: normal;
 }
-.resume-tools { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; }
+.resume-tools { display: flex; align-items: center; gap: var(--sp-5); margin-bottom: var(--sp-4); }
 .resume-tools::before {
   content: "";
   order: 1;
@@ -39,9 +39,9 @@
 #print-resume {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   min-height: 48px;
-  padding: 0 18px;
+  padding: 0 var(--sp-5);
   background: var(--accent-strong);
   color: var(--bg);
   border: none;
@@ -55,15 +55,15 @@
 .resume > section {
   display: grid;
   grid-template-columns: 28% 1fr;
-  gap: clamp(22px, 5vw, 74px);
-  padding: clamp(30px, 4.2vw, 54px) 0;
+  gap: clamp(var(--sp-6), 5vw, var(--sp-11));
+  padding: clamp(var(--sp-7), 4.2vw, var(--sp-9)) 0;
   border-top: 1px solid var(--line);
 }
 .resume section header p:not(.eyebrow) { color: var(--muted); }
-.resume section header .resume-dates { margin-block: 3px 10px; }
+.resume section header .resume-dates { margin-block: var(--sp-2) var(--sp-3); }
 .resume ul { padding-left: 1.15em; margin: 0; }
 .resume li::marker { color: var(--accent); }
-.resume li + li { margin-top: 10px; }
+.resume li + li { margin-top: var(--sp-3); }
 .resume :is(ul,p) + h3 { margin-top: 1.2em; }
 @media screen {
   .resume :is(address, h3) a {
@@ -77,13 +77,13 @@
   .resume :is(address, h3) a:hover { text-decoration: underline; }
   .resume address span { display: none; }
   .resume h3 a::after { content: "→"; font: 400 1em/1 system-ui; }
-  .resume h3 { margin-bottom: 6px; }
-  .resume h3:first-child { margin-top: -10px; }
+  .resume h3 { margin-bottom: var(--sp-3); }
+  .resume h3:first-child { margin-top: calc(-1 * var(--sp-3)); }
 }
-@media screen and (max-width: 760px) {
+@media screen and (max-width: 839px) {
   .resume > section { display: block; }
-  .resume section header { margin-bottom: 20px; }
-  .resume h2 { margin-block: 8px; }
+  .resume section header { margin-bottom: var(--sp-6); }
+  .resume h2 { margin-block: var(--sp-3); }
   .resume .lede { text-wrap: pretty; }
 }
 @media (forced-colors: active) {
@@ -120,6 +120,7 @@
   .resume h2 { font-size: 16pt; margin: 0; }
   .resume section header { margin-bottom: 8pt; }
   .resume section header p:not(.eyebrow) { display: inline; margin: 0; }
+  .resume .resume-dates { font: inherit; letter-spacing: 0; text-transform: none; }
   .resume section header p + p::before { content: " · "; }
   .resume h3 { font-size: 12pt; margin-bottom: 3pt; break-after: avoid; }
   .resume :is(ul,p) + h3 { margin-top: 10pt; }

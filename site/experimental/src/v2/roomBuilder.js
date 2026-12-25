@@ -31,7 +31,7 @@ import { attachRoomSources } from './roomSources.js';
 import { addKotatsuQuilt } from './kotatsuQuilt.js';
 import { finishCarpet } from './textileFinish.js';
 import { createBeveledBox } from './geoUtils.js';
-import { BOOKCASE, STAND, HALL, hallRadiance } from './roomGeometrySpec.js';
+import { BOOKCASE, STAND, HALL, SCAN_GAIN, hallRadiance } from './roomGeometrySpec.js';
 import { PHOTOMETRY, RESIDUAL_AO_STRENGTH } from './sourceBalance.js';
 
 // ---------------------------------------------------------------------------
@@ -259,6 +259,8 @@ function buildBonsaiDisplay(textures) {
     metalness: 0,
   });
   stoneMat.onBeforeCompile = mineralFinish;
+  // Its tint is darker than the desk's. Bring the same slate to the same level.
+  stoneMat.userData.gain = 2.4 * SCAN_GAIN['grey_slate_albedo.webp'];
   addTactile(stoneMat, 'slate', stoneTactile);
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x262b33, roughnessMap: coating, roughness: .53 });
 
