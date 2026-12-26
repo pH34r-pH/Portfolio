@@ -6,10 +6,24 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { browserPolicy } from './capture-browser-evidence.mjs';
 
 const script = fileURLToPath(new URL('./capture-browser-evidence.mjs', import.meta.url));
 const digest = fileURLToPath(new URL('./digest_bundle.py', import.meta.url));
 const python = process.platform === 'win32' ? 'python' : 'python3';
+
+test('browser evidence policy pins the complete capture matrix', () => {
+  assert.deepEqual(browserPolicy, {
+    route: '/research/', locale: 'en-US', timezone: 'UTC', reducedMotion: 'reduce',
+    themes: ['light', 'dark'],
+    views: [
+      { name: 'phone', width: 360, height: 780, mobile: true },
+      { name: 'desktop', width: 1366, height: 768, mobile: false },
+    ],
+  });
+  assert.deepEqual(browserPolicy.views.flatMap(view => browserPolicy.themes.map(theme => `${view.name}-${theme}`)),
+    ['phone-light', 'phone-dark', 'desktop-light', 'desktop-dark']);
+});
 
 test('capture rejects the wrong digest and refuses to write into the candidate', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'portfolio-evidence-'));

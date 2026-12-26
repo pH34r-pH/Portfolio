@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: Classify UX qualification scope
         id: scope
@@ -55,6 +55,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           if [ "$EVENT_NAME" = pull_request ]; then
             base="$PR_BASE_SHA"
           else
@@ -65,8 +66,15 @@ jobs:
           review_scope=full
           reason="full UX qualification required"
           if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && [[ ! "$base" =~ ^0+$ ]] && [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            mapfile -t changed < <(git diff --name-only "$base" "$HEAD_SHA")
-            mapfile -t deleted < <(git diff --diff-filter=D --name-only "$base" "$HEAD_SHA")
+            # Only these two trees determine scope, even for a many-commit PR.
+            if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              git fetch --no-tags --no-recurse-submodules --depth=1 origin "$base"
+            fi
+            git cat-file -e "$base^{commit}"
+            git diff --name-only --no-renames -z "$base" "$HEAD_SHA" > "$RUNNER_TEMP/ux-changed"
+            git diff --diff-filter=D --name-only --no-renames -z "$base" "$HEAD_SHA" > "$RUNNER_TEMP/ux-deleted"
+            mapfile -d '' -t changed < "$RUNNER_TEMP/ux-changed"
+            mapfile -d '' -t deleted < "$RUNNER_TEMP/ux-deleted"
             allowed=true
             saw_route_change=false
 
@@ -105,10 +113,10 @@ jobs:
             {
               echo "### UX scope classification"
               echo
-              echo "- Base: `$base`"
-              echo "- Head: `$HEAD_SHA`"
-              echo "- Fast path: `$fast_path`"
-              echo "- Review scope: `$review_scope`"
+              printf -- '- Base: `%s`\n' "$base"
+              printf -- '- Head: `%s`\n' "$HEAD_SHA"
+              printf -- '- Fast path: `%s`\n' "$fast_path"
+              printf -- '- Review scope: `%s`\n' "$review_scope"
               echo "- Reason: $reason"
               echo "- Changed paths:"
               printf '  - `%s`\n' "${changed[@]}"

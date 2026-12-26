@@ -1,5 +1,11 @@
 # Publication input
 
+Start with the [generated publication and review guide](review.md). The
+[publication schema](../publication.schema.json) owns the source identities
+and the shared reader, model, browser and promotion requirements. Its
+`x-publicationPolicy` annotation configures validation and guidance without
+adding policy declarations to a candidate's own manifest.
+
 The candidate job generates this directory from exact public source revisions. Its `publication.json` v2 records Portfolio, research-notes and theorem-library source SHAs and each notebook hash. The whole built site, including the generated JupyterLite application, is uploaded as one content-addressed artifact. Private Fleet validates and promotes that same artifact under its own release receipt; the public job cannot deploy it.
 
 ## Locked builds and recovery

@@ -1,5 +1,10 @@
 # Browser evidence for a Portfolio candidate
 
+The [generated review guide](../publication/review.md) lists the capture
+matrix and release gates. The capture tool reads the reviewed checkout's
+[publication policy](../publication.schema.json). A downloaded candidate
+cannot select its own browser profiles or acceptance rules.
+
 Use the completed [Portfolio UX workflow](../.github/workflows/ux-quality.yml)
 on an exact reviewed source revision. Retain its candidate artifact ID and
 full bundle-tree SHA-256 from the producer run. Download that candidate into

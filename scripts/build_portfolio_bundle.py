@@ -9,6 +9,8 @@ import nbformat
 import yaml
 from compiled_experiment_reference import resolve_reference, render_handoff
 from compiler_projection_input import PROJECTION_PATH, load_sources, projection_input
+from publication_contract import check_publication
+from publication_policy import POLICY, article_downloads, source_repository
 import re
 import shutil
 import subprocess
@@ -22,17 +24,15 @@ from urllib.parse import quote, unquote, urlsplit
 from bs4 import BeautifulSoup
 
 
-AUTHOR_NAME = "Tyler James Harbin-Giuntoli"
-AUTHOR_ORCID = "https://orcid.org/0009-0006-9153-2759"
-SITE_ORIGIN = "https://tyharbin.com"
+AUTHOR_NAME = POLICY["author"]["article"]
+AUTHOR_ORCID = POLICY["author"]["orcid"]
+SITE_ORIGIN = POLICY["origin"]
 SOCIAL_IMAGE_URL = f"{SITE_ORIGIN}/assets/images/tyler-harbin-giuntoli.jpg"
 STATIC_SITEMAP_ROUTES = (
     "/",
     "/about/",
     "/experimental/",
-    "/projects/",
-    "/projects/experiment-compiler/",
-    "/projects/long-haul/",
+    *POLICY["projectSources"],
     "/research/",
     "/resume/",
     "/atlas/",
@@ -571,7 +571,7 @@ def render_article_model_machine(metadata: dict, slug: str) -> str:
       aria-labelledby="model-machine-{html.escape(slug, quote=True)}">
       <header class="machine-heading"><div><p class="eyebrow">MODEL VIEW / {html.escape(label)}</p>
       <h2 id="model-machine-{html.escape(slug, quote=True)}">Inspect the model behind this question.</h2></div>
-      <p>Generate with the shared trained research byte LM and inspect its recorded activations. Article context highlights the relevant subsystem. This common baseline does not reproduce this article's experimental intervention.</p></header>
+      <p>Generate with the shared trained research byte LM and inspect its recorded activations. Article context highlights the relevant subsystem. {html.escape(POLICY['modelDisclosure'], quote=False)}</p></header>
       <div class="machine-stage" data-machine-stage>
         <canvas class="machine-canvas" data-machine-canvas aria-hidden="true"></canvas>
         <div class="machine-fallback" data-machine-fallback aria-hidden="true"><span>text</span><b>→</b><span>tokens</span><b>→</b><span>model</span><b>→</b><span>output</span></div>
@@ -588,16 +588,6 @@ def render_article_model_machine(metadata: dict, slug: str) -> str:
         <p id="{startup_status_id}" data-model-boot role="status" aria-live="polite">Static architecture display</p>
       </div>
     </section>'''
-
-def article_downloads(slug: str) -> dict[str, str]:
-    root = f"/article-exports/{slug}"
-    return {
-        "pdf": root + ".pdf",
-        "docx": root + ".docx",
-        "latex": root + "-latex.zip",
-        "jats": root + ".xml",
-    }
-
 
 def render_article_source_links(slug: str, source_url: str) -> str:
     downloads = article_downloads(slug)
@@ -704,7 +694,7 @@ def publish_article(src: Path, navigation, args: argparse.Namespace,
     add_article_contents(article, metadata)
     annotate_article_model_context(article, metadata)
     slug = src.stem
-    canonical_url = f"https://tyharbin.com/articles/{quote(slug)}/"
+    canonical_url = f"{SITE_ORIGIN}/articles/{quote(slug)}/"
     machine = BeautifulSoup(render_article_model_machine(metadata, slug), "html.parser")
     insert_article_model(article, machine.section)
     copied_assets = _copy_myst_assets(article, args.myst_html, args.output, source_digests,
@@ -717,7 +707,7 @@ def publish_article(src: Path, navigation, args: argparse.Namespace,
     reader = args.output / "articles" / slug
     reader.mkdir(parents=True)
     article_source_url = (
-        f"https://github.com/pH34r-pH/research-notes/blob/{args.research_notes_sha}/"
+        f"https://github.com/{source_repository('researchNotes')}/blob/{args.research_notes_sha}/"
         f"{quote(src.relative_to(args.research_notes.resolve()).as_posix())}"
     )
     source_links = render_article_source_links(slug, article_source_url) + article_reading_navigation(src, metadata, ordered_sources)
@@ -1055,9 +1045,9 @@ def write_publication_metadata(args: argparse.Namespace, notebooks: list[dict], 
     atlas_target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(atlas_source, atlas_target)
     sources = {
-        "portfolio": {"repository": "pH34r-pH/Portfolio", "commit": args.portfolio_sha},
-        "researchNotes": {"repository": "pH34r-pH/research-notes", "commit": args.research_notes_sha},
-        "theoremLibrary": {"repository": "pH34r-pH/theorem-library", "commit": args.theorem_library_sha},
+        "portfolio": {"repository": source_repository("portfolio"), "commit": args.portfolio_sha},
+        "researchNotes": {"repository": source_repository("researchNotes"), "commit": args.research_notes_sha},
+        "theoremLibrary": {"repository": source_repository("theoremLibrary"), "commit": args.theorem_library_sha},
     }
     if args.fleet_sha:
         sources["fleet"] = {"repository": "pH34r-pH/long-haul-fleet", "commit": args.fleet_sha}
@@ -1073,6 +1063,7 @@ def write_publication_metadata(args: argparse.Namespace, notebooks: list[dict], 
         (args.output / PROJECTION_PATH).write_bytes(args.compiler_projection_bytes)
     write_research_catalog(args.output, notebooks, articles)
     write_sitemap(args.output, articles, notebooks)
+    check_publication(args.output, manifest)
     (args.output / "publication.json").write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
     )

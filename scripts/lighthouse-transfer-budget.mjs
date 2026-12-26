@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // Observe transfer size while establishing the visual quality baseline.
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import process from 'node:process';
 
-export const WARNING_BYTES = 20_000_000;
-export const EXPECTED_ROUTES = ['/', '/about/', '/atlas/', '/research/'];
-export const EXPECTED_PROFILES = ['mobile', 'desktop'];
-export const RUNS_PER_ROUTE_PROFILE = 3;
+const { performance } = createRequire(import.meta.url)('../publication.schema.json')['x-publicationPolicy'];
+export const WARNING_BYTES = performance.warningBytes;
+export const EXPECTED_ROUTES = performance.routes;
+export const EXPECTED_PROFILES = performance.profiles;
+export const RUNS_PER_ROUTE_PROFILE = performance.runsPerRoute;
 
 export function classifyTransferBytes(bytes) {
   if (!Number.isSafeInteger(bytes) || bytes < 0) {
