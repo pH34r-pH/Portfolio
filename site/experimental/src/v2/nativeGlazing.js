@@ -1,40 +1,31 @@
 export const glazingWGSL = /* wgsl */ `
-// Reflection color stays in linear HDR. The alpha channel stores the distance
-// behind the reflecting plane, used to separate the second glass return.
+// Clip the far side of the pane in both passes. An exterior frame writing
+// depth here would occlude the interior even if its colour was discarded.
+@fragment fn mirrorDepth(v:Varying) {
+  if(v.world.z<frame.eye.w){discard;}
+}
+
+// Reuse the same finishes, cutouts and lighting as the main eye. Carry
+// distance from the glass in alpha for reprojection and the rear pane.
 @fragment fn mirrorCapture(v:Varying,@builtin(front_facing) face:bool)->@location(0) vec4f {
   let depth=v.world.z-frame.eye.w;
   if(depth<0.){discard;}
   let m=v.id;
-  let kind=materials[m].finish.w;
-  // The negative determinant of the reflected eye reverses winding.
+  // A reflection reverses winding. The specialized pipelines reverse
+  // culling in hardware, while generic draws apply material sides here.
+  if(VARIANT==GENERIC){
+    let side=materials[m].flags.y;
+    if((side==0. && face) || (side==1. && !face)){discard;}
+  }
   let n=select(1.,-1.,face)*normalize(v.normal);
-  if(kind>=3.) {
-    let r=reflect(normalize(v.world-frame.eye.xyz),n);
-    let reflectance=select(vec3f(.31),vec3f(.045),kind==4.);
-    return vec4f(environment(v.world,r,.20)*reflectance,depth);
+  let finish=solidFinish(v,m,n);
+  // The frosted hallway partition is the only translucent material in
+  // this pass. Use its captured corridor light behind the etched finish.
+  if(VARIANT==GENERIC && materials[m].flags.z>.5){
+    let corridor=frame.pane.rgb*(.84+.11*v.world.y);
+    return vec4f(mix(corridor,finish.rgb,finish.a),depth);
   }
-  if(materials[m].flags.z>.5) {
-    return vec4f(frame.pane.rgb*(.84+.11*v.world.y),depth);
-  }
-  let flags=u32(materials[m].p[0].x);
-  var albedo=materials[m].base.rgb*v.color.rgb;
-  if((flags&1u)!=0u) {
-    let uv=mapped(v.uv,materials[m].p[1]);
-    let pigment=textureSample(tex0,repeatSampler,uv);
-    if(pigment.a<materials[m].flags.x){discard;}
-    albedo*=pigment.rgb;
-  }
-  if((flags&131072u)!=0u) {albedo*=textureSample(tex6,clampSampler,v.uv).rgb*2.6;}
-  if(kind==1.){return vec4f(albedo,depth);}
-  crispShadow=true;
-  let visible=visibility(v.world,n);
-  let lamp=frame.lamp.xyz-v.world;
-  let led=frame.ring.xyz-v.world;
-  var light=bounceFill(bounceAt(v.world+.11*n),n);
-  light+=frame.solar.rgb*(frame.sun.w*visible.x*.31831*saturate(dot(n,frame.sun.xyz)));
-  light+=vec3f(1.,.46,.18)*(.31831*visible.y*frame.lamp.w*saturate(dot(n,normalize(lamp)))/max(.018,dot(lamp,lamp)));
-  light+=vec3f(1.,.925,.85)*(.31831*visible.z*frame.ring.w*saturate(dot(n,normalize(led)))/max(.08,dot(led,led)));
-  return vec4f(light*albedo+materials[m].emission.rgb*materials[m].emission.w,depth);
+  return vec4f(finish.rgb,depth);
 }
 
 fn paneHash(p:vec2f)->f32 {
@@ -128,6 +119,31 @@ fn mistAtSeal(p:vec2f,snow:f32,fog:f32)->f32 {
   return ((frost*.37+sill*.28)*snow+smoothstep(.36,.87,fog)*(.10*frost+.11*sill))*(.69+facets*.53);
 }
 
+fn paneUV(clip:vec4f)->vec2f {
+  return clip.xy*vec2f(.5,-.5)/max(.00001,clip.w)+.5;
+}
+fn reflectedDepth(uv:vec2f)->f32 {
+  let size=vec2f(textureDimensions(tex0));
+  return textureLoad(tex0,vec2i(clamp(uv*size,vec2f(0.),size-1.)),0).a;
+}
+// A plane homography is exact for a pan or zoom about a fixed eye.
+// Translation also needs the distance behind the glass. Intersect the
+// current virtual ray twice with the previous exposure's depth field.
+// Nearest depths keep foreground and background separate at a silhouette.
+fn reflectedUV(pos:vec4f,step:vec4f,uv:vec2f)->vec2f {
+  let first=reflectedDepth(uv);
+  let a=paneUV(pos+step*first);
+  let second=reflectedDepth(a);
+  let b=paneUV(pos+step*second);
+  let size=vec2f(textureDimensions(tex0));
+  if(length((b-a)*size)<.6){return b;}
+  let third=reflectedDepth(b);
+  let c=paneUV(pos+step*third);
+  if(length((c-b)*size)<1.){return b;}
+  // The new ray uncovers a sliver with no prior sample. Continue the
+  // farther layer instead of dragging a bright foreground edge across it.
+  return select(b,a,first>second);
+}
 fn pane(v:Varying,m:u32)->vec4f {
   let params=materials[m].p[0];
   let air=materials[m].p[1];
@@ -137,15 +153,22 @@ fn pane(v:Varying,m:u32)->vec4f {
   let front=.036+.83*pow(1.-cosine,5.);
   let rear=.44*front*(1.-front);
   let pos=vp*vec4f(v.world,1.);
-  let uv=pos.xy/pos.w*vec2f(.5,-.5)+.5;
+  let baseUV=paneUV(pos);
+  var uv=baseUV;
+  let projection=materials[m].p[6];
+  if(projection.x>.5) {
+    let step=vp*vec4f(ray/max(.0001,-ray.z),0.);
+    uv=reflectedUV(pos,step,uv);
+  }
   let room=textureSampleLevel(tex0,clampSampler,uv,0.);
   // Two passes through 6 mm float glass and a 10 mm air cavity.
   let depth=frame.eye.z-v.world.z;
   let path=.006/sqrt(1.52*1.52-dot(ray.xy,ray.xy))+.010/cosine;
   let offset=2.*path*ray.xy*depth/max(.001,depth+room.a);
   let secondary=pos+vp*vec4f(offset,0.,0.);
-  let ghostUV=secondary.xy/max(.001,secondary.w)*vec2f(.5,-.5)+.5;
-  let separation=length((ghostUV-uv)*vec2f(textureDimensions(tex0)));
+  let ghostUV=uv+(paneUV(secondary)-baseUV);
+  // Tie optical separation to the lens, independent of crop and resolution.
+  let separation=length((ghostUV-uv)*vec2f(textureDimensions(tex0))*projection.yz);
   let ghost=textureSampleLevel(tex0,clampSampler,ghostUV,0.).rgb;
   let margin=min(ghostUV,1.-ghostUV)*vec2f(textureDimensions(tex0));
   let inside=smoothstep(0.,2.,min(margin.x,margin.y))*(1.-smoothstep(4.,7.,separation));

@@ -172,6 +172,24 @@ export function writeInstances(dst,start,obj,id) {
   return count;
 }
 
+// Draw consecutive items that share a pipeline without rebinding it.
+export function drawWith(pass,items,choose) {
+  let current;
+  for(const item of items) {
+    const pipeline=choose(item);
+    if(!pipeline) continue;
+    if(pipeline!==current) pass.setPipeline(pipeline);
+    current=pipeline;
+    pass.setBindGroup(1,item.group);
+    issue(pass,item);
+  }
+}
+// Resolve the opaque surfaces in depth first. Each sample of the room is
+// then shaded once, by the surface that ends up visible.
+export function layDepth(pass,programs,items) {
+  drawWith(pass,items,({variant})=>variant && !variant.cutout && programs.depth[variant.cull]);
+}
+
 export function issue(pass,item) {
   const {mesh,start,count,instances,first}=item;
   pass.setVertexBuffer(0,mesh.vertex);

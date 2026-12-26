@@ -90,6 +90,7 @@ fn smokeLight(p:vec3f,m:u32)->vec3f {
   let m=u32(placements[id>>2u].color.w);
   let corner=2.*vec2f(f32(id&1u),f32((id>>1u)&1u))-1.;
   let p=(materials[m].model*vec4f(pos,1.)).xyz;
+  if(behindPane(p)){return Smoke(vec4f(2.,2.,2.,1.),corner,vec4f(0.));}
   let clip=gpuClip(frame.vp*vec4f(p,1.));
   let scale=length(materials[m].model[0].xyz);
   let pixels=radius*scale*particle_lens()/max(.05,clip.w);

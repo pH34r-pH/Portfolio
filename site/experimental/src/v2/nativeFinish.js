@@ -224,13 +224,15 @@ fn overlay(v:Varying,m:u32,kind:i32)->vec4f{
 @fragment fn ordinary(v:Varying,@builtin(front_facing) face:bool)->@location(0) vec4f{
   let m=v.id;
   // Variants are opaque and leave hidden faces to the rasterizer.
+  if(behindPane(v.world)){discard;}
+  let front=face!=REFLECTED;
   if(VARIANT==GENERIC){
     let kind=i32(materials[m].finish.w);
     if(kind>1){return overlay(v,m,kind);}
     let side=materials[m].flags.y;
-    if((side==0. && !face) || (side==1. && face)){discard;}
+    if((side==0. && !front) || (side==1. && front)){discard;}
   }
-  let result=solidFinish(v,m,select(-1.,1.,face)*normalize(v.normal));
+  let result=solidFinish(v,m,select(-1.,1.,front)*normalize(v.normal));
   // Reserve opaque alpha for static geometry in the temporal pass.
   // Keep real opacity on blended surfaces, which mask history in hardware.
   let moves=(finishFlags(materials[m].p[0].x)&(512u|2048u))!=0u || stoneFeature(materials[m].extra.y);
@@ -238,7 +240,7 @@ fn overlay(v:Varying,m:u32,kind:i32)->vec4f{
   return result;
 }
 @fragment fn crystalline(v:Varying,@builtin(front_facing) face:bool)->@location(0) vec4f{
-  if(!face){discard;}
+  if(face==REFLECTED || behindPane(v.world)){discard;}
   let m=v.id;
   if(materials[m].finish.w==4.){
     let crest=optics_crest(v,m);
@@ -250,6 +252,7 @@ fn overlay(v:Varying,m:u32,kind:i32)->vec4f{
 // Depth pre-pass. The colour target is masked off.
 @fragment fn nothing() {}
 @fragment fn liquid(v:Varying)->@location(0) vec4f{
+  if(behindPane(v.world)){discard;}
   let m=v.id;
   let n=normalize(v.normal);
   return water(v,m,n,visibility(v.world,n));

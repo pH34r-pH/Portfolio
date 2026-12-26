@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { issue } from './nativeGeometry.js';
+import { drawWith, layDepth } from './nativeGeometry.js';
+import { mirrorCrop, coversPane, captureSchedule, windowFootprint } from './mirrorProjection.js';
+import { drawMirrorOptics } from './nativeMirrorOptics.js';
 import { rainMap } from './nativeRain.js';
 
 // Clip the pane itself in homogeneous coordinates, including the near
@@ -27,7 +29,7 @@ export function paneBounds(glass,vp) {
   }
   const box=new THREE.Box2();
   for(const p of poly) box.expandByPoint(new THREE.Vector2(.5+.5*p.x/p.w,.5-.5*p.y/p.w));
-  return box;
+  return windowFootprint(box,poly,vp);
 }
 
 export function reflectedView(camera,z) {
@@ -37,115 +39,128 @@ export function reflectedView(camera,z) {
 
 function makeTarget(device,layout,w,h,rain) {
   const size=[w,h],usage=GPUTextureUsage.RENDER_ATTACHMENT;
-  const color=device.createTexture({size,format:'rgba16float',usage:usage|GPUTextureUsage.TEXTURE_BINDING});
+  const color=device.createTexture({size,format:'rgba16float',usage:usage|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_SRC});
   const depth=device.createTexture({size,format:'depth32float',usage});
   const view=color.createView(),sampler=device.createSampler({minFilter:'linear',magFilter:'linear'});
   // This is a material map on the window alone. No sampler is consumed
   // on the other surfaces and the glass never samples its own render pass.
   const entries=[sampler,sampler,view,rain,...Array(5).fill(view)].map((resource,binding)=>({resource,binding}));
-  return {w,h,group:device.createBindGroup({layout,entries}),pass:{
+  return {color,w,h,group:device.createBindGroup({layout,entries}),pass:{label:'Reflected room',
     colorAttachments:[{view,loadOp:'clear',storeOp:'store'}],
-    depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthStoreOp:'discard',depthClearValue:1},
+    depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthStoreOp:'store',depthClearValue:1},
   },release(){color.destroy();depth.destroy();}};
-}
-
-function scissor(box,w,h) {
-  // Leave a narrow overscan for the second surface reflection.
-  const x=Math.max(0,Math.floor(w*box.min.x)-6),y=Math.max(0,Math.floor(h*box.min.y)-6);
-  return [x,y,Math.min(w,Math.ceil(w*box.max.x)+6)-x,Math.min(h,Math.ceil(h*box.max.y)+6)-y];
-}
-
-function reflectedFrustum(reflected,rect,w,h) {
-  const [x,y,dx,dy]=rect;
-  const crop=new THREE.Matrix4().makeScale(w/dx,h/dy,1)
-    .setPosition((w-2*x-dx)/dx,(2*y+dy-h)/dy,0);
-  return new THREE.Frustum().setFromProjectionMatrix(crop.multiply(reflected));
 }
 
 function uniformCopy(device,groups,buffers,words) {
   const buffer=device.createBuffer({size:words.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const entries=[buffer,...buffers].map((buffer,binding)=>({binding,resource:{buffer}}));
   const binding=device.createBindGroup({layout:groups.scene,entries});
-  return {binding,update(camera,z,w,h) {
-    const data=words.slice();
+  const data=new Float32Array(words.length);
+  return {binding,update(camera,z,projection,w,h) {
+    data.set(words);
     const view=reflectedView(camera,z);
-    const reflected=camera.projectionMatrix.clone().multiply(view);
+    const reflected=projection.clone().multiply(view);
     reflected.toArray(data);
     view.toArray(data,16);
     data[82]=2*z-camera.position.z;
     data[83]=z;
-    data.set([w,h],96);
+    data.set([w,h,projection.elements[0],projection.elements[5]],96);
     device.queue.writeBuffer(buffer,0,data);
     return reflected;
   }};
 }
 
-function drawMirror(encoder,pipeline,uniform,target,light,frame) {
+function drawMirror(encoder,programs,uniform,target,light,frame) {
   const pass=encoder.beginRenderPass(target.pass);
   pass.setScissorRect(...frame.rect);
   pass.setBindGroup(0,uniform.binding);
   pass.setBindGroup(2,light);
-  pass.setPipeline(pipeline);
-  for(const item of frame.items) {
-    pass.setBindGroup(1,item.group);
-    issue(pass,item);
-  }
+  layDepth(pass,programs,frame.items);
+  drawWith(pass,frame.items,item=>item.variant?programs.variant(item.variant):programs.generic.none);
   pass.end();
 }
 
-// Offscreen surfaces use the same placement buffers, lighting and shadow
-// maps as the primary eye. Only color + distance are retained for glazing.
+function lightKey(words,uniforms) {
+  return [84,85,86,87,91,95,101,102,103,180].map(i=>Math.round(words[i]*64)).join('/')+
+    '/'+uniforms.uCameraShape.value;
+}
+
+function canReuse(frame,now,key,words,box,eye) {
+  if(!frame?.ready || frame.key!==key || now<frame.time)return false;
+  if(frame.width!==words[96] || frame.height!==words[97])return false;
+  return now<frame.due-1 && coversPane(frame,box,eye);
+}
+
+function capture(camera,config,crop,uniform,target) {
+  const {w,h,matrix,scale}=crop;
+  const {z,width,height,plan}=config;
+  const origin=camera.position.clone();
+  const eye=origin.clone().setZ(2*z-origin.z);
+  const projection=matrix.clone().multiply(camera.projectionMatrix);
+  const reflected=uniform.update(camera,z,projection,w,h);
+  const vp=projection.multiply(camera.matrixWorldInverse);
+  const frustum=new THREE.Frustum().setFromProjectionMatrix(reflected);
+  // The true image lies behind the glass. Project its virtual position
+  // through this exposure's cropped primary VP on intermediate frames.
+  const previous=new Float32Array(24);
+  vp.toArray(previous);
+  const nominal=(plan.mobile?336:544)/Math.max(width,height);
+  previous[17]=nominal*width/(w*matrix.elements[0]);
+  previous[18]=nominal*height/(h*matrix.elements[5]);
+  return {...config,w,h,scale,vp,previous,origin,eye,frustum,capture:true,items:[],glass:[],
+    group:target.group,rect:[0,0,w,h]};
+}
+
+// The main eye runs independently. A lighting change, unsafe camera
+// displacement or uncovered border can always demand a new exposure.
 export function createMirror(device,groups,options,buffers,words,stats) {
-  const glass=options.office.windowGlass;
-  const uniforms=options.office.windowGlassUniforms;
+  const {windowGlass:glass,windowGlassUniforms:uniforms,bonsai:proxy}=options.office;
   const uniform=uniformCopy(device,groups,buffers,words);
-  const maxSide=options.plan.mobile?336:544;
-  const vp=new THREE.Matrix4(),saved=new THREE.Matrix4();
+  const vp=new THREE.Matrix4(),plan=options.plan,cadence=captureSchedule(plan);
   const tripod=options.scene.getObjectByName('physical-camera-tripod');
-  let target,frame,key,water,last=-Infinity;
-  stats.mirrorFrames=0;
-  function updateWater(time) {
-    if(!water) water=rainMap(device);
-    water.update(time,uniforms);
-  }
+  let target,frame,water;
+  stats.mirrorFrames=stats.mirrorReuses=0;
   function prepare(camera,info) {
     stats.mirrorDraws=0;
+    const {now,time,detail=1}=info;
+    const {hz,period}=cadence(now);
     vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-    const box=glass.visible && camera.position.z>glass.position.z && paneBounds(glass,vp);
-    if(!box) {key=null;return null;}
-    updateWater(info.time);
-    const aspect=camera.aspect;
-    const w=Math.max(1,Math.round(maxSide*Math.min(aspect,1)));
-    const h=Math.max(1,Math.round(maxSide*Math.min(1/aspect,1)));
-    const lightKey=[84,85,86,87,91,95,101,102,103,180].map(i=>Math.round(words[i]*64)).join('/')+
-      '/'+uniforms.uCameraShape.value;
-    const motion=vp.elements.some((n,i)=>Math.abs(n-saved.elements[i])>.0007);
-    // Retain the same eye for tiny subpixel shifts. Refresh moving contents
-    // even at a stationary camera, without redrawing the room for each bead.
-    if(frame?.ready && target.w===w && target.h===h && !motion && key===lightKey && info.now-last<90) {
+    const z=glass.position.z;
+    const box=glass.visible && camera.position.z>z && paneBounds(glass,vp);
+    if(!box){frame=null;return null;}
+    if(!water)water=rainMap(device);
+    water.update(time,uniforms);
+    const width=words[96],height=words[97],key=lightKey(words,uniforms);
+    if(canReuse(frame,now,key,words,box,camera.position)){
       frame.capture=false;
+      frame.previous[16]=Number(camera.position.distanceToSquared(frame.origin)>1e-12);
+      stats.mirrorReuses++;
       return frame;
     }
+    const crop=mirrorCrop(box,width,height,plan,detail,target);
+    const {w,h}=crop;
     if(target?.w!==w || target.h!==h){
       target?.release();
       target=makeTarget(device,groups.maps,w,h,water.view);
     }
-    saved.copy(vp);
-    key=lightKey;
-    last=info.now;
-    const rect=scissor(box,w,h);
-    const reflected=uniform.update(camera,glass.position.z,w,h);
-    const frustum=reflectedFrustum(reflected,rect,w,h);
-    frame={capture:true,items:[],group:target.group,rect,previous:saved.elements,tripod,frustum};
+    // Preserve the clock phase across uneven display intervals.
+    const due=frame?.ready && Math.abs(now-frame.due)<period*.4 ? frame.due+period : now+period;
+    frame=capture(camera,{z,width,height,key,time:now,due,plan,proxy,tripod},crop,uniform,target);
+    stats.mirrorSize=[w,h];
+    stats.mirrorHz=hz;
     return frame;
   }
-  function draw(encoder,pipeline,light,view) {
-    if(!view?.capture) return;
-    drawMirror(encoder,pipeline,uniform,target,light,view);
+  function draw(encoder,pipelines,rt,view) {
+    if(!view?.capture)return;
+    drawMirror(encoder,pipelines.mirror,uniform,target,rt.binding,view);
+    target.snapshot=rt.snapshot;
+    drawMirrorOptics(encoder,pipelines.reflected,uniform.binding,target,rt.binding,view);
+    target.snapshot=null;
     view.ready=true;
     stats.mirrorFrames++;
-    stats.mirrorDraws=view.items.length;
-    view.items.length=0;
+    stats.mirrorDraws=view.items.length+view.glass.length;
+    stats.mirrorGlass=view.glass.length;
+    view.items.length=view.glass.length=0;
   }
   return {prepare,draw,release(){
     target?.release();

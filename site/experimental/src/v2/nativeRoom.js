@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { vertexLayout, issue } from './nativeGeometry.js';
+import { vertexLayout, issue, drawWith, layDepth } from './nativeGeometry.js';
 import { smokeLayout } from './nativeSmoke.js';
 import { declarations, depthVertex, illumination, vertices } from './nativeSurface.js';
 import { finishWGSL } from './nativeFinish.js';
@@ -10,6 +10,7 @@ import { particlesWGSL } from './nativeParticles.js';
 import { materialList } from './nativeMaterials.js';
 import { nativeCamera } from './nativeCamera.js';
 import { createMirror } from './nativeMirror.js';
+import { mirrorPrograms, mirrorOpticsWGSL } from './nativeMirrorOptics.js';
 import { roomOutput, outputSurface } from './roomGPU.js';
 import { variantPipelines } from './nativeVariants.js';
 import { bounceVolume } from './nativeBounce.js';
@@ -53,9 +54,20 @@ async function settle(promises) {
   return Object.fromEntries(entries);
 }
 
+async function mirrorPipelines(make) {
+  const sides=(name,options)=>settle({none:make(name,options),back:make(name,{...options,cullMode:'front'})});
+  const [depth,generic]=await Promise.all([
+    sides('mirrorDepth',{writeMask:0}),sides('mirrorCapture'),
+  ]);
+  const variant=variantPipelines((bits,cull)=>make('mirrorCapture',{
+    cullMode:cull==='back'?'front':'none',constants:{VARIANT:bits},
+  }),generic);
+  return {depth,generic,variant};
+}
+
 async function programs(device,groups,samples,mobile) {
   const lighting=bounceWGSL+shadowWGSL(shadowTaps(mobile))+illumination;
-  const code=[declarations,lighting,skyWGSL,opticsWGSL,waterWGSL,particlesWGSL,vertices,finishWGSL].join('\n');
+  const code=[declarations,lighting,skyWGSL,opticsWGSL,waterWGSL,particlesWGSL,vertices,finishWGSL,mirrorOpticsWGSL].join('\n');
   const module=device.createShaderModule({code,label:'Sanctuary materials'});
   const compilation=await module.getCompilationInfo();
   const errors=compilation.messages.filter(m=>m.type==='error');
@@ -65,6 +77,7 @@ async function programs(device,groups,samples,mobile) {
     vertex:{module:depth,buffers:[vertexLayout],entryPoint:'caster',constants:{lightIndex}},
     depthStencil:{format:depthFormat,depthWriteEnabled:true,depthCompare:'less-equal',depthBias:1,depthBiasSlopeScale:1.35}});
   const make=pipelineCompiler(device,groups,module,samples);
+  const reflected=pipelineCompiler(device,groups,module,1);
   const over=blendInto('one-minus-src-alpha');
   // Both face-culling modes of the depth pre-pass and of the generic shader.
   const culled=(entryPoint,options)=>settle({none:make(entryPoint,options),back:make(entryPoint,{...options,cullMode:'back'})});
@@ -73,7 +86,8 @@ async function programs(device,groups,samples,mobile) {
     depth:culled('nothing',{writeMask:0}),
     generic:culled('ordinary'),
     city:make('exterior'),
-    mirror:pipelineCompiler(device,groups,module,1)('mirrorCapture'),
+    mirror:mirrorPipelines(reflected),
+    reflected:mirrorPrograms(reflected,module,blendInto),
     glass:make('ordinary',{blend:over}),
     smoke:make('smokeFragment',{blend:over,topology:'triangle-strip',
       vertex:{module,buffers:[smokeLayout],entryPoint:'smokeVertex'}}),
@@ -101,7 +115,7 @@ function targets(device,layout,size,probe,volume,samples) {
       const multi=(format,usage)=>device.createTexture({size:[width,height],format,sampleCount:samples,usage});
       depth=multi(depthFormat,usages());
       light=create(hdr,samples===1?GPUTextureUsage.COPY_SRC:0);
-      snapshot=create(hdr,samples===1?GPUTextureUsage.COPY_DST:0);
+      snapshot=create(hdr,GPUTextureUsage.COPY_DST);
       if(samples>1) coverage=multi(hdr,GPUTextureUsage.RENDER_ATTACHMENT);
       binding=null;
     }
@@ -179,23 +193,6 @@ function drawShadows(encoder,programs,binding,rt,casters,words,cache) {
   }
   return draws;
 }
-// Draw consecutive items that share a pipeline without rebinding it.
-function drawWith(pass,items,choose) {
-  let current;
-  for(const item of items) {
-    const pipeline=choose(item);
-    if(!pipeline) continue;
-    if(pipeline!==current) pass.setPipeline(pipeline);
-    current=pipeline;
-    pass.setBindGroup(1,item.group);
-    issue(pass,item);
-  }
-}
-// Resolve the opaque surfaces in depth first. Each sample of the room is
-// then shaded once, by the surface that ends up visible.
-function layDepth(pass,programs,items) {
-  drawWith(pass,items,({variant})=>variant && !variant.cutout && programs.depth[variant.cull]);
-}
 function shade(pass,programs,items) {
   drawWith(pass,items,item=>item.variant?programs.variant(item.variant):programs[item.pass]);
 }
@@ -260,7 +257,7 @@ export async function nativeRoom(device,format,options,stats) {
       const encoder=device.createCommandEncoder();
       bounce.update(encoder,info);
       stats.shadowPasses=drawShadows(encoder,pipelines,binding,rt,casters,words,assets.cache);
-      mirror.draw(encoder,pipelines.mirror,rt.binding,pane);
+      mirror.draw(encoder,pipelines,rt,pane);
       drawSurfaces(encoder,pipelines,binding,rt,solid,'clear',!glass.length);
       if(glass.length) {
         if(!rt.coverage) encoder.copyTextureToTexture({texture:rt.light},{texture:rt.snapshot},[width,height]);

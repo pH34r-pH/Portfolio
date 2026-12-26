@@ -84,10 +84,31 @@ function foliageBatch(source, light, macro = false) {
   return { mesh, add, flush };
 }
 
+// Keep shoots outside the main eye when the virtual eye can see them.
+// These use the folded profile and sit after the primary instances in
+// the same allocation, so no second copy of the vertex data is needed.
+function reflectedPlants(low,capacity) {
+  const extra=new Uint32Array(capacity);
+  let count=0;
+  return {
+    consider(i,frustum,bounds,mirrorZ) {
+      if(mirrorZ===undefined) return;
+      bounds.center.z=2*mirrorZ-bounds.center.z;
+      if(frustum.intersectsSphere(bounds)) extra[count++]=i;
+    },
+    append() {
+      low.mesh.userData.primaryPlants=low.mesh.count;
+      for(let i=0;i<count;i++) low.add(extra[i]);
+      count=0;
+    },
+  };
+}
+
 function compactPlants(source, moss) {
   const high = foliageBatch(source, false);
   const low = foliageBatch(source, true);
   const inspection = moss ? foliageBatch(source, false, true) : null;
+  const reflected = reflectedPlants(low,source.count);
   source.removeFromParent();
   const m = source.instanceMatrix.array;
   const scale = new Float32Array(source.count);
@@ -101,7 +122,7 @@ function compactPlants(source, moss) {
       Math.hypot(m[p + 8], m[p + 9], m[p + 10])
     );
   }
-  return (frustum, position, focal, magnification) => {
+  return (frustum, position, focal, magnification, mirrorZ) => {
     const macro = moss && magnification;
     high.mesh.count = low.mesh.count = 0;
     if (inspection) inspection.mesh.count = 0;
@@ -109,7 +130,10 @@ function compactPlants(source, moss) {
       bounds.center.fromArray(m, i * 16 + 12);
       // Conservative allowance for bent shoots and sub-threshold lens movement.
       bounds.radius = macro ? 2.15 * scale[i] + 0.014 : 1.75 * scale[i] + 0.047;
-      if (!frustum.intersectsSphere(bounds)) continue;
+      if (!frustum.intersectsSphere(bounds)) {
+        reflected.consider(i,frustum,bounds,mirrorZ);
+        continue;
+      }
       const d2 = bounds.center.distanceToSquared(position);
       if (macro && d2 < (macro * scale[i] * (solid[i] === 2 ? 1.12 : 1)) ** 2) {
         solid[i] = 2;
@@ -123,6 +147,7 @@ function compactPlants(source, moss) {
       solid[i] = d2 < limit * limit ? 1 : 0;
       (solid[i] ? high : low).add(i);
     }
+    reflected.append();
     high.flush();
     low.flush();
     inspection?.flush();
@@ -134,10 +159,10 @@ export function createCanopyView(needles, moss) {
   compact.push(compactPlants(moss, true));
   const position = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
-  let aspect, lastHeight,
+  let aspect, lastHeight, lastPane,
     lastZoom = 0,
     lastFocal = 0;
-  return (camera, frustum, detail, heightPx = 1200) => {
+  return (camera, frustum, detail, heightPx = 1200, mirrorZ) => {
     // Compare predicted blade width at this lens setting with the current
     // GPU budget. Hysteresis removes toggling at the ribbon threshold.
     const zoom = camera.projectionMatrix.elements[5];
@@ -151,7 +176,7 @@ export function createCanopyView(needles, moss) {
     const threshold = 30 - 11 * detail;
     const macro = focalPx * THREE.MathUtils.smoothstep(zoom,2.8,6.5) / threshold;
     if (
-      aspect === camera.aspect && heightPx === lastHeight &&
+      aspect === camera.aspect && heightPx === lastHeight && mirrorZ === lastPane &&
       Math.abs(zoom / lastZoom - 1) < 0.012 &&
       Math.abs(focal / lastFocal - 1) < 0.012 &&
       position.distanceToSquared(camera.position) < (macro ? 0.000009 : 0.0001) &&
@@ -160,10 +185,11 @@ export function createCanopyView(needles, moss) {
       return;
     aspect = camera.aspect;
     lastHeight = heightPx;
+    lastPane = mirrorZ;
     lastFocal = focal;
     lastZoom = zoom;
     position.copy(camera.position);
     rotation.copy(camera.quaternion);
-    for (const update of compact) update(frustum, position, focal, macro);
+    for (const update of compact) update(frustum, position, focal, macro, mirrorZ);
   };
 }

@@ -16,11 +16,11 @@ const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100);
 camera.position.set(0, 0, 0.75);
 camera.updateMatrixWorld();
 const fine = group.children.find(m => m.name.endsWith('inspection'));
-function inspect(fov, detail, height = 1200) {
+function inspect(fov, detail, height = 1200, mirrorZ) {
   camera.fov = fov;
   camera.updateProjectionMatrix();
   const clip = camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse);
-  update(camera, new THREE.Frustum().setFromProjectionMatrix(clip), detail, height);
+  update(camera, new THREE.Frustum().setFromProjectionMatrix(clip), detail, height, mirrorZ);
   return group.children.reduce((count, m) => count + m.count, 0);
 }
 assert.equal(inspect(45, 1), 3);
@@ -58,4 +58,13 @@ inspect(5, .34, 1177);
 assert.equal(fine.instanceMatrix.version, version);
 assert.equal(inspect(45, 0.34), 3);
 assert.equal(fine.visible, false);
+// The third tuft is outside the close crop but appears in the glass.
+// Keep the two inspection sockets intact and append it to the folded batch.
+assert.equal(inspect(5,.34,1177,-1.825),3);
+const folded=group.children.find(m=>m.name.endsWith('folded'));
+assert.equal(fine.count,2);
+assert.equal(folded.count,1);
+assert.equal(folded.userData.primaryPlants,0);
+assert.equal(inspect(5,.34,1177),2);
+assert.equal(folded.count,0);
 console.log('Moss inspection preserves tuft registration, tapered margins and portrait budget.');

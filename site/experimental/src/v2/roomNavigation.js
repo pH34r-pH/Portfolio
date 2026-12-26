@@ -310,7 +310,7 @@ export function createBotanicalDetail(scene, textures, sun, lamp, renderer, mobi
     if (!group.visible) return coverage;
     updateTreeWeather(uniforms, lamp, air, day);
     setGroveLight(uniforms,detail,ring,day,twilight,lightning);
-    group.userData.updateView(camera, frustum, detail, air.rasterHeight);
+    group.userData.updateView(camera, frustum, detail, air.rasterHeight, air.mirrorZ);
     return coverage;
   }
 

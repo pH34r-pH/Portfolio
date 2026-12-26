@@ -45,6 +45,12 @@ struct Varying {
 @group(1) @binding(7) var tex5:texture_2d<f32>;
 @group(1) @binding(8) var tex6:texture_2d<f32>;
 @group(2) @binding(0) var background:texture_2d<f32>;
+// The cropped mirror borrows the upper left of the main HDR snapshot.
+// Keep the bilinear footprint inside the pixels written by this eye.
+fn backgroundUV(uv:vec2f)->vec2f {
+  let pixel=clamp(uv*frame.size.xy,vec2f(.5),frame.size.xy-.5);
+  return pixel/vec2f(textureDimensions(background));
+}
 @group(2) @binding(1) var shadows:texture_depth_2d_array;
 @group(2) @binding(2) var compare:sampler_comparison;
 @group(2) @binding(3) var dayProbe:texture_2d<f32>;

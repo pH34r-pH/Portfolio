@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { shadowCache } from './nativeShadows.js';
+import { mirrorList } from './nativeMirrorList.js';
 import { particleMaterial } from './nativeParticles.js';
 import { districtMaterial } from './nativeSky.js';
 import { opticsMaterial } from './nativeOptics.js';
@@ -140,15 +141,17 @@ function nearDistance(obj,eye) {
   return bounds?centre.copy(bounds.center).applyMatrix4(obj.matrixWorld).distanceTo(eye)-bounds.radius:0;
 }
 
-// Cull against the virtual eye independently. Exclude the exterior,
-// particle passes and transparent layers, especially the window itself.
-function inMirror(obj,mirror) {
-  if(!mirror?.capture || !obj.isMesh) return false;
-  const mat=obj.material;
-  if(mat.isShaderMaterial && !mat.uniforms.uSite && !mat.uniforms.uDispersion) return false;
-  if(mat.transparent && obj.name!=='Frosted hallway pane' && !mat.isShaderMaterial) return false;
-  if(obj.isInstancedMesh && obj.geometry.attributes.position.count*obj.count>160000) return false;
-  return mirror.frustum.intersectsObject(obj);
+function selectMaterial(obj,mat,reflections,mirror) {
+  const def=describe(obj,mat,reflections);
+  if(def?.kind===7) {
+    if(!mirror)return null;
+    def.params.push(...mirror.previous);
+  }
+  return def;
+}
+function interior(kind) {
+  // Also filter per material group on meshes with more than one finish.
+  return kind!==2 && kind!==7 && kind!==10 && kind!==16;
 }
 
 function drawable(obj,camera) {
@@ -156,6 +159,9 @@ function drawable(obj,camera) {
     obj.layers.test(camera.layers) && obj.count!==0 && obj.geometry.drawRange.count;
 }
 
+function surfaceMaps(mat,def,mirror,maps) {
+  return def.kind===7?mirror.group:maps(mat,def.textures??[]);
+}
 function prepareBinding(obj,mat,device,scene,camera) {
   if(obj.geometry.attributes.binding && !mat.map?.image) {
     obj.onBeforeRender({capabilities:{maxTextureSize:device.limits.maxTextureDimension2D}},scene,camera);
@@ -166,18 +172,19 @@ export function materialList(device,layout,stats,reflections) {
   const materials=pool(device,words*2048),instances=pool(device,20*131072),optics=pool(device,4096);
   const maps=nativeTextures(device,layout),geometry=geometryCache(device),cache=shadowCache();
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4(),point=new THREE.Vector3();
+  const reflectionsFor=mirrorList(device);
   function list(scene,camera,backdrop=false,mirror=null) {
     frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     let id=0,first=0;
     const solid=[],glass=[],casters=[];
-    function submit(item,obj,mat,def) {
+    const reflection=reflectionsFor(scene,camera,mirror);
+    function submit(item,obj) {
       item.distance=point.setFromMatrixPosition(obj.matrixWorld).distanceToSquared(camera.position);
-      item.order=obj.renderOrder;
-      item.pass=passFor(def.kind,mat);
-      item.variant=opaqueVariant(def,mat);
       if(item.pass!=='solid' && item.pass!=='city') return void glass.push(item);
       item.near=item.pass==='city'?Infinity:nearDistance(obj,camera.position);
-      solid.push(item);
+      const plants=obj.userData.primaryPlants;
+      if(plants===undefined) solid.push(item);
+      else if(plants>0) solid.push({...item,instances:plants});
     }
     function visit(obj,mirrorOnly=false) {
       if(!drawable(obj,camera)) return;
@@ -186,16 +193,14 @@ export function materialList(device,layout,stats,reflections) {
       const visible=!mirrorOnly && !(backdrop && obj.userData.inspectionSurface) &&
         (!obj.frustumCulled || frustum.intersectsObject(obj));
       const casts=!mirrorOnly && castsShadow(obj);
-      const reflected=inMirror(obj,mirror);
-      if(!visible && !casts && !reflected) return;
+      const inPane=reflection.visible(obj);
+      if(!visible && !casts && !inPane) return;
       listMaterials(obj,(mat,part)=>{
-        const def=describe(obj,mat,reflections);
+        const def=selectMaterial(obj,mat,reflections,mirror);
         if(!def) return;
         const {kind,data}=def;
-        if(kind===7) {
-          if(!mirror) return;
-          def.params.push(...mirror.previous);
-        }
+        const reflected=inPane && interior(kind);
+        if(!visible && !casts && !reflected) return;
         const item=geometry(obj,part,kind);
         if(item.count<=0) return;
         pack(materials.data,id*words,obj,mat,def);
@@ -210,16 +215,16 @@ export function materialList(device,layout,stats,reflections) {
         }
         if(!visible && !reflected) return;
         prepareBinding(obj,mat,device,scene,camera);
-        item.group=kind===7?mirror.group:maps(mat,def.textures??[]);
-        if(reflected && kind!==7) mirror.items.push(item);
-        if(visible) submit(item,obj,mat,def);
+        item.group=surfaceMaps(mat,def,mirror,maps);
+        item.order=obj.renderOrder;
+        item.pass=passFor(kind,mat);
+        item.variant=opaqueVariant(def,mat);
+        if(reflected) reflection.submit(item,obj);
+        if(visible) submit(item,obj);
       });
     }
     scene.traverseVisible(visit);
-    // The lens hides its own body from the primary camera only.
-    if(mirror?.capture && mirror.tripod && !mirror.tripod.visible) {
-      for(const child of mirror.tripod.children) child.traverseVisible(obj=>visit(obj,true));
-    }
+    reflection.finish(visit);
     materials.flush(id*words);
     instances.flush(first*20);
     optics.flush(4096);

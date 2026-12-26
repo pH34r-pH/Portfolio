@@ -11,13 +11,29 @@ const source = name => readFileSync(new URL(`../site/experimental/src/v2/${name}
 // A by-value Material is 320 bytes. Passing one into a call or keeping a
 // local copy spills registers, which cost more than the shading itself.
 const shaders = ['nativeSurface', 'nativeFinish', 'nativeArchitecture', 'nativeShadow', 'nativeOptics', 'nativeWater', 'nativeParticles',
-  'nativeSky', 'nativeStone'];
+  'nativeSky', 'nativeStone', 'nativeGlazing'];
 for (const name of shaders) {
   const code = source(name);
   assert.ok(!/\w\s*:\s*Material\b/.test(code), name + ' passes a material by value');
   // Reading one field through the index is fine. Loading the record is not.
   assert.ok(!/=\s*materials\[(?:[^[\]]|\[[^\]]*\])*\];/.test(code), name + ' copies a material');
 }
+
+// Mirror materials must stay on the same shading and cutout path as the
+// main eye, including the physical lamp when only the virtual eye moves.
+const shaderBody = (file, name) => {
+  const code = source(file), start = code.indexOf('fn ' + name + '(');
+  assert.ok(start >= 0, name + ' entry is missing');
+  return code.slice(start, code.indexOf('\n}', start));
+};
+const capture = shaderBody('nativeGlazing', 'mirrorCapture');
+assert.match(capture, /solidFinish\(/, 'Reflected materials must use the room finish');
+assert.match(shaderBody('nativeOptics', 'optics_ring'), /ringHit\(/);
+assert.match(shaderBody('nativeWater', 'water_light'), /ringHit\(/);
+const emitter = shaderBody('nativeOptics', 'ringHit');
+assert.match(emitter, /frame\.ring\.xyz/);
+assert.match(emitter, /frame\.studio\.xyz/);
+assert.doesNotMatch(emitter, /frame\.(?:eye|view|vp)\b/, 'The emitter must not follow a reflected camera');
 
 const flags = 1 + 2 + 4 + 131072;
 const describe = (kind = 0, stone = 0) => ({ kind, params: [flags], stone });
