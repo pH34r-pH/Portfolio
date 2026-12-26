@@ -1,5 +1,6 @@
 """Regression coverage for links and landmarks in generated notebook readers."""
 import tempfile
+import re
 import copy
 import shutil
 from compiled_experiment_reference import resolve_reference, render_handoff
@@ -11,14 +12,17 @@ import hashlib
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urljoin
 from unittest.mock import patch
 from bs4 import BeautifulSoup
 from jsonschema import Draft202012Validator, ValidationError
 from publication_contract import check_publication
+from prepare_github_pages import rewrite_urls
 from build_portfolio_bundle import (prepare_reader, publish_notebook, copy_lab_contents, apply_output_descriptions, write_research_catalog,
                                     add_article_contents, article_reading_navigation,
                                     _myst_asset_path, _prepare_article_execution, copy_thebe_assets,
-                                    _source_file_index, _rewrite_myst_article_routes, main as build_bundle)
+                                    _source_file_index, _rewrite_myst_article_routes, _prepare_stylesheet_imports,
+                                    main as build_bundle)
 from digest_bundle import digest_tree
 from finish_portfolio_lab import finish_lab
 import nbformat
@@ -426,6 +430,10 @@ class ReaderPublicationTest(unittest.TestCase):
                      research/'reference', research/'articles', research/'_build/html', theorem):
             path.mkdir(parents=True)
         (portfolio/'site/index.html').write_text('<!doctype html><h1>Portfolio</h1>')
+        assets = portfolio / 'site/assets'
+        assets.mkdir()
+        for name in ('site.css', 'tokens.css', 'material-system.css'):
+            shutil.copyfile(Path(__file__).parents[1] / 'site/assets' / name, assets / name)
         shutil.copytree(Path(__file__).parents[1]/'site/projects', portfolio/'site/projects')
         for name in ('favicon.svg', 'favicon.ico'):
             (portfolio/'site'/name).write_bytes((Path(__file__).parent.parent/'site'/name).read_bytes())
@@ -590,9 +598,48 @@ class ReaderPublicationTest(unittest.TestCase):
     def test_shared_tokens_stay_layered_beneath_portfolio_styles(self):
         assets = Path(__file__).parents[1] / 'site/assets'
         css = (assets / 'site.css').read_text(encoding='utf-8')
-        tokens = css.index("@import url('/assets/tokens.css') layer(tokens);")
-        self.assertLess(tokens, css.index("@import url('/assets/material-system.css');"))
+        tokens = css.index("@import url('./tokens.css') layer(tokens);")
+        self.assertLess(tokens, css.index("@import url('./material-system.css');"))
         self.assertIn('--sp-13: 160px;', (assets / 'tokens.css').read_text(encoding='utf-8'))
+
+    def test_stylesheet_imports_in_local_preview_publication_and_pages(self):
+        imports = re.compile(r"""^@import url\(['"]([^'"]+)['"]\)""", re.MULTILINE)
+        names = ("tokens.css", "material-system.css")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args, _, _, bundle, _ = self._article_bundle_fixture(root)
+            local = root / "Portfolio/site/assets/site.css"
+            original = local.read_bytes()
+            paths = imports.findall(original.decode())
+            with self.subTest(mode="file"):
+                self.assertEqual([urljoin(local.as_uri(), path) for path in paths],
+                                 [local.with_name(name).as_uri() for name in names])
+            self._build_fixture_bundle(args)
+            self.assertEqual(local.read_bytes(), original)
+            css = (bundle / "assets/site.css").read_text(encoding="utf-8")
+            self.assertIn("@import url('/assets/tokens.css') layer(tokens);", css.splitlines())
+            for prefix, content in (("", css), ("/Portfolio", rewrite_urls(css, "/Portfolio"))):
+                expected = [f"{prefix}/assets/{name}" for name in names]
+                for base in ("/assets/site.css", "/research/", "/articles/example/"):
+                    with self.subTest(prefix=prefix, base=base):
+                        self.assertEqual([urljoin(prefix + base, path) for path in imports.findall(content)], expected)
+
+    def test_stylesheet_imports_reject_drift_before_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory)
+            sheet = assets / "site.css"
+            tokens = "@import url('./tokens.css') layer(tokens);\n"
+            material = "@import url('./material-system.css');\n"
+            (assets / "tokens.css").touch()
+            for name, css in (("missing file", tokens + material), ("missing rule", tokens),
+                              ("duplicate rule", tokens + material + material)):
+                with self.subTest(case=name):
+                    if name != "missing file":
+                        (assets / "material-system.css").touch()
+                    sheet.write_bytes(css.encode())
+                    with self.assertRaisesRegex(ValueError, "material-system.css"):
+                        _prepare_stylesheet_imports(assets)
+                    self.assertEqual(sheet.read_bytes(), css.encode())
 
     def test_public_project_boundaries(self):
         site = Path(__file__).parents[1] / "site"
@@ -608,7 +655,12 @@ class ReaderPublicationTest(unittest.TestCase):
         site = Path(__file__).parent.parent/'site'
         for page in site.rglob('*.html'):
             with self.subTest(page=page):
-                self.assertEqual(BeautifulSoup(page.read_text(), 'html.parser').select_one('link[rel="icon"]')['href'], '/favicon.svg')
+                icon = BeautifulSoup(page.read_text(encoding="utf-8"), 'html.parser').select_one('link[rel="icon"]')['href']
+                if page == site / "index.html":
+                    self.assertEqual(urljoin(page.resolve().as_uri(), icon), (site / 'favicon.svg').resolve().as_uri())
+                    self.assertEqual(urljoin('/Portfolio/', icon), '/Portfolio/favicon.svg')
+                else:
+                    self.assertEqual(icon, '/favicon.svg')
         self.assertEqual((site/'favicon.ico').read_bytes()[:4], b'\x00\x00\x01\x00')
         with tempfile.TemporaryDirectory() as directory:
             args, _, _, bundle, _ = self._article_bundle_fixture(Path(directory))
@@ -616,7 +668,7 @@ class ReaderPublicationTest(unittest.TestCase):
             for name in ('favicon.svg', 'favicon.ico'):
                 self.assertEqual((bundle/name).read_bytes(), (site/name).read_bytes())
             for route in ('articles/sample-article', 'notebooks/001_reader'):
-                document = BeautifulSoup((bundle/route/'index.html').read_text(), 'html.parser')
+                document = BeautifulSoup((bundle/route/'index.html').read_text(encoding="utf-8"), 'html.parser')
                 self.assertEqual(document.select_one('link[rel="icon"]')['href'], '/favicon.svg')
 
     def test_article_routes_preserve_accessible_tables_sources_and_assets(self):

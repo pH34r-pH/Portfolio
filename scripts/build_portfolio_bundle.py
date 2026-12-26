@@ -854,12 +854,25 @@ def validate_sources(args: argparse.Namespace) -> None:
         parser.error(f"The exact Research Notes MyST output is incomplete: {exc}")
 
 
+def _prepare_stylesheet_imports(assets: Path) -> None:
+    """Keep the file preview relative. Hosted audits can resolve imports against the document."""
+    path = assets / "site.css"
+    css = path.read_bytes()
+    for name in ("tokens.css", "material-system.css"):
+        source = f"@import url('./{name}')".encode()
+        if css.count(source) != 1 or not (assets / name).is_file():
+            raise ValueError(f"Expected one local stylesheet import and asset for {name}")
+        css = css.replace(source, f"@import url('/assets/{name}')".encode())
+    path.write_bytes(css)
+
+
 def prepare_output(args: argparse.Namespace) -> tuple[Path, Path]:
     if args.output.exists():
         shutil.rmtree(args.output)
     # npm start builds a search index over just the local pages. Publication
     # builds its own after the complete articles and notebooks are available.
     shutil.copytree(args.portfolio / "site", args.output, ignore=shutil.ignore_patterns("pagefind"))
+    _prepare_stylesheet_imports(args.output / "assets")
     publication = args.output / "publication" / "notebooks"
     publication.mkdir(parents=True)
     reader_root = args.output / "notebooks"
