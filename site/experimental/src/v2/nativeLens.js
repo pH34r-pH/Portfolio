@@ -1,3 +1,5 @@
+import { distantPupil } from './cameraOptics.js';
+
 // Each bilinear sample covers a block of adjacent sensor pixels. At the
 // largest aperture, group the five positions on either axis into the
 // centre, +/-1.5 and +/-3.25. Taper the outer blocks to round the disk.
@@ -10,9 +12,12 @@ const points=blocks.flatMap(([x,y,w])=>[[x,y],[-y,x],[-x,-y],[y,-x]].map(([a,b])
 export const lensWGSL=/* wgsl */ `
 const pupil=array<vec4f,20>(${points.join(',\n')});
 
+${distantPupil
+  .replace('float subjectPupil(float z,float lens)', 'fn subjectPupil(z:f32,lens:f32)->f32')
+  .replace('float background =', 'let background =')}
 fn blurRadius(z:f32)->f32 {
   let error=max(0.,abs(1./max(.2,z)-f.focus.x)-.095);
-  return f.focus.y*min(3.8,error*f.focus.z*min(10.,.012*f.output.y));
+  return f.focus.y*min(3.8,error*subjectPupil(z,f.focus.z)*min(10.,.012*f.output.y));
 }
 
 // A point on the focal plane can still see a nearby out-of-focus object

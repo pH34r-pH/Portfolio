@@ -1,5 +1,6 @@
 import { facades, architecture } from './nativeFacades.js';
 import { CITY } from './cityProjection.js';
+import { airSpread } from './shinjukuAir.js';
 import { sourceBalance } from './sourceBalance.js';
 
 // These are live references from createSkyline. Repack on updates so that
@@ -26,6 +27,9 @@ export function districtMaterial(material) {
 
 const heading = CITY.azimuth * Math.PI / 180;
 const atmosphere = /* wgsl */ `
+${airSpread
+  .replace('float airAngle(float metresAway,float extinctionRate)', 'fn airAngle(metresAway:f32,extinctionRate:f32)->f32')
+  .replace('float pathLength =','let pathLength =')}
 const sky_size = vec2f(${CITY.width}, ${CITY.height});
 const sky_origin = vec3f(0, ${CITY.eye}, ${CITY.pane});
 const sky_luma = vec3f(.2126,.7152,.0722);
@@ -329,7 +333,8 @@ fn sky_row(ray:vec3f,rangeM:f32,pixel:f32,dome:bool,w:SkyWeather) -> vec4f {
     let height=24.+seed*55.+124.*pow(seed,10.)+48.*(band-.5);
     let y=ray.y*d+frame.eye.y-sky_origin.y+${CITY.drop}.;
     if (y<0. || y>height) { continue; }
-    let detail=1.-smoothstep(.35,1.,pixel*d*.27);
+    let angleWidth=airAngle(d,w.extinction);
+    let detail=1.-smoothstep(.35,1.,sqrt(pixel*pixel+angleWidth*angleWidth)*d*.27);
     let value=sky_noise(floor(vec2f(x*6.,y*.27)));
     let pane=mix(.5,value,detail);
     let light=mix(.175,smoothstep(.69,.96,value),detail)*(.4+.61*seed);
@@ -359,13 +364,14 @@ fn sky_exhaust(ray:vec3f,d:f32,w:SkyWeather) -> f32 {
   return steam*(.16+.19*w.snow+.075*w.cover);
 }
 
-fn sky_heat(ray:vec3f,w:SkyWeather) -> vec3f {
+fn sky_heat(ray:vec3f,w:SkyWeather,rangeM:f32) -> vec3f {
   let angle=(1.-smoothstep(.036,.17,ray.y))*smoothstep(-.68,-.21,ray.y);
   let heat=w.day*(1.-w.dusk)*(1.-w.cover)*(1.-w.wet)*angle*smoothstep(8.,12.,w.hour)*(1.-smoothstep(14.,17.,w.hour));
   if (heat<.06) { return vec3f(0); }
-  let p=ray.xy*vec2f(86,311)-vec2f(.21*(w.drift.y/.4),2.1*w.time);
+  let p=ray.xy*vec2f(86,311)-vec2f(.14*(w.drift.y/.4),.83*w.time);
   let jitter=vec2f(sky_noise(p),sky_noise(1.56*p+vec2f(42,13)))-vec2f(.5);
-  return normalize(ray+vec3f(jitter*vec2f(.00038,.00125)*heat,0))-ray;
+  let pathHeat=heat*rangeM/(rangeM+260.);
+  return normalize(ray+vec3f(jitter*vec2f(.00038,.00125)*pathHeat,0))-ray;
 }
 
 fn sky_surface(v:Varying,ray:vec3f,rangeM:f32,w:SkyWeather) -> vec3f {
@@ -383,11 +389,13 @@ fn sky_surface(v:Varying,ray:vec3f,rangeM:f32,w:SkyWeather) -> vec3f {
   if (s.z>.5) { sun=sky_streetSun(p,sun,w); }
   if (s.x>=8.) { return sky_fitting(p,n,s,foot,sun,w); }
   let depth=sky_origin.z-p.z;
-  let px=sky_project(p-sky_origin+sky_heat(ray,w)*min(rangeM,800.));
+  let px=sky_project(p-sky_origin+sky_heat(ray,w,rangeM)*rangeM);
+  let angleWidth=airAngle(rangeM,w.extinction);
+  let plateWidth=angleWidth*${CITY.focal};
   // Derive the mip from the continuous pinhole projection before revealing
   // a background sliver or shifting the upper floors by whole window runs.
   let du=dpdx(px); let dv=dpdy(px);
-  let span=max(length(du),length(dv));
+  let span=sqrt(max(dot(du,du),dot(dv,dv))+plateWidth*plateWidth);
   var uv=sky_reveal(px,depth,s.x);
   let border=min(px,sky_size-px);
   var coverage=smoothstep(0.,55.,min(border.x,border.y))*smoothstep(20.,110.,depth);
@@ -399,7 +407,7 @@ fn sky_surface(v:Varying,ray:vec3f,rangeM:f32,w:SkyWeather) -> vec3f {
   if (coverage<1.) {
     if (s.x==2. && s.y>.5) { wall=sky_fitting(p,n,s,foot,sun,w); }
     else if (s.z>.5) { wall=sky_ground(p,s,foot,sun,w); }
-    else { wall=sky_cladding(p,n,s,sun,w); }
+    else { wall=sky_cladding(p,n,s,sun,w,rangeM*angleWidth); }
   }
   if (coverage>0.) {
     var photo=sky_facade(uv,ray,span,s,sun,w);
@@ -408,7 +416,7 @@ fn sky_surface(v:Varying,ray:vec3f,rangeM:f32,w:SkyWeather) -> vec3f {
       let cap=-27.-min(px.x-1290.,198.)*.39+max(0.,px.x-1488.)*.24;
       photo*=.56+.44*smoothstep(cap+2.,cap+7.,px.y);
     }
-    if (w.day<1. || w.dusk>.01) { photo+=sky_beacons(px,du*du+dv*dv,w); }
+    if (w.day<1. || w.dusk>.01) { photo+=sky_beacons(px,du*du+dv*dv+vec2f(plateWidth*plateWidth),w); }
     wall=mix(wall,photo,coverage);
   }
   return wall;

@@ -174,6 +174,8 @@ function recorder(page,errors) {
     if (shading<1 && wantsGPU) assert.ok(data.scene[1]<=data.display[1]*shading+1);
     if (wantsGPU) {
       assert.equal(data.room.shadingBackend,'webgpu');
+      assert.equal(data.room.bakedBounce,true,name+' missing room light bake');
+      assert.equal(data.room.probeScale,phone?3:5,name+' wrong probe visibility tier');
       assert.equal(data.glFrames,0,name+' invoked WebGL during native presentation');
       assert.equal(data.room.samples,await expectedSamples(page),name+' sample count');
       assert.ok(data.room.draws>0 && data.room.casters>0);

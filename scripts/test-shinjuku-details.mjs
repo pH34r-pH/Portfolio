@@ -5,6 +5,9 @@ import { districtGeometry } from '../site/experimental/src/v2/shinjukuGeometry.j
 import { canopyMap, plantAvenue } from '../site/experimental/src/v2/shinjukuPlaza.js';
 import { surfaces } from '../site/experimental/src/v2/shinjukuSurfaces.js';
 import { distanceEffects } from '../site/experimental/src/v2/shinjukuDistance.js';
+import { airSpread, extinction } from '../site/experimental/src/v2/shinjukuAir.js';
+import { WEATHER_PRESETS } from '../site/experimental/src/v2/weatherSystem.js';
+import { skyWGSL } from '../site/experimental/src/v2/nativeSky.js';
 
 // Distinct from the central plate calibration. Rays that leave the original
 // photograph should still meet a building, tree crown or physical walkway.
@@ -92,19 +95,31 @@ for (const level of [0,.25,.5,.75,1]) {
 }
 
 // Vertical field of view sets the angular size of a pixel at the horizon.
-// In the 192-line reflection probe even the nearest representative row
-// covers less than a pixel per floor. The large portrait can resolve it.
+// A large sensor resolves part of the first horizon row even through
+// clear air, while mist and a small reflection probe lose the fine lamps.
+const [law, limit, half] = airSpread.match(/return ([\d.]+)\*pathLength\/\(([\d.]+)\+pathLength\);/);
+assert.ok(skyWGSL.includes(law),'The native and fallback paths must filter the same sky');
+const density = id => extinction(WEATHER_PRESETS.find(p=>p.id===id));
+function angle(distance, weather) {
+  const opticalDepth = distance*density(weather);
+  return Number(limit)*opticalDepth/(Number(half)+opticalDepth);
+}
+assert(angle(120,'clear')*CITY.focal<.5,'Nearest towers retain their facades');
+assert(angle(1500,'clear')*CITY.focal>1.2,'Fine distant details reach a coarser mip');
+assert(angle(120,'rain')>angle(120,'clear'));
 const rows = [...distanceEffects.matchAll(/horizonRow\(viewArc,(\d+)\./g)].map(m=>+m[1]);
-function floorDetail(height,fov,distance) {
+function floorDetail(height,fov,distance,weather='clear') {
   const pitch = 2*Math.tan(fov*Math.PI/360)/height;
-  return 1-smooth(.35,1,distance*pitch*.27);
+  return 1-smooth(.35,1,distance*Math.hypot(pitch,angle(distance,weather))*.27);
 }
 assert.equal(rows.length,4);
 assert(rows.every(d=>floorDetail(192,126,d)===0));
-assert.equal(floorDetail(3840,70,rows[0]),1);
+const sharpest = floorDetail(3840,70,rows[0]);
+assert(sharpest>.15 && sharpest<.7);
+assert(floorDetail(3840,70,rows[0],'fog')<.01);
 assert.equal(floorDetail(3840,70,rows.at(-1)),0);
 const partial = floorDetail(1471,78.74,rows[0]);
-assert(partial>0 && partial<1);
+assert(partial>0 && partial<sharpest);
 
 // Integrate the two filtered lobes, including the finite cutoff, against
 // the flux of the unfiltered lamp. Exercise the broad footprint of the

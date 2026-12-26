@@ -14,6 +14,8 @@ import { mirrorPrograms, mirrorOpticsWGSL } from './nativeMirrorOptics.js';
 import { roomOutput, outputSurface } from './roomGPU.js';
 import { variantPipelines } from './nativeVariants.js';
 import { bounceVolume } from './nativeBounce.js';
+import { resolveVisibility, visibilityData } from './nativeVisibility.js';
+import { deskBounce } from './deskBounce.js';
 import { localReflections } from './nativeReflections.js';
 import { FIXED_LIGHTS } from './reflectionLayout.js';
 import { bounceWGSL, PANE } from './bounceVolume.js';
@@ -33,7 +35,8 @@ function layouts(device) {
   const maps=group([{sampler:{}},{sampler:{}},...Array(7).fill({texture:{}})]);
   const light=group([{texture:{}},{texture:{sampleType:'depth',viewDimension:'2d-array'}},{sampler:{type:'comparison'}},
     {texture:{}},{texture:{}},{texture:{}},...Array(3).fill({texture:{viewDimension:'3d'}}),
-    {texture:{viewDimension:'2d-array'}}]);
+    {texture:{viewDimension:'2d-array'}},
+    ...Array(2).fill({buffer:{type:'read-only-storage'},visibility:GPUShaderStage.FRAGMENT})]);
   return {scene,maps,light,depth:device.createPipelineLayout({bindGroupLayouts:[scene]}),
     full:device.createPipelineLayout({bindGroupLayouts:[scene,maps,light]})};
 }
@@ -127,7 +130,7 @@ function targets(device,layout,size,probe,volume,samples) {
       // A resolve target cannot be present anywhere in the sampled group.
       if(coverage) opaque=bind(device,layout,[light.createView(),...lighting]);
     }
-    return {binding,opaque,depth,light,snapshot,coverage,layers};
+    return {binding,opaque,depth,light,snapshot,coverage,layers,shadow};
   }
   return {fit,release};
 }
@@ -220,19 +223,27 @@ export async function nativeRoom(device,format,options,stats) {
   const params=new URLSearchParams(location.search);
   const lowMemory=options.plan.mobile && navigator.deviceMemory<=4;
   const samples=stats.samples=options.plan.fixed || lowMemory || params.get('msaa')==='1' ? 1 : 4;
-  const [visibility,pipelines,resolve,bounce]=await Promise.all([
+  const [visibility,pipelines,resolve,bounce,data]=await Promise.all([
     localReflections(device),
     programs(device,groups,samples,options.plan.mobile),nativeCamera(device,format,options,samples),bounceVolume(device,options),
+    visibilityData(),
   ]);
   const assets=materialList(device,groups.maps,stats,options.reflections);
   const {officeIBL:ibl,plan}=options;
   const probes=()=>[ibl?.iblDayTex,ibl?.iblNightTex,ibl?.iblGoldenTex].map(assets.view);
-  const target=targets(device,groups.light,plan.shadowSize,probes,[...bounce.views,visibility],samples);
+
   const words=new Float32Array(184);
   const frame=frameState(options,words);
   const mirror=createMirror(device,groups,options,assets.buffers,words,stats);
   const uniform=device.createBuffer({size:words.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const binding=bind(device,groups.scene,[uniform,...assets.buffers].map(buffer=>({buffer})));
+  const [field,deskGI]=await Promise.all([
+    resolveVisibility(device,plan.mobile,bounce.views,data),deskBounce(device,options,uniform,assets.view),
+  ]);
+  stats.bakedBounce=bounce.baked;
+  stats.probeScale=field.scale;
+  const lighting=[...field.views,visibility,{buffer:field.buffer},{buffer:deskGI.buffer}];
+  const target=targets(device,groups.light,plan.shadowSize,probes,lighting,samples);
   const source=options.renderer.domElement;
   return ()=>{
     const surface=outputSurface(device,source,format);
@@ -255,8 +266,9 @@ export async function nativeRoom(device,format,options,stats) {
       const pane=mirror.prepare(camera,info);
       const {solid,glass,casters}=assets.list(options.scene,camera,info.backdrop,pane);
       const encoder=device.createCommandEncoder();
-      bounce.update(encoder,info);
+      if(bounce.update(encoder,info)) field.update(encoder);
       stats.shadowPasses=drawShadows(encoder,pipelines,binding,rt,casters,words,assets.cache);
+      stats.deskBounce=deskGI.update(encoder,rt.shadow,words);
       mirror.draw(encoder,pipelines,rt,pane);
       drawSurfaces(encoder,pipelines,binding,rt,solid,'clear',!glass.length);
       if(glass.length) {

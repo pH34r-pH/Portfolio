@@ -1,6 +1,8 @@
 import { HALL } from './roomGeometrySpec.js';
 import { CITY } from './bounceVolume.js';
 import { reflectionWGSL } from './nativeReflections.js';
+import { deskBounceWGSL } from './deskBounce.js';
+import { surfaceReturnWGSL } from './surfaceReturn.js';
 
 // Linear HDR. Distances are metres. Projection matrices retain Three's
 // clip convention until rasterization, including the three shadow views.
@@ -141,7 +143,7 @@ override lightIndex:u32=0u;
 }
 `;
 
-export const illumination = reflectionWGSL + /* wgsl */ `
+export const illumination = reflectionWGSL + deskBounceWGSL + surfaceReturnWGSL + /* wgsl */ `
 fn windowEdge(p:vec3f,d:vec3f)->f32{
   let t=(p.z+1.81)/max(.0001,-d.z);
   let at=p.xy+d.xy*t;
@@ -262,7 +264,9 @@ fn brdf(l:vec3f,n:vec3f,v:vec3f,albedo:vec3f,f0:vec3f,r:f32)->vec3f {
 }
 // Step off a surface by about half a cell, clear of its own shadow in the
 // volume. Checked against path-traced surfaces in test-room-bounce.mjs.
-var<private> bounceReach:f32=.12;
+// Step just over half a reconstructed cell into the receiving half-space.
+// Keep the coarser fallback's reach if visibility data is unavailable.
+var<private> bounceReach:f32=0.;
 var<private> probeVisibility:f32=1.;
 // How squarely the unmapped surface faces the eye. A normal map must not turn
 // a groove past the silhouette, where every finish becomes a mirror.
@@ -295,8 +299,14 @@ fn lightSurface(p:vec3f,n:vec3f,base:vec3f,r:f32,metal:f32,ao:f32,s:vec3f,polish
     let diffuseLED=led*diffuse*(1.-f0)*.31831*saturate(dot(n,l));
     direct+=mix(led*response,diffuseLED+edge*tube,polished);
   }
-  let soft=bounceAt(p+bounceReach*n);
+  let offset=max(bounceReach,2.2/f32(textureDimensions(bounceGreen).x));
+  let soft=bounceAt(p+n*min(.2,offset));
+  let contact=nearReturn(p,n);
   var fill=bounceFill(soft,n);
+  // The probe already includes the room-scale bounce. Resolve just
+  // the near field, with its own measured occlusion and colour return.
+  fill*=1.-.61*contact.a+.54*contact.rgb;
+  fill=deskIrradiance(p,n,fill);
   for(var i=0;i<8;i++) {
     let a=frame.local[i];
     let delta=a.point.xyz-p;
@@ -315,6 +325,6 @@ fn lightSurface(p:vec3f,n:vec3f,base:vec3f,r:f32,metal:f32,ao:f32,s:vec3f,polish
   if(instrument){env=instrumentRoom(p,d,r);}
   else{env=roomView(soft,p,d,r)*openness(soft);}
   // A crease that hides half the room hides most of its reflections.
-  return direct+ao*(diffuse*fill+ao*probeVisibility*env*f*(1.-.64*r));
+  return direct+ao*(diffuse*fill+ao*probeVisibility*(1.-.68*contact.a)*env*f*(1.-.64*r));
 }
 `;

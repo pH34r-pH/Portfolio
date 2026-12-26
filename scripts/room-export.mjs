@@ -36,12 +36,25 @@ function texels(texture) {
   return maps.get(texture);
 }
 
+// Integrate the diffuse part of the two procedural stains in linear light.
+// On the instrument bases the mean growth band is .29, the remaining
+// filtered noise is centred, and the vessels absorb about 1.3% on average.
+// E[f²] includes the variance so dark pores don't skew the bright fibres.
+const figure = .53 - .19 * .29;
+const stain = .62 * figure + .38 * (figure ** 2 + .023);
+const stainedHardwood = [.060, .007, .004].map((v, i) => .987 * (v + stain * ([.356, .075, .029][i] - v)));
+// The carving uses heart² in rosewood.js, with broader exposed latewood.
+const carvedRosewood = [.061, .008, .004].map((v, i) => v + .385 * ([.388, .082, .022][i] - v));
+
 // Match the pigments of nativeArchitecture.js.
 function dye(material, mean) {
   const { color, map, userData, metalness = 0 } = material;
   const gain = userData.runoff ? 1 : userData.gain ?? map?.userData.gain ?? 1;
   // Polished metal returns most of its light in a lobe, not to the room.
   const tint = color.toArray().map((v) => v * gain * (metalness > 0.5 ? 0.55 : 1));
+  if (userData.mahogany) return times(tint, stainedHardwood);
+  if (userData.rosewood) return times(tint, carvedRosewood);
+  if (userData.slabWear) return times(tint, [.020, .023, .027].map((v, k) => .72 + .28 * v / Math.max(mean[k], 1e-5)));
   if (userData.loopPile) return [0.97, 1, 1.09].map((v, k) => (v * luminance(times(tint, mean))) / mean[k]);
   return map?.userData.reflectiveFinish ? times(tint, [1.04, 0.91, 0.77]) : tint;
 }

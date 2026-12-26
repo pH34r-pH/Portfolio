@@ -113,6 +113,9 @@ async function gpuSamples(samples) {
 // foreground and green is uniform to detect changes to total light.
 async function lensProfiles() {
   const {lensWGSL}=await import('/experimental/src/v2/nativeLens.js');
+  const {CAMERA_PROFILES}=await import('/experimental/src/sim/cameraProfiles.js');
+  const lenses=Object.values(CAMERA_PROFILES).map(({lens})=>lens.dof);
+  const count=120+lenses.length;
   const device=await (await navigator.gpu.requestAdapter()).requestDevice();
   const module=device.createShaderModule({code:`
     struct Lens {focus:vec4f, focal:vec4f, output:vec4f}
@@ -121,7 +124,7 @@ async function lensProfiles() {
     fn metres(p:vec2f)->f32 {return select(3.,.5,dot(axis,p)<0.);}
     fn read(p:vec2f)->vec3f {return vec3f(select(0.,1.,metres(p)<1.),.4,0.);}
     ${lensWGSL}
-    @group(0) @binding(0) var<storage,read_write> samples:array<vec2f,120>;
+    @group(0) @binding(0) var<storage,read_write> samples:array<vec2f,${count}>;
     @compute @workgroup_size(10)
     fn edge(@builtin(global_invocation_id) id:vec3u) {
       let row=id.x/10u;
@@ -135,9 +138,18 @@ async function lensProfiles() {
       f.focal.w=f32((row/3u)%2u);
       f.output.y=1080.;
       samples[id.x]=defocus(read(p),p,z,blurRadius(z)).rg;
+      // Re-run the same facade at each camera profile's actual aperture
+      // calibration, first from the desk, then focused outside the room.
+      if(id.x<${lenses.length}u){
+        let profile=array<f32,${lenses.length}>(${lenses.join(',')});
+        f.focus=vec4f(1./1.92,.38,profile[id.x],0.);
+        let desk=blurRadius(200.);
+        f.focus.x=1./38.;
+        samples[id.x+120u]=vec2f(desk,blurRadius(200.));
+      }
     }`});
   const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'edge'}});
-  const size=120*8;
+  const size=count*8;
   const out=device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
   const copy=device.createBuffer({size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
   const encoder=device.createCommandEncoder();
@@ -157,6 +169,11 @@ async function lensProfiles() {
 }
 
 function checkLens(data) {
+  assert(data.length>240);
+  for(let i=240;i<data.length;i+=2){
+    assert(data[i]>.60 && data[i]<1.1,'Desk focus should soften the skyline without miniature blur');
+    assert.equal(data[i+1],0,'Street view should recover optical focus');
+  }
   for(let row=0;row<12;row++){
     const strip=data.slice(row*20,row*20+20);
     assert(strip.every((v,i)=>i%2===0 || Math.abs(v-.4)<1e-5),'Constant light must remain uniform');

@@ -4,16 +4,22 @@ export const cladding = /* glsl */ `
 // Derivatives are taken on the continuous facade, before choosing a run
 // of windows. Otherwise one pixel that straddles the join samples a mip
 // containing half of Tokyo.
-vec3 bayPhoto(vec2 pixel, vec2 grid, vec2 pitch) {
+vec2 broaden(vec2 gradient, vec2 spread) {
+  float norm = max(1.e-12,dot(gradient,gradient));
+  vec2 width = gradient*spread;
+  return gradient*sqrt(1.+dot(width,width)/(norm*norm));
+}
+
+vec3 bayPhoto(vec2 pixel, vec2 grid, vec2 pitch, vec2 spread) {
   vec2 scale = pitch / vec2(SIZE.x,-SIZE.y);
   return textureGrad(uPlateDay,vec2(pixel.x/SIZE.x,1.-pixel.y/SIZE.y),
-                     scale*dFdx(grid),scale*dFdy(grid)).rgb;
+                     scale*broaden(dFdx(grid),spread),scale*broaden(dFdy(grid),spread)).rgb;
 }
 
 // Rectify the two neighbouring elevations independently. Bay spacing is a
 // rational function of column number under perspective. The rise in floor
 // pitch across the image and the small vertical lean are both measurable.
-vec3 panelPhoto(vec2 grid, float seed, float atEye, bool stone) {
+vec3 panelPhoto(vec2 grid, float seed, float atEye, bool stone, vec2 spread) {
   vec2 tile = floor(grid/vec2(stone ? 5. : 8., 4.));
   float run = airNoise(tile + floor(seed*129.));
   // Preserve the donor's broad vertical lighting gradient. Select a
@@ -28,20 +34,20 @@ vec3 panelPhoto(vec2 grid, float seed, float atEye, bool stone) {
     float pitch = 29.32 - .0146*(1517.-x);
     float y = 707.65 + pitch*row;
     x -= .011*(y-650.);
-    return bayPhoto(vec2(x,y),grid,vec2(16.76+.021*(x-1221.),pitch));
+    return bayPhoto(vec2(x,y),grid,vec2(16.76+.021*(x-1221.),pitch),spread);
   }
   float i = mod(grid.x,8.) + 1. + floor(26.99*run);
   float x = 518.4 + 3.96*i/(1.-.00485*i);
   float pitch = 22.46 - .0201*(694.-x);
   float y = 707.8 - .018*(x-524.) + pitch*row - .006*row*row;
   x -= .0056*(y-650.);
-  return bayPhoto(vec2(x,y),grid,vec2(3.96+.010*(x-518.),pitch));
+  return bayPhoto(vec2(x,y),grid,vec2(3.96+.010*(x-518.),pitch),spread);
 }
 
 // The plate cuts through a white spandrel on Island Tower. Measured over
 // 25 floors, its ribbon centres at the left edge are 708.45 + 47.137*n
 // - .02424*n*n pixels. Invert at the edge, then continue in metres.
-vec3 islandPhoto(vec3 world, out vec2 grid) {
+vec3 islandPhoto(vec3 world, out vec2 grid, vec2 spread) {
   float x = CENTER.x + 1444.52*world.x/max(.1,EYE.z-world.z);
   float across = dot(world.xz-vec2(-87.753,-125.59),vec2(.98067,-.19565));
   float row = (1.044-world.y)/4.039;
@@ -52,14 +58,14 @@ vec3 islandPhoto(vec3 world, out vec2 grid) {
   if (x>44.) {
     vec2 px = CENTER + vec2(world.x,EYE.y-world.y)*1444.52/(EYE.z-world.z);
     px.y = abs(px.y);
-    return bayPhoto(px,grid,vec2(22.,43.));
+    return bayPhoto(px,grid,vec2(22.,43.),spread);
   }
   float sx = 1. + 39.*abs(fract(across/6.1+.5)*2.-1.);
   float n = floor(row+.5);
   if (n < -9.) row += 6.*ceil((-9.-n)/6.);
   if (n > 14.) row -= 4.*ceil((n-14.)/4.);
   float sy = 708.45+.0154*sx+(47.137-.02324*sx)*row-.02424*row*row;
-  vec3 photo = bayPhoto(vec2(sx,sy),grid,vec2(22.,47.));
+  vec3 photo = bayPhoto(vec2(sx,sy),grid,vec2(22.,47.),spread);
   return photo*(1.-.78*smoothstep(13.,20.,n));
 }
 
@@ -76,7 +82,7 @@ vec3 paneReflection(vec3 ray, vec3 normal, float seed, float glassSeed, float fo
   return textureLod(uPlateDay,vec2(uv.x,1.-uv.y),blur).rgb;
 }
 
-vec3 cladding(vec3 world, vec3 normal, float sun) {
+vec3 cladding(vec3 world, vec3 normal, float sun, float spread) {
   float seed = vSurface.y;
   bool island = vSurface.x==5.;
   // The two faces immediately alongside the window. Align the corner
@@ -103,13 +109,17 @@ vec3 cladding(vec3 world, vec3 normal, float sun) {
     atEye = (top-.85)/height;
     grid = vec2(x/(east ? 59.797/56. : 2.646),(below-.85)/height);
   }
+  vec2 pitch = island ? vec2(1.76,4.039) : vec2(bay,height);
+  if (east || west) pitch.x = east ? 59.797/56. : 2.646;
+  vec2 cellSpread = spread/pitch;
   vec3 photo = vec3(.0);
-  if (island) photo = islandPhoto(world,grid);
-  else photo = panelPhoto(grid,seed,atEye,stone);
+  if (island) photo = islandPhoto(world,grid,cellSpread);
+  else photo = panelPhoto(grid,seed,atEye,stone,cellSpread);
 
   // Match the recessed openings in the donor, including the shadow
   // beneath the lintel. Fade all sub-pixel profiles towards area coverage.
-  vec2 w = max(fwidth(grid),.001);
+  vec2 pixel = max(fwidth(grid),.001);
+  vec2 w = sqrt(pixel*pixel+cellSpread*cellSpread);
   vec2 cell = fract(grid)-.5;
   vec2 bounds = island ? vec2(.48,.202) : stone ? vec2(.257,.285) : vec2(.415,.32);
   vec2 mask = 1.-smoothstep(bounds-w*.55,bounds+w*.55,abs(cell));
@@ -172,7 +182,7 @@ vec3 cladding(vec3 world, vec3 normal, float sun) {
   vec3 lamps = vec3(0.);
   if (daylight<1.) {
     float aperture = glass*(.24+.44*blinds)*(.78+.4*pane)*(1.-.47*down);
-    lamps = officeLight(suite,aperture)+body*vec3(.018,.026,.047);
+    lamps = officeLight(suite,aperture,w*vec2(stone ? .5 : .25,1.))+body*vec3(.018,.026,.047);
   }
   return mix(day,sunset,uTwilight)*max(daylight,.37*uTwilight)+lamps*(1.-daylight)*(1.-daylight);
 }

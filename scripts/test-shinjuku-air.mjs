@@ -15,6 +15,8 @@ const through = (preset, metres) => Math.exp(-extinction(climate[preset]) * metr
 for (const { id } of WEATHER_PRESETS) {
   assert(1 > through(id, 120) && through(id, 120) > through(id, 1000), id);
 }
+assert(through('clear', 120) > .968,'Clear air preserves nearby contrast');
+assert(through('clear', 500) < .92,'Half-kilometre facades lose contrast in clear air');
 assert(through('clear', 3600) > .45);
 assert(through('fog', 120) > .4 && through('fog', 1000) < .02);
 assert(through('cloud', 1000) > through('rain', 1000));

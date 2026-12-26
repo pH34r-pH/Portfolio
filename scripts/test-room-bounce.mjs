@@ -5,22 +5,41 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import {
   BOUNCE_BYTES, BOUNCE_FLOATS, BOUNCE_GRID, BOUNCE_MIN, BOUNCE_SIZE, BOUNCE_SOURCES, CITY, PANE,
-  bounceIrradiance, bouncePowers,
+  BOUNCE_SUN, bounceIrradiance, bouncePowers, bounceSunWeights,
 } from '../site/experimental/src/v2/bounceVolume.js';
 import {
-  HALL, LAMP, REFLECTANCE, SCAN_GAIN, SUN_SAMPLES, hallCorners, luminance, rectangleFormFactor, solarDirection,
+  HALL, LAMP, REFLECTANCE, SCAN_GAIN, hallCorners, luminance, rectangleFormFactor, solarDirection,
 } from '../site/experimental/src/v2/roomGeometrySpec.js';
-import { LEVEL } from '../site/experimental/src/v2/nativeBounce.js';
+import { LEVEL, compactPowers } from '../site/experimental/src/v2/nativeBounce.js';
 import { SUN_SHADOW, shadowTaps, shadowWGSL } from '../site/experimental/src/v2/nativeShadow.js';
 import { LOCAL_TONE, toneStrength } from '../site/experimental/src/v2/nativeTone.js';
 import { inspectionGain } from '../site/experimental/src/v2/nativeCamera.js';
 import { METER_LAW } from '../site/experimental/src/v2/cameraMeter.js';
 import { sourceBalance } from '../site/experimental/src/v2/sourceBalance.js';
-import { levels } from './bake-room-bounce.mjs';
+import { exportRoom, levels, sceneOf } from './bake-room-bounce.mjs';
+import { flatten } from './room-export.mjs';
 import { FITTING_KIND, PANE_KIND, SOURCES, buildTree, createTracer, traceProbe, traceSurface } from './room-tracer.mjs';
 
 const near = (a, b, tolerance, message) => assert.ok(Math.abs(a - b) <= tolerance, `${message}: ${a} against ${b}`);
 const source = (name) => readFileSync(new URL('../site/experimental/src/v2/' + name, import.meta.url), 'utf8');
+
+// Procedural stain has no colour texture in the scene. Verify its presence
+// on the actual exported triangles, including instance and vertex tints.
+function exportedPigment(finish, tint, shade) {
+  const material = new THREE.MeshPhysicalMaterial({vertexColors:true});
+  material.color.setRGB(...tint);
+  material.userData[finish] = true;
+  const geometry = new THREE.PlaneGeometry();
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(Array(12).fill(shade),3));
+  return flatten([new THREE.Mesh(geometry,material)]).out.albedo.slice(0,3);
+}
+for (const finish of ['rosewood', 'mahogany']) {
+  const albedo = exportedPigment(finish,[1,1,1],1);
+  assert.ok(albedo[0]>4*albedo[1] && albedo[1]>albedo[2]);
+  assert.ok(luminance(albedo)>.04 && luminance(albedo)<.09);
+  const dark = exportedPigment(finish,[.135,.31,.42],.5);
+  near(dark[0],albedo[0]*.135*.5,1e-8,'Preserve glazing and recesses');
+}
 
 // ---------------------------------------------------------------------------
 // The tracer, against cases with exact answers
@@ -105,24 +124,49 @@ function powersAt(hour, day) {
     lamp: { color: [1, .46, .16], intensity: rig.lamp } });
 }
 const noon = powersAt(13, 1), night = powersAt(20, 0);
-near(noon.slice(1, 1 + SUN_SAMPLES.length).reduce((sum, [red]) => sum + red, 0), sourceBalance(1, 0, 0).sun, 1e-9, 'The sun is shared out once');
-assert.ok(night.slice(1, 5).flat().every((v) => v === 0), 'No sun at night');
+near(noon.slice(1, 1 + BOUNCE_SUN.length).reduce((sum, [red]) => sum + red, 0), sourceBalance(1, 0, 0).sun, 1e-9, 'The sun is shared out once');
+assert.ok(night.slice(1, 1 + BOUNCE_SUN.length).flat().every((v) => v === 0), 'No sun at night');
+assert.equal(BOUNCE_SUN.length,30);
+for (const [i, { hour, direction }] of BOUNCE_SUN.entries()) {
+  near(bounceSunWeights(direction)[i], 1, 1e-9, 'Exact sun angles, including descending arc');
+  const weights = bounceSunWeights(solarDirection(hour + .25));
+  near(weights[i] + (weights[i + 1] || 0), 1, 1e-9, 'Only the two adjacent suns contribute');
+  if (i + 1 < weights.length) near(weights[i], .5, .035, 'Quarter-hour blend');
+}
+const sector = (hour, name) => powersAt(hour, 1)[BOUNCE_SOURCES.indexOf(name)][0];
+assert.ok(sector(8, 'skyLeft') > sector(8, 'skyRight'));
+assert.ok(sector(17, 'skyLeft') < sector(17, 'skyRight'));
+const packed = compactPowers(powersAt(11.25, 1));
+assert.equal(packed.length, 9 * 4);
+compactPowers(night, packed);
+const restored = Array.from({length:SOURCES}, () => [0,0,0]);
+for (let i=0; i<packed.length && packed[i+3]>=0; i+=4) restored[packed[i+3]] = [...packed.slice(i,i+3)];
+assert.deepEqual(restored.flat(), night.flat().map(Math.fround), 'Unused solar slots are removed at night');
 assert.deepEqual(night[BOUNCE_SOURCES.indexOf('hall')].map((v) => +v.toFixed(6)), [...PANE]);
 assert.ok(luminance(night[0]) > 0 && luminance(night[0]) < .05 && luminance(CITY) < .1 * luminance(PANE) * 2, 'The city only glows');
 
 // Path-traced reference values for the furnished room, from traceSurface()
-// with 24,000 rays: [point, normal, noon, night] as exitance over pi.
+// with 65,536 rays: [point, normal, noon, night] as exitance over pi.
 const reference = {
-  'carpet, centre': [[.35, .004, .35], up, .0346, .0313],
-  'carpet by the pane': [[1.5, .004, .19], up, .063, .0919],
-  'rear wall': [[.2, 1.4, 1.822], [0, 0, -1], .1313, .0264],
-  'left wall': [[-1.822, 1.4, .4], [1, 0, 0], .1037, .0257],
-  worktop: [[0, .4215, -.7], up, .1205, .0241],
-  'drawer fronts': [[.53, .28, -.18], [0, 0, 1], .0293, .0177],
-  'bookcase side': [[1.66, 1.2, -.552], [0, 0, 1], .0308, .0692],
-  kotatsu: [[.72, .405, 1.12], up, .0442, .0246],
-  ceiling: [[0, 2.94, 0], [0, -1, 0], .0907, .0197],
+  'carpet, centre': [[.35, .004, .35], up, .04861, .03192],
+  'carpet by the pane': [[1.5, .004, .19], up, .06071, .09366],
+  'rear wall': [[.2, 1.4, 1.822], [0, 0, -1], .13040, .02877],
+  'left wall': [[-1.822, 1.4, .4], [1, 0, 0], .10981, .02714],
+  worktop: [[0, .4215, -.7], up, .11848, .02707],
+  'drawer fronts': [[.53, .28, -.18], [0, 0, 1], .03620, .01825],
+  'bookcase side': [[1.66, 1.2, -.552], [0, 0, 1], .02946, .06898],
+  kotatsu: [[.72, .405, 1.12], up, .04226, .02581],
+  ceiling: [[0, 2.94, 0], [0, -1, 0], .09154, .02112],
 };
+if (process.argv.includes('--trace-reference')) {
+  const tracer = createTracer(sceneOf(await exportRoom()));
+  for (const [name, [p, n]] of Object.entries(reference)) {
+    const paths = traceSurface(tracer,p,n,65536,42);
+    const exitance = powers => luminance([0,1,2].map(c =>
+      powers.reduce((total,v,i) => total + paths[3*i+c] * v[c],0)));
+    console.log(name,exitance(noon).toFixed(5),exitance(night).toFixed(5));
+  }
+}
 for (const [name, [point, n, day, dark]] of Object.entries(reference)) {
   const stops = [light(point, n, noon) / day, light(point, n, night) / dark].map(Math.log2);
   assert.ok(stops.every((e) => Math.abs(e) < .75), `${name} is ${stops.map((e) => e.toFixed(2))} stops from the reference`);

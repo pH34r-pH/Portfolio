@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { exportRoom, sceneOf } from './bake-room-bounce.mjs';
 import { bakeSpill } from './lantern-spill.mjs';
 import { createCaster, createTracer, SOURCES } from './room-tracer.mjs';
-import { bouncePowers } from '../site/experimental/src/v2/bounceVolume.js';
+import { BOUNCE_SUN, bouncePowers } from '../site/experimental/src/v2/bounceVolume.js';
 import { solarDirection } from '../site/experimental/src/v2/roomGeometrySpec.js';
 import { sourceBalance } from '../site/experimental/src/v2/sourceBalance.js';
 import {
@@ -37,7 +37,13 @@ function storeRadiance(data,layer,i,total,samples,depth) {
 }
 
 function capture(scene,data,origin,station,strata) {
-  const tracer=createTracer(scene),cast=createCaster(scene.tree);
+  // Only cast shadow rays for solar nodes used in one of the three looks.
+  // Preserve the source index so stored radiance uses the same power table.
+  const active=[];
+  BOUNCE_SUN.forEach((sun,i)=>{
+    if(looks.some(rgb=>rgb[3*(i+1)]>0)) active[i]=sun;
+  });
+  const tracer=createTracer(scene,active),cast=createCaster(scene.tree);
   const total=new Float64Array(3*SOURCES);
   for(let i=0;i<W*H;i++){
     const x=i%W,y=Math.floor(i/W);

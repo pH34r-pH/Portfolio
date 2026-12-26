@@ -1,11 +1,19 @@
 // Path tracer behind bake-room-bounce.mjs. Plain JavaScript over a triangle
 // soup, so the bake needs neither Blender nor a particular GPU. The seed of
 // each probe is fixed, so the result does not depend on the worker count.
-import { LAMP, WINDOW, SUN_SAMPLES } from '../site/experimental/src/v2/roomGeometrySpec.js';
+import { LAMP, WINDOW } from '../site/experimental/src/v2/roomGeometrySpec.js';
+import { BOUNCE_SOURCES, BOUNCE_SUN } from '../site/experimental/src/v2/bounceVolume.js';
 
 const LEAF = 4, BINS = 12, EPSILON = 2e-4;
-export const SOURCES = 4 + SUN_SAMPLES.length;
-const SKY = 0, SUN = 1, LAMP_ID = SUN + SUN_SAMPLES.length, HALL = LAMP_ID + 1, TRIM = HALL + 1;
+export const SOURCES = BOUNCE_SOURCES.length;
+const SKY = 0, SUN = 1, LAMP_ID = SUN + BOUNCE_SUN.length, HALL = LAMP_ID + 1, TRIM = HALL + 1;
+const LEFT = BOUNCE_SOURCES.indexOf('skyLeft'), RIGHT = BOUNCE_SOURCES.indexOf('skyRight');
+const CITY = BOUNCE_SOURCES.indexOf('city');
+function skySector([x, y]) {
+  if (y <= 0) return CITY;
+  if (y >= .52) return SKY;
+  return x < 0 ? LEFT : RIGHT;
+}
 export const PANE_KIND = 1, FITTING_KIND = 2;
 
 // ---------------------------------------------------------------------------
@@ -244,7 +252,7 @@ function scatter(n, random) {
   ];
 }
 
-export function createTracer({ tree, albedo, emission, kind }, sunSamples = SUN_SAMPLES, localLight = null) {
+export function createTracer({ tree, albedo, emission, kind }, sunSamples = BOUNCE_SUN, localLight = null) {
   const cast = createCaster(tree), random = createRandom();
   const { triangles, order } = tree;
   const throughput = [1, 1, 1];
@@ -292,7 +300,7 @@ export function createTracer({ tree, albedo, emission, kind }, sunSamples = SUN_
     for (let depth = 0; depth < 7; depth++) {
       const { slot, distance } = cast(p, d);
       if (slot < 0) {
-        if (throughWindow(p, d)) deposit(sum, SKY, 1, skyRadiance(d[1]));
+        if (throughWindow(p, d)) deposit(sum, skySector(d), 1, skyRadiance(d[1]));
         break;
       }
       const { n, behind } = surface(slot, d), i = order[slot];

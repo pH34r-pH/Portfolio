@@ -53,7 +53,19 @@ const aperturePoints = Array.from({ length: 12 }, (_, i) => {
   return `vec3(${(r * Math.cos(phase)).toFixed(9)}, ${(r * Math.sin(phase)).toFixed(9)}, ${r})`;
 });
 
+// Phone profiles tune the small, near-field blur disk to keep tactile
+// details readable. Outside the room, let the pupil open gradually into
+// its background calibration. The signed optical power still determines
+// whether there is any defocus. A lens with a zero aperture stays sharp.
+export const distantPupil = /* glsl */ `
+float subjectPupil(float z,float lens) {
+  float background = min(3.*lens,.38+.5*lens);
+  return mix(lens,background,smoothstep(5.,22.,z));
+}
+`;
+
 export const opticsGLSL = /* glsl */ `
+${distantPupil}
 uniform float uFocusDist;
 uniform float uAperture;
 uniform float uLensCA;       // corner lateral colour displacement, output pixels
@@ -81,7 +93,7 @@ vec3 lateralColor(vec3 col, vec2 uv, vec2 centered, vec2 centerRB) {
 // radius is expressed in output pixels.
 float defocusRadius(float z) {
   float powerError = abs(1. / max(z, .2) - 1. / uFocusDist);
-  float radius = max(0., powerError - .095) * uLensDof * uAperture * min(10., .012 * uRaster.y);
+  float radius = max(0., powerError - .095) * subjectPupil(z,uLensDof) * uAperture * min(10., .012 * uRaster.y);
   return min(radius, 3.8 * uAperture);
 }
 

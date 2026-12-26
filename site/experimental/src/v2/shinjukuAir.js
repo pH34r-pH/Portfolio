@@ -45,12 +45,25 @@ export function cloudTransmission(wx, sunDir, time, world) {
 
 // Extinction per metre. The same base optical depth is used for moving
 // objects and the city. Local scud and squalls add to it along the ray.
+export const DRY_AIR = .000176;
 export function extinction(wx) {
   const mist = Math.max(0, wx.fogDensity - .15);
-  return .000092 + .00024 * wx.cloudCover + .0068 * mist ** 2 + .00085 * wx.rain + .00111 * wx.snow;
+  return DRY_AIR + .00024 * wx.cloudCover + .0068 * mist ** 2 + .00085 * wx.rain + .00111 * wx.snow;
 }
 
+// Angular footprint in radians, independent of the render target. The
+// near blocks retain their fine glazing. Over long or humid paths, the
+// aerial veil removes contrast and this bounded spread loses fine lines
+// first. Combine variances with the camera footprint before sampling.
+export const airSpread = /* glsl */ `
+float airAngle(float metresAway,float extinctionRate) {
+  float pathLength = metresAway*extinctionRate;
+  return .0018*pathLength/(.175+pathLength);
+}
+`;
+
 const deck = /* glsl */ `
+${airSpread}
 uniform float uExtinction;
 uniform float uDistantRain, uFront;
 uniform vec3 uStrike;
@@ -86,12 +99,15 @@ float cloudSun(vec3 world) {
 
 // Heat shimmer is strongest in a shallow layer over the roofs and streets.
 // Keep it under a pixel at desk focal lengths, zero on a cold wet horizon.
-vec3 heatRay(vec3 ray) {
+vec3 heatRay(vec3 ray, float rangeM) {
   float heat = uDay*(1.-uTwilight)*(1.-uCover)*(1.-uWet);
   float angle = (1.-smoothstep(.036,.17,ray.y))*smoothstep(-.68,-.21,ray.y);
   heat *= angle*smoothstep(8.,12.,uHour)*(1.-smoothstep(14.,17.,uHour));
   if (heat < .06) return ray;
-  vec2 p = vec2(ray.x,ray.y)*vec2(86.,311.) - vec2(.21*uWindTravel,2.1*uTime);
+  // A short sight line traverses fewer rising thermal cells. Extend the
+  // angular distortion to the horizon without exceeding the distant cap.
+  heat *= rangeM/(rangeM+260.);
+  vec2 p = vec2(ray.x,ray.y)*vec2(86.,311.) - vec2(.14*uWindTravel,.83*uTime);
   vec2 jitter = vec2(airNoise(p),airNoise(1.56*p+vec2(42.,13.))) - .5;
   return normalize(ray + vec3(jitter * vec2(.00038,.00125) * heat,0.));
 }

@@ -284,7 +284,7 @@ async function bootstrap() {
   // 4. Subtle Ambient Hemisphere Fill (dark charcoal carpet bounce + sky/office ceiling)
   const hemiLight = new THREE.HemisphereLight(0x6e85a8, 0x12141a, 0.42);
   scene.add(hemiLight);
-  const roomGPU=createRoomGPU({renderer,scene,desk,office,officeIBL,feed,post,plan,sun:sunLight,lamp:deskLamp,
+  const roomGPU=createRoomGPU({renderer,scene,desk,office,officeIBL,cloth,hero,feed,post,plan,sun:sunLight,lamp:deskLamp,
     reflections:{sky:city.sky.material.uniforms,slate:textures.slate.map},
     roots:[desk.group,office.room,acousticProps.group,tripod.group,hero.group,cloth.group]});
   const botanicalDetail = createBotanicalDetail(scene, textures, sunLight, deskLamp, renderer, isMobileGPU);
