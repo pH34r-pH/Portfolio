@@ -590,8 +590,8 @@ class ReaderPublicationTest(unittest.TestCase):
     def test_shared_tokens_stay_layered_beneath_portfolio_styles(self):
         assets = Path(__file__).parents[1] / 'site/assets'
         css = (assets / 'site.css').read_text(encoding='utf-8')
-        tokens = css.index("@import url('./tokens.css') layer(tokens);")
-        self.assertLess(tokens, css.index("@import url('./material-system.css');"))
+        tokens = css.index("@import url('/assets/tokens.css') layer(tokens);")
+        self.assertLess(tokens, css.index("@import url('/assets/material-system.css');"))
         self.assertIn('--sp-13: 160px;', (assets / 'tokens.css').read_text(encoding='utf-8'))
 
     def test_public_project_boundaries(self):

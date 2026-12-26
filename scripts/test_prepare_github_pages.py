@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import re
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import urljoin
 
 from prepare_github_pages import (
     normalized_base_path,
@@ -18,6 +20,20 @@ from prepare_github_pages import (
 
 
 class GitHubPagesPreparationTests(unittest.TestCase):
+    def test_stylesheet_imports_resolve_from_both_page_and_stylesheet(self) -> None:
+        assets = Path(__file__).resolve().parents[1] / "site" / "assets"
+        css = (assets / "site.css").read_text(encoding="utf-8")
+        for prefix, content in (("", css), ("/Portfolio", rewrite_urls(css, "/Portfolio"))):
+            imports = re.findall(r"^@import url\(['\"]([^'\"]+)['\"]\)", content, re.MULTILINE)
+            for name in ("tokens.css", "material-system.css"):
+                with self.subTest(prefix=prefix, file=name):
+                    self.assertTrue((assets / name).is_file())
+                    expected = f"{prefix}/assets/{name}"
+                    # Browsers resolve against the sheet. Audit tools can use the document.
+                    for base in ("/assets/site.css", "/research/", "/articles/example/"):
+                        loaded = [urljoin(prefix + base, path) for path in imports]
+                        self.assertEqual(loaded.count(expected), 1, (base, loaded))
+
     def test_normalizes_repository_path_and_rejects_extra_segments(self) -> None:
         self.assertEqual(normalized_base_path("/Portfolio/"), "/Portfolio")
         with self.assertRaisesRegex(ValueError, "exactly one path segment"):
