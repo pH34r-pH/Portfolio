@@ -24,3 +24,4 @@ jobs:
           python -m pip install --disable-pip-version-check --only-binary=:all: PyYAML==6.0.3
           python -I scripts/publication_policy.py --check
           python -I -m unittest discover -s scripts -p test_publication_handoff.py -v
+          python -I -m unittest discover -s scripts -p test_verify_browser_evidence.py -v
