@@ -13,7 +13,25 @@ near(pressureAngle(966.13611),-Math.PI/2);
 near(pressureAngle(900),pressureAngle(940));
 near(pressureAngle(1100),pressureAngle(1060));
 
-const cradle = createCradle({wood:{map:null,normalMap:null,roughnessMap:null}});
+// A constant cut per triangle lets the solid grain wrap the routed edges.
+// The base, saddle and companion instrument must all use different stock.
+function cuts(group) {
+  const {material,geometry} = group.getObjectByName('Mahogany instrument cradle / mahogany');
+  assert.ok(material.userData.mahogany);
+  assert.equal(material.map,null);
+  const {uv} = geometry.attributes, boards = new Map();
+  for (let i = 0; i < geometry.index.count; ++i) {
+    const j = geometry.index.getX(i), board = uv.getX(j), seed = uv.getY(j);
+    assert.ok(Number.isFinite(seed));
+    assert.equal(boards.get(board) ?? seed,seed);
+    if (i%3) assert.equal(uv.getX(geometry.index.getX(i-1)),board);
+    boards.set(board,seed);
+  }
+  assert.deepEqual([...boards.keys()].sort(),[0,1]);
+  return [...boards.values()];
+}
+const cradle = createCradle();
+assert.equal(new Set([...cuts(cradle),...cuts(createCradle(false))]).size,4);
 const bounds = new THREE.Box3().setFromObject(cradle,true);
 near(bounds.min.y, -MOUNT.axisHeight);
 near(bounds.max.x, MOUNT.halfWidth);

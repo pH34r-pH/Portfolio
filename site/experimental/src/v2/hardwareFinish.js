@@ -14,6 +14,7 @@ function tile(size, sample) {
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.generateMipmaps = true;
+  map.userData.mipmappedFinish = true;
   map.needsUpdate = true;
   return map;
 }

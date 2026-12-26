@@ -131,6 +131,8 @@ export function makeBoat(textures) {
     }
   }
   boat.add(leaves);
+  // The tray casts for the sub-millimetre inlay, including the side rails.
+  for (const detail of boat.children) detail.receiveShadow = true;
   boat.add(makeSocket());
   return boat;
 }

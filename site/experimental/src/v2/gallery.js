@@ -4,6 +4,7 @@ import { createBeveledBox } from './geoUtils.js';
 function box(parent, dimensions, position, material, radius = 0.002) {
   const part = new THREE.Mesh(createBeveledBox(...dimensions, radius, 2), material);
   part.position.set(...position);
+  part.castShadow = !material.transparent;
   part.receiveShadow = true;
   parent.add(part);
   return part;
@@ -16,7 +17,9 @@ function print(parent, width, height, depth, map) {
     new THREE.PlaneGeometry(width, height),
     new THREE.MeshStandardMaterial({ map, roughness: 0.87 })
   );
+  // The backing already casts for the paper mounted flush against it.
   surface.position.z = depth;
+  surface.receiveShadow = true;
   parent.add(surface);
   return surface;
 }

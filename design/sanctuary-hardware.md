@@ -10,6 +10,28 @@ The desk uses the centre spout on a recirculating loop. It omits the pair of mix
 
 Run `node scripts/test-weir-joinery.mjs` to check the actual mesh against the drawing and test clearances at the seal, lid, slot, mount and rim. The stream starts at the centre of the outlet and follows the 45° tangent.
 
+## Instrument bases and room finishes
+
+The clock and barometer follow the [Weems & Plath 101B base](https://www.weems-plath.com/Wood-Clock-Base_2.html). The manufacturer describes hardwood with a mahogany finish. The grain pattern, pore depth and particular board cuts are visual estimates. Each saddle and plinth has a separate cut through a solid grain field. Sampling in millimetres keeps the figure continuous across the routed lip, shoulders and ends. The lacquered Hotei stand uses a darker glaze over separate stock.
+
+| Surface | What to inspect close up |
+| --- | --- |
+| Walnut furniture and incense tray | Scan colour, normals and roughness track the same warped grain. Pores and wear affect the reflection. Look for the cup ring on the kotatsu and ash near the socket. |
+| Stone and concrete | Slate flakes, sockets and aggregate change both the slope and width of a highlight. Fine relief fades once its projected footprint becomes too small to resolve. |
+| Books and stationery | Foil follows the printed design. Paper edges, the notebook and exposed stock use fibres at the scale of the object. |
+| Textiles | The handkerchief print stays fixed to the sheet. Individual strands recede before the broader weave. Check the compressed quilt seams and the centre of the cushions. |
+| Small fittings and tools | Filtered stipple, brushed metal, incense fibres and ash wood have separate light responses. The six garden tools share a grain map. |
+
+Glass, gemstones, liquid surfaces, carpet pile, the carved figure and the bonsai retain their dedicated shading. Uniformly increasing texture dimensions would add memory without resolving missing shadows or grain orientation.
+
+### Shadow checks
+
+The sun, desk lamp and ring use separate depth maps. An opaque object normally casts and receives shadows. A flush print, a thin inlay or a lens face backed by a solid receives light using the depth of the supporting part. Transparent panes and volumetric effects must not cast solid silhouettes. The WebGL worktop projector treats cloth transmission separately.
+
+The instrument finish also checks the reflected direction against the barrel, bezel and saddle. A direct shadow alone cannot hide a window in a polished surface. The shelf uses two projections per tier for near contact and back-panel occlusion. The field follows the placed books and shelf ornaments, adding about 1.23 MiB to the shared RGBA texture without adding draws.
+
+Run `node scripts/qa-sanctuary-room-gpu.mjs --shadows` and repeat with `--fallback`. The daylight test meters three covered points on the clock plinth and its exposed end, then captures the leaning book, stacked volumes and vase. The `--instruments` run checks dial operation and both end cuts. Add `--phone` to exercise touch and portrait framing on the host GPU.
+
 ## Rosewood Hotei
 
 The 198 mm carving is adapted from [Laughing Buddha Statue](https://sketchfab.com/3d-models/laughing-buddha-statue-b11667c8a9bb4332967f2fcf07ba581a)

@@ -10,6 +10,8 @@ import { geometryCache, writeInstances } from './nativeGeometry.js';
 import { nativeTextures } from './nativeTextures.js';
 import { opaqueVariant } from './nativeVariants.js';
 import { CONCRETE, PILE } from './nativeArchitecture.js';
+import { UPHOLSTERY } from './nativeUpholstery.js';
+import { LIBRARY } from './nativeLibrary.js';
 
 // Each record has the same layout as Material in nativeSurface.js. One
 // draw can reference many placements, e.g. needles, moss or brass pins.
@@ -47,20 +49,34 @@ function slabContacts(data,textures,params) {
   const clock=clockBase.value,baro=barometerBase.value,book=padBase.value;
   params.splice(20,8,clock.x,clock.z,-baro.x,baro.z,book.x,book.z,padAxis.value.x,padAxis.value.y);
 }
-function finish(obj,mat) {
-  const a=obj.geometry.attributes;
+function finishFlags(a,mat) {
   const {map,normalMap,roughnessMap,aoMap,emissiveMap,bumpMap}=mat;
-  const flags=flag(map,1)+flag(normalMap,2)+flag(roughnessMap,4)+flag(aoMap,8)+flag(emissiveMap,16)+
+  return flag(map,1)+flag(normalMap,2)+flag(roughnessMap,4)+flag(aoMap,8)+flag(emissiveMap,16)+
     flag(mat.vertexColors,32)+flag(map?.userData.reflectiveFinish,64)+flag(a.binding,128)+
     flag(map?.wrapS===THREE.ClampToEdgeWrapping,256)+flag(a.aBlade || a.aPhyllid,512)+
     flag(bumpMap,1024)+flag(a.moistureFold,2048)+flag(a.aPhyllid,4096)+flag(mat.userData.turningOxide,8192)+
     flag(mat.userData.instrumentGlass,16384)+flag(mat.userData.instrumentBrass,32768)+flag(mat.userData.dial,65536)+
-    flag(mat.userData.loopPile,PILE)+flag(mat.userData.concrete,CONCRETE);
-  const textures=[map,normalMap,roughnessMap,aoMap,emissiveMap,bumpMap];
+    flag(mat.userData.loopPile,PILE)+flag(mat.userData.concrete,CONCRETE)+flag(mat.userData.upholstery,UPHOLSTERY)+
+    flag(mat.library,LIBRARY);
+}
+// Fabric uses the spare emission and bump transforms for sheen and panel size.
+function fabricFinish(mat,params) {
+  if(mat.ink || mat.userData.upholstery) params.splice(20,4,...mat.sheenColor.toArray(),mat.sheen);
+  if(mat.userData.upholstery) params.splice(24,2,...mat.userData.upholstery);
+}
+function finish(obj,mat) {
+  const flags=finishFlags(obj.geometry.attributes,mat);
+  const textures=[mat.map,mat.normalMap,mat.roughnessMap,mat.aoMap,mat.emissiveMap,mat.bumpMap];
   const params=[flags,mat.normalScale?.x??1,mat.normalScale?.y??1,mat.bumpScale??0,...textures.flatMap(uvTransform)];
   params.push(mat.aoMapIntensity??1,mat.specularIntensity??1,mat.clearcoatRoughness??0,mat.transmission??0);
   const stone=stoneTextures(mat.userData,textures);
   if(mat.userData.slabWear) slabContacts(mat.userData,textures,params);
+  if(mat.trayWear) textures[6]=mat.trayWear();
+  if(mat.library) {
+    textures[6]=mat.library.field;
+    params.splice(24,4,mat.library.x,mat.library.z,Number(mat.library.wood),1);
+  }
+  fabricFinish(mat,params);
   return {kind:mat.isMeshBasicMaterial?1:0,textures,params,stone};
 }
 
@@ -80,9 +96,9 @@ function pack(dst,offset,obj,mat,{kind,params,stone}) {
   dst.set([mat.roughness??.7,mat.metalness??0,mat.clearcoat??0,kind],offset+32);
   dst.set([e.r,e.g,e.b,mat.emissiveIntensity??1],offset+36);
   dst.set([mat.alphaTest??0,mat.side,Number(mat.transparent),Number(!!obj.isPoints)],offset+40);
-  dst[offset+44]=mat.userData.turningOxide??0;
+  dst[offset+44]=mat.userData.turningOxide??mat.userData.walnutWear??0;
   dst[offset+45]=stone??0;
-  dst[offset+46]=Number(!!mat.userData.rosewood);
+  dst[offset+46]=mat.userData.mahogany?2:Number(!!mat.userData.rosewood);
   dst[offset+47]=Number(!!mat.userData.slabWear);
   if(params) dst.set(params,offset+48);
 }
@@ -118,8 +134,7 @@ function describe(obj,mat,reflections) {
     def.textures[6]=mat.ink.uHandPrint.value;
     def.params[0]|=131072;
   }
-  // Cotton has no emissive texture. Reuse its UV transform for yarn sheen.
-  if(mat.ink) def.params.splice(20,4,...mat.sheenColor.toArray(),mat.sheen);
+
   // Dial plates carry only a colour map. The normal and roughness
   // transforms are free for the current directions of their hands.
   const dial=mat.userData.dial;
@@ -163,7 +178,7 @@ function surfaceMaps(mat,def,mirror,maps) {
   return def.kind===7?mirror.group:maps(mat,def.textures??[]);
 }
 function prepareBinding(obj,mat,device,scene,camera) {
-  if(obj.geometry.attributes.binding && !mat.map?.image) {
+  if(obj.geometry.attributes.binding && obj.geometry.attributes.trim && !mat.map?.image) {
     obj.onBeforeRender({capabilities:{maxTextureSize:device.limits.maxTextureDimension2D}},scene,camera);
   }
 }

@@ -115,6 +115,7 @@ function trayMap(socketX) {
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;
+  texture.userData.mipmappedFinish = true;
   texture.anisotropy = 4;
   texture.needsUpdate = true;
   return texture;
@@ -150,9 +151,10 @@ const relief = /* glsl */ `
 
 export function wearTray(material, socketX) {
   let map;
+  material.userData.walnutWear = 2;
+  material.trayWear = () => (map ??= trayMap(socketX));
   material.onBeforeCompile = (shader) => {
-    map ??= trayMap(socketX);
-    shader.uniforms.incenseWear = { value: map };
+    shader.uniforms.incenseWear = { value: material.trayWear() };
     const vertex = 'vTray = vec3(.5 + position.xz/vec2(.320,.080),normal.y);';
     const varying = 'varying vec3 vTray;\n';
     shader.vertexShader = varying + shader.vertexShader.replace('#include <begin_vertex>', '$&\n' + vertex);

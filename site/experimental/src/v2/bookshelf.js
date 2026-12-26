@@ -123,7 +123,10 @@ function shadeEditions(shader) {
       vec3 roomPoint = cameraPosition - vViewPosition*mat3(viewMatrix);
       float shelfY = mod(roomPoint.y-.059,.4);
       float led = exp2(-9.*(.4-shelfY))*exp2(-23.*abs(roomPoint.x-1.546));
-      float base = .27+.73*smoothstep(.004,.032,shelfY);
+      float base = .27+.73*smoothstep(.005,.032,shelfY);
+      #ifdef LIBRARY_LIGHTING
+        base *= bookContact(libraryPos);
+      #endif
       base *= .54+.46*exp2(.018*pt.z);
       // The celadon foot rests on the top book in the horizontal stack.
       float foot = length(roomPoint.xz - vec2(1.618,-.855));
@@ -178,5 +181,5 @@ function addRow(group, books, row, y) {
 export function fillBooks(group, shelfYs, wood) {
   const rows = shelfLayout();
   rows.forEach((books, row) => addRow(group, books, row, shelfYs[row] + 0.014));
-  return { wood, group, field: shelfField(rows) };
+  return { wood, group, field: shelfField(rows, group.children, shelfYs) };
 }

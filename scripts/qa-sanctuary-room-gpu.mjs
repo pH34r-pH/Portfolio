@@ -4,6 +4,7 @@
 // --finishes revisits the spout and checks the selectable stone finishes.
 // --spout isolates the moving inspection, --single compares single-sample shading.
 // --instruments checks clock and barometer controls, then photographs their cases.
+// --shadows meters the covered and exposed clock plinth and revisits the shelf contacts.
 // --patterns checks rendered fabric after each handkerchief swatch selection.
 // --wet tests splash registration and wiping and saves the reference camera.
 // --study adds camera paths, a rainy night, and the oil light response.
@@ -17,6 +18,7 @@ import { installRoutes, parseQaFlags } from './qa_sanctuary.mjs';
 import { checkPatterns } from './sanctuary-patterns.mjs';
 import { checkWetFilm } from './sanctuary-wet-check.mjs';
 import { lightStudy } from './sanctuary-light-study.mjs';
+import { photographDials, inspectContacts } from './sanctuary-dials.mjs';
 
 const args = new Set(process.argv.slice(2));
 const phone = args.has('--phone'), uhd = args.has('--uhd'), quick = args.has('--quick');
@@ -26,7 +28,7 @@ const target = [120, 144].find(hz => args.has('--target=' + hz));
 const wantsGPU = !baseline && !fallback;
 const shading=Number(process.argv.find(x=>x.startsWith('--shading='))?.split('=')[1] ?? 1);
 assert.ok(shading>=.5 && shading<=1);
-const modes = ['baseline','fallback','instruments','interactions','patterns','wet','study','spout','hotei','single'];
+const modes = ['baseline','fallback','instruments','shadows','interactions','patterns','wet','study','spout','hotei','single'];
 const tag = [phone ? 'phone' : 'desktop', uhd && 'uhd', target, shading<1 && 's'+shading, ...modes.filter(id=>args.has('--'+id))];
 const out = 'target/room-native-' + tag.filter(Boolean).join('-');
 const [width, height] = phone ? (uhd ? [432,768] : [412,892]) : uhd ? [3840,2160] : [1440,900];
@@ -420,56 +422,10 @@ async function checkDial(page,kind) {
 
 // Keep the eye beyond the desk collision hull. Narrow the lens to resolve
 // small printing, with enough room for the cradle on both portrait and landscape.
-async function frameDial(page,key,offset=0) {
-  await page.evaluate(({key,offset})=>{
-    const dial=qa.desk[key], yaw=dial.rotation.y+offset;
-    const distance=offset===Math.PI ? .56 : 1.12;
-    const aim=dial.position.clone();
-    aim.y-=.022;
-    const rise=offset===1 ? .25 : offset===Math.PI ? .026 : .104;
-    qa.plant(aim.x+Math.sin(yaw)*distance,aim.z+Math.cos(yaw)*distance,
-      yaw,aim.y+rise,-Math.atan2(rise,distance));
-    const span=Math.max(.28,.31/qa.camera.aspect);
-    const fov=2*Math.atan2(span*.5,Math.hypot(distance,rise))*180/Math.PI;
-    const lens=qa.camZoomSpring;
-    lens.velocity=0;
-    lens.target=lens.value=fov/(innerHeight>innerWidth*1.05 ? 62 : 45);
-  },{key,offset});
-  await page.waitForFunction(()=>qa.cabinet.parked);
-}
-
-async function checkReadings(page,hours) {
-  const result=await page.evaluate(()=>{
-    const {clockGroup,baroGroup}=qa.desk;
-    const hand=(dial,name)=>dial.getObjectByName(name).rotation.z;
-    return {
-      hours:hand(clockGroup,'Hour spade'), minutes:hand(clockGroup,'Minute lance'),
-      needle:hand(baroGroup,'Pressure needle'), marker:hand(baroGroup,'Reference pointer'),
-      pressure:qa.weather.state.pressure,
-    };
-  });
-  const close=(a,b)=>Math.abs(a-b)<.0001;
-  assert.ok(close(result.hours,-hours*Math.PI/6),'Clock hour hand');
-  assert.ok(close(result.minutes,-hours*2*Math.PI),'Clock minute hand');
-  assert.ok(close(result.needle,-(result.pressure-1000)*Math.PI/(2*33.86389)),'Pressure hand');
-  assert.ok(Math.abs(result.marker-result.needle)>.05,'Reference should retain the previous observation');
-}
-
 async function inspectInstruments(page,shot) {
   await checkDial(page,'clock');
   await checkDial(page,'barometer');
-  // Give the needle time to move away from the clear-weather reading.
-  await page.waitForFunction(()=>qa.weather.state.pressure<1016);
-  await page.evaluate(()=>qa.setSky(10+8/60,0));
-  await frameDial(page,'clockGroup',Math.PI);
-  await shot('clock-back');
-  await frameDial(page,'baroGroup');
-  await shot('barometer');
-  await checkReadings(page,10+8/60);
-  await frameDial(page,'clockGroup',1);
-  await shot('clock-rake');
-  await frameDial(page,'clockGroup');
-  await shot('clock');
+  await photographDials(page,shot);
   await inspectMetal(page,shot,'clock');
 }
 
@@ -481,6 +437,7 @@ async function replay(page,shot) {
   }
   await shot('desk');
   if(args.has('--instruments')) return inspectInstruments(page,shot);
+  if(args.has('--shadows')) return inspectContacts(page,shot);
   if(args.has('--interactions')) return inspectTargets(page,shot);
   if(args.has('--finishes') || args.has('--hotei')) await inspectCarving(page,shot);
   if(args.has('--hotei')) return;

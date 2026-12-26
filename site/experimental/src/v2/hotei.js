@@ -1,6 +1,7 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createBeveledBox } from './geoUtils.js';
 import { cutTimber } from './rosewood.js';
+import { finishHardwood } from './mahogany.js';
 
 // Geometry adapted from "Laughing Buddha Statue" by Tyler Jackson, CC BY
 // 4.0. See the live camera credits and design/sanctuary-hardware.md.
@@ -51,6 +52,15 @@ function piece(geometry,material,name) {
   return mesh;
 }
 
+// Keep the dark glaze, with a separate lengthwise cut for the slab and
+// turned stock. These coordinates stay attached when instancing the feet.
+function glazedBoard(geometry,seed) {
+  const {uv}=geometry.attributes;
+  // Negative cut IDs bypass the instrument housing in the shared finish.
+  for(let i=0;i<uv.count;i++) uv.setXY(i,-1,seed);
+  return geometry;
+}
+
 export function hoteiDisplay(geometry,deskY) {
   const group=new THREE.Group();
   group.name='Hotei on a three-footed stand';
@@ -58,13 +68,17 @@ export function hoteiDisplay(geometry,deskY) {
   group.position.set(HOTEI.x,deskY,HOTEI.z);
   group.rotation.y=HOTEI.yaw;
   const lacquer=new THREE.MeshPhysicalMaterial({
-    color:0x291912,roughness:.33,clearcoat:.76,clearcoatRoughness:.16,
+    roughness:.33,clearcoat:.76,clearcoatRoughness:.16,
   });
-  const slab=piece(createBeveledBox(.198,.012,.136,.0022,5),lacquer,'Lacquered display slab');
+  // Absorption per channel over the red timber, for a dark umber finish.
+  lacquer.color.setRGB(.135,.31,.42);
+  lacquer.userData.mahogany=true;
+  lacquer.onBeforeCompile=finishHardwood;
+  const slab=piece(glazedBoard(createBeveledBox(.198,.012,.136,.0022,5),1.42),lacquer,'Lacquered display slab');
   slab.position.y=HOTEI.seat-.006;
   group.add(slab);
   // Each turned ball is seated two millimetres into the underside.
-  const feet=new THREE.InstancedMesh(new THREE.SphereGeometry(.01,32,24),lacquer,3);
+  const feet=new THREE.InstancedMesh(glazedBoard(new THREE.SphereGeometry(.01,32,24),1.81),lacquer,3);
   feet.name='Three turned ball feet';
   feet.castShadow=feet.receiveShadow=true;
   anchors.forEach(([x,z],i)=>feet.setMatrixAt(i,new THREE.Matrix4().makeTranslation(x,.01,z)));

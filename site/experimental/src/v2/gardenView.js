@@ -116,6 +116,7 @@ export function gardenControls(office, canvas, camera, enter, exit) {
     release,
     target,
     update: zen.update,
+    shadowPose: zen.shadowPose,
     get active() {
       return active;
     },

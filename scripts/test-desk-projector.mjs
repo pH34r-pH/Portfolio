@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import * as THREE from '../site/assets/vendor/three@0.186.1/three.module.js';
 import { aimAtDesk, createDeskProjector } from '../site/experimental/src/v2/deskProjector.js';
-import { createShadowRefresh } from '../site/experimental/src/v2/shadowRefresh.js';
+import { configureLampShadow, createShadowRefresh } from '../site/experimental/src/v2/shadowRefresh.js';
 
 const light = new THREE.SpotLight();
 light.position.set(-1.24, 1.18, -0.18);
-light.castShadow = true;
+configureLampShadow(light, { mobile: false, shadowSize: 2048 });
+assert.ok(light.castShadow);
+assert.deepEqual(light.shadow.mapSize.toArray(), [2048, 2048]);
+const reach = light.shadow.radius / light.shadow.mapSize.x;
+configureLampShadow(light, { mobile: true, shadowSize: 1024 });
+assert.ok(light.castShadow);
+assert.deepEqual(light.shadow.mapSize.toArray(), [512, 512]);
+assert.equal(light.shadow.radius / light.shadow.mapSize.x, reach);
 const ring = new THREE.SpotLight(0xffffff, 0);
 ring.position.set(0.2, 0.91, 0.12);
 const sun = new THREE.DirectionalLight();
@@ -34,6 +41,12 @@ for (const source of [direction, light.position, ring.position]) {
 
 const graniteMat = new THREE.MeshStandardMaterial();
 const desk = { group: new THREE.Group(), graniteMat };
+const display = new THREE.Group();
+const feet = new THREE.InstancedMesh(new THREE.SphereGeometry(.01), new THREE.MeshStandardMaterial(), 3);
+feet.castShadow = true;
+feet.setMatrixAt(2, new THREE.Matrix4().makeTranslation(.075, .01, .053));
+display.add(feet);
+desk.group.add(display);
 const cloth = { mesh: new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshPhysicalMaterial()) };
 cloth.mesh.geometry.setAttribute('moistureFold', new THREE.BufferAttribute(new Float32Array(16), 4));
 const prismGroup = new THREE.Group();
@@ -86,6 +99,14 @@ function draw(pose, expected, parked = false, visible = true) {
   assert.equal(project.uniforms.worktopAtlas.value.generateMipmaps, true);
 }
 draw('still', [0, 1]);
+const projected = project.view.children.find(m => m.geometry === feet.geometry);
+assert.ok(projected?.isInstancedMesh);
+assert.equal(projected.instanceMatrix, feet.instanceMatrix);
+assert.equal(projected.count, 3);
+assert.equal(projected.frustumCulled, false);
+assert.equal(projected.layers.isEnabled(0), false);
+assert.equal(projected.layers.isEnabled(1), true);
+assert.match(projected.material.vertexShader, /#ifdef USE_INSTANCING\s+local = instanceMatrix \* local;/);
 draw('still', []);
 direction.x += 0.04;
 draw('still', [0]);
@@ -96,7 +117,15 @@ draw('still', [2]);
 cloth.mesh.geometry.attributes.moistureFold.needsUpdate = true;
 draw('still', [0, 1, 2]);
 hero.ferroMesh.geometry = new THREE.IcosahedronGeometry();
+display.visible = false;
 draw(null, [0, 1, 2]);
+assert.equal(projected.visible, false);
+display.visible = true;
+display.position.set(.6, .42, -.8);
+feet.count = 2;
+draw(null, [0, 1, 2]);
+assert.equal(projected.count, 2);
+assert.ok(projected.visible && projected.matrix.equals(feet.matrixWorld));
 draw('away', [], true, false);
 draw('away', [1, 2], true);
 refresh('desk', 1);

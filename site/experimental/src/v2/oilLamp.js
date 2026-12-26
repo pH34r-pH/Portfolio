@@ -3,7 +3,7 @@ import * as THREE from 'three';
 function turned(parent, profile, material) {
   const points = profile.map(([r, h]) => new THREE.Vector2(r / 1000, 0.328 + h / 1000));
   const part = new THREE.Mesh(new THREE.LatheGeometry(points, 48), material);
-  part.receiveShadow = true;
+  part.castShadow = part.receiveShadow = true;
   parent.add(part);
   return part;
 }

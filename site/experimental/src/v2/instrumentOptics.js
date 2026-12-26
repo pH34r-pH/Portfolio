@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { MOUNT, cradleFootprint } from './instrumentLayout.js';
+import { CRADLE_OFFSET } from './mahogany.js';
 import { SCAN_GAIN } from './roomGeometrySpec.js';
 
 // Diffuse occlusion from the small gap under each hand. Shadow maps handle
@@ -85,10 +86,23 @@ export function crystalFinish() {
 // Use the existing day and night plates for reflected views through the
 // window. A downward ray that meets the worktop first sees local stone.
 export const instrumentWGSL = dialOcclusion(true) + /* wgsl */ `
-fn overBase(delta:vec2f,extent:vec2f,axis:vec2f,blur:f32)->f32 {
-  let q=vec2f(dot(delta,axis),dot(delta,vec2f(-axis.y,axis.x)));
+// The width of a reflected ray averages away the fine vessels. Keep the
+// broad figure in register with the board visible below the brass rim.
+fn reflectedBase(hit:vec3f,blur:f32,slate:vec3f,extent:vec2f,axis:vec2f)->vec3f {
+  let delta=vec2f(abs(hit.x)-${MOUNT.x},hit.z-(${MOUNT.z}));
+  let q=vec2f(dot(delta,axis)*sign(hit.x),dot(delta,vec2f(-axis.y,axis.x)));
   let gap=extent-abs(q);
-  return smoothstep(-blur,blur,min(gap.x,gap.y));
+  let edge=min(gap.x,gap.y);
+  let w=blur+.027;
+  let stone=slate*(1.-.76*smoothstep(-w,w,edge));
+  if(edge<=-blur){return stone;}
+  let board=vec2f(0.,select(${2*CRADLE_OFFSET},${CRADLE_OFFSET},hit.x>0.));
+  let cut=timberSection(vec3f(q.x,-.0928,q.y),board);
+  let across=length(cut.xy)*.24+atan2(cut.y,cut.x)*(78.*.034);
+  let ribbon=timberNoise(vec2f(cut.z*.016,across))-.5;
+  let dye=.475+.56*ribbon*(1.-smoothstep(.001,.006,blur))+.23*cut.w;
+  let wood=mahoganyColor(vec4f(dye,.03,0.,0.));
+  return mix(stone,bounceAt(hit).mean*wood,smoothstep(-blur,blur,edge));
 }
 fn reflectedWorktop(hit:vec3f,blur:f32)->vec3f {
   let uv=vec2f(.5)+(hit.xz+vec2f(0.,.58))*vec2f(1.,-1.)/1.68;
@@ -98,10 +112,7 @@ fn reflectedWorktop(hit:vec3f,blur:f32)->vec3f {
   let s=visibility(hit,vec3f(0.,1.,0.));
   let sun=frame.solar.rgb*(frame.sun.w*frame.sun.y*s.x);
   let light=bounceFill(bounceAt(hit+vec3f(0.,.09,0.)),vec3f(0.,1.,0.))+.31831*sun;
-  let delta=vec2f(abs(hit.x)-${MOUNT.x},hit.z-(${MOUNT.z}));
-  let base=overBase(delta,${cradleFootprint('vec2f')},blur);
-  let glancing=overBase(delta,${cradleFootprint('vec2f')},blur+.027);
-  return mix(light*slate*(1.-.76*glancing),bounceAt(hit).mean*vec3f(.20,.038,.025),base);
+  return reflectedBase(hit,blur,light*slate,${cradleFootprint('vec2f')});
 }
 fn instrumentRoom(p:vec3f,d:vec3f,r:f32)->vec3f {
   let spread=max(.002,r*r);

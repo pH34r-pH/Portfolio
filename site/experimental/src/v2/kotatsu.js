@@ -70,7 +70,7 @@ function satinFinish(shader) {
       diffuseColor.rgb *= mix(vec3(1.),vec3(.38,.19,.08),min(mark,1.));
       // The residue feathering just outside the dark tide mark has
       // clouded the varnish. It catches diffuse as well as raking light.
-      float blush = 1.-smoothstep(.0001,.0016+aa,abs(rim-.003));
+      float blush = smoothstep(.012,.018,vTimber.y)*(1.-smoothstep(.0001,.0016+aa,abs(rim-.003)));
       diffuseColor.rgb += vec3(.046,.026,.008)*blush*wet;
       diffuseColor.rgb += nick*vec3(.14,.08,.04);
       roughnessFactor = clamp(roughnessFactor+.32*mark+.23*nick-.085*burnish, .235, .79);
@@ -88,6 +88,7 @@ export function addKotatsuTop(room, textures) {
     clearcoatRoughness: 0.4,
     metalness: 0,
   });
+  material.userData.walnutWear = 1;
   material.onBeforeCompile = satinFinish;
   const top = new THREE.Mesh(walnutSlab(), material);
   top.position.set(0.72, 0.355, 1.12);

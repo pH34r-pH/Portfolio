@@ -151,7 +151,7 @@ fn windowEdge(p:vec3f,d:vec3f)->f32{
   return select(0.,smoothstep(-width,width,min(bar,min(edge.x,edge.y))),d.z<0.);
 }
 fn visibility(p:vec3f,n:vec3f)->vec3f {
-  let q=p+n*.00135;
+  let q=p+n*.00055;
   var s=vec3f(0.);
   // Look for blockers only where a source can reach. That is a small part
   // of the room for the sun.
@@ -263,6 +263,7 @@ fn brdf(l:vec3f,n:vec3f,v:vec3f,albedo:vec3f,f0:vec3f,r:f32)->vec3f {
 // Step off a surface by about half a cell, clear of its own shadow in the
 // volume. Checked against path-traced surfaces in test-room-bounce.mjs.
 var<private> bounceReach:f32=.12;
+var<private> probeVisibility:f32=1.;
 // How squarely the unmapped surface faces the eye. A normal map must not turn
 // a groove past the silhouette, where every finish becomes a mirror.
 var<private> facing:f32=0.;
@@ -314,6 +315,6 @@ fn lightSurface(p:vec3f,n:vec3f,base:vec3f,r:f32,metal:f32,ao:f32,s:vec3f,polish
   if(instrument){env=instrumentRoom(p,d,r);}
   else{env=roomView(soft,p,d,r)*openness(soft);}
   // A crease that hides half the room hides most of its reflections.
-  return direct+ao*(diffuse*fill+ao*env*f*(1.-.64*r));
+  return direct+ao*(diffuse*fill+ao*probeVisibility*env*f*(1.-.64*r));
 }
 `;

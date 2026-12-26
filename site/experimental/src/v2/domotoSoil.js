@@ -305,6 +305,7 @@ export function soilTexture() {
   map.magFilter=THREE.LinearFilter;
   map.minFilter=THREE.LinearMipmapLinearFilter;
   map.generateMipmaps=true;
+  map.userData.mipmappedFinish=true;
   map.needsUpdate=true;
   return map;
 }

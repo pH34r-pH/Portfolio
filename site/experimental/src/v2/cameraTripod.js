@@ -38,7 +38,6 @@ function compositeTube(top, base, length, sides) {
 function addBase(root, carbon, metal, rubber) {
   const spider = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.032, 24), metal);
   spider.position.set(columnX, spiderY, 0);
-  spider.castShadow = spider.receiveShadow = true;
   root.add(spider);
   const down = new THREE.Vector3(0, -1, 0);
   const feet = new THREE.SphereGeometry(0.013, 14, 10);
@@ -51,7 +50,6 @@ function addBase(root, carbon, metal, rubber) {
     const leg = new THREE.Mesh(compositeTube(0.01, 0.0075, start.distanceTo(end), 14), carbon);
     leg.position.lerpVectors(start, end, 0.5);
     leg.quaternion.setFromUnitVectors(down, end.clone().sub(start).normalize());
-    leg.castShadow = leg.receiveShadow = true;
     root.add(leg);
     for (const t of [0.36, 0.68]) {
       const collar = new THREE.Mesh(collarGeo, metal);
@@ -74,7 +72,6 @@ function addSlider(root, carbon, metal, rubber, chrome) {
     const part = new THREE.Mesh(geometry, material);
     part.position.set(x, y, 0);
     part.rotation.z = rotation;
-    part.castShadow = part.receiveShadow = true;
     root.add(part);
   }
   mount(compositeTube(0.014, 0.014, 0.09, 18), carbon, columnX, 0.776);
@@ -84,6 +81,15 @@ function addSlider(root, carbon, metal, rubber, chrome) {
   mount(new THREE.CylinderGeometry(0.046, 0.046, 0.063, 32), metal, -0.659, railY, Math.PI / 2);
   mount(new THREE.CylinderGeometry(0.047, 0.047, 0.009, 32), rubber, -0.689, railY, Math.PI / 2);
   mount(new THREE.CylinderGeometry(0.021, 0.021, 0.008, 20), chrome, -0.62, railY, Math.PI / 2);
+}
+
+function rigPart(obj) {
+  if (!obj.isMesh) return;
+  obj.userData.kind = 'tripod';
+  // The lens and display faces sit directly over an opaque housing.
+  if (!obj.material.isMeshStandardMaterial) return;
+  obj.receiveShadow = true;
+  obj.castShadow = !['PlaneGeometry', 'CircleGeometry'].includes(obj.geometry.type);
 }
 
 export function buildPhysicalCameraTripod(lookTarget) {
@@ -166,7 +172,6 @@ export function buildPhysicalCameraTripod(lookTarget) {
   const camcorderHead = new THREE.Group();
   const shell = new THREE.MeshStandardMaterial({ color: 0x212327, roughness: 0.59, roughnessMap: coating });
   const camBody = new THREE.Mesh(createBeveledBox(0.072, 0.074, 0.148, 0.004), shell);
-  camBody.castShadow = true;
   camcorderHead.add(camBody);
 
   // Top carry handle + hot-shoe mic barrel
@@ -229,7 +234,6 @@ export function buildPhysicalCameraTripod(lookTarget) {
     });
     const slab = new THREE.Mesh(createBeveledBox(0.078, 0.162, 0.0086, 0.0016), phoneMat);
     slab.position.set(0, 0.042, 0);
-    slab.castShadow = true;
     grp.add(slab);
 
     const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.072, 0.152), screenGlass);
@@ -325,9 +329,7 @@ export function buildPhysicalCameraTripod(lookTarget) {
   headPivot.add(ringGroup);
 
   // Tag all meshes so clicking the physical tripod glides the user cleanly back into the tripod eyepiece!
-  root.traverse((obj) => {
-    if (obj.isMesh) obj.userData = { kind: 'tripod' };
-  });
+  root.traverse(rigPart);
 
   const headsByShape = [camcorderHead, s26Head, iphoneHead, pixelHead];
   let currentShapeIdx = 0;

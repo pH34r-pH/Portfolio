@@ -113,7 +113,7 @@ export function drainGrille(group, width, depth, border, finish) {
       mesh.setMatrixAt(i, matrix.setPosition(cross ? b : a, y, cross ? a : b));
       mesh.setColorAt(i, new THREE.Color().setScalar(0.78 + 0.16 * Math.sin(i * 39.37)));
     });
-    mesh.receiveShadow = true;
+    mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
   }
   make(rails, 0.012, 0.01, 0.013);

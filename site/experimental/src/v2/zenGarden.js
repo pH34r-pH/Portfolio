@@ -95,5 +95,6 @@ export function createZenGarden({ garden, sandBed, rock1, rock2 }, exit) {
     sculpt();
     if (!tray.hidden) tools.update(dt, point, yaw, field.drawing);
   }
-  return { begin, move, end: () => field?.drawing && edit('end'), setActive, update };
+  const shadowPose = pose => garden.visible && tools ? tools.shadowPose(pose) : pose;
+  return { begin, move, end: () => field?.drawing && edit('end'), setActive, update, shadowPose };
 }
