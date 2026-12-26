@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { smokeCache } from './nativeSmoke.js';
 
 const stride=20;
 export const vertexLayout={
@@ -75,10 +76,16 @@ function allocate(device,g,points,remove) {
     remove();
   }
   g.addEventListener('dispose',release);
-  let revision,wasIndex,indexVersion;
+  let revision,wasIndex,indexVersion,depthVersion=0,position,positionVersion;
   function sync() {
     const a=g.attributes;
     const next=vertexRevision(a);
+    const pos=a.position.data??a.position;
+    if(pos!==position || pos.version!==positionVersion){
+      position=pos;
+      positionVersion=pos.version;
+      depthVersion++;
+    }
     if(next!==revision) {
       const n=points && !g.index?Math.min(count,g.drawRange.start+g.drawRange.count):count;
       packVertices(data,a,points,n);
@@ -92,11 +99,12 @@ function allocate(device,g,points,remove) {
         padded.set(new Uint8Array(bytes.buffer,bytes.byteOffset,bytes.byteLength));
         device.queue.writeBuffer(index,0,padded);
       } else device.queue.writeBuffer(index,0,bytes);
+      depthVersion++;
       wasIndex=g.index;
       indexVersion=g.index?.version;
     }
   }
-  return {sync,vertex,index,format,count,capacity:idx?.length,release};
+  return {sync,vertex,index,format,count,capacity:idx?.length,release,get depthVersion(){return depthVersion;}};
 }
 
 function resized(mesh,g,points) {
@@ -105,7 +113,9 @@ function resized(mesh,g,points) {
 
 export function geometryCache(device) {
   const objects=new WeakMap();
-  return (obj,part)=>{
+  const smoke=smokeCache(device);
+  return (obj,part,kind)=>{
+    if(kind===8) return smoke(obj.geometry);
     const g=obj.geometry,points=obj.isPoints;
     let mesh=objects.get(g);
     if(mesh && resized(mesh,g,points)) {
@@ -165,6 +175,9 @@ export function writeInstances(dst,start,obj,id) {
 export function issue(pass,item) {
   const {mesh,start,count,instances,first}=item;
   pass.setVertexBuffer(0,mesh.vertex);
+  // Each parcel is an instance. The four vertices advance from the
+  // placement's own base so the shader can recover its material index.
+  if(mesh.smoke) return pass.draw(4,count,4*first,start);
   if(mesh.index) {
     pass.setIndexBuffer(mesh.index,mesh.format);
     pass.drawIndexed(count,instances,start,0,first);

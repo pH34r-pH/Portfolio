@@ -1,13 +1,11 @@
 import { opticsParams } from './nativeOptics.js';
+import { smokeWGSL } from './nativeSmoke.js';
 
 // Match the attributes and units of the live simulations. Weather uses
-// instanced quads, while the thermal column and dust are expanded points.
+// instanced quads. The thermal column streams one instance per parcel.
 export function particleMaterial(u, mat) {
   if (u.domoto) return { kind: 9, params: [2, u.domoto.value] };
-  if (u.uEmber) return { kind: 8, params: [
-    ...u.uEmber.value.toArray(), u.uHeat.value,
-    u.uDay.value, u.uSunPower.value, u.uRing.value,
-  ] };
+  if (u.uEmber) return { kind: 8, params: [...u.uEmber.value.toArray(), u.uHeat.value] };
   if (u.uStorm) return { kind: 10, params: [
     u.uOpacity.value, Number(!!mat.defines?.SNOW), u.uWind.value, u.uTravel.value,
     u.uTime.value, u.uStorm.value, u.uDay.value, u.uFlash.value,
@@ -102,7 +100,6 @@ fn footprint(in: Vertex, m: u32, kind: i32) -> vec2f {
   let p = (materials[m].model * vec4f(in.pos,1.)).xyz;
   let depth = max(.05,-(frame.view*vec4f(p,1.)).z);
   let pixel = depth / max(1.,particle_lens());
-  if (kind == 8) { return vec2f(min(radius,46.*pixel)); }
   if (kind == 11) {
     let size = clamp(2.6*in.extra.z*materials[m].p[0].y/max(.35,depth),1.2,6.5);
     return vec2f(.5*size*pixel);
@@ -186,24 +183,7 @@ fn particle_rain(v: Varying, m: u32) -> vec4f {
   return vec4f(color,alpha*edge*materials[m].p[0].x);
 }
 
-// Use the simulated optical depth of each parcel. The projected area,
-// rather than just radius, determines coverage of a sub-pixel wisp.
-fn particle_smoke(v: Varying, m: u32, sq: f32) -> vec4f {
-  let k = max(0.,1.-sq) * v.color.a;
-  let alpha = 1. - exp(-k*k*v.trim.y);
-  if (alpha < .0001) { discard; }
-  let view = normalize(frame.eye.xyz-v.world);
-  let cone = v.world - frame.lamp.xyz;
-  let delta = v.world - materials[m].p[0].xyz;
-  let glow = materials[m].p[0].w / (.006+12.*dot(delta,delta));
-  let phase = .15+.44*pow(max(0.,dot(-frame.sun.xyz,view)),3.);
-  let s = visibility(v.world,vec3f(0.));
-  var scatter = mix(vec3f(.21,.24,.31),vec3f(.46,.53,.63),materials[m].p[1].x);
-  scatter += vec3f(1.,.85,.65)*phase*materials[m].p[1].y*s.x;
-  scatter += vec3f(.48,.36,.24)*s.y/(1.+dot(cone,cone));
-  scatter += vec3f(.106,.117,.14)*materials[m].p[1].z*s.z + vec3f(.75,.27,.06)*glow;
-  return vec4f(scatter,alpha);
-}
+${smokeWGSL}
 
 fn particle_phase(c: f32) -> f32 {
   return .7975 / pow(1.2025-.9*c,1.5);
@@ -304,7 +284,6 @@ fn parcel(v: Varying, m: u32, kind: i32) -> vec4f {
   let sq = dot(q,q);
   if (sq > 1.) { discard; }
   if (kind == 11) { return particle_dust(v,m,sq); }
-  if (kind == 8) { return particle_smoke(v,m,sq); }
   if (materials[m].p[0].x > .5) { return particle_soil(v,m,sq); }
   return particle_bubble(v,m,q);
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { shadowCache } from './nativeShadows.js';
 import { particleMaterial } from './nativeParticles.js';
 import { districtMaterial } from './nativeSky.js';
 import { opticsMaterial } from './nativeOptics.js';
@@ -24,7 +25,8 @@ function special(obj,mat) {
 }
 
 function overlay(obj,mat,u) {
-  if(u.uMirrorVP) return {kind:7,params:[u.uFilm.value,u.uRainAmt.value,u.uSnowAmt.value,u.uNightVis.value]};
+  if(u.uMirrorVP) return {kind:7,params:[u.uFilm.value,u.uRainAmt.value,u.uSnowAmt.value,u.uNightVis.value,
+    u.uWind.value,u.uFogAmt.value,0,0]};
   if(u.uWetTex) return {kind:12,textures:[u.uWetTex.value]};
   if(u.strength) return {kind:13,params:[u.strength.value,...u.lean.value.toArray()]};
   if(u.uGroveCoverage) return finish(obj,mat);
@@ -94,6 +96,7 @@ function listMaterials(obj,visit) {
 }
 
 function passFor(kind,mat) {
+  if(kind===8) return 'smoke';
   if(kind===2) return 'city';
   if(kind===3 || kind===4) return 'optics';
   if(kind===5 || kind===6) return 'water';
@@ -114,6 +117,8 @@ function describe(obj,mat,reflections) {
     def.textures[6]=mat.ink.uHandPrint.value;
     def.params[0]|=131072;
   }
+  // Cotton has no emissive texture. Reuse its UV transform for yarn sheen.
+  if(mat.ink) def.params.splice(20,4,...mat.sheenColor.toArray(),mat.sheen);
   // Dial plates carry only a colour map. The normal and roughness
   // transforms are free for the current directions of their hands.
   const dial=mat.userData.dial;
@@ -135,28 +140,63 @@ function nearDistance(obj,eye) {
   return bounds?centre.copy(bounds.center).applyMatrix4(obj.matrixWorld).distanceTo(eye)-bounds.radius:0;
 }
 
+// Cull against the virtual eye independently. Exclude the exterior,
+// particle passes and transparent layers, especially the window itself.
+function inMirror(obj,mirror) {
+  if(!mirror?.capture || !obj.isMesh) return false;
+  const mat=obj.material;
+  if(mat.isShaderMaterial && !mat.uniforms.uSite && !mat.uniforms.uDispersion) return false;
+  if(mat.transparent && obj.name!=='Frosted hallway pane' && !mat.isShaderMaterial) return false;
+  if(obj.isInstancedMesh && obj.geometry.attributes.position.count*obj.count>160000) return false;
+  return mirror.frustum.intersectsObject(obj);
+}
+
+function drawable(obj,camera) {
+  return obj.geometry?.attributes.position?.count && obj.material && !obj.isLine &&
+    obj.layers.test(camera.layers) && obj.count!==0 && obj.geometry.drawRange.count;
+}
+
+function prepareBinding(obj,mat,device,scene,camera) {
+  if(obj.geometry.attributes.binding && !mat.map?.image) {
+    obj.onBeforeRender({capabilities:{maxTextureSize:device.limits.maxTextureDimension2D}},scene,camera);
+  }
+}
+
 export function materialList(device,layout,stats,reflections) {
   const materials=pool(device,words*2048),instances=pool(device,20*131072),optics=pool(device,4096);
-  const maps=nativeTextures(device,layout),geometry=geometryCache(device);
+  const maps=nativeTextures(device,layout),geometry=geometryCache(device),cache=shadowCache();
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4(),point=new THREE.Vector3();
-  function list(scene,camera,backdrop=false) {
+  function list(scene,camera,backdrop=false,mirror=null) {
     frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     let id=0,first=0;
     const solid=[],glass=[],casters=[];
-    function visit(obj) {
-      if(!obj.geometry?.attributes.position?.count || !obj.material || obj.isLine) return;
-      if(!obj.layers.test(camera.layers) || obj.count===0 || !obj.geometry.drawRange.count) return;
+    function submit(item,obj,mat,def) {
+      item.distance=point.setFromMatrixPosition(obj.matrixWorld).distanceToSquared(camera.position);
+      item.order=obj.renderOrder;
+      item.pass=passFor(def.kind,mat);
+      item.variant=opaqueVariant(def,mat);
+      if(item.pass!=='solid' && item.pass!=='city') return void glass.push(item);
+      item.near=item.pass==='city'?Infinity:nearDistance(obj,camera.position);
+      solid.push(item);
+    }
+    function visit(obj,mirrorOnly=false) {
+      if(!drawable(obj,camera)) return;
       // The foreground pass owns these pixels, but the plant must still
       // cast shadows on the stand and the desk behind it.
-      const visible=!(backdrop && obj.userData.inspectionSurface) &&
+      const visible=!mirrorOnly && !(backdrop && obj.userData.inspectionSurface) &&
         (!obj.frustumCulled || frustum.intersectsObject(obj));
-      const casts=castsShadow(obj);
-      if(!visible && !casts) return;
+      const casts=!mirrorOnly && castsShadow(obj);
+      const reflected=inMirror(obj,mirror);
+      if(!visible && !casts && !reflected) return;
       listMaterials(obj,(mat,part)=>{
         const def=describe(obj,mat,reflections);
         if(!def) return;
         const {kind,data}=def;
-        const item=geometry(obj,part);
+        if(kind===7) {
+          if(!mirror) return;
+          def.params.push(...mirror.previous);
+        }
+        const item=geometry(obj,part,kind);
         if(item.count<=0) return;
         pack(materials.data,id*words,obj,mat,def);
         if(data) optics.data.set(data,kind===3?2048:0);
@@ -164,32 +204,33 @@ export function materialList(device,layout,stats,reflections) {
         item.first=first;
         first+=item.instances;
         item.kind=kind;
-        if(casts) casters.push(item);
-        if(!visible) return;
-        if(obj.geometry.attributes.binding && !mat.map?.image) {
-          obj.onBeforeRender({capabilities:{maxTextureSize:device.limits.maxTextureDimension2D}},scene,camera);
+        if(casts){
+          item.model=obj.matrixWorld.elements;
+          casters.push(item);
         }
-        item.group=maps(mat,def.textures??[]);
-        item.distance=point.setFromMatrixPosition(obj.matrixWorld).distanceToSquared(camera.position);
-        item.order=obj.renderOrder;
-        item.pass=passFor(kind,mat);
-        item.variant=opaqueVariant(def,mat);
-        if(item.pass!=='solid' && item.pass!=='city') return void glass.push(item);
-        item.near=item.pass==='city'?Infinity:nearDistance(obj,camera.position);
-        solid.push(item);
+        if(!visible && !reflected) return;
+        prepareBinding(obj,mat,device,scene,camera);
+        item.group=kind===7?mirror.group:maps(mat,def.textures??[]);
+        if(reflected && kind!==7) mirror.items.push(item);
+        if(visible) submit(item,obj,mat,def);
       });
     }
     scene.traverseVisible(visit);
+    // The lens hides its own body from the primary camera only.
+    if(mirror?.capture && mirror.tripod && !mirror.tripod.visible) {
+      for(const child of mirror.tripod.children) child.traverseVisible(obj=>visit(obj,true));
+    }
     materials.flush(id*words);
     instances.flush(first*20);
     optics.flush(4096);
     stats.draws=solid.length+glass.length;
     stats.instances=first;
     stats.casters=casters.length;
+    cache.track(casters,instances.data);
     glass.sort((a,b)=>a.order-b.order || b.distance-a.distance);
     // The skyline fills whatever the room leaves uncovered.
     solid.sort((a,b)=>a.near-b.near || 0);
     return {solid,glass,casters};
   }
-  return {list,view:maps.view,buffers:[materials.buffer,instances.buffer,optics.buffer]};
+  return {list,cache,view:maps.view,buffers:[materials.buffer,instances.buffer,optics.buffer]};
 }

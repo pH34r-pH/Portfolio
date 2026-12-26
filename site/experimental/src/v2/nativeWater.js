@@ -212,11 +212,11 @@ fn water_light(p: vec3f, ray: vec3f, shadow: vec3f, fresnel: f32) -> vec3f {
   let distance = abs(length(hit)-.088);
   let aa = max(fwidth(distance)*.6,.0001);
   let tube = (1.-smoothstep(.0082-aa,.0082+aa,distance))*min(1.,.0082/aa);
-  let ring = vec3f(1.,.975,.94)*(frame.ring.w/6.8)*step(0.,reflected.z)*35.*tube;
+  let ring = ringRadiance(step(0.,reflected.z)*tube,shadow.z);
   let lamp = frame.lamp.xyz-p;
   let warm = pow(saturate(dot(normalize(lamp),ray)),85.)*frame.lamp.w/max(.095,dot(lamp,lamp));
   let sun = pow(saturate(dot(frame.sun.xyz,ray)),145.)*frame.sun.w;
-  return fresnel*(ring*shadow.z+vec3f(1.,.79,.52)*warm*shadow.y*4.+frame.solar.rgb*sun*shadow.x*23.);
+  return fresnel*(ring+vec3f(1.,.79,.52)*warm*shadow.y*4.+frame.solar.rgb*sun*shadow.x*23.);
 }
 
 fn water_lens(v: Varying, m: u32, n: vec3f, shadow: vec3f, view: vec3f) -> vec4f {

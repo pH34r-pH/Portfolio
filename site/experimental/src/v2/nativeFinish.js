@@ -1,13 +1,18 @@
 import { instrumentWGSL } from './instrumentOptics.js';
+import { glazingWGSL } from './nativeGlazing.js';
+import { filmWGSL } from './nativeFilm.js';
 import { cradleFootprint } from './instrumentLayout.js';
 import { standContact } from './hotei.js';
 import { rosewoodWGSL } from './rosewood.js';
 import { stoneWGSL } from './nativeStone.js';
 import { variantWGSL } from './nativeVariants.js';
+import { linenWGSL } from './nativeLinen.js';
 import { architectureWGSL, CONCRETE, PILE } from './nativeArchitecture.js';
 
 export const finishWGSL = variantWGSL + rosewoodWGSL + stoneWGSL + instrumentWGSL + architectureWGSL + /* wgsl */ `
 ${standContact(true)}
+${linenWGSL}
+${filmWGSL}
 fn footAccess(d:vec2f,extent:vec2f,axis:vec2f,reach:f32)->f32 {
   let p=vec2f(dot(d,axis),dot(d,vec2f(-axis.y,axis.x)));
   let r=length(max(abs(p)-extent,vec2f(0.)));
@@ -155,9 +160,17 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
     r=wool.rough;
     polish=wool.polish;
   }
+  var fuzz=vec3f(0.);
+  var transmitted=vec3f(0.);
   if((flags&2048u)!=0u){
-    base*=vec4f(vec3f(1.-.26*saturate(v.extra.x)),1.);
-    r=mix(.82,.53,saturate(v.extra.x));
+    let cloth=linenSurface(v,n0,n,base.rgb,r,(flags&131072u)!=0u);
+    base=vec4f(cloth.pigment,base.a);
+    n=cloth.normal;
+    r=cloth.width;
+    polish*=cloth.polish;
+    ao*=cloth.access;
+    fuzz=cloth.fuzz;
+    transmitted=cloth.pigment*cloth.transmission;
   }
   let spread=dot(fwidth(n),fwidth(n));
   r=clamp(sqrt(r*r+min(.13,.07*spread)),.105,1.);
@@ -177,6 +190,7 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
     base*=vec4f(vec3f(1.+1.3*frame.time.z),1.);
   }
   var c=lightSurface(v.world,n,base.rgb,r,metal,ao,s,polish,(flags&32768u)!=0u);
+  if((flags&2048u)!=0u){c+=linenScatter(v.world,n,n0,s,fuzz,transmitted);}
   if((flags&128u)!=0u){
     let shelfY=fract((v.world.y-.059)*2.5)*.4;
     let led=exp2(-9.*(.4-shelfY)-23.*abs(v.world.x-1.546));
@@ -190,23 +204,10 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
   let transparency=base.a*(1.-.83*materials[m].p[7].w);
   return vec4f(c+emission,transparency);
 }
-fn pane(v:Varying,m:u32)->vec4f{
-  let params=materials[m].p[0];
-  let cell=v.world.xy*vec2f(162.,94.)+vec2f(0.,frame.time.x*2.);
-  let seed=fract(sin(dot(floor(cell),vec2f(21.4,78.4)))*1431.13);
-  let drop=step(1.-.47*params.x,seed)*(1.-smoothstep(.12,.30,length(fract(cell)-.5)));
-  let uv=v.position.xy/frame.size.xy;
-  let scene=textureSampleLevel(background,clampSampler,uv+.006*drop,0.).rgb;
-  let tint=mix(vec3f(.83,.9,1.),vec3f(1.,.84,.63),params.w);
-  return vec4f(scene*tint+(.05+.37*drop)*frame.time.y, .14+.32*params.x+.46*drop);
-}
+${glazingWGSL}
 fn overlay(v:Varying,m:u32,kind:i32)->vec4f{
   if(kind==7){return pane(v,m);}
-  if(kind==12){
-    let wet=textureSample(tex0,clampSampler,v.uv).r;
-    let d=reflect(normalize(v.world-frame.eye.xyz),normalize(v.normal));
-    return vec4f(environment(v.world,d,.18)*.15,wet*.48);
-  }
+  if(kind==12){return graniteFilm(v.world);}
   if(kind==13){
     let h=v.local.y*.5+.5;
     let depth=abs(dot(normalize(v.normal),normalize(frame.eye.xyz-v.world)));
@@ -229,7 +230,12 @@ fn overlay(v:Varying,m:u32,kind:i32)->vec4f{
     let side=materials[m].flags.y;
     if((side==0. && !face) || (side==1. && face)){discard;}
   }
-  return solidFinish(v,m,select(-1.,1.,face)*normalize(v.normal));
+  let result=solidFinish(v,m,select(-1.,1.,face)*normalize(v.normal));
+  // Reserve opaque alpha for static geometry in the temporal pass.
+  // Keep real opacity on blended surfaces, which mask history in hardware.
+  let moves=(finishFlags(materials[m].p[0].x)&(512u|2048u))!=0u || stoneFeature(materials[m].extra.y);
+  if(moves && materials[m].flags.z==0. && materials[m].p[7].w==0.){return vec4f(result.rgb,0.);}
+  return result;
 }
 @fragment fn crystalline(v:Varying,@builtin(front_facing) face:bool)->@location(0) vec4f{
   if(!face){discard;}

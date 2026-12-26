@@ -5,6 +5,7 @@ import { METER_LAW, meterReadings } from './cameraMeter.js';
 import { scatterFraction } from './cameraOptics.js';
 import { isoShot, isoRead } from './cameraSensor.js';
 import { localTone, toneStrength, toneWGSL } from './nativeTone.js';
+import { nativeTemporal } from './nativeTemporal.js';
 
 const fields = `
   stops:vec4f,   // automatic gain, profile gain, full well and its display white
@@ -13,7 +14,8 @@ const fields = `
   focus:vec4f,   // diopters, aperture, defocus, scatter
   noise:vec4f,   // shot, read, seed, Live
   display:vec4f, // swapchain dimensions, anamorphic streak and motion
-  tone:vec4f,    // strength of the local exposure
+  tone:vec4f,    // strength of the local exposure, shutter fraction
+  previousClip:mat4x4f,
 `;
 const sensorShader = /* wgsl */ `
 const luma = vec3f(.2126,.7152,.0722);
@@ -93,6 +95,30 @@ fn flare(p:vec2f)->vec3f {
   let c=read(p);
   return c*smoothstep(1.1,2.2,dot(luma,c));
 }
+// Integrate the camera's motion over this exposure only. No shutter blur
+// enters the history. Depth rejection keeps near objects out of the skyline.
+fn shutter(rgb:vec3f,p:vec2f,z:f32,radius:f32)->vec3f {
+  let ndc=(2.*p*f.output.zw-1.)*vec2f(1.,-1.);
+  let near=f.source.z;
+  let far=f.source.w;
+  let depthNdc=(far+near-2.*near*far/z)/(far-near);
+  let old=f.previousClip*vec4f(ndc,depthNdc,1.);
+  if(old.w<=0.){return rgb;}
+  let travel=(f.output.xy*(.5+vec2f(.5,-.5)*old.xy/old.w)-p)*f.tone.y;
+  let distance=length(travel);
+  if(distance<.45){return rgb;}
+  let span=travel*min(1.,9./distance);
+  let taps=select(6,4,f.focal.w>.5);
+  var sum=rgb;
+  var weight=1.;
+  for(var i=0;i<taps;i++){
+    let at=p+span*((f32(i)+.5)/f32(taps)-.5);
+    let w=1.-smoothstep(.018,.08,abs(metres(at)-z)/max(.15,z));
+    sum+=w*read(at);
+    weight+=w;
+  }
+  return mix(rgb,sum/weight,smoothstep(.45,1.7,distance)/(1.+radius*radius*.45));
+}
 fn photograph(p:vec2f,xy:vec2f,z:f32,base:vec3f,ao:f32)->vec3f {
   let q=p*f.output.zw-.5;
   let r2=dot(q,q);
@@ -115,6 +141,7 @@ fn photograph(p:vec2f,xy:vec2f,z:f32,base:vec3f,ao:f32)->vec3f {
   let error=max(0.,abs(1./max(.2,z)-f.focus.x)-.095);
   let radius=f.focus.y*min(3.8,error*f.focus.z*min(10.,.012*f.output.y));
   if(radius>.44){rgb=defocus(rgb,p,z,radius);ring=rgb;}
+  if(f.tone.y>0.){rgb=shutter(rgb,p,z,radius);ring=rgb;}
   let s=vec2f(4.8,2.4);
   let scatter=.25*(read(p+s)+read(p-s)+read(p+vec2f(-s.y,s.x))+read(p+vec2f(s.y,-s.x)));
   rgb=mix(ao*rgb,scatter,f.focus.w);
@@ -255,16 +282,17 @@ function createMeter(device, pipeline, uniforms) {
 }
 
 function cameraState({post,feed,sun,lamp,plan}) {
-  const words=new Float32Array(52);
-  const point=new THREE.Vector3(),previous=new THREE.Vector3();
+  const words=new Float32Array(68);
+  const point=new THREE.Vector3();
   const u=post.uniforms;
   let frame=0;
-  return (camera,light,dt,size,strength)=>{
+  return (camera,light,dt,size,strength,history)=>{
+    const motion=history.speed;
+    u.uPreviousClip.value=history.transform;
+    u.uShutter.value=history.shutter;
     const [w,h,outputW,outputH]=size;
     const mat=camera.projectionMatrix.elements;
     const clean=feed.mode===2;
-    const motion=Math.min(1,previous.distanceTo(camera.position)/Math.max(.001,dt*.7));
-    previous.copy(camera.position);
     post.micro.configure({clean});
     const shift=post.micro.advance(dt,motion>.05);
     post.displayShift.set(2*shift.x/w,2*shift.y/h);
@@ -283,7 +311,8 @@ function cameraState({post,feed,sun,lamp,plan}) {
       scatterFraction(u.uScatter.value,u.uRingGlare.value)],36);
     const iso=u.uIsoNoise.value;
     words.set([u.uShotScale.value*isoShot(iso),u.uReadVar.value*isoRead(iso),(++frame%1024)*.7311,u.uLiveFeed.value],40);
-    words.set([outputW,outputH,u.uAnamorphic.value,motion,strength],44);
+    words.set([outputW,outputH,u.uAnamorphic.value,motion,strength,history.shutter],44);
+    history.transform.toArray(words,52);
     return words;
   };
 }
@@ -300,17 +329,22 @@ function draw(encoder,pipeline,group,view,regions) {
 function cameraBindings(device,buffer,pipelines,format) {
   const [expose,present,meter]=pipelines;
   const sampler=device.createSampler({magFilter:'linear',minFilter:'linear'});
-  let previous,oldDepth,picture,bindings={};
+  let previous,oldDepth,picture,inputs,bindings={};
   const bind=(pipe,resources)=>device.createBindGroup({layout:pipe.getBindGroupLayout(0),
     entries:resources.flatMap((resource,binding)=>resource?[{resource,binding}]:[])});
-  return (light,depth,size,offscreen)=>{
+  return (light,depth,size,offscreen,image)=>{
     if(light!==previous || depth!==oldDepth){
       previous=light;
       oldDepth=depth;
       const resources=[{buffer},light.createView(),depth.createView(),sampler];
-      bindings.input=bind(expose,resources);
+      inputs=new WeakMap();
+      inputs.set(light,bind(expose,resources));
       bindings.meter=bind(meter,resources);
     }
+    // The meter and tone grid use the raw frame. Only the exposure
+    // changes inputs when alternating between history images.
+    if(!inputs.has(image)) inputs.set(image,bind(expose,[{buffer},image.createView(),depth.createView(),sampler]));
+    bindings.input=inputs.get(image);
     const [w,h]=size;
     if(picture && (!offscreen || picture.width!==w || picture.height!==h)){
       picture.destroy();
@@ -333,10 +367,12 @@ export async function nativeCamera(device,format,options,samples) {
   const pipeline=entryPoint=>device.createRenderPipelineAsync({
     layout:'auto',vertex:{module,entryPoint:'cover'},fragment:{module,entryPoint,targets:[{format}]},
   });
-  const [tone,...pipelines]=await Promise.all([localTone(device),pipeline('expose'),pipeline('present'),
+  const [tone,history,...pipelines]=await Promise.all([localTone(device),nativeTemporal(device,samples,options),
+    pipeline('expose'),pipeline('present'),
     device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'meter'}})]);
   const [expose,present,compute]=pipelines;
-  const buffer=device.createBuffer({size:208,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  options.post.temporal.native=history;
+  const buffer=device.createBuffer({size:272,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const bind=cameraBindings(device,buffer,pipelines,format);
   const meter=createMeter(device,compute,options.post.uniforms);
   const state=cameraState(options);
@@ -350,17 +386,20 @@ export async function nativeCamera(device,format,options,samples) {
   }
   // The full-resolution unfiltered view goes directly to the swapchain.
   // A capped sensor or Live transmission needs one intermediate target.
-  return (encoder,camera,info,light,depth,view,...output)=>{
+  const resolve=(encoder,camera,info,light,depth,view,...output)=>{
     const [w,h]=output;
     const raster=options.post.uniforms.uRaster.value;
     const clean=options.feed.mode===2;
     const size=clean?[w,h,w,h]:[Math.min(w,raster.x),Math.min(h,raster.y),w,h];
     const offscreen=options.feed.mode===0 || w!==size[0] || h!==size[1];
-    const groups=bind(light,depth,size,offscreen);
+    const image=history.resolve(encoder,camera,info,light,depth);
+    const groups=bind(light,depth,size,offscreen,image);
     const dt=meter(encoder,groups.meter,info);
     const strength=toneStrength(info.dayFactor);
-    device.queue.writeBuffer(buffer,0,state(camera,light,dt,size,strength));
+    device.queue.writeBuffer(buffer,0,state(camera,light,dt,size,strength,history));
     draw(encoder,expose,groups.input,offscreen?groups.sensor:view,regionsOf(encoder,light,strength));
     if(offscreen) draw(encoder,present,groups.receiver,view);
   };
+  resolve.release=history.release;
+  return resolve;
 }

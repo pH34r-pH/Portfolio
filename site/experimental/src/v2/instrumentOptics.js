@@ -141,11 +141,11 @@ fn dialGlass(v:Varying,n:vec3f,s:vec3f)->vec4f {
   let d=reflect(-view,n);
   let f=.0426+.9574*pow(1.-saturate(dot(n,view)),5.);
   let a=2.*f/(1.+f);
-  let beam=optics_ring(v.world,d,.0045)*s.z*frame.ring.w;
+  let beam=ringRadiance(optics_ring(v.world,d,.0045),s.z);
   let lamp=frame.lamp.xyz-v.world;
   let spot=(1.-smoothstep(.048,.072,length(cross(lamp,d))))*step(0.,dot(lamp,d));
   let bulb=vec3f(1.,.57,.29)*spot*s.y*frame.lamp.w;
   let sun=frame.solar.rgb*frame.sun.w*s.x*(1.-smoothstep(.003,.012,length(d-frame.sun.xyz)));
-  return vec4f(instrumentRoom(v.world,d,.05)+9.*optics_white*beam+5.*bulb+12.*sun,a);
+  return vec4f(instrumentRoom(v.world,d,.05)+beam+5.*bulb+12.*sun,a);
 }
 `;
