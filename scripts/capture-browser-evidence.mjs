@@ -19,11 +19,8 @@ import { createHandler } from './serve-lhci.mjs';
 const execute = promisify(execFile);
 const require = createRequire(import.meta.url);
 const digestScript = fileURLToPath(new URL('./digest_bundle.py', import.meta.url));
-const route = '/research/';
-const views = [
-  { name: 'phone', width: 360, height: 780, mobile: true },
-  { name: 'desktop', width: 1366, height: 768, mobile: false },
-];
+export const browserPolicy = require('../publication.schema.json')['x-publicationPolicy'].browser;
+const { route, views, themes, locale, timezone, reducedMotion } = browserPolicy;
 
 async function sha256(file) {
   const hash = createHash('sha256');
@@ -98,8 +95,8 @@ async function collectDiagnostics(context, page, base) {
 async function capture(browser, base, output, view, theme) {
   const context = await browser.newContext({
     viewport: { width: view.width, height: view.height }, deviceScaleFactor: 1,
-    isMobile: view.mobile, hasTouch: view.mobile, locale: 'en-US', timezoneId: 'UTC',
-    colorScheme: theme, reducedMotion: 'reduce', serviceWorkers: 'block',
+    isMobile: view.mobile, hasTouch: view.mobile, locale, timezoneId: timezone,
+    colorScheme: theme, reducedMotion, serviceWorkers: 'block',
   });
   context.setDefaultTimeout(10000);
   try {
@@ -198,7 +195,7 @@ async function main() {
     const base = new URL(`http://127.0.0.1:${server.address().port}`);
     const captures = [];
     for (const view of views) {
-      for (const theme of ['light', 'dark']) captures.push(await capture(browser, base, output, view, theme));
+      for (const theme of themes) captures.push(await capture(browser, base, output, view, theme));
     }
     await verifyBundle(bundle, expected);
     assert.equal(await sha256(binary), executableSha256, 'Browser executable changed during capture');
@@ -221,7 +218,7 @@ async function main() {
         playwrightVersion: require('playwright/package.json').version,
         platform: process.platform, architecture: process.arch, osRelease: release(),
       },
-      locale: 'en-US', timezone: 'UTC', deviceScaleFactor: 1, reducedMotion: 'reduce', captures,
+      locale, timezone, deviceScaleFactor: 1, reducedMotion, captures,
     };
     const receiptPath = path.join(output, 'browser-evidence.json');
     await writeFile(receiptPath, json(receipt), { flag: 'wx' });
@@ -233,7 +230,9 @@ async function main() {
   }
 }
 
-main().catch(error => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+if (process.argv[1] && await realpath(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

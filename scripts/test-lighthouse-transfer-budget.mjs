@@ -1,8 +1,16 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { classifyTransferBytes, totalTransferBytes, validateLighthouseValidity, validateFindingMatrix, EXPECTED_ROUTES, RUNS_PER_ROUTE_PROFILE, WARNING_BYTES } from './lighthouse-transfer-budget.mjs';
+import { createRequire } from 'node:module';
+import { classifyTransferBytes, totalTransferBytes, validateLighthouseValidity, validateFindingMatrix, EXPECTED_ROUTES, EXPECTED_PROFILES, RUNS_PER_ROUTE_PROFILE, WARNING_BYTES } from './lighthouse-transfer-budget.mjs';
 
 assert.equal(WARNING_BYTES, 20_000_000);
+assert.deepEqual(EXPECTED_ROUTES, ['/', '/about/', '/atlas/', '/research/']);
+assert.deepEqual(EXPECTED_PROFILES, ['mobile', 'desktop']);
+assert.equal(RUNS_PER_ROUTE_PROFILE, 3);
+const lighthouse = createRequire(import.meta.url)('../lighthouserc.cjs');
+assert.deepEqual(lighthouse.ci.collect.url.map(url => new URL(url).pathname), ['/', '/about/', '/atlas/', '/research/']);
+assert.equal(lighthouse.ci.collect.numberOfRuns, 3);
+assert.deepEqual(lighthouse.ci.assert.assertions['categories:accessibility'], ['error', { minScore: 1 }]);
 assert.deepEqual(classifyTransferBytes(0), { severity: 'pass', bytes: 0 });
 assert.deepEqual(classifyTransferBytes(10_000_001), { severity: 'pass', bytes: 10_000_001 });
 assert.deepEqual(classifyTransferBytes(20_000_000), { severity: 'pass', bytes: 20_000_000 });

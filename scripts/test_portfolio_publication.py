@@ -1,6 +1,7 @@
 """Regression coverage for links and landmarks in generated notebook readers."""
 import tempfile
 import copy
+import shutil
 from compiled_experiment_reference import resolve_reference, render_handoff
 from compiler_projection_input import load_pin, load_sources, verified_projection
 import unittest
@@ -13,6 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from bs4 import BeautifulSoup
 from jsonschema import Draft202012Validator, ValidationError
+from publication_contract import check_publication
 from build_portfolio_bundle import (prepare_reader, publish_notebook, copy_lab_contents, apply_output_descriptions, write_research_catalog,
                                     add_article_contents, article_reading_navigation,
                                     _myst_asset_path, _prepare_article_execution, copy_thebe_assets,
@@ -424,6 +426,7 @@ class ReaderPublicationTest(unittest.TestCase):
                      research/'reference', research/'articles', research/'_build/html', theorem):
             path.mkdir(parents=True)
         (portfolio/'site/index.html').write_text('<!doctype html><h1>Portfolio</h1>')
+        shutil.copytree(Path(__file__).parents[1]/'site/projects', portfolio/'site/projects')
         for name in ('favicon.svg', 'favicon.ico'):
             (portfolio/'site'/name).write_bytes((Path(__file__).parent.parent/'site'/name).read_bytes())
         (portfolio/'site/research/index.html').write_text('<header class="topbar"><nav>Research</nav></header>')
@@ -519,6 +522,70 @@ class ReaderPublicationTest(unittest.TestCase):
                 'latex': '/article-exports/sample-article-latex.zip',
                 'jats': '/article-exports/sample-article.xml',
             })
+
+    def test_candidate_source_identity_and_reader_inventory_are_bound(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args, schema, _, bundle, _ = self._article_bundle_fixture(Path(directory))
+            self._build_fixture_bundle(args)
+            manifest = json.loads((bundle/'publication.json').read_bytes())
+            Draft202012Validator.check_schema(schema)
+            check_publication(bundle, manifest)
+            for name in ('portfolio', 'theoremLibrary', 'researchNotes'):
+                with self.subTest(source=name):
+                    altered = copy.deepcopy(manifest)
+                    altered['sources'][name]['repository'] = 'other/valid-looking'
+                    with self.assertRaises(ValidationError):
+                        check_publication(bundle, altered)
+            for field in ('path', 'url', 'sha256', 'renderedSha256', 'sequence', 'downloads'):
+                with self.subTest(field=field):
+                    altered = copy.deepcopy(manifest)
+                    altered['articles'][0][field] = altered['articles'][1][field]
+                    with self.assertRaises(ValueError):
+                        check_publication(bundle, altered)
+            for articles in ([], manifest['articles'][:1], manifest['articles'][:1] * 2):
+                with self.assertRaisesRegex(ValueError, 'article route inventory'):
+                    check_publication(bundle, {**manifest, 'articles': articles})
+
+    def test_project_publication_requires_an_indexed_page_and_exact_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args, _, _, bundle, _ = self._article_bundle_fixture(Path(directory))
+            projects = Path(directory)/'Portfolio/site/projects'
+            page = projects/'long-haul/index.html'
+            original = page.read_text(encoding='utf-8')
+            for before, after in [
+                ('/long-haul/blob/', '/other-project/blob/'),
+                ('Tyler Harbin-Giuntoli', 'Someone else'),
+                ('href="#main-content"', 'href="#unavailable"'),
+                ('id="provenance-data"', 'id="missing"'),
+                ('https://tyharbin.com/projects/long-haul/', 'https://example.org/'),
+            ]:
+                with self.subTest(before=before):
+                    self.assertIn(before, original)
+                    page.write_text(original.replace(before, after), encoding='utf-8')
+                    with self.assertRaises(ValueError):
+                        self._build_fixture_bundle(args)
+                    self.assertFalse((bundle/'publication.json').exists())
+            page.write_text(original, encoding='utf-8')
+            extra = projects/'unreviewed.html'
+            extra.write_text(original, encoding='utf-8')
+            with self.assertRaises(ValueError):
+                self._build_fixture_bundle(args)
+            extra.unlink()
+            page.unlink()
+            with self.assertRaises(ValueError):
+                self._build_fixture_bundle(args)
+
+    def test_article_disclosure_and_source_link_are_required_before_manifest_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args, _, _, bundle, _ = self._article_bundle_fixture(Path(directory))
+            for method, replacement in [
+                ('render_article_source_links', '<nav id="article-resources"></nav>'),
+                ('render_article_model_machine', '<section class="article-model-machine"></section>'),
+            ]:
+                with self.subTest(method=method), patch('build_portfolio_bundle.' + method, return_value=replacement):
+                    with self.assertRaises(ValueError):
+                        self._build_fixture_bundle(args)
+                    self.assertFalse((bundle/'publication.json').exists())
 
     def test_shared_tokens_stay_layered_beneath_portfolio_styles(self):
         assets = Path(__file__).parents[1] / 'site/assets'
@@ -618,6 +685,9 @@ class ReaderPublicationTest(unittest.TestCase):
             Draft202012Validator(schema).validate(legacy)
             self.assertEqual(legacy['schemaVersion'], 1)
             self.assertEqual(legacy['sources']['fleet']['commit'], 'd'*40)
+            archived = copy.deepcopy(legacy)
+            archived['sources']['portfolio']['repository'] = 'previous/portfolio'
+            check_publication(bundle, archived)
             with self.assertRaises(ValidationError):
                 Draft202012Validator(schema).validate({**legacy, 'sources': manifest['sources']})
 
