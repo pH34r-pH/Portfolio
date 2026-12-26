@@ -717,7 +717,8 @@ await section('Image formation runs in the blueprint order', () => {
 
 await section('Defocus covers silhouettes from either side with a centred aperture', () => {
   const source = mod.optics.opticsGLSL;
-  const kernel = source.match(/const vec3 points\[12\] = vec3\[12\]\((.*)\);/)[1];
+  const kernel = source.split('\n').find(line => line.includes('const vec3 points[12] = vec3[12]('));
+  assert(kernel, 'missing aperture sample array');
   const points = [...kernel.matchAll(/vec3\(([^)]+)\)/g)].map(m => m[1].split(',').map(Number));
   assert.equal(points.length, 12);
   for (const count of [8, 12]) {
