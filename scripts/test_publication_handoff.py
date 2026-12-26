@@ -75,6 +75,60 @@ class PublicationHandoffTests(unittest.TestCase):
                 "github.event_name == 'push' && github.ref == 'refs/heads/main'",
             )
 
+    def test_scope_checks_out_the_exact_head_and_passes_event_pins(self):
+        scope = self.jobs["scope"]
+        checkout = next(
+            step
+            for step in scope["steps"]
+            if step.get("uses", "").startswith("actions/checkout@")
+        )
+        self.assertEqual(
+            checkout["with"]["ref"],
+            "${{ github.event.pull_request.head.sha || github.sha }}",
+        )
+        self.assertEqual(checkout["with"]["fetch-depth"], "1")
+        self.assertEqual(checkout["with"]["persist-credentials"], "false")
+
+        classify = named_step(scope, "Classify UX qualification scope")
+        self.assertEqual(
+            classify["env"]["PR_BASE_SHA"], "${{ github.event.pull_request.base.sha }}"
+        )
+        self.assertEqual(classify["env"]["PUSH_BASE_SHA"], "${{ github.event.before }}")
+        self.assertEqual(
+            classify["env"]["HEAD_SHA"],
+            "${{ github.event.pull_request.head.sha || github.sha }}",
+        )
+    def test_scope_must_resolve_the_expected_base_before_narrowing(self):
+        script = named_step(self.jobs["scope"], "Classify UX qualification scope")["run"]
+        self.assertTrue(script.startswith("set -euo pipefail\n"))
+        required = (
+            'test "$(git rev-parse HEAD)" = "$HEAD_SHA"',
+            'if [ "$EVENT_NAME" = pull_request ]; then',
+            'base="$PR_BASE_SHA"',
+            'base="$PUSH_BASE_SHA"',
+            'fast_path=false',
+            '[[ "$base" =~ ^[0-9a-f]{40}$ ]]',
+            '[[ ! "$base" =~ ^0+$ ]]',
+            'git fetch --no-tags --no-recurse-submodules --depth=1 origin "$base"',
+            'git cat-file -e "$base^{commit}"\n',
+            'git diff --name-only --no-renames -z "$base" "$HEAD_SHA"',
+        )
+        position = 0
+        for fragment in required:
+            self.assertIn(fragment, script[position:])
+            position = script.index(fragment, position) + len(fragment)
+
+        guard = next(line for line in script.splitlines() if 'if [[ "$base" =~' in line)
+        grant = next(line for line in script.splitlines() if "fast_path=true" in line)
+        for line in (
+            grant,
+            next(line for line in script.splitlines() if "git fetch --no-tags" in line),
+            next(line for line in script.splitlines() if required[-1] in line),
+        ):
+            self.assertGreater(
+                len(line) - len(line.lstrip()), len(guard) - len(guard.lstrip())
+            )
+
     def test_gate_requires_the_existing_qualification_verifier(self):
         gate = self.jobs[self.promotion["gate"]]
         self.assertEqual(
