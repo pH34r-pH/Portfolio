@@ -92,6 +92,8 @@ function buildDrawers(desk) {
     proxy.userData = { kind: 'drawer', index: i, label: names[i] };
     proxies.push(proxy);
     const plate = badge(i);
+    // The drawer casts for the flush engraving. The icon still receives shade.
+    plate.receiveShadow = true;
     plate.position.set(-0.109, 0, 0.025);
     group.add(plate);
     const fallback = timber(group, [0.318, 0.085, 0.014], [0, 0, 0.012], wood);

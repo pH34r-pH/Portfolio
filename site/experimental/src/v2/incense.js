@@ -11,16 +11,20 @@ const FULL_LENGTH = 0.195,
 // A small, reusable procedural map gives the ash and stick a granular and
 // longitudinal fibre structure without downloading another PBR texture set.
 function incenseGrain() {
-  const w = 64,
-    h = 512,
+  // Roughly 0.1 mm per texel around and along the full 195 mm stick.
+  const w = 128,
+    h = 2048,
     data = new Uint8Array(w * h * 4);
+  let seed = 0x39cb;
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   for (let x = 0; x < w; x++) {
-    let fibre = 0.5;
+    let fibre = random(), powder = random();
     for (let y = 0; y < h; y++) {
       const i = (y * w + x) * 4;
-      fibre = fibre * 0.91 + Math.random() * 0.09;
-      const fleck = Math.random();
-      const shade = Math.min(255, 40 + 108 * fleck + 180 * fibre + (fleck > 0.95 ? 32 : 0));
+      fibre = fibre * 0.966 + random() * 0.034;
+      powder = powder * 0.64 + random() * 0.36;
+      const fleck = random();
+      const shade = THREE.MathUtils.clamp(2 + 76 * fleck + 154 * fibre + 126 * powder + (fleck > 0.96 ? 43 : 0), 0, 255);
       data[i] = shade;
       data[i + 1] = shade * 0.96;
       data[i + 2] = shade * 0.89;
@@ -32,6 +36,7 @@ function incenseGrain() {
   map.magFilter = THREE.LinearFilter;
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.generateMipmaps = true;
+  map.userData.mipmappedFinish = true;
   map.needsUpdate = true;
   return map;
 }
@@ -58,7 +63,7 @@ function makeStick(group, grain) {
     grainPos.setXYZ(i, x * variation, y, z * variation);
   }
   shaft.geometry.computeVertexNormals();
-  shaft.castShadow = true;
+  shaft.castShadow = shaft.receiveShadow = true;
   stick.add(shaft);
   const coal = new THREE.Mesh(
     new THREE.CylinderGeometry(0.00189, 0.00215, 0.0069, 27, 8),
@@ -72,6 +77,7 @@ function makeStick(group, grain) {
     const r = 1 + 0.071 * Math.sin(x * 4610 - y * 2430 + z * 1690);
     coalPos.setXYZ(i, r * x, y + 0.00041 * Math.sin(x * 3300 + z * 4800), r * z);
   }
+  coal.castShadow = true;
   stick.add(coal);
   const halo = new THREE.Sprite(
     new THREE.SpriteMaterial({
@@ -112,11 +118,12 @@ function makeAsh(group, stick, grain) {
   }
   ashGeo.computeVertexNormals();
   const tip = new THREE.Mesh(ashGeo, ash);
+  tip.castShadow = tip.receiveShadow = true;
   stick.add(tip);
   const deposits = new THREE.InstancedMesh(ashGeo, ash, 96);
   deposits.count = 0;
   deposits.frustumCulled = false;
-  deposits.castShadow = true;
+  deposits.castShadow = deposits.receiveShadow = true;
   group.add(deposits);
   return { deposits, tip };
 }

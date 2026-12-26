@@ -68,22 +68,52 @@ shadow.
 
 **Soft light.** Skylight, the corridor pane, small fittings and everything
 that arrives after a bounce come from `room-bounce.bin`, 18 × 15 × 18
-cells of first-order directional light. The bake path-traces the furnished
-room once for each of eight sources. A compute pass blends them when the
-hour, weather or lamps change. At nine reference points the result is
+cells of first-order directional light. Paths through the furnished room
+record 30 half-hour sun positions, overhead sky, both halves of the
+horizon, the city below, the desk lamp, the hallway and the trim. The
+exporter includes the average linear colour of the stained hardwood and
+rosewood finishes, preserving vertex shading and lacquer absorption.
+At runtime a compute pass reads at most nine active layers, including
+only the two neighbouring sun positions, when the hour, weather or
+lamps change. The WebGL surface atlas retains its four-channel solar
+basis. At nine reference points the result is
 within three quarters of a stop of a direct trace. The corridor and the
 city cast the light they appear to give off in the finished picture. Small
 props that move, and the bonsai, are not in the bake.
+
+**Visibility.** On WebGPU, `room-visibility.bin` records which of the eight
+nearest probes each sample can see through the furnished room. The GPU
+rebuilds the filtered volume when lighting changes, at three samples per
+probe interval on mobile and five on desktop. The same file holds colour
+and occlusion maps for the desk, instrument bases, shelves and stand. They
+resolve contacts down to 1 mm around the instruments and affect indirect
+light only. A missing file falls back to ordinary probe interpolation.
+
+**Moving objects.** A second WebGPU pass samples patches on the drawers
+and toys, including the printed cloth. It uses the current shadow maps
+and ring light to estimate how much light those surfaces reflect onto
+nearby objects. The pass skips unchanged samples and clears the effect
+when the last object leaves. This is a local approximation to a single
+bounce. WebGL keeps the static lighting path.
+
+**Distance.** Both renderers widen the angular filter on buildings with
+distance and atmospheric extinction. The camera computes defocus
+separately so distant windows can lose fine detail without softening
+nearby objects at the same screen position.
 
 **Surfaces.** The scans of the carpet, concrete, slate and walnut are far
 darker than any real finish. `SCAN_GAIN` in `roomGeometrySpec.js` brings
 each to a plausible reflectance, all of them still charcoal. The WebGL2
 path keeps its own balance and does not apply it. After changing a gain, a
-large finish or the furniture, run the bake again:
+large finish or the furniture, regenerate the three lighting assets.
 
 ```sh
 node scripts/bake-room-bounce.mjs
+node scripts/bake-sanctuary-reflections.mjs
+node scripts/bake-probe-visibility.mjs
 node scripts/bake-room-bounce.mjs --check
+node scripts/test-native-probes.mjs
+node scripts/test-native-desk-bounce.mjs --gpu
 ```
 
 **Reflections.** Rough surfaces integrate a broader highlight. Polished
@@ -237,6 +267,18 @@ Moving Live and Professional views can reproject static room surfaces.
 Camera cuts, changes in depth and transparent or moving coverage reject
 history. Unfiltered and oversized views retain spatial antialiasing.
 
+In Live and Professional, the nearer surface controls the outline. A
+focused carving blocks a blurred skyline. When the carving falls out of
+focus, the lens mixes light on both sides of its contour. The camera
+estimates this coverage from the visible depth and colour, so it can
+only approximate background detail hidden behind a thin edge. WebGPU
+uses eight off-centre samples on phones and up to twenty on desktop.
+
+WebGPU averages the brass tool marks in linear mip levels and filters
+the reflected skyline using the change in ray direction across each
+pixel. Normal variation also broadens the final specular lobe after the
+clearcoat is applied. These material filters remain active in Unfiltered.
+
 ## Verification
 
 Use `?target=120` or `?target=144` to request adaptive high refresh.
@@ -265,6 +307,8 @@ node scripts/qa-sanctuary-mirror.mjs --phone
 node scripts/test-native-shadows.mjs
 node scripts/test-native-textiles.mjs
 node scripts/test-native-temporal.mjs --gpu
+node scripts/test-native-specular.mjs
+node scripts/test-sanctuary-camera-optics.mjs --gpu
 node scripts/qa-sanctuary-room-gpu.mjs --study
 node scripts/qa-sanctuary-room-gpu.mjs --phone --study
 node scripts/sanctuary-reference.mjs target/room-native-desktop-study

@@ -1,6 +1,7 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { toCreasedNormals, mergeVertices } from '../../../assets/vendor/three@0.186.1/BufferGeometryUtils.js';
 import { fixedParts } from './fixedParts.js';
+import { CRADLE_OFFSET, finishHardwood } from './mahogany.js';
 
 // Weems & Plath Atlantis 101B, 9.5 × 4.2 × 4 in. Profile traced from
 // https://www.weems-plath.com/Products/Wood-Instrument-Bases-and-Plaques-1/Wood-Clock-Base_2.html
@@ -88,11 +89,9 @@ function stain(stock, offset, upright = false) {
     const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
     if (upright && (z >= 10.999 || z <= -27.999)) normal.setXYZ(i, 0, 0, Math.sign(z));
     if (!upright && (y >= -92.801 || y <= -112.799)) normal.setXYZ(i, 0, Math.sign(y+100), 0);
-    const origin = i - i % 3;
-    const squareEnd = position.getX(origin) === position.getX(origin + 1)
-      && position.getX(origin) === position.getX(origin + 2);
-    if (squareEnd) uv.setXY(i, 0.36 + z * 0.0018, offset + y * 0.0022);
-    else uv.setXY(i, 0.35 + x * 0.0018, offset + y * 0.0022 - z * 0.0013);
+    // Store the cut and its seed per board in the existing shared batch.
+    // Grain coordinates come from the actual position, including end cuts.
+    uv.setXY(i, Number(upright), offset);
     const end = Math.abs(normal.getX(i));
     const gloss = 1 - Math.max(end, Math.abs(normal.getY(i)), Math.abs(normal.getZ(i)));
     // The rim overhangs both shoulders, with a second narrow shadow
@@ -108,17 +107,18 @@ function stain(stock, offset, upright = false) {
   return mergeVertices(geometry, 1e-5).scale(0.001, 0.001, 0.001);
 }
 
-export function createCradle(textures, grainOffset = 0) {
+export function createCradle(clock = true) {
+  const grainOffset = clock ? 0 : CRADLE_OFFSET;
   const mahogany = new THREE.MeshPhysicalMaterial({
-    map: textures.wood.map, normalMap: textures.wood.normalMap, roughnessMap: textures.wood.roughnessMap,
-    normalScale: new THREE.Vector2(0.11, 0.11), vertexColors: true, color: 0xa9594c,
-    roughness: 0.39, clearcoat: 0.35, clearcoatRoughness: 0.25,
+    vertexColors: true, roughness: 0.33, clearcoat: 0.36, clearcoatRoughness: 0.23,
   });
+  mahogany.userData.mahogany = true;
+  mahogany.onBeforeCompile = finishHardwood;
   mahogany.name = 'Mahogany-stained hardwood';
   const felt = new THREE.MeshStandardMaterial({ color: 0x37272a, roughness: 0.97 });
   felt.name = 'Wool lining';
   const { add, finish } = fixedParts({ mahogany, felt }, 'Mahogany instrument cradle');
-  add('mahogany', stain(plinth(), 0.37 + grainOffset));
+  add('mahogany', stain(plinth(), CRADLE_OFFSET + grainOffset));
   add('mahogany', stain(saddle(), 0.7 + grainOffset, true));
   add('felt', new THREE.BoxGeometry(0.235, 0.0012, 0.101).translate(0, -0.1134, 0));
   add('felt', pad(-1));

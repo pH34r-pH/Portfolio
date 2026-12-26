@@ -1,10 +1,26 @@
 import * as THREE from 'three';
-import { BOUNCE_BYTES, BOUNCE_FLOATS, BOUNCE_GRID, BOUNCE_SOURCES, bouncePowers } from './bounceVolume.js';
+import { BOUNCE_BYTES, BOUNCE_FLOATS, BOUNCE_GRID, BOUNCE_SOURCES, BOUNCE_SUN, bouncePowers } from './bounceVolume.js';
 import { HALL } from './roomGeometrySpec.js';
+
+// Only the two solar directions straddling the current time can contribute.
+// Pack source indices alongside active powers. Baked layers can grow without
+// making every workgroup fetch unused layers or requiring a larger uniform.
+const ACTIVE_SOURCES = BOUNCE_SOURCES.length - BOUNCE_SUN.length + 2;
+export function compactPowers(powers, words = new Float32Array(4 * ACTIVE_SOURCES)) {
+  let at = 0;
+  for (let source = 0; source < powers.length; ++source) {
+    const rgb = powers[source];
+    if (rgb[0] === 0 && rgb[1] === 0 && rgb[2] === 0) continue;
+    words.set(rgb, at);
+    words[at + 3] = source;
+    at += 4;
+  }
+  return words.fill(-1, at);
+}
 
 const blendWGSL = /* wgsl */ `
 @group(0) @binding(0) var<storage,read> cells:array<vec2u>;
-@group(0) @binding(1) var<uniform> power:array<vec4f,${BOUNCE_SOURCES.length}>;
+@group(0) @binding(1) var<uniform> power:array<vec4f,${ACTIVE_SOURCES}>;
 @group(0) @binding(2) var red:texture_storage_3d<rgba16float,write>;
 @group(0) @binding(3) var green:texture_storage_3d<rgba16float,write>;
 @group(0) @binding(4) var blue:texture_storage_3d<rgba16float,write>;
@@ -16,8 +32,9 @@ fn moments(i:u32)->vec4f {return vec4f(unpack2x16float(cells[i].x),unpack2x16flo
   var r=vec4f(0.);
   var g=vec4f(0.);
   var b=vec4f(0.);
-  for(var i=0u;i<${BOUNCE_SOURCES.length}u;i++) {
-    let at=3u*(i*size.x*size.y*size.z+cell);
+  for(var i=0u;i<${ACTIVE_SOURCES}u;i++) {
+    if(power[i].w<0.){break;}
+    let at=3u*(u32(power[i].w)*size.x*size.y*size.z+cell);
     r+=power[i].r*moments(at);
     g+=power[i].g*moments(at+1u);
     b+=power[i].b*moments(at+2u);
@@ -30,7 +47,13 @@ fn moments(i:u32)->vec4f {return vec4f(unpack2x16float(cells[i].x),unpack2x16flo
 // Even light at the average level of each traced source, as printed by the
 // bake. Used on its own if the volume cannot be fetched.
 export const LEVEL = Object.freeze({
-  sky: 0.063, sun0: 0.0055, sun1: 0.0029, sun2: 0.0028, sun3: 0.0021, lamp: 0.001, hall: 0.0526, trim: 0.0051,
+  sky: .00664, skyLeft: .01888, skyRight: .01756, city: .01989,
+  sun0: .00754, sun1: .00710, sun2: .00661, sun3: .00608, sun4: .00543, sun5: .00473,
+  sun6: .00402, sun7: .00336, sun8: .00278, sun9: .00284, sun10: .00284, sun11: .00284,
+  sun12: .00294, sun13: .00300, sun14: .00294, sun15: .00284, sun16: .00277, sun17: .00265,
+  sun18: .00256, sun19: .00241, sun20: .00227, sun21: .00223, sun22: .00219, sun23: .00210,
+  sun24: .00212, sun25: .00216, sun26: .00220, sun27: .00225, sun28: .00230, sun29: .00234,
+  lamp: .001, hall: .05252, trim: .0051,
 });
 function evenLight() {
   const halves = new Uint16Array(BOUNCE_SOURCES.length * BOUNCE_FLOATS);
@@ -58,7 +81,7 @@ export async function bounceVolume(device, { sun, lamp, office }) {
   ]);
   const cells = device.createBuffer({ size: halves.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(cells, 0, halves);
-  const words = new Float32Array(4 * BOUNCE_SOURCES.length), shown = new Float32Array(words.length).fill(-1);
+  const words = new Float32Array(4 * ACTIVE_SOURCES), shown = new Float32Array(words.length).fill(NaN);
   const power = device.createBuffer({ size: words.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
   const views = [0, 1, 2].map(() =>
@@ -72,9 +95,9 @@ export async function bounceVolume(device, { sun, lamp, office }) {
     const powers = bouncePowers({ ...info, sun: { direction, color: sun.color.toArray(), intensity: sun.intensity },
       lamp: { color: lamp.color.toArray(), intensity: lamp.intensity },
       artificial: office.hallwaySpot.intensity / HALL.nightIntensity });
-    powers.forEach((rgb, i) => words.set(rgb, 4 * i));
+    compactPowers(powers, words);
     // A change of less than half a percent is invisible.
-    if (words.every((value, i) => Math.abs(value - shown[i]) <= 0.005 * Math.abs(shown[i]))) return;
+    if (words.every((value, i) => Math.abs(value - shown[i]) <= 0.005 * Math.abs(shown[i]))) return false;
     shown.set(words);
     device.queue.writeBuffer(power, 0, words);
     const pass = encoder.beginComputePass();
@@ -82,6 +105,7 @@ export async function bounceVolume(device, { sun, lamp, office }) {
     pass.setBindGroup(0, group);
     pass.dispatchWorkgroups(...grid.map((n) => Math.ceil(n / 4)));
     pass.end();
+    return true;
   }
-  return { views, update };
+  return { views, update, baked: grid === BOUNCE_GRID };
 }

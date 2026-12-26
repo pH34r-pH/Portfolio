@@ -70,5 +70,6 @@ export function interimRedwood(origin) {
   );
   base.position.y = 0.2885;
   group.add(base, pot, limbs(), canopy());
+  for (const part of group.children) part.castShadow = part.receiveShadow = true;
   return group;
 }

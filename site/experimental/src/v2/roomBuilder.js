@@ -316,6 +316,7 @@ function buildZenSandGarden(textures) {
   // Dark recessed drain trough under the stainless grate
   const recess = new THREE.Mesh(new THREE.BoxGeometry(gw + 0.02, 0.010, gd + 0.02), darkRecessMat);
   recess.position.y = 0.003;
+  recess.castShadow = recess.receiveShadow = true;
   garden.add(recess);
 
   drainGrille(garden, gw, gd, borderW, steelMat);
@@ -465,10 +466,11 @@ function buildRealBookcase(textures) {
 
 // Reserve the same footprints as the baked bookends. At reading
 // distance the silhouetted brass and the lip of the vase need real depth.
-function addShelfAccents(bc, shelfYs, woodMat) {
-  function accent(geo, mat, x, y, z) {
+export function addShelfAccents(bc, shelfYs, woodMat) {
+  function accent(geo, mat, x, y, z, bay = 1) {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
+    m.userData.libraryBay = bay;
     m.castShadow = m.receiveShadow = true;
     bc.add(m);
     return m;
@@ -489,7 +491,7 @@ function addShelfAccents(bc, shelfYs, woodMat) {
     color: 0x436760, roughness: .43, clearcoat: .59, clearcoatRoughness: .17, roughnessMap: coating
   });
   glaze.onBeforeCompile = celadon;
-  accent(new THREE.LatheGeometry(profile.map(([x,y])=>new THREE.Vector2(x,y)),64), glaze,.265,stack+.096,.042);
+  accent(new THREE.LatheGeometry(profile.map(([x,y])=>new THREE.Vector2(x,y)),64), glaze,.265,stack+.096,.042,2);
 }
 
 // The mount board and the print are paper; the frame is walnut.
@@ -560,7 +562,6 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   });
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_D), carpetMat);
   floor.rotation.x = -Math.PI / 2;
-  floor.receiveShadow = true;
   room.add(floor);
 
   // Matte concrete. The scan supplies fine grain on the walls and ceiling.
@@ -595,14 +596,12 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_D, ROOM_H), wallMat);
   leftWall.position.set(-HALF_W, ROOM_H * 0.5, 0);
   leftWall.rotation.y = Math.PI / 2;
-  leftWall.receiveShadow = true;
   room.add(leftWall);
 
   // Rear Wall (+Z)
   const rearWall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_H), wallMat);
   rearWall.position.set(0, ROOM_H * 0.5, HALF_D);
   rearWall.rotation.y = Math.PI;
-  rearWall.receiveShadow = true;
   room.add(rearWall);
 
   // Ceiling (+Y)
@@ -626,9 +625,10 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   // Deep brushed dark-steel beveled window sill & header transom
   const winSill = new THREE.Mesh(createBeveledBox(ROOM_W, 0.09, 0.14, 0.005, 2), frameMetalMat);
   winSill.position.set(0, 0.045, -HALF_D + 0.03);
-  winSill.receiveShadow = true;
+  winSill.castShadow = winSill.receiveShadow = true;
   const winHeader = new THREE.Mesh(createBeveledBox(ROOM_W, 0.12, 0.14, 0.005, 2), frameMetalMat);
   winHeader.position.set(0, ROOM_H - 0.06, -HALF_D + 0.03);
+  winHeader.castShadow = winHeader.receiveShadow = true;
   room.add(winSill, winHeader);
 
   // Clean structural beveled vertical mullions framing the wide center glass pane (never bisecting center!)
@@ -639,7 +639,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   for (const mx of [-HALF_W + 0.032, -1.16, 1.16, HALF_W - 0.032]) {
     const mullion = new THREE.Mesh(Math.abs(mx) > 1.7 ? jambGeo : mullionGeo, frameMetalMat);
     mullion.position.set(mx, ROOM_H * 0.5, -HALF_D + 0.02);
-    mullion.castShadow = true;
+    mullion.castShadow = mullion.receiveShadow = true;
     room.add(mullion);
   }
 
@@ -677,14 +677,12 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   const rWallFront = new THREE.Mesh(new THREE.PlaneGeometry(1.42, ROOM_H), wallMat);
   rWallFront.position.set(HALF_W, ROOM_H * 0.5, -1.12);
   rWallFront.rotation.y = -Math.PI / 2;
-  rWallFront.receiveShadow = true;
   room.add(rWallFront);
 
   // Narrow drywall pier between frosted hallway window (+0.80) and door frame (+0.93)
   const rWallPier = new THREE.Mesh(new THREE.PlaneGeometry(0.16, ROOM_H), wallMat);
   rWallPier.position.set(HALF_W, ROOM_H * 0.5, 0.87);
   rWallPier.rotation.y = -Math.PI / 2;
-  rWallPier.receiveShadow = true;
   room.add(rWallPier);
 
   // FULL-HEIGHT 1/3 WALL-WIDTH FROSTED HALLWAY WINDOW (Z from -0.42 to +0.80 -> 1.22m = 1/3 of 3.66m!)
@@ -744,6 +742,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   };
   const frostedPane = new THREE.Mesh(new THREE.PlaneGeometry(hallW, ROOM_H - 0.08), frostedMat);
   frostedPane.name = 'Frosted hallway pane';
+  frostedPane.receiveShadow = true;
   frostedPane.position.set(HALF_W - 0.004, ROOM_H * 0.5, hallZCenter);
   frostedPane.rotation.y = -Math.PI / 2;
   room.add(frostedPane);
@@ -753,10 +752,12 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   for (const hz of [-0.42, 0.80]) {
     const hMull = new THREE.Mesh(hMullGeo, brightAlumMat);
     hMull.position.set(HALF_W - 0.015, ROOM_H * 0.5, hz);
+    hMull.castShadow = hMull.receiveShadow = true;
     room.add(hMull);
   }
   const hMidTransom = new THREE.Mesh(createBeveledBox(0.04, 0.036, hallW, 0.003, 2), brightAlumMat);
   hMidTransom.position.set(HALF_W - 0.015, 2.24, hallZCenter);
+  hMidTransom.castShadow = hMidTransom.receiveShadow = true;
   room.add(hMidTransom);
 
   // PERMANENT BRIGHT CORPORATE HALLWAY LIGHT SPILL INTO THE OFFICE!
@@ -826,6 +827,7 @@ export function buildExecutiveOfficeRoom(textures, cushionMat, refractTex, initi
   // large receivers, keeping the city at order 4 behind the whole room.
   for (const plane of [floor, leftWall, rearWall, ceiling, rWallFront, rWallPier, aboveDoor]) {
     plane.renderOrder = 3;
+    plane.castShadow = plane.receiveShadow = true;
   }
   const indirect = applyRoomLighting({ floor, leftWall, rearWall, ceiling });
   finishCarpet(carpetMat);

@@ -1,11 +1,12 @@
 import { pigmentResponse } from './microRelief.js';
+import { mineralGLSL, slateGLSL, SLATE_SPAN } from './mineralDetail.js';
 import { FEED_X } from './weirJoinery.js';
 import { dielectric } from './surfaceOptics.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
 // All cuts use the same coordinate system, including the separate sliding
 // lid. The scan covers 1.68 x 1.68 m, leaving no full repeats on the table.
-const scanSize = 1.68;
+const scanSize = SLATE_SPAN;
 const halfThickness = 0.024;
 
 export function mapStone(geometry, height, offsetZ = 0) {
@@ -96,12 +97,13 @@ function cutStone(shape, halfHeight, bevel, centre) {
 
 // A few compressed crevices decode below the tangent plane. A honed
 // surface cannot have inverted pits, which would sparkle in motion.
-export function softenStoneNormals(shader) {
+export function softenStoneNormals(shader, detail='') {
   shader.fragmentShader = shader.fragmentShader.replace(
     '#include <normal_fragment_maps>',
     `#include <normal_fragment_maps>
     #ifdef USE_NORMALMAP_TANGENTSPACE
       normal = normalize(tbn * vec3(mapN.xy, max(.56, mapN.z)));
+      ${detail}
     #endif`
   );
 }
@@ -118,10 +120,11 @@ const hone = /* glsl */ `
   float micaReturn = sampledDiffuseColor.g / max(.007,averageSlate.g);
   float flats = smoothstep(.53,1.59,micaReturn);
   float honed = clamp(.51 + (.95-texelRoughness.g)*3.4 + .29*(flats-.5) - wear,0.,1.);
-  roughnessFactor = clamp(roughnessFactor + .105*(.5-honed) + wear*.31,.225,.57);
+  vec4 grit = slateGrain(vMapUv,flats);
+  roughnessFactor = clamp(roughnessFactor + .105*(.5-honed) + wear*.31 - grit.w,.215,.59);
   float wearTint = 1. + min(0., wear)*.26;
   const vec3 ground = vec3(.020,.023,.027);
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuse*ground, .28)*wearTint;
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuse*ground, .28)*wearTint*(1.+grit.z);
   vec3 broadPigment = diffuse * mix(averageSlate,ground,.28)*wearTint;
 `;
 
@@ -136,11 +139,11 @@ export function polishedStone(slate, wear) {
   });
   material.userData.slabWear = wear;
   material.onBeforeCompile = (shader) => {
-    softenStoneNormals(shader);
+    softenStoneNormals(shader, 'normal = normalize(normal + tbn * vec3(grit.xy,0.));');
     shader.uniforms.uSlabWear = { value: wear };
-    const source = 'uniform sampler2D uSlabWear;\n' +
+    const source = mineralGLSL + slateGLSL + 'uniform sampler2D uSlabWear;\n' +
       shader.fragmentShader.replace('#include <roughnessmap_fragment>', hone);
-    shader.fragmentShader = dielectric(pigmentResponse(source), 'mix(.029,.041,honed)', `
+    shader.fragmentShader = dielectric(pigmentResponse(source), 'mix(.029,.041,honed)*(1.+grit.w)', `
       #ifdef USE_CLEARCOAT
         material.clearcoat *= .24 + 1.22*honed;
         material.clearcoatRoughness = clamp(material.clearcoatRoughness+.12*(.5-honed),.18,1.);

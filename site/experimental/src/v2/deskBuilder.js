@@ -135,7 +135,7 @@ export function buildResoluteSittingDesk(textures) {
   riverbedMat.name = 'Wet river gravel';
   const riverbed = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.016, 0.170), riverbedMat);
   riverbed.position.set(0, DESK_Y - 0.048, 0.285);
-  riverbed.receiveShadow = true;
+  riverbed.castShadow = riverbed.receiveShadow = true;
   deskGroup.add(riverbed);
 
   const mount = weirMount(titaniumMat, brassMat);
@@ -163,7 +163,14 @@ export function buildResoluteSittingDesk(textures) {
   weirStoneMat.userData.runoff = runoff;
   weirStoneMat.onBeforeCompile = (shader) => {
     shader.uniforms.uRunoff = runoff;
-    softenStoneNormals(shader);
+    // Use the same worn groove in the moving pebble's view-space normal.
+    softenStoneNormals(shader, `
+      vec3 riverDx = -dFdx(vViewPosition), riverDy = -dFdy(vViewPosition);
+      vec3 ridgeA = cross(riverDy, normal), ridgeB = cross(normal, riverDx);
+      float ridgeDet = dot(riverDx, ridgeA);
+      vec3 ridgeGrad = dFdx(veinDepth)*ridgeA + dFdy(veinDepth)*ridgeB;
+      normal = normalize(normal - sign(ridgeDet)*ridgeGrad / max(1e-11, abs(ridgeDet)));
+    `);
     const local = 'varying vec3 vRiverLocal;\n';
     shader.vertexShader = local + shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\n vRiverLocal = position;');
@@ -186,10 +193,12 @@ export function buildResoluteSittingDesk(textures) {
        float vein = seam - .023 + .0022 * sin(p.x * 61. + p.z * 35.);
        calcite += .38 * (1. - smoothstep(.00007,.00021 + width, abs(vein)))
                  * smoothstep(-.03,.02,p.x);
-       calcite *= .56 + .41 * sin(p.z * 104. - p.x * 119.) + .16 * sin(p.y * 1140.);
+       calcite *= max(0., .56 + .41 * sin(p.z * 104. - p.x * 119.) + .16 * sin(p.y * 1140.));
+       calcite *= min(1., .0006/width);
+       float veinDepth = -.000023*calcite*(1.-.84*film);
        roughnessFactor = mix(.34-.072*calcite,.13,film) + min(.06, mottling * .32);
        diffuseColor.rgb *= mix(1.34, .65, film) * (.96 + mottling);
-       diffuseColor.rgb += vec3(.19,.17,.14) * calcite * min(1., .0006/width);
+       diffuseColor.rgb += vec3(.19,.17,.14) * calcite;
       `
     );
     // The rolling water is a separate interface. Once flooded the stone
@@ -210,7 +219,7 @@ export function buildResoluteSittingDesk(textures) {
 
   // =========================================================================
   // 5–6. Fixed marine instruments with independently moving hands.
-  const { clockGroup, baroGroup, updateInstruments } = installInstruments(group, DESK_Y, textures);
+  const { clockGroup, baroGroup, updateInstruments } = installInstruments(group, DESK_Y);
 
   // =========================================================================
   // 7. TAILORED DARK ZABUTON SITTING CUSHION IN FRONT OF THE DESK

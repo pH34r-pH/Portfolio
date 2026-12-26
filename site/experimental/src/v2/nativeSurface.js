@@ -1,6 +1,8 @@
 import { HALL } from './roomGeometrySpec.js';
 import { CITY } from './bounceVolume.js';
 import { reflectionWGSL } from './nativeReflections.js';
+import { deskBounceWGSL } from './deskBounce.js';
+import { surfaceReturnWGSL } from './surfaceReturn.js';
 
 // Linear HDR. Distances are metres. Projection matrices retain Three's
 // clip convention until rasterization, including the three shadow views.
@@ -141,7 +143,7 @@ override lightIndex:u32=0u;
 }
 `;
 
-export const illumination = reflectionWGSL + /* wgsl */ `
+export const illumination = reflectionWGSL + deskBounceWGSL + surfaceReturnWGSL + /* wgsl */ `
 fn windowEdge(p:vec3f,d:vec3f)->f32{
   let t=(p.z+1.81)/max(.0001,-d.z);
   let at=p.xy+d.xy*t;
@@ -151,7 +153,7 @@ fn windowEdge(p:vec3f,d:vec3f)->f32{
   return select(0.,smoothstep(-width,width,min(bar,min(edge.x,edge.y))),d.z<0.);
 }
 fn visibility(p:vec3f,n:vec3f)->vec3f {
-  let q=p+n*.00135;
+  let q=p+n*.00055;
   var s=vec3f(0.);
   // Look for blockers only where a source can reach. That is a small part
   // of the room for the sun.
@@ -235,6 +237,17 @@ fn roomView(soft:Bounce,pos:vec3f,dir:vec3f,rough:f32)->vec3f {
   // Sharp rays trust local silhouettes, even across a bright opening.
   return mix(sky,captured,1.55*amount);
 }
+// Filter the combined finish in GGX slope space (alpha = roughness²).
+// Across a square pixel, linear normal variation has variance |dn|²/12.
+// Use both axes independently so a rotating highlight keeps its width.
+fn filteredRoughness(n:vec3f,rough:f32)->f32 {
+  let dx=dpdx(n);
+  let dy=dpdy(n);
+  let variance=(dot(dx,dx)+dot(dy,dy))/12.;
+  let alpha=rough*rough;
+  // Limit extrapolated derivatives on the last sliver of a triangle.
+  return clamp(sqrt(sqrt(alpha*alpha+min(.04,2.*variance))),.105,1.);
+}
 fn brdf(l:vec3f,n:vec3f,v:vec3f,albedo:vec3f,f0:vec3f,r:f32)->vec3f {
   let nl=saturate(dot(n,l));
   let nv=max(.001,dot(n,v));
@@ -251,7 +264,10 @@ fn brdf(l:vec3f,n:vec3f,v:vec3f,albedo:vec3f,f0:vec3f,r:f32)->vec3f {
 }
 // Step off a surface by about half a cell, clear of its own shadow in the
 // volume. Checked against path-traced surfaces in test-room-bounce.mjs.
-var<private> bounceReach:f32=.12;
+// Step just over half a reconstructed cell into the receiving half-space.
+// Keep the coarser fallback's reach if visibility data is unavailable.
+var<private> bounceReach:f32=0.;
+var<private> probeVisibility:f32=1.;
 // How squarely the unmapped surface faces the eye. A normal map must not turn
 // a groove past the silhouette, where every finish becomes a mirror.
 var<private> facing:f32=0.;
@@ -283,8 +299,14 @@ fn lightSurface(p:vec3f,n:vec3f,base:vec3f,r:f32,metal:f32,ao:f32,s:vec3f,polish
     let diffuseLED=led*diffuse*(1.-f0)*.31831*saturate(dot(n,l));
     direct+=mix(led*response,diffuseLED+edge*tube,polished);
   }
-  let soft=bounceAt(p+bounceReach*n);
+  let offset=max(bounceReach,2.2/f32(textureDimensions(bounceGreen).x));
+  let soft=bounceAt(p+n*min(.2,offset));
+  let contact=nearReturn(p,n);
   var fill=bounceFill(soft,n);
+  // The probe already includes the room-scale bounce. Resolve just
+  // the near field, with its own measured occlusion and colour return.
+  fill*=1.-.61*contact.a+.54*contact.rgb;
+  fill=deskIrradiance(p,n,fill);
   for(var i=0;i<8;i++) {
     let a=frame.local[i];
     let delta=a.point.xyz-p;
@@ -303,6 +325,6 @@ fn lightSurface(p:vec3f,n:vec3f,base:vec3f,r:f32,metal:f32,ao:f32,s:vec3f,polish
   if(instrument){env=instrumentRoom(p,d,r);}
   else{env=roomView(soft,p,d,r)*openness(soft);}
   // A crease that hides half the room hides most of its reflections.
-  return direct+ao*(diffuse*fill+ao*env*f*(1.-.64*r));
+  return direct+ao*(diffuse*fill+ao*probeVisibility*(1.-.68*contact.a)*env*f*(1.-.64*r));
 }
 `;

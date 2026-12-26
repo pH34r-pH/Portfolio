@@ -1,4 +1,5 @@
 import { pigmentResponse } from './microRelief.js';
+import { mineralGLSL } from './mineralDetail.js';
 import { dielectric } from './surfaceOptics.js';
 // The finish has its own continuous coordinates in metres. The original UVs
 // remain available to the contact shadows and the baked visibility masks.
@@ -129,16 +130,19 @@ const finish = /* glsl */ `
     paste += .78*(1.-smoothstep(.53,.91,.80+(matte-.80)*contrast));
   #endif
   paste *= 1.-saturate(pits.z);
+  vec4 sand = mineralFacet(metres,.0023,footprint,cure,0.)*(1.-.65*paste)*(1.-saturate(pits.z));
+  surfaceSlope += sand.xy;
+  diffuseColor.rgb *= 1.+sand.z;
 `;
 
 function shadeConcrete(shader) {
-  const base = dielectric(shader.fragmentShader, 'mix(.019,.031,paste)*(1.-.51*saturate(pits.z))');
-  shader.fragmentShader = material + pigmentResponse(base)
+  const base = dielectric(shader.fragmentShader, 'mix(.019,.031,paste)*(1.-.51*saturate(pits.z))*(1.+sand.w)');
+  shader.fragmentShader = mineralGLSL + material + pigmentResponse(base)
     .replace('#include <map_fragment>', finish)
     .replace('#include <roughnessmap_fragment>', `
       float roughnessFactor = roughness;
       #ifdef USE_ROUGHNESSMAP
-        roughnessFactor *= clamp(1.02-.43*paste+.11*pits.z, .56, 1.);
+        roughnessFactor *= clamp(1.02-.43*paste+.11*pits.z-sand.w, .56, 1.);
       #endif
     `)
     .replace('#include <normal_fragment_maps>', `

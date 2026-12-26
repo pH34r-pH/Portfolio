@@ -4,14 +4,20 @@ import { filmWGSL } from './nativeFilm.js';
 import { cradleFootprint } from './instrumentLayout.js';
 import { standContact } from './hotei.js';
 import { rosewoodWGSL } from './rosewood.js';
+import { mahoganyWGSL } from './mahogany.js';
+import { stockWGSL } from './nativeStock.js';
+import { LIBRARY, libraryWGSL } from './nativeLibrary.js';
 import { stoneWGSL } from './nativeStone.js';
 import { variantWGSL } from './nativeVariants.js';
 import { linenWGSL } from './nativeLinen.js';
+import { UPHOLSTERY, upholsteryWGSL } from './nativeUpholstery.js';
 import { architectureWGSL, CONCRETE, PILE } from './nativeArchitecture.js';
 
 export const finishWGSL = variantWGSL + rosewoodWGSL + stoneWGSL + instrumentWGSL + architectureWGSL + /* wgsl */ `
 ${standContact(true)}
+${mahoganyWGSL}
 ${linenWGSL}
+${upholsteryWGSL}
 ${filmWGSL}
 fn footAccess(d:vec2f,extent:vec2f,axis:vec2f,reach:f32)->f32 {
   let p=vec2f(dot(d,axis),dot(d,vec2f(-axis.y,axis.x)));
@@ -40,9 +46,9 @@ fn mappedNormal(n:vec3f,p:vec3f,uv:vec2f,tangent:vec3f)->vec3f{
   let signUV=select(-1.,1.,dot(a,dpdx(p))>=0.);
   return normalize(n*tangent.z+signUV*scale*(t*tangent.x+u*tangent.y));
 }
-fn normalAt(v:Varying,m:u32,n:vec3f,flags:u32)->vec3f{
+fn normalAt(v:Varying,m:u32,n:vec3f,flags:u32,boardUV:vec2f)->vec3f{
   if((flags&2u)!=0u){
-    let uv=mapped(v.uv,materials[m].p[2]);
+    let uv=select(mapped(v.uv,materials[m].p[2]),boardUV,(flags&64u)!=0u);
     let sample=textureSample(tex1,repeatSampler,uv).xyz*2.-1.;
     return mappedNormal(n,v.world,uv,vec3f(sample.xy*materials[m].p[0].yz,max(sample.z,.25)));
   }
@@ -53,21 +59,8 @@ fn normalAt(v:Varying,m:u32,n:vec3f,flags:u32)->vec3f{
   }
   return n;
 }
-fn printStock(v:Varying,atlas:vec4f)->vec4f {
-  let pt=v.extra.xyz;
-  let kind=v.extra.w;
-  let side=.5*v.trim.x-abs(pt.x);
-  let hinge=1.-smoothstep(.01,1.65,abs(10.+pt.z));
-  let fine=1.-smoothstep(.2,1.15,length(fwidth(pt)));
-  let weave=sin(pt.x*14.3)*sin(pt.y*12.2)*fine;
-  if(kind<.5 || kind>4.5){
-    let crease=1.-smoothstep(.12,.63,abs(side-1.18-.02*v.trim.x));
-    let dye=atlas.rgb*(1.-.31*crease)*(.59+.41*smoothstep(.06,2.2,side));
-    return vec4f(dye*(1.+.048*weave),saturate(2.*(1.-atlas.a)));
-  }
-  let leaves=1.+fine*(.052*sin(pt.x*13.44)+.049*sin(pt.x*3.2));
-  return vec4f(vec3f(select(.91-.24*hinge,leaves,kind>1.5)),0.);
-}
+${stockWGSL}
+${libraryWGSL}
 // One channel of the lathe map is a signed slope across the tool path.
 // Normalize the V axis independently so long rails and short bezel lips
 // respond identically despite their very different UV aspect ratios.
@@ -81,7 +74,8 @@ fn brushedNormal(v:Varying,n:vec3f,uv:vec2f,slope:f32)->vec3f {
 fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
   facing=dot(n0,normalize(frame.eye.xyz-v.world));
   let flags=finishFlags(materials[m].p[0].x);
-  let uv=mapped(v.uv,materials[m].p[1]);
+  var uv=mapped(v.uv,materials[m].p[1]);
+  if((flags&64u)!=0u){uv=walnutUv(uv);}
   var base=materials[m].base*v.color;
   var r=materials[m].finish.x;
   var metal=materials[m].finish.y;
@@ -99,14 +93,12 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
     return vec4f(lightSurface(v.world,panel.normal,panel.color,panel.rough,0.,1.,visibility(v.world,n0),panel.polish,false),1.);
   }
   var fibre=vec3f(1.);
+  var stockAtlas=vec4f(1.);
   if((flags&1u)!=0u) {
     var sample=textureSample(tex0,repeatSampler,uv);
     if((flags&256u)!=0u){sample=textureSample(tex0,clampSampler,uv);}
     if((flags&128u)!=0u) {
-      let book=printStock(v,sample);
-      base*=vec4f(book.rgb,1.);
-      metal=book.a*.85;
-      r=mix(fract(v.trim.z),.25,book.a);
+      stockAtlas=sample;
     }else{
       fibre=sample.rgb;
       base*=sample;
@@ -114,7 +106,25 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
   }
   if(cutoutFeature() && base.a<materials[m].flags.x){discard;}
   if(unlitFeature(materials[m].finish.w)){return base;}
-  var n=normalAt(v,m,n0,flags);
+  var n=normalAt(v,m,n0,flags,uv);
+  if((flags&128u)!=0u){
+    let stock=printStock(v,stockAtlas,n);
+    base*=vec4f(stock.color,1.);
+    n=stock.normal;
+    r=stock.rough;
+    metal=stock.metal;
+  }
+  if(mahoganyFeature(materials[m].extra.z)){
+    let grain=mahogany(v.local,v.uv);
+    base*=vec4f(mahoganyColor(grain),1.);
+    n=timberNormal(n,v.world,grain.w);
+    let reflected=reflect(normalize(v.world-frame.eye.xyz),n);
+    let access=cradleAccess(v.local,v.uv,normalize(transpose(materials[m].normal)*reflected));
+    ao=access.x;
+    probeVisibility=access.y;
+    r=grain.z;
+    polish=1.-.34*grain.y;
+  }
   if(stoneFeature(materials[m].extra.y)){return stone_finish(v,materials[m].extra.y,n,base.rgb,uv);}
   if(rosewoodFeature(materials[m].extra.z)){
     let timber=rosewood(v.local);
@@ -124,7 +134,7 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
     polish=.79+.29*ao;
   }
   if((flags&4u)!=0u){
-    let metalUV=mapped(v.uv,materials[m].p[3]);
+    let metalUV=select(mapped(v.uv,materials[m].p[3]),uv,(flags&64u)!=0u);
     let finish=textureSample(tex2,repeatSampler,metalUV);
     r*=finish.g;
     if((flags&8192u)!=0u){
@@ -144,12 +154,18 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
     r=clamp(r+.105*(.5-hone)+wear*.31,.225,.57);
     base=vec4f(mix(base.rgb,materials[m].base.rgb*vec3f(.020,.023,.027),.28)*(1.+min(0.,wear)*.26),base.a);
     polish=mix(.725,1.025,hone);
+    let grit=slateGrain(uv,flats);
+    base*=vec4f(vec3f(1.+grit.z),1.);
+    n=mappedNormal(n,v.world,uv,vec3f(grit.xy,1.));
+    r=clamp(r-grit.w,.215,.59);
+    polish*=1.+grit.w;
     if(v.world.y>.416){ao*=worktopAccess(v.world.xz,materials[m].p[5],materials[m].p[6]);}
   }
   let dye=materials[m].base.rgb*v.color.rgb;
   if((flags&64u)!=0u){
     let scanned=select(.57,r/max(.01,materials[m].finish.x),(flags&4u)!=0u);
-    let oiled=oiled_walnut(uv,fibre,dye,r,scanned,n,polish);
+    let oiled=oiled_walnut(v,uv,fibre,dye,r,scanned,n,polish);
+    n=oiled.normal;
     base=vec4f(oiled.color,base.a);
     r=oiled.rough;
     polish=oiled.polish;
@@ -162,8 +178,13 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
   }
   var fuzz=vec3f(0.);
   var transmitted=vec3f(0.);
-  if((flags&2048u)!=0u){
-    let cloth=linenSurface(v,n0,n,base.rgb,r,(flags&131072u)!=0u);
+  if((flags&${UPHOLSTERY|2048}u)!=0u){
+    var cloth:Linen;
+    if((flags&2048u)!=0u){
+      cloth=linenSurface(v,n0,n,base.rgb,r,(flags&131072u)!=0u);
+    }else{
+      cloth=upholsterySurface(v,n,base.rgb,r);
+    }
     base=vec4f(cloth.pigment,base.a);
     n=cloth.normal;
     r=cloth.width;
@@ -172,15 +193,19 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
     fuzz=cloth.fuzz;
     transmitted=cloth.pigment*cloth.transmission;
   }
-  let spread=dot(fwidth(n),fwidth(n));
-  r=clamp(sqrt(r*r+min(.13,.07*spread)),.105,1.);
   r=mix(r,max(.14,materials[m].p[7].z),.29*materials[m].finish.z);
+  r=filteredRoughness(n,r);
   polish+=.44*materials[m].finish.z;
   var emission=materials[m].emission.rgb*materials[m].emission.w;
   if((flags&16u)!=0u){emission*=textureSample(tex4,repeatSampler,mapped(v.uv,materials[m].p[5])).rgb;}
   // Needles and moss are finer than any penumbra they receive.
   crispShadow=(flags&512u)!=0u;
-  let s=visibility(v.world,n0);
+  var s=visibility(v.world,n0);
+  if((flags&${LIBRARY}u)!=0u){
+    let bay=libraryVisibility(v.world,n0,s,materials[m].p[6]);
+    ao*=bay.w;
+    s=bay.xyz;
+  }
   if((flags&16384u)!=0u){return dialGlass(v,n,s);}
   if((flags&65536u)!=0u){
     ao*=faceAccess(v.uv,materials[m].p[2],materials[m].p[3]);
@@ -190,12 +215,9 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
     base*=vec4f(vec3f(1.+1.3*frame.time.z),1.);
   }
   var c=lightSurface(v.world,n,base.rgb,r,metal,ao,s,polish,(flags&32768u)!=0u);
-  if((flags&2048u)!=0u){c+=linenScatter(v.world,n,n0,s,fuzz,transmitted);}
-  if((flags&128u)!=0u){
-    let shelfY=fract((v.world.y-.059)*2.5)*.4;
-    let led=exp2(-9.*(.4-shelfY)-23.*abs(v.world.x-1.546));
-    let contact=(.27+.73*smoothstep(.004,.032,shelfY))*(.54+.46*exp2(.018*v.extra.z));
-    c=(c+base.rgb*vec3f(.42,.31,.19)*led)*contact;
+  if((flags&${UPHOLSTERY|2048}u)!=0u){c+=linenScatter(v.world,n,n0,s,fuzz,transmitted);}
+  if((flags&${LIBRARY}u)!=0u && (flags&128u)!=0u){
+    c=libraryBook(v.world,v.extra.z,base.rgb,c,materials[m].p[6]);
   }
   if((flags&512u)!=0u){
     let through=saturate(dot(-n,frame.sun.xyz))*s.x*frame.sun.w;

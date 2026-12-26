@@ -7,7 +7,8 @@ const interlace = /* glsl */ `
         if (uLinenDetail > .01 && max(resolved.x, resolved.y) > .01) {
           vec2 crown = cos(yarn * 3.141593 + bundle * .235);
           float over = crown.x * crown.y * uLinenDetail * min(resolved.x, resolved.y);
-          ridge *= vec2(1. + over, 1. - over);
+          yarnExposure = vec2(1. + over, 1. - over);
+          ridge *= yarnExposure;
           diffuseColor.rgb *= 1. + .105 * over * (crown.x*crown.x - crown.y*crown.y) * loft;
         }
       `;
@@ -43,14 +44,23 @@ export function withFibres(source, metres, finish, handkerchief = false) {
         vec2 bundle = sin(yarn * 1.12 + sin(yarn.yx * .089));
         vec2 ridge = resolved * sin(yarn * 6.283185 + bundle * .47);
         float loft = ${handkerchief ? '1. - .81*damp' : '1.'};
-        ${handkerchief ? interlace : ''}
-        normal = normalize(normal + tbn * vec3(ridge * .135 * loft, 0.));
+        vec2 yarnExposure = vec2(1.);
+        ${handkerchief ? interlace : interlace.replaceAll('uLinenDetail', '1.')}
+        // Include transverse motion of the twist in the filtering footprint.
+        vec2 plySpan = 3.3 * footprint + .42 * footprint.yx;
+        vec2 visiblePly = 1. - smoothstep(vec2(.17), vec2(.47), plySpan);
+        vec2 strands = vec2(0.);
+        if (max(visiblePly.x,visiblePly.y) > .001) {
+          strands = visiblePly * yarnExposure * sin(yarn*18.84956 + yarn.yx*vec2(2.3,-2.3) + 1.48*bundle);
+        }
+        float lint = dot(strands, vec2(.025,.022));
+        normal = normalize(normal + tbn * vec3((.135*ridge + .044*strands)*loft, 0.));
         vec2 streak = bundle * (1. - smoothstep(vec2(.7), vec2(2.75), footprint));
-        diffuseColor.rgb *= 1. + dot(streak, vec2(.036, .023)) * loft;
+        diffuseColor.rgb *= 1. + (dot(streak, vec2(.036, .023)) + lint) * loft;
         // The scan averages .72 roughness. Yarn crowns are smoother than
         // the loose fibres in the gaps. Let both signals filter with distance.
         float yarnWidth = roughnessFactor / max(.01,roughness);
-        float crownReturn = clamp((.72 - yarnWidth)*2.6 + dot(streak,vec2(.15)), -.65, .65);
+        float crownReturn = clamp((.72 - yarnWidth)*2.6 + dot(streak,vec2(.15)) + 3.*lint, -.65, .65);
         float alongWarp = dot(normalize(vViewPosition), tbn[0]);
         float yarnSheen = (.89 + .31 * alongWarp * alongWarp) * loft * (1. + .34*crownReturn);
         ${finish}`

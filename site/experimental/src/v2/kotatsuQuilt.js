@@ -200,7 +200,8 @@ function stitchedCover(shader) {
       diffuseColor.rgb *= mix(vec3(1.), vec3(.56, .62, .67), border);
       diffuseColor.rgb *= 1. - .155 * seam * (1. - border) * contrast;
       float needle = 1. - smoothstep(.00042, .00086 + grain, abs(panel.z - .011));
-      float thread = smoothstep(-.45, .28, sin((panel.x + panel.y) * 1070.));
+      float thread = smoothstep(-.45, .28, sin(stitchAxis.x * 1070.));
+      thread = mix(.53, thread, 1. - smoothstep(.001, .0029, fwidth(stitchAxis.x)));
       diffuseColor.rgb += vec3(.122,.111,.089) * thread * needle * contrast;
     `
     );
@@ -210,6 +211,8 @@ function stitchedCover(shader) {
 function coverMaterial(textures, cushionMat) {
   const linen = cushionMat.clone();
   linen.name = 'Kotatsu / stone-blue quilted linen';
+  // Zero marks a panel whose UVs already give distances in metres.
+  linen.userData.upholstery = [0, 0];
   linen.vertexColors = true;
   linen.map = textures.hemp.map;
   linen.normalMap = textures.hemp.normalMap;

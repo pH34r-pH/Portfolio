@@ -195,7 +195,7 @@ fn sky_panel(grid:vec2f,span:vec2f,seed:f32,atEye:f32,stone:bool) -> vec3f {
   return sky_plate(vec2f(x-.0056*(y-650.),y),max((3.96+.010*(x-518.))*span.x,pitch*span.y));
 }
 
-fn sky_cladding(p:vec3f,n:vec3f,s:vec3f,sun:f32,w:SkyWeather) -> vec3f {
+fn sky_cladding(p:vec3f,n:vec3f,s:vec3f,sun:f32,w:SkyWeather,spread:f32) -> vec3f {
   let seed=s.y;
   let island=s.x==5.;
   let east=abs(seed-.236068)<.0001;
@@ -219,9 +219,12 @@ fn sky_cladding(p:vec3f,n:vec3f,s:vec3f,sun:f32,w:SkyWeather) -> vec3f {
     atEye=(top-.85)/height;
     grid=vec2f(x/select(2.646,59.797/56.,east),(below-.85)/height);
   }
-  // Filter in the local bay coordinates, including perspective on the
-  // return wall. Radial world distance blurs windows seen at an angle.
-  var span=max(fwidth(grid),vec2f(.001));
+  // Convert the projected spread from metres to bay and storey intervals.
+  // Preserve the perspective footprint along the return wall.
+  let pitch=select(vec2f(bay,height),vec2f(1.76,4.039),island);
+  let cellSpread=vec2f(spread)/select(pitch,vec2f(select(2.646,59.797/56.,east),height),east || west);
+  let pixel=max(fwidth(grid),vec2f(.001));
+  var span=sqrt(pixel*pixel+cellSpread*cellSpread);
   var body=vec3f(0);
   if (island) {
     let px=sky_project(p-sky_origin);
@@ -229,7 +232,8 @@ fn sky_cladding(p:vec3f,n:vec3f,s:vec3f,sun:f32,w:SkyWeather) -> vec3f {
     var row=(1.044-p.y)/4.039;
     row+=.000515*row*row+(.000371*row-.000327)*clamp(px.x,-18.,55.);
     grid=vec2f(across/1.76,row+.5);
-    span=max(fwidth(grid),vec2f(.001));
+    let islandPixel=max(fwidth(grid),vec2f(.001));
+    span=sqrt(islandPixel*islandPixel+cellSpread*cellSpread);
     if (px.x>44.) {
       body=sky_plate(abs(px),max(22.*span.x,43.*span.y));
     } else {

@@ -12,7 +12,8 @@ bool horizonRow(vec4 viewArc, float distanceM, float pitch, out vec3 color) {
   // Blend a resolved floor into its mean before one pixel crosses a
   // whole storey. The mean lit fraction is the integral of the lamp
   // threshold over a uniform pane seed, 1 - (.69 + .96) / 2.
-  float floors = viewArc.w*distanceM*.27;
+  float angleWidth = airAngle(distanceM,uExtinction);
+  float floors = length(vec2(viewArc.w,angleWidth))*distanceM*.27;
   float pane = .5, light = .175;
   if (floors<1.) {
     float v = airNoise(floor(vec2(x*6.,y*.27)));

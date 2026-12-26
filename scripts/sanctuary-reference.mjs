@@ -15,7 +15,7 @@ import { OIL } from '../site/experimental/src/v2/roomGeometrySpec.js';
 function render(scene,camera,width,height,strata) {
   const inverse=new Matrix4().fromArray(camera.projectionInverse);
   const world=new Matrix4().fromArray(camera.world);
-  // The runtime interpolates four baked sun angles for indirect light.
+  // The runtime interpolates adjacent half-hour angles for indirect light.
   // Aim the reference directly at the live sun to avoid twin cast shadows.
   const tracer=createTracer(scene,[{direction:camera.sun}],camera.lamp ? OIL.position : null);
   const hour=camera.hour??13,power=powers(hour,Number(hour===13),0,camera.cloud);

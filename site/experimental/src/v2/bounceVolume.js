@@ -4,15 +4,20 @@
 // the sources as the hour, weather and lamps change.
 //
 // No imports beyond the room spec, so Node can evaluate it alone.
-import { ROOM, sunSampleWeights } from './roomGeometrySpec.js';
+import { ROOM, solarDirection } from './roomGeometrySpec.js';
 
 export const BOUNCE_GRID = Object.freeze([18, 15, 18]);
 export const BOUNCE_MIN = Object.freeze([-ROOM.halfWidth, 0, -ROOM.halfWidth]);
 export const BOUNCE_SIZE = Object.freeze([ROOM.width, ROOM.height, ROOM.depth]);
-// The sun moves its patch around the room, so it is traced at the four
-// SUN_SAMPLES. Skylight carries the colours of a clear noon. The sun, lamp
-// and corridor are traced as white light of unit strength.
-export const BOUNCE_SOURCES = Object.freeze(['sky', 'sun0', 'sun1', 'sun2', 'sun3', 'lamp', 'hall', 'trim']);
+// Half-hour nodes cover the whole solar arc. The WebGL surface atlas
+// keeps its independent four-channel sun basis in roomGeometrySpec.js.
+export const BOUNCE_SUN = Object.freeze(Array.from({ length: 30 }, (_, i) => {
+  const hour = 5.5 + i / 2;
+  return { hour, direction: solarDirection(hour) };
+}));
+export const BOUNCE_SOURCES = Object.freeze([
+  'sky', ...BOUNCE_SUN.map((_, i) => 'sun' + i), 'lamp', 'hall', 'trim', 'skyLeft', 'skyRight', 'city',
+]);
 // Per cell and source: mean radiance and its first moment along x, y and z,
 // in half floats, for red, then green, then blue.
 export const BOUNCE_FLOATS = 12;
@@ -30,6 +35,29 @@ const CLOUD_SKY = [1.16, 0.99, 0.86];
 const grey = (value) => [value, value, value];
 const mix = (a, b, t) => a + (b - a) * t;
 
+// The sun's horizontal slope turns back on itself before sunset. Project
+// onto the nearest chord in 3D so the falling arc remains distinguishable.
+export function bounceSunWeights([x, y, z]) {
+  const weights = Array(BOUNCE_SUN.length).fill(0);
+  let distance = Infinity, best = 0, along = 0;
+  for (let i = 1; i < BOUNCE_SUN.length; ++i) {
+    const a = BOUNCE_SUN[i - 1].direction, b = BOUNCE_SUN[i].direction;
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const u = x - a[0], v = y - a[1], w = z - a[2];
+    const ratio = (u * dx + v * dy + w * dz) / (dx * dx + dy * dy + dz * dz);
+    const t = Math.min(1, Math.max(0, ratio));
+    const d = (u - t * dx) ** 2 + (v - t * dy) ** 2 + (w - t * dz) ** 2;
+    if (d < distance) {
+      distance = d;
+      best = i - 1;
+      along = t;
+    }
+  }
+  weights[best] = 1 - along;
+  weights[best + 1] = along;
+  return weights;
+}
+
 /**
  * Linear RGB power of every source, in the order of BOUNCE_SOURCES.
  * `sky`, `flash` and the intensities come straight from the light rig.
@@ -39,9 +67,15 @@ export function bouncePowers(rig) {
   const day = (sky + flash) || 0;
   const skylight = DUSK_SKY.map((dusk, k) =>
     day * mix(mix(1, CLOUD_SKY[k], cloud), dusk, twilight) + (1 - dayFactor) * CITY_LIGHT[k]);
-  const beam = sunSampleWeights(sun.direction).map((weight) =>
+  const beam = bounceSunWeights(sun.direction).map((weight) =>
     sun.color.map((c) => c * weight * sun.intensity * aperture));
-  return [skylight, ...beam, lamp.color.map((c) => c * lamp.intensity), PANE.map((c) => c * artificial), grey(artificial)];
+  // The tracer partitions rays exactly once at the window. A low clear sun
+  // brightens the corresponding horizon. Overcast spreads that energy evenly.
+  const shift = sun.direction[0] * (.29 + .25 * twilight) * (1 - cloud) * dayFactor;
+  const horizon = [-1, 1].map((side) => skylight.map((v) => v * (1 + side * shift)));
+  const city = skylight.map((v) => v * (1 + .32 * (1 - dayFactor)));
+  return [skylight, ...beam, lamp.color.map((c) => c * lamp.intensity),
+    PANE.map((c) => c * artificial), grey(artificial), ...horizon, city];
 }
 
 // Radiant exitance over pi on a surface facing `n`, from one cell and channel.

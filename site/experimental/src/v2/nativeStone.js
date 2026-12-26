@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mineralWGSL } from './mineralDetail.js';
 
 // Stack slices of the carving's periodic mineral volume. Pad top and
 // bottom with a wrapped row so bilinear filtering never crosses slices.
@@ -38,6 +39,7 @@ export function stoneTextures(data, textures) {
 }
 
 export const stoneWGSL = /* wgsl */ `
+${mineralWGSL}
 struct Stone {
   color:vec3f, relief:f32, rough:f32, reflectance:f32, coat:f32, wet:f32,
 }
@@ -66,9 +68,13 @@ fn stone_river(p:vec3f,uv:vec2f,y:f32,spray:f32,base:vec3f)->Stone {
   var calcite=1.-smoothstep(.00018,.00056+width,abs(seam-.022));
   calcite+=.38*(1.-smoothstep(.00007,.00021+width,abs(vein)))*smoothstep(-.03,.02,p.x);
   calcite*=max(0.,.56+.41*sin(p.z*104.-p.x*119.)+.16*sin(p.y*1140.));
-  let rock=base*mix(1.34,.65,film)*(.96+mottling)+vec3f(.19,.17,.14)*calcite*min(1.,.0006/width);
+  // Wear recesses the softer vein by a few tens of microns. The water
+  // film levels that groove. Filter the same seam for all three signals.
+  calcite*=min(1.,.0006/width);
+  let rock=base*mix(1.34,.65,film)*(.96+mottling)+vec3f(.19,.17,.14)*calcite;
+  let relief=-.000023*calcite*(1.-.84*film);
   let rough=mix(.34-.072*calcite,.13,film)+min(.06,mottling*.32);
-  return Stone(rock,0.,rough,mix(.029+.014*saturate(calcite),.007,film),mix(.08,1.,film),film);
+  return Stone(rock,relief,rough,mix(.029+.014*saturate(calcite),.007,film),mix(.08,1.,film),film);
 }
 
 fn stone_basalt(p:vec3f,uv:vec2f,grain:f32,film:f32)->Stone {
@@ -145,22 +151,21 @@ fn stone_finish(v:Varying,model:f32,n0:vec3f,base:vec3f,uv:vec2f)->vec4f {
     let film=max(water,smoothstep(.015,.86,spray+.025*grain));
     if(model<2.5){stone=stone_basalt(v.local,v.uv,grain,film);}
     else{stone=stone_jade(v.local,v.extra.xyz,grain,film);}
-    let dx=dpdx(v.world);
-    let dy=dpdy(v.world);
-    let a=cross(dy,n);
-    let b=cross(n,dx);
-    let det=dot(dx,a);
-    let grad=(dpdx(stone.relief)*a+dpdy(stone.relief)*b)*sign(det);
-    n=normalize(n-grad/max(abs(det),1e-11));
   }
+  let dx=dpdx(v.world);
+  let dy=dpdy(v.world);
+  let a=cross(dy,n);
+  let b=cross(n,dx);
+  let det=dot(dx,a);
+  let grad=(dpdx(stone.relief)*a+dpdy(stone.relief)*b)*sign(det);
+  n=normalize(n-grad/max(abs(det),1e-11));
   // Fold the water coating into one dielectric lobe to reuse the existing
   // shadow lookups and parallax-corrected room reflection once per pixel.
   let coat=stone.coat*mix(.046,.0204,stone.wet);
   let f0=stone.reflectance*(1.-coat)+coat;
   let coatShare=coat/max(.001,f0);
   let rough=mix(stone.rough,mix(.26,.105,stone.wet),coatShare);
-  let spread=dot(fwidth(n),fwidth(n));
-  let aa=clamp(sqrt(rough*rough+min(.13,.07*spread)),.105,1.);
+  let aa=filteredRoughness(n,rough);
   let s=visibility(v.world,normalize(v.normal));
   var color=lightSurface(v.world,n,stone.color,aa,0.,1.,s,f0/.04,false);
   if(model>2.5){color+=stone_backlight(v.world,n,v.extra.y,stone.color,s);}

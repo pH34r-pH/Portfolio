@@ -45,14 +45,27 @@ export function scatterFraction(scatter, ring) {
   return Math.min(OPTICS.scatterMax, Math.max(0, scatter + Math.max(0, ring) * OPTICS.ringScatter));
 }
 
-// Bake the aperture points when building the shader. The two sensor
-// profiles share the same first six angles and use different radial scales.
-const aperturePoints = Array.from({ length: 9 }, (_, i) => {
-  const phase = i * 2.399963 + 0.21, r = Math.sqrt(i + 0.5);
-  return `vec2(${(r * Math.cos(phase)).toFixed(9)}, ${(r * Math.sin(phase)).toFixed(9)})`;
+// Symmetric rings keep the optical centre fixed even on a phone. The
+// third quartet fills the diagonal gaps of the outer ring on desktop.
+const aperturePoints = Array.from({ length: 12 }, (_, i) => {
+  const phase = i * Math.PI / 2 + (i < 4 || i >= 8 ? Math.PI / 4 : 0);
+  const r = i < 4 ? .46 : .82;
+  return `vec3(${(r * Math.cos(phase)).toFixed(9)}, ${(r * Math.sin(phase)).toFixed(9)}, ${r})`;
 });
 
+// Phone profiles tune the small, near-field blur disk to keep tactile
+// details readable. Outside the room, let the pupil open gradually into
+// its background calibration. The signed optical power still determines
+// whether there is any defocus. A lens with a zero aperture stays sharp.
+export const distantPupil = /* glsl */ `
+float subjectPupil(float z,float lens) {
+  float background = min(3.*lens,.38+.5*lens);
+  return mix(lens,background,smoothstep(5.,22.,z));
+}
+`;
+
 export const opticsGLSL = /* glsl */ `
+${distantPupil}
 uniform float uFocusDist;
 uniform float uAperture;
 uniform float uLensCA;       // corner lateral colour displacement, output pixels
@@ -80,26 +93,58 @@ vec3 lateralColor(vec3 col, vec2 uv, vec2 centered, vec2 centerRB) {
 // radius is expressed in output pixels.
 float defocusRadius(float z) {
   float powerError = abs(1. / max(z, .2) - 1. / uFocusDist);
-  float radius = max(0., powerError - .095) * uLensDof * uAperture * min(10., .012 * uRaster.y);
+  float radius = max(0., powerError - .095) * subjectPupil(z,uLensDof) * uAperture * min(10., .012 * uRaster.y);
   return min(radius, 3.8 * uAperture);
 }
 
-vec3 defocusBlend(vec3 col, vec2 uv, float z, float radius) {
-  const vec2 points[9] = vec2[9](${aperturePoints.join(', ')});
-  vec3 sum = col;
-  float weight = 1.;
-  int taps = uMobile > .5 ? 6 : 9;
-  vec2 spacing = (radius * inversesqrt(float(taps))) / uRaster;
-  for (int i = 0; i < 9; i++) {
+// A nearer object can cover a focused background pixel. Search only
+// when the near limit of this lens can exceed the local footprint.
+float apertureReach(vec2 uv, float z, float radius) {
+  float limit = defocusRadius(.2);
+  if (limit <= max(.75, radius)) return radius;
+  vec2 stepUV = vec2(.72 * limit) / uRaster;
+  vec2 x = vec2(stepUV.x, 0.), y = vec2(0., stepUV.y);
+  float d = min(min(textureLod(uDepthTex, uv+x, 0.).r, textureLod(uDepthTex, uv-x, 0.).r),
+                min(textureLod(uDepthTex, uv+y, 0.).r, textureLod(uDepthTex, uv-y, 0.).r));
+  float nearest = linearizeDepth(d);
+  return nearest < z ? max(radius, defocusRadius(nearest)) : radius;
+}
+
+vec3 defocusBlend(vec3 col, vec2 uv, float z, float radius, inout vec3 ring) {
+  float reach = apertureReach(uv, z, radius);
+  if (reach <= .44) return col;
+  const vec3 points[12] = vec3[12](${aperturePoints.join(', ')});
+  vec4 field = vec4(col, 1.), front = vec4(0.);
+  int taps = uMobile > .5 ? 8 : 12;
+  for (int i = 0; i < 12; i++) {
     if (i >= taps) break;
-    vec2 at = uv + points[i] * spacing;
-    float neighbor = linearizeDepth(texture(uDepthTex, at).r);
-    // Don't drag the skyline over foreground edges or leave dark halos.
-    float w = 1. - smoothstep(.065, .24, abs(neighbor - z) / max(z, .3));
-    sum += texture(uSceneTex, at).rgb * w;
-    weight += w;
+    vec2 at = uv + points[i].xy * reach / uRaster;
+    float neighbor = linearizeDepth(textureLod(uDepthTex, at, 0.).r);
+    float separation = abs(neighbor - z) / max(.3, min(z, neighbor));
+    float nearer = neighbor < z ? smoothstep(.035, .14, separation) : 0.;
+    float offsetPx = points[i].z * reach;
+    vec4 light = vec4(textureLod(uSceneTex, at, 0.).rgb, 1.);
+    // The closer surface owns the boundary. A focused foreground clips the
+    // distant disk. A soft one covers only its fraction of the aperture.
+    float other = defocusRadius(neighbor);
+    float spill = nearer * smoothstep(.44, 1.2, other);
+    // Recheck coverage at the nearer surface's own blur radius.
+    if (spill > 0. && other < reach - .04) {
+      vec2 hit = uv + points[i].xy * other / uRaster;
+      float frontZ = linearizeDepth(textureLod(uDepthTex, hit, 0.).r);
+      float visible = smoothstep(.035, .14, (z - frontZ) / max(.3, frontZ));
+      front += vec4(textureLod(uSceneTex, hit, 0.).rgb, 1.) * (spill * visible);
+    } else {
+      front += light * spill;
+    }
+    float inside = smoothstep(offsetPx-.55, min(offsetPx+.55, reach), radius);
+    field += light * ((1. - nearer) * inside);
   }
-  return mix(col, sum / weight, smoothstep(.44, 1.2, radius));
+  float blur = smoothstep(.44, 1.2, radius);
+  vec3 behind = mix(col, field.rgb / field.a, blur);
+  vec3 result = behind + (front.rgb - behind * front.a) / float(taps + 1);
+  ring = mix(ring, result, max(blur, min(1., front.a)));
+  return result;
 }
 
 float scatterAmount() {

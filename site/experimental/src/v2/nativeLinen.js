@@ -8,6 +8,39 @@ struct Linen {
   pigment:vec3f, normal:vec3f, width:f32, polish:f32, access:f32,
   fuzz:vec3f, transmission:f32,
 }
+struct Yarn {
+  slope:vec2f, dye:f32, sheen:f32, alignment:f32,
+}
+// Material coordinates in metres. Weave and twist stay attached to a
+// particular pick as a fold rolls across it, or a cushion turns.
+fn spunYarn(v:Varying,point:vec2f)->Yarn {
+  let uv=v.uv;
+  let yarn=point*vec2f(710.,740.);
+  let span=fwidth(yarn);
+  let resolved=vec2f(1.)-smoothstep(vec2f(.17),vec2f(.47),span);
+  let bundle=sin(yarn*1.12+sin(yarn.yx*.089));
+  let streak=bundle*(vec2f(1.)-smoothstep(vec2f(.7),vec2f(2.75),span));
+  let crown=cos(yarn*3.141593+bundle*.235);
+  let over=crown.x*crown.y*min(resolved.x,resolved.y);
+  let exposed=vec2f(1.+over,1.-over);
+  let ridge=resolved*sin(yarn*6.283185+bundle*.47)*exposed;
+  // Three finer plies follow each bundle. The twist couples both axes,
+  // so include the transverse footprint when filtering at a grazing angle.
+  let plySpan=3.3*span+.42*span.yx;
+  let visible=vec2f(1.)-smoothstep(vec2f(.17),vec2f(.47),plySpan);
+  var strands=vec2f(0.);
+  if(any(visible>vec2f(.001))){
+    strands=visible*exposed*sin(yarn*18.84956+yarn.yx*vec2f(2.3,-2.3)+1.48*bundle);
+  }
+  let lint=dot(strands,vec2f(.025,.022));
+  let tint=dot(streak,vec2f(.036,.023))+lint+.105*over*(crown.x*crown.x-crown.y*crown.y);
+  // Tangent to the woven warp, independent of how the folded triangle
+  // happens to be oriented on screen.
+  let warp=dpdx(v.world)*dpdy(uv.y)-dpdy(v.world)*dpdx(uv.y);
+  let axis=warp*inverseSqrt(max(1e-22,dot(warp,warp)));
+  let along=dot(normalize(frame.eye.xyz-v.world),axis);
+  return Yarn(.135*ridge+.044*strands,tint,dot(streak,vec2f(.15))+3.*lint,.89+.31*along*along);
+}
 fn linenStripe(x:f32,width:f32,aa:f32)->f32 {
   let inside=min(x+aa,width)-max(x-aa,-width);
   return saturate(inside/(2.*aa));
@@ -39,35 +72,23 @@ fn linenSurface(v:Varying,face:vec3f,n:vec3f,dye:vec3f,rough:f32,printed:bool)->
   let metal=materials[v.id].finish.y;
   pigment*=clamp(1.-.68*bend,.53,1.08)*(1.-.35*cover.x)*(1.-(.48-.38*metal)*damp);
 
-  let yarn=uv*${SIDE}*vec2f(710.,740.);
-  let span=fwidth(yarn);
-  let resolved=vec2f(1.)-smoothstep(vec2f(.17),vec2f(.47),span);
-  let bundle=sin(yarn*1.12+sin(yarn.yx*.089));
-  let streak=bundle*(vec2f(1.)-smoothstep(vec2f(.7),vec2f(2.75),span));
-  let crown=cos(yarn*3.141593+bundle*.235);
-  let over=crown.x*crown.y*min(resolved.x,resolved.y);
-  let ridge=resolved*sin(yarn*6.283185+bundle*.47)*vec2f(1.+over,1.-over);
-  pigment*=1.+loft*(dot(streak,vec2f(.036,.023))+.105*over*(crown.x*crown.x-crown.y*crown.y));
+  let yarn=spunYarn(v,uv*${SIDE});
+  pigment*=1.+loft*yarn.dye;
 
   let inward=select(vec2f(0.,1.),vec2f(1.,0.),hem.x<hem.y)*sign(vec2f(.5)-uv);
   let seam=clamp(line*510.,-1.,1.)*linenStripe(line,.0028,aa);
   let buckle=sin(285.*ticks+2.*sin(ticks*33.))*linenStripe(edge-.021,.015,aa);
   let relief=(-.15*turn+.27*seam+.072*buckle)*(1.-smoothstep(.002,.009,aa));
-  let normal=mappedNormal(n,v.world,uv,vec3f(.135*loft*ridge+inward*relief,1.));
+  let normal=mappedNormal(n,v.world,uv,vec3f(loft*yarn.slope+inward*relief,1.));
 
   let width=materials[v.id].finish.x;
-  let fibre=clamp((.72-rough/max(.01,width))*2.6+dot(streak,vec2f(.15)),-.65,.65);
+  let fibre=clamp((.72-rough/max(.01,width))*2.6+yarn.sheen,-.65,.65);
   let film=smoothstep(.55,.98,damp-.115*fibre);
   let dry=mix(width,rough,.58)-.075*thread;
   let gloss=mix(dry*(1.-.19*damp),.245-.047*fibre,film);
   let specular=(1.-.71*cover.x)*mix(.46+.32*(1.-smoothstep(.45,.82,width))+.19*fibre,.55,film);
 
-  // Tangent to the woven warp, independent of how the folded triangle
-  // happens to be oriented on screen.
-  let warp=dpdx(v.world)*dpdy(uv.y)-dpdy(v.world)*dpdx(uv.y);
-  let axis=warp*inverseSqrt(max(1e-22,dot(warp,warp)));
-  let along=dot(normalize(frame.eye.xyz-v.world),axis);
-  let nap=loft*(.89+.31*along*along)*(1.+.34*fibre+.31*thread);
+  let nap=loft*yarn.alignment*(1.+.34*fibre+.31*thread);
   let sheen=materials[v.id].p[5];
   let fuzz=sheen.rgb*(sheen.w*nap*(1.-.71*cover.x));
   let thin=(1.-metal)*smoothstep(.002,.025,edge)*(1.-.84*cover.y)*(1.-.63*cover.x);
@@ -96,8 +117,12 @@ fn linenScatter(p:vec3f,n:vec3f,face:vec3f,lit:vec3f,fuzz:vec3f,through:vec3f)->
   let ring=vec3f(1.,.925,.85)*(frame.ring.w/max(.08,dot(led,led)));
   // Bias towards the rear when looking for transmitted light. This
   // avoids self-shadowing a single sheet while still blocking a stack.
-  crispShadow=true;
-  let rear=visibility(p,-face);
+  var rear=vec3f(0.);
+  // A padded seat has no back lighting. Avoid three extra shadow reads.
+  if(any(through>vec3f(0.))){
+    crispShadow=true;
+    rear=visibility(p,-face);
+  }
   let sun=linenLight(n,eye,frame.sun.xyz,vec2f(lit.x,rear.x));
   let bulb=linenLight(n,eye,normalize(task),vec2f(lit.y,rear.y));
   let studio=linenLight(n,eye,normalize(led),vec2f(lit.z,rear.z));

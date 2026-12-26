@@ -11,7 +11,7 @@ import { LAMP, solarPosition, SUN_TARGET } from './roomGeometrySpec.js';
  * scene with the streamed botanical captures and rigid drawer panels.
  * The camera runs after water, glass, splat updates and the selective mirror.
  */
-import { createShadowRefresh } from './shadowRefresh.js';
+import { configureLampShadow, createShadowRefresh } from './shadowRefresh.js';
 import { createDeskProjector } from './deskProjector.js';
 import { allocationPlan, createRenderBudget, renderRatio, hdrAvailable, setRenderProfile,
   createRenderInstrumentation, instrumentShadows } from './renderBudget.js';
@@ -274,19 +274,17 @@ async function bootstrap() {
   const deskLamp = new THREE.SpotLight(0xffb46e, 5.4, LAMP.reach, Math.PI * 0.34, 0.80, 2);
   deskLamp.position.set(-1.24, 1.18, -0.18);
   deskLamp.target.position.set(0.05, 0.36, DESK_Z);
-  deskLamp.castShadow = !isMobileGPU;
-  deskLamp.shadow.mapSize.set(shadowRes, shadowRes);
+  configureLampShadow(deskLamp, plan);
   deskLamp.shadow.camera.near = LAMP.near;
-  deskLamp.shadow.camera.far = 4.2;
+  deskLamp.shadow.camera.far = LAMP.reach;
   deskLamp.shadow.bias = -0.00018;
   deskLamp.shadow.normalBias = 0.0035;
   scene.add(deskLamp, deskLamp.target);
-  deskLamp.shadow.radius = 2.8 * (shadowRes / 1024);
 
   // 4. Subtle Ambient Hemisphere Fill (dark charcoal carpet bounce + sky/office ceiling)
   const hemiLight = new THREE.HemisphereLight(0x6e85a8, 0x12141a, 0.42);
   scene.add(hemiLight);
-  const roomGPU=createRoomGPU({renderer,scene,desk,office,officeIBL,feed,post,plan,sun:sunLight,lamp:deskLamp,
+  const roomGPU=createRoomGPU({renderer,scene,desk,office,officeIBL,cloth,hero,feed,post,plan,sun:sunLight,lamp:deskLamp,
     reflections:{sky:city.sky.material.uniforms,slate:textures.slate.map},
     roots:[desk.group,office.room,acousticProps.group,tripod.group,hero.group,cloth.group]});
   const botanicalDetail = createBotanicalDetail(scene, textures, sunLight, deskLamp, renderer, isMobileGPU);
@@ -1937,7 +1935,7 @@ async function bootstrap() {
       worktopView.setFromProjectionMatrix(worktopVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       projectDesk(hero.waterUniforms.uSunDir.value, activeDemoIdx, nextPose, cabinet.parked,
         !cabinet.parked || worktopView.intersectsBox(deskBounds));
-      refreshShadows(nextPose, Math.round(solarHour * 120));
+      refreshShadows(garden.shadowPose(nextPose), Math.round(solarHour * 120));
       renderer.setRenderTarget(sceneRT);
       prepareView(!away && !cabinet.busy && dragMode === 'none', camFwdVec, dt);
       mirror.render(renderer, camera, paused || weirView ? -1 : activeDemoIdx, cabinet.lift, renderDetail);

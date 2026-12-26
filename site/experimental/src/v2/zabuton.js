@@ -1,5 +1,5 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
-import { textileResponse } from './textileFinish.js';
+import { withFibres } from './textileFinish.js';
 
 // Cross-section through the rolled edge. Radius, height, unwrapped cloth
 // distance, ambient visibility. Both recessed lips and the cord between
@@ -88,13 +88,14 @@ const seatFinish = /* glsl */ `
   float exposure = smoothstep(.35,1.,vColor.r);
   float raised = clamp((.81 - roughnessFactor)*6.,-.5,.5);
   float fibreReturn = (.42 + .19*raised + .12*compressed)*exposure + .21*stitch;
-  float napReturn = exposure * (1. - .39*compressed) * (1. + .39*raised);
+  float napReturn = yarnSheen * exposure * (1. - .39*compressed) * (1. + .39*raised);
   roughnessFactor = mix(roughness,roughnessFactor,.69) - .08*compressed - .09*stitch;
 `;
 
 // Use fabric coordinates so the small crossed linen threads stay anchored
 // to the dimple. Fade the stitches out when they are smaller than a pixel.
 function tieStitch(shader) {
+  shader.uniforms.seatMetres = { value: this.userData.upholstery };
   shader.vertexShader =
     'varying vec2 panelUv;\n' +
     shader.vertexShader.replace(
@@ -115,12 +116,14 @@ function tieStitch(shader) {
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.36, .31, .224), stitch);
     `
     );
-  shader.fragmentShader = textileResponse(shader.fragmentShader, seatFinish);
+  shader.fragmentShader = 'uniform vec2 seatMetres;\n' +
+    withFibres(shader.fragmentShader, 'panelUv * seatMetres', seatFinish);
 }
 
-function dyedLinen(material) {
+function dyedLinen(material, width, depth) {
   const linen = material.clone();
   linen.name = 'Zabuton / woven slate indigo';
+  linen.userData.upholstery = [width, depth];
   // The cushion scan is already dyed (mean sRGB 28, 33, 42). Balance it in
   // linear space before lighting and avoid tinting the shared kotatsu quilt.
   if (linen.map) linen.color.setRGB(8.4, 7.45, 5.55);
@@ -190,7 +193,7 @@ const panels = new Map();
 export function createZabutonMesh(w, h, d, material) {
   const key = [w, h, d].join('/');
   if (!panels.has(key)) panels.set(key, sewPanels(w, h, d));
-  const cushion = new THREE.Mesh(panels.get(key), dyedLinen(material));
+  const cushion = new THREE.Mesh(panels.get(key), dyedLinen(material, w, d));
   cushion.name = 'Hand-tufted zabuton';
   cushion.castShadow = cushion.receiveShadow = true;
   return cushion;

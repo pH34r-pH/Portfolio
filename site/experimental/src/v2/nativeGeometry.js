@@ -14,7 +14,7 @@ function copy(dst,offset,attribute,i) {
 }
 
 function extraAttribute(a) {
-  const names=['surface','aPolish','aSites','binding','aSeed','moistureFold','slope','aBlade','aPhyllid','aCarve'];
+  const names=['surface','aPolish','aSites','binding','aSeed','moistureFold','slope','aBlade','aPhyllid','aCarve','margin'];
   return a[names.find(key=>a[key])];
 }
 function packVertices(dst,a,points,count) {

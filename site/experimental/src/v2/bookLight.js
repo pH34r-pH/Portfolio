@@ -1,7 +1,10 @@
+import { libraryContactGLSL } from './bookOcclusion.js';
+
 // The near wall and upper shelves extend beyond the main directional
 // shadow camera. Resolve each light against the actual bay opening, then
 // trace the short distance from wood to the lip through the bindings.
 const geometry = /* glsl */ `
+  #define LIBRARY_LIGHTING
   uniform mat4 caseFrame;
   float openingHeight(float row) {return row>4.5 ? .382 : .372;}
   vec4 libraryPoint(vec3 world) {
@@ -18,23 +21,12 @@ const geometry = /* glsl */ `
       p.y>=-margin && p.y<openingHeight(p.w)+margin;
   }
 
-  // The window is beside the left upright. Diffuse probes do not resolve
-  // the jamb, nor the limited solid angle available at the back of a bay.
-  float librarySky(vec4 p) {
-    float left = max(.0001,p.x+.524);
-    float depth = .15-p.z;
-    float head = max(.0001,openingHeight(p.w)-p.y);
-    float widthFactor = left*inversesqrt(left*left+depth*depth);
-    float topFactor = head*inversesqrt(head*head+depth*depth);
-    return widthFactor*(.46+.54*topFactor)*exp2(-5.*depth);
-  }
+  uniform sampler2D bookFeet;
+  ${libraryContactGLSL}
 `;
 
 const trace = /* glsl */ `
-  uniform sampler2D bookFeet;
-  vec2 libraryUV(vec3 p, float bay) {
-    return vec2(.5+p.x/1.12,(bay+clamp((.15-p.z)/.30,.0034,.9966))/6.);
-  }
+
   float bookRay(vec4 point, vec3 ray, float endDistance) {
     // Sphere-trace in the floor plane. R bounds the distance to any
     // binding. Near an occupied cell, check the true vertical interval.
@@ -91,20 +83,16 @@ const reflectedWindow = /* glsl */ `
 
 const ambient = /* glsl */ `
   if(inLibrary) {
-    float skyAccess = librarySky(libraryPos);
-    float contact = 0.;
     #ifdef LIBRARY_TIMBER
-      vec4 floorCell = texture2D(bookFeet,libraryUV(libraryPos.xyz,libraryPos.w));
-      float board = 1.-smoothstep(.001,.004,abs(libraryPos.y));
-      float clearance = max(floorCell.r*63.75,floorCell.g*425.);
-      contact = board/(1.+clearance*clearance*.015);
-      skyAccess *= mix(1.,floorCell.a,board);
+      const bool timber = true;
       reflectedLight.directSpecular *= .72;
       reflectedLight.indirectSpecular *= .61;
+    #else
+      const bool timber = false;
     #endif
     // Leave diffuse bounce in the cavities. Do not dim the shelf LEDs
     // or direct contributions from a light whose path is unobstructed.
-    float access = mix(.14,1.,skyAccess)*(1.-.86*contact);
+    float access = libraryAccess(libraryPos,timber,openingHeight(libraryPos.w)-libraryPos.y);
     reflectedLight.indirectDiffuse *= access;
     reflectedLight.indirectSpecular *= access;
     #ifdef USE_CLEARCOAT
@@ -113,10 +101,10 @@ const ambient = /* glsl */ `
   }
 `;
 
-function apply(shader, frame, field) {
+function apply(shader, frame, field, timber) {
   shader.uniforms.caseFrame = { value: frame };
-  if (field) shader.uniforms.bookFeet = { value: field };
-  const wood = field ? '#define LIBRARY_TIMBER\n' + trace : '';
+  shader.uniforms.bookFeet = { value: field };
+  const wood = timber ? '#define LIBRARY_TIMBER\n' + trace : '';
   const point = `
     vec4 libraryPos = libraryPoint(cameraPosition - vViewPosition*mat3(viewMatrix));
     bool inLibrary = withinBay(libraryPos);
@@ -130,7 +118,7 @@ function apply(shader, frame, field) {
       .replace('#include <normal_fragment_begin>', point + '\n #include <normal_fragment_begin>')
       .replaceAll('RE_Direct( directLight,', testLight + '\n RE_Direct( directLight,')
       .replace('vec3 totalDiffuse =', ambient + '\nvec3 totalDiffuse =');
-  if (field)
+  if (timber)
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
       '#include <roughnessmap_fragment>\n roughnessFactor = .31 + .66*roughnessFactor;'
@@ -149,9 +137,10 @@ export function lightLibrary({ group, wood, field }) {
     const compile = material.onBeforeCompile;
     const key = material.customProgramCacheKey();
     const timber = material === wood;
+    material.library = { field, x: group.position.x, z: group.position.z, wood: timber };
     material.onBeforeCompile = function (shader, renderer) {
       compile.call(this, shader, renderer);
-      apply(shader, frame, timber ? field : null);
+      apply(shader, frame, field, timber);
     };
     material.customProgramCacheKey = () => key + (timber ? '-bay-wood' : '-bay');
   });

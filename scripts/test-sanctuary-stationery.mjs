@@ -25,6 +25,25 @@ function workspace() {
 }
 
 const { pad, pencil, contacts, props } = workspace();
+const pageMeshes = (book) => book.children.filter((mesh) => mesh.geometry instanceof T.PlaneGeometry);
+const sheets = pageMeshes(pad);
+assert.equal(sheets.length, 6);
+const study = sheets.at(-1).material;
+assert.equal(study.map.image.width, 900);
+assert.equal(study.map.image.height, 1176);
+assert.equal(new Set(sheets.slice(0, 5).map((mesh) => mesh.material.map)).size, 1);
+assert.equal(sheets[0].material.map.image.width, 450);
+const shader = { ...T.ShaderLib.standard, uniforms: {} };
+study.onBeforeCompile(shader);
+assert.match(shader.vertexShader, /vDeskStock=binding/);
+assert.match(shader.fragmentShader, /deskFinish\(vDeskStock\)/);
+assert.match(shader.fragmentShader, /pencilLight\(surfacePoint\)/);
+assert.ok(shader.uniforms.wetFilm);
+globalThis.matchMedia = () => ({ matches: true });
+const touchPad = workspace().pad;
+delete globalThis.matchMedia;
+const touchSheets = pageMeshes(touchPad);
+assert.equal(touchSheets.at(-1).material.map.image.width, 450);
 assert.equal(contacts.padBase.value, pad.position);
 assert.equal(contacts.pencilBase.value, pencil.position);
 assert.ok(pencil.position.y > DESK_Y + .021);

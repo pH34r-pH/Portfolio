@@ -97,8 +97,7 @@ float suitePower(vec2 suite, vec2 footprint) {
   return mix(mean,power,panes);
 }
 
-vec3 officeLight(vec2 suite, float aperture) {
-  vec2 footprint = fwidth(suite);
+vec3 officeLight(vec2 suite, float aperture, vec2 footprint) {
   if (aperture<=0.) return vec3(0.);
   // Desks share a circuit. Keep an independently varied colour temperature
   // on each floor, with fewer occupied suites after midnight.
@@ -118,7 +117,7 @@ vec3 officeLight(vec2 suite, float aperture) {
   return lamp * aperture * (.009+on*power*(.42+.60*seed));
 }
 
-vec3 facade(vec2 p, vec2 base, vec3 day, vec3 night, float field) {
+vec3 facade(vec2 p, vec2 base, vec3 day, vec3 night, float field, float plateWidth) {
   vec2 px = p * vec2(2048.,1536.);
   bool mitsui = vSurface.x==3.;
   bool stone = vSurface.x==4.;
@@ -157,7 +156,9 @@ vec3 facade(vec2 p, vec2 base, vec3 day, vec3 night, float field) {
     if (uDay < 1. || uTwilight > .001) {
       float aperture = mitsui ? .19+1.62*luma : .89-1.22*luma;
       vec3 ambient = day*vec3(.024,.032,.052) + vec3(.006,.009,.016)*(.19+.81*reflected);
-      lamps = ambient + officeLight(grid,glass*max(.08,aperture));
+      vec2 span = fwidth(grid);
+      vec2 spread = plateWidth/(mitsui ? vec2(23.,21.) : vec2(36.,27.));
+      lamps = ambient + officeLight(grid,glass*max(.08,aperture),sqrt(span*span+spread*spread));
     }
   }
   // Daylight reaches the tops of the towers, while the street stays in

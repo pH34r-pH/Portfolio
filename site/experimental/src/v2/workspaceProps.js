@@ -5,6 +5,7 @@ import { coating } from './hardwareFinish.js';
 import { dielectric } from './surfaceOptics.js';
 import { pencilContact, restPencil } from './pencilRest.js';
 import { pruningSketch } from './pruningSketch.js';
+import { stockGeometry, stockMaterial, DESK_STOCK } from './stockSurface.js';
 
 function obj(parent, geometry, mat, x, h, z) {
   const m = new THREE.Mesh(geometry, mat);
@@ -16,15 +17,19 @@ function obj(parent, geometry, mat, x, h, z) {
 
 function ruledPage(sketch = false) {
   const page = document.createElement('canvas');
-  page.width = 450;
-  page.height = 588;
+  // Rasterise the pencil hatching at six pixels/mm on the exposed sheet.
+  // The five ruled leaves beneath it still share a single smaller canvas.
+  const scale = sketch && !globalThis.matchMedia?.('(pointer: coarse)').matches ? 2 : 1;
+  page.width = 450 * scale;
+  page.height = 588 * scale;
   const ctx = page.getContext('2d');
+  ctx.scale(scale, scale);
   const fold = ctx.createLinearGradient(0, 0, 0, 52);
   fold.addColorStop(0, '#c6bba8');
   fold.addColorStop(0.45, '#ebe1d2');
   fold.addColorStop(1, '#ffffff');
   ctx.fillStyle = fold;
-  ctx.fillRect(0, 0, page.width, page.height);
+  ctx.fillRect(0, 0, 450, 588);
   ctx.fillStyle = '#779fb7';
   for (let row = 63; row < 571; row += 24) ctx.fillRect(18, row, 414, 1.9);
   ctx.fillStyle = '#d78473';
@@ -138,11 +143,15 @@ function addNotepad(group, brassMat, stationery, deskItems) {
   book.userData.kind = 'paper';
   group.add(book);
   deskItems.push(book);
-  obj(book, createBeveledBox(0.157, 0.006, 0.21, 0.002), cover, 0, 0.003, 0);
-  obj(book, createBeveledBox(0.15, 0.009, 0.2, 0.001), block, 0, 0.0105, 0);
+  for (const material of [paper, study, cover, block]) stockMaterial(material);
+  const back = stockGeometry(createBeveledBox(0.157, 0.006, 0.21, 0.002), DESK_STOCK.hide);
+  const leaves = stockGeometry(createBeveledBox(0.15, 0.009, 0.2, 0.001), DESK_STOCK.leaves);
+  obj(book, back, cover, 0, 0.003, 0);
+  obj(book, leaves, block, 0, 0.0105, 0);
   const pages = [];
   for (let i = 0; i < 6; i++) {
     const geo = new THREE.PlaneGeometry(0.15, 0.196, 6, 20);
+    stockGeometry(geo, DESK_STOCK.page, i);
     curlPage(geo, i, 2, 0);
     const page = obj(book, geo, i === 5 ? study : paper, 0, 0.01515 + i * 0.00026, 0);
     pages.push(page);

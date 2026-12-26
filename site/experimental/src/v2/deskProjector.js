@@ -68,7 +68,11 @@ const solid = new THREE.ShaderMaterial({
   vertexShader: `
     varying vec3 vWorldPos;
     void main() {
-      vWorldPos = (modelMatrix * vec4(position,1.)).xyz;
+      vec4 local = vec4(position,1.);
+      #ifdef USE_INSTANCING
+        local = instanceMatrix * local;
+      #endif
+      vWorldPos = (modelMatrix * local).xyz;
       gl_Position = projectionMatrix * viewMatrix * vec4(vWorldPos,1.);
     }`,
   fragmentShader: `
@@ -88,10 +92,22 @@ function opaqueCasters(scene, desk, hero) {
     fragmentShader: solid.fragmentShader.replace('varying', 'out vec4 c; in').replace('gl_FragColor', 'c'),
   });
   function add(source) {
-    if (!source.isMesh || !source.castShadow || source.isInstancedMesh) return;
-    const proxy = new THREE.Mesh(source.geometry, source === hero.ferroMesh ? magnetic : solid);
+    if (!source.isMesh || !source.castShadow) return;
+    const proxy = source.isInstancedMesh
+      ? new THREE.InstancedMesh(source.geometry, solid, 0)
+      : new THREE.Mesh(source.geometry, source === hero.ferroMesh ? magnetic : solid);
     proxy.layers.set(1);
-    syncs.push(linkCaster(scene, source, proxy));
+    const sync = linkCaster(scene, source, proxy);
+    if (source.isInstancedMesh) {
+      // The display feet, notebook rings and falling ash share their live
+      // transforms with the depth pass. No second upload or stale bounds.
+      proxy.frustumCulled = false;
+      syncs.push(() => {
+        sync();
+        proxy.instanceMatrix = source.instanceMatrix;
+        proxy.count = source.count;
+      });
+    } else syncs.push(sync);
   }
   for (const item of desk.group.children) {
     if (item !== desk.deskGroup && item !== desk.zabuton) item.traverse(add);

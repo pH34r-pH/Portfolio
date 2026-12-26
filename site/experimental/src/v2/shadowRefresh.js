@@ -1,5 +1,14 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
+// The desk projector resolves close contacts at full worktop resolution.
+// Keep room-scale blockers and self-shadowing on phone WebGL as well.
+export function configureLampShadow(lamp, { mobile, shadowSize }) {
+  const size = mobile ? 512 : shadowSize;
+  lamp.castShadow = true;
+  lamp.shadow.mapSize.set(size, size);
+  lamp.shadow.radius = 2.8 * (size / 1024);
+}
+
 // A camera movement changes only the LED light. Keep its shadow allocation
 // across toggles so Three does not relink all room materials on a button tap.
 export function createShadowRefresh(renderer, sun, lamp, ring, mobile) {

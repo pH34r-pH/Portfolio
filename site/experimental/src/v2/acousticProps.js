@@ -244,6 +244,9 @@ function movingCone(domeMat) {
   );
   dustCap.rotation.x = Math.PI / 2;
   dustCap.position.z = -0.008;
+  // The stationary surround stands proud of the moving diaphragm. It casts
+  // the silhouette without invalidating the room caches on every bass pulse.
+  coneMesh.receiveShadow = dustCap.receiveShadow = true;
   wooferCone.add(coneMesh, dustCap);
   return wooferCone;
 }
@@ -269,7 +272,6 @@ function ceilingDiffuser() {
   add('trim', createBeveledBox(0.068, 0.009, 0.068, 0.002, 1), vec(0, -0.009, 0));
   const vent = finish();
   vent.position.set(HVAC_VENT_POS.x, ROOM_H - 0.008, HVAC_VENT_POS.z);
-  for (const mesh of vent.children) mesh.castShadow = false;
   return vent;
 }
 

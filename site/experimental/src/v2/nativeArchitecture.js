@@ -1,3 +1,5 @@
+import { walnutWGSL } from './walnutGrain.js';
+
 // Large finishes of the room in WGSL. Match concrete.js, textileFinish.js
 // and timber.js. Each works from the mean of its scan, so the grain keeps
 // its contrast at the reflectance set by SCAN_GAIN in pbrTextures.js.
@@ -87,9 +89,13 @@ fn concrete(p:vec3f,n:vec3f,dye:vec3f,rough:f32,scale:f32,honed:bool)->Finish {
   var paste=.22;
   if(honed){paste+=.78*(1.-smoothstep(.53,.91,.80+(matte-.80)*contrast));}
   paste*=1.-saturate(pits.z);
-  let relief=scale*(slope*contrast+pits.xy*1.58);
-  return Finish(dye*pigment,rough*clamp(1.02-.43*paste+.11*pits.z,.56,1.),
-    mappedNormal(n,p,metres,vec3f(relief,1.)),mix(.48,.78,paste)*(1.-.51*saturate(pits.z)));
+  // Sand grains are exposed where the cement paste is thin. Keep them
+  // off the inside of the larger bugholes and below the trowelled film.
+  let sand=mineralFacet(metres,.0023,footprint,cure,0.)*(1.-.65*paste)*(1.-saturate(pits.z));
+  let relief=scale*(slope*contrast+pits.xy*1.58)+sand.xy;
+  let width=rough*clamp(1.02-.43*paste+.11*pits.z-sand.w,.56,1.);
+  let polish=mix(.48,.78,paste)*(1.-.51*saturate(pits.z))*(1.+sand.w);
+  return Finish(dye*pigment*(1.+sand.z),width,mappedNormal(n,p,metres,vec3f(relief,1.)),polish);
 }
 
 // Loop-pile wool in one black dye. The scan carries a woven check. Divide
@@ -117,9 +123,64 @@ fn loop_pile(p:vec3f,n0:vec3f,n:vec3f,uv:vec2f,dye:vec3f,weave:vec3f,rough:f32)-
   return Finish(color,clamp(.7*rough+.285-.118*crown-.066*traffic,.5,.96),normalize(mix(n,n0,.9*far)),.42+.26*crown+.08*traffic);
 }
 
+${walnutWGSL}
+
+// Match the underside shadow, rounded arris, nick and coffee ring on the
+// 680 mm slab in kotatsu.js. The residue follows the grain on the top.
+fn coffeeFinish(p:vec3f,uv:vec2f,wood:Finish)->Finish {
+  let edgeDist=.34-max(abs(p.x),abs(p.z));
+  let burnish=(1.-smoothstep(.001,.016,edgeDist))*smoothstep(.002,.016,p.y);
+  let contact=smoothstep(-.018,-.005,p.y);
+  let top=smoothstep(.012,.018,p.y);
+  let spot=p.xz-vec2f(.166,-.153);
+  let grain=textureSample(tex0,repeatSampler,uv*3.1).r;
+  let rim=length(spot)-.04+.00024*sin(480.*spot.y)-grain*.002;
+  let aa=max(.00024,fwidth(rim));
+  let wet=.58+.26*sin(124.*spot.x+55.*spot.y)+.14*sin(367.*spot.y);
+  let traced=1.-smoothstep(.00065,.0011+aa+.0022*wet,abs(rim));
+  let haze=(1.-smoothstep(.001,.006+aa,abs(rim+.002)))*wet;
+  let coffee=traced*(.16+.93*wet)*min(1.,.004/aa)+.18*haze+.16*(1.-smoothstep(-.004,.001,rim));
+  let drip=min(length(spot+vec2f(.047,.037))-.003,length(spot+vec2f(.058,.041))-.00155);
+  let mark=top*(coffee+.62*(1.-smoothstep(-aa,aa,drip)));
+  let chip=length((p.xz-vec2f(-.108,-.337))*vec2f(.4,1.));
+  let nick=(1.-smoothstep(.001,.005+aa,chip+grain*.004))*burnish;
+  let blush=top*(1.-smoothstep(.0001,.0016+aa,abs(rim-.003)));
+  let board=wood.color*(mix(.45,1.,contact)+burnish*vec3f(.10,.13,.17));
+  let tone=board*mix(vec3f(1.),vec3f(.38,.19,.08),min(mark,1.));
+  let stain=tone+vec3f(.046,.026,.008)*blush*wet+nick*vec3f(.14,.08,.04);
+  let rough=clamp(wood.rough+.32*mark+.23*nick-.085*burnish,.235,.79);
+  return Finish(stain,rough,wood.normal,wood.polish);
+}
+
+// The same packed deposit map as incenseWear.js. Surface gradients have
+// millimetre units so small changes in camera distance do not alter relief.
+fn trayFinish(v:Varying,wood:Finish)->Finish {
+  let wear=textureSample(tex6,clampSampler,.5+v.local.xz/vec2f(.32,.08));
+  let face=normalize(v.normal);
+  let upperFace=smoothstep(.05,.52,face.y);
+  let heat=upperFace*wear.r;
+  let powder=upperFace*wear.g;
+  let handling=smoothstep(-.32,.16,face.y)*wear.b;
+  let score=upperFace*wear.a;
+  let scorch=wood.color*mix(vec3f(1.),vec3f(.22,.115,.08),heat);
+  let tone=mix(scorch*(1.+.48*score-.09*handling),vec3f(.29,.268,.236),powder);
+  let matte=max(heat*.75,max(score*.6,powder));
+  let oil=mix(wood.rough,max(.21,.55*wood.rough),handling);
+  let polish=mix(mix(wood.polish,1.075,handling),.35,matte);
+  let dx=dpdx(v.world)*1000.;
+  let dy=dpdy(v.world)*1000.;
+  let u=cross(dy,wood.normal);
+  let t=cross(wood.normal,dx);
+  let area=dot(dx,u);
+  let raised=.09*powder-.12*score-.055*heat;
+  let scrape=u*dpdx(raised)+t*dpdy(raised);
+  let n=normalize(mix(wood.normal,face,.47*handling)-sign(area)*scrape/max(.001,abs(area)));
+  return Finish(tone,mix(oil,.92,matte),n,polish);
+}
+
 // Oiled walnut. A wide sample of the same scan varies the stain from board
 // to board. Open pores drink the oil, rubbed fibres hold a polish.
-fn oiled_walnut(uv:vec2f,fibre:vec3f,dye:vec3f,rough:f32,scanned:f32,n:vec3f,polish:f32)->Finish {
+fn oiled_walnut(v:Varying,uv:vec2f,fibre:vec3f,dye:vec3f,rough:f32,scanned:f32,n:vec3f,polish:f32)->Finish {
   let weights=vec3f(.25,.65,.10);
   let at=uv*vec2f(.31,.094)+.19+vec2f(0.,sin(uv.x*4.8+3.*uv.y)*.0025);
   let figure=textureSample(tex0,repeatSampler,at).r;
@@ -127,8 +188,16 @@ fn oiled_walnut(uv:vec2f,fibre:vec3f,dye:vec3f,rough:f32,scanned:f32,n:vec3f,pol
   let stain=clamp(.84+(figure-.24)*2.75+(fibre.r-.24)*1.24,.33,1.4);
   let ratio=dot(fibre,weights)/max(.035,board);
   let open=1.-smoothstep(.73,1.06,ratio);
-  let oil=saturate(.56+(.57-scanned)*2.2+.2*smoothstep(1.,1.29,ratio)-.34*open);
+  let cuts=walnutDetail(uv,open);
+  let oil=saturate(.56+(.57-scanned)*2.2+.2*smoothstep(1.,1.29,ratio)-.34*open-.34*cuts.x+.17*cuts.y);
   let tint=vec3f(1.1,.96,.81)*stain*mix(vec3f(1.),vec3f(.87,.83,.79),open);
-  return Finish(dye*fibre*tint,clamp(.15+.78*rough+.1*(.5-oil),.255,.68),n,polish*mix(.72,1.02,oil));
+  let tone=(1.-.43*cuts.x)*(1.+vec3f(.21,.15,.08)*cuts.y);
+  let slope=mappedNormal(n,v.world,uv,vec3f(0.,.113*cuts.z,1.));
+  let satin=clamp(.15+.78*rough+.1*(.5-oil)+.098*cuts.x-.024*cuts.y,.255,.68);
+  let boardFinish=Finish(dye*fibre*tint*tone,satin,slope,polish*mix(.72,1.02,oil));
+  let wear=materials[v.id].extra.x;
+  if(wear>1.5){return trayFinish(v,boardFinish);}
+  if(wear>.5){return coffeeFinish(v.local,uv,boardFinish);}
+  return boardFinish;
 }
 `;

@@ -33,8 +33,11 @@ fn softShadow(uv:vec2f,z:f32,i:i32)->f32 {
   let reach=select(.009,.0042,sun);
   // Noise fixed to the shadow map, so the pattern stays on the surface.
   let turn=6.2831853*fract(52.9829189*fract(dot(floor(uv*size*1.7),vec2f(.06711056,.00583715))));
-  var sum=0.;
-  var blocked=0.;
+  // The spiral starts several millimetres away. Count the actual receiver
+  // texel before declaring the entire neighbourhood lit or blocked.
+  let centre=textureLoad(shadows,vec2i(min(uv*size,size-1.)),i,0);
+  var blocked=select(0.,1.,centre<z);
+  var sum=blocked*shadowDistance(centre,sun);
   for(var k=0;k<${search};k++) {
     let at=clamp((uv+reach*shadowSpiral(k,${search}.,turn))*size,vec2f(0.),size-1.);
     let depth=textureLoad(shadows,vec2i(at),i,0);
@@ -44,7 +47,7 @@ fn softShadow(uv:vec2f,z:f32,i:i32)->f32 {
     }
   }
   if(blocked<.5){return 1.;}
-  if(blocked>${search - 1}.5){return 0.;}
+  if(blocked>${search}.5){return 0.;}
   let blocker=sum/blocked;
   let gap=max(0.,own-blocker);
   let width=select(${(LAMP_RADIUS / LAMP_SPREAD).toFixed(5)}*gap/max(.05,blocker)/own,${(WINDOW.solarHalfAngle / SUN_SHADOW.width).toFixed(6)}*gap,sun);
@@ -71,7 +74,10 @@ fn tapShadow(p:vec3f,i:i32)->f32 {
   if(clip.w<=0. || max(abs(c.x),max(abs(c.y),abs(c.z)))>1.){return 1.;}
   let uv=c.xy*vec2f(.5,-.5)+.5;
   let z=c.z*.5+.5;
-  if(i==2 || crispShadow){return fixedShadow(uv,z-.00007,i);}
-  return softShadow(uv,z-.00012,i);
+  // Rasterization already applies a slope bias. A further .00012 here
+  // separated a contact from its solar shadow by 1.39 mm.
+  let biased=z-select(.000064,.000032,i==0);
+  if(i==2 || crispShadow){return fixedShadow(uv,biased,i);}
+  return softShadow(uv,biased,i);
 }
 `;

@@ -7,6 +7,9 @@ import { makeSmoke } from '../site/experimental/src/v2/incenseSmoke.js';
 import { issue } from '../site/experimental/src/v2/nativeGeometry.js';
 import { materialList } from '../site/experimental/src/v2/nativeMaterials.js';
 import { smokeLayout } from '../site/experimental/src/v2/nativeSmoke.js';
+import { addKotatsuQuilt } from '../site/experimental/src/v2/kotatsuQuilt.js';
+import { createZabutonMesh } from '../site/experimental/src/v2/zabuton.js';
+import { UPHOLSTERY } from '../site/experimental/src/v2/nativeUpholstery.js';
 
 globalThis.GPUBufferUsage ??= { VERTEX: 1, INDEX: 2, COPY_DST: 4, STORAGE: 8 };
 globalThis.GPUTextureUsage ??= { COPY_DST: 1, TEXTURE_BINDING: 2, RENDER_ATTACHMENT: 4 };
@@ -45,6 +48,42 @@ for (const index of [0, 1, 2, 3]) {
   assert.deepEqual([...packed.slice(12, 16)], [0.5, -0.125, 0.25, 0.75]);
   const sheen = buffers[0].writes.at(-1).words.slice(68, 72);
   assert.deepEqual(sheen, Float32Array.from([...mesh.material.sheenColor.toArray(), mesh.material.sheen]));
+}
+
+// Both sizes of floor cushion use the same thread spacing. The quilt's
+// vertices supply the distance to the edge for the contrasting piping.
+const linen = new THREE.MeshPhysicalMaterial();
+const hemp = { map: null, normalMap: null, roughnessMap: null };
+const lounge = addKotatsuQuilt(new THREE.Group(), { hemp }, linen);
+const quilt = lounge.getObjectByName('Kotatsu / hanging cover');
+const seat = lounge.getObjectByName('Hand-tufted zabuton');
+const desk = createZabutonMesh(.56, .075, .52, linen);
+for (const [panel, size] of [[quilt, [0, 0]], [seat, [.42, .4]], [desk, [.56, .52]]]) {
+  const scene = new THREE.Scene();
+  scene.add(panel);
+  panel.frustumCulled = false;
+  const { solid, casters } = list(scene, camera);
+  assert.equal(solid.length, 1);
+  assert.ok(solid[0].variant.bits & UPHOLSTERY);
+  assert.ok(!(solid[0].variant.bits & 2048));
+  assert.ok(casters.includes(solid[0]));
+  const words = buffers[0].writes.at(-1).words;
+  assert.deepEqual(words.slice(72, 74), Float32Array.from(size));
+  const { material, geometry } = panel;
+  assert.deepEqual(words.slice(68, 72), Float32Array.from([...material.sheenColor.toArray(), material.sheen]));
+  const shader = { ...THREE.ShaderLib.physical, uniforms: {} };
+  material.onBeforeCompile(shader);
+  assert.match(shader.fragmentShader, /plySpan/);
+  assert.ok(!shader.fragmentShader.includes('uLinenDetail'));
+  if (panel === quilt) {
+    const packed = solid[0].mesh.vertex.writes.at(-1).words;
+    const { margin } = geometry.attributes;
+    for (let i = 0; i < margin.count; i++) assert.equal(packed[20 * i + 12], margin.getX(i));
+    assert.match(shader.fragmentShader, /fwidth\(stitchAxis.x\)/);
+  } else {
+    assert.deepEqual(shader.uniforms.seatMetres.value, size);
+    assert.match(shader.fragmentShader, /panelUv \* seatMetres/);
+  }
 }
 
 const smoke = makeSmoke();

@@ -66,6 +66,22 @@ for (const tool of TOOLS) {
   tools.pick(tool);
   tools.update(1 / 60, new THREE.Vector3(x, 0, .2), .04, true);
   assert.equal(tools.group.children.filter(o => o.visible && o.isGroup).length, 1);
+  let batches = 0;
+  tools.group.traverseVisible(mesh => {
+    if (!mesh.isMesh || mesh.material.transparent) return;
+    assert.ok(mesh.castShadow && mesh.receiveShadow);
+    batches++;
+  });
+  assert.ok(batches > 0 && batches <= 7, tool.name + ' must batch repeated tool parts');
+  const key = tools.shadowPose('still');
+  assert.equal(tools.shadowPose(null), null);
+  tools.update(1 / 60, new THREE.Vector3(x, 0, .2), .04, true);
+  assert.equal(tools.shadowPose('still'), key);
+  tools.update(1 / 60, new THREE.Vector3(x, 0, .21), .04, true);
+  assert.notEqual(tools.shadowPose('still'), key);
+  tools.group.visible = false;
+  assert.equal(tools.shadowPose('still'), 'still');
+  tools.group.visible = true;
   stroke(tool, x);
   const row = crossSection(x, .2, 44);
   if (tool.name === 'Comb') assert.equal(valleys(row.slice(28, 61)), 5);

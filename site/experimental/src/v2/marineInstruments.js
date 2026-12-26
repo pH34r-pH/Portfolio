@@ -202,7 +202,7 @@ function pressureHands(group, materials) {
   };
 }
 
-function mount(parent, deck, kind, materials, textures) {
+function mount(parent, deck, kind, materials) {
   const clock = kind === 'clock';
   const side = clock ? 1 : -1;
   const group = new THREE.Group();
@@ -211,15 +211,15 @@ function mount(parent, deck, kind, materials, textures) {
   group.position.set(side*MOUNT.x,deck+MOUNT.axisHeight,MOUNT.z);
   group.rotation.y = -side*MOUNT.yaw;
   const print = clock ? createClockDialCanvas() : createBarometerDialCanvas();
-  group.add(createCradle(textures,clock ? 0 : 0.37), housing(materials), printedDial(print.texture,!clock), dialGlass(!clock));
+  group.add(createCradle(clock), housing(materials), printedDial(print.texture,!clock), dialGlass(!clock));
   parent.add(group);
   return group;
 }
 
-export function installInstruments(parent, deck, textures) {
+export function installInstruments(parent, deck) {
   const materials = fittings();
-  const clockGroup = mount(parent,deck,'clock',materials,textures);
-  const baroGroup = mount(parent,deck,'barometer',materials,textures);
+  const clockGroup = mount(parent,deck,'clock',materials);
+  const baroGroup = mount(parent,deck,'barometer',materials);
   const showTime = clockHands(clockGroup,materials);
   const showPressure = pressureHands(baroGroup,materials);
   function updateInstruments(hours, pressure, seconds, weatherTarget) {
