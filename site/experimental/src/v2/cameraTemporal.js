@@ -234,6 +234,11 @@ export function createMotion() {
   };
 }
 
+// Exposure time in units of frames, shared by the two camera backends.
+export function shutterFraction(dt,live) {
+  return Math.min(1.8,(live ? 1/60 : 1/110)/dt);
+}
+
 export function createTemporal(sceneTex, depthTex, postCam, uniforms) {
   const stationary = createStabilityTest();
   const history = createResolver(sceneTex, depthTex, postCam);
@@ -244,13 +249,15 @@ export function createTemporal(sceneTex, depthTex, postCam, uniforms) {
     trackMotion: false,
     motion,
     get active() {
-      return age > 0;
+      return age > 0 || this.native?.active === true;
     },
     // Forget the accumulated exposure after a cut, resize or suspension.
     reset() {
       age = 0;
+      this.native?.reset();
     },
     render(renderer, scene, camera, dt) {
+      this.native?.reset();
       const target = renderer.getRenderTarget();
       // Bound the two RGBA16F histories to 32 MiB on phones and 64 on desktop.
       const limit = uniforms.uMobile.value > 0 ? 2097152 : 4194304;
@@ -259,7 +266,7 @@ export function createTemporal(sceneTex, depthTex, postCam, uniforms) {
       const continuous = motion.update(camera,target,dt);
       uniforms.uPreviousClip.value = motion.transform;
       const shutter = this.trackMotion && continuous && !uniforms.uClean.value
-        ? Math.min(1.8,(uniforms.uLiveFeed.value ? 1/60 : 1/110)/dt) : 0;
+        ? shutterFraction(dt,uniforms.uLiveFeed.value) : 0;
       uniforms.uShutter.value = motion.speed>0 ? shutter : 0;
       uniforms.uSubjectExposure.value = 0;
       uniforms.uPrior.value = sceneTex;

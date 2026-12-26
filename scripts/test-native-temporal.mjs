@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import * as THREE from '../site/assets/vendor/three@0.186.1/three.module.js';
+import { trackNativeExposure, temporalBudget } from '../site/experimental/src/v2/nativeTemporal.js';
+
+function movement() {
+  const camera=new THREE.PerspectiveCamera(53,1.6,.05,240);
+  const light={width:1440,height:900};
+  const info={now:0,sky:1,ring:{intensity:1}};
+  const history=trackNativeExposure();
+  function frame(yaw=0,mode=1,advance=1000/30) {
+    camera.rotation.y+=yaw;
+    camera.updateMatrixWorld();
+    info.now+=advance;
+    return history.update(camera,light,info,mode);
+  }
+  assert(!frame());
+  assert(!frame(),'no full-frame pass on a tripod');
+  const point=new THREE.Vector3(.1,.2,-3);
+  const old=point.clone().project(camera);
+  assert(frame(.003),'panning in place');
+  assert.equal(history.retention,0,'first moving frame must seed fresh history');
+  const reprojected=point.clone().project(camera).applyMatrix4(history.motion.transform);
+  assert(reprojected.distanceTo(old)<1e-10);
+  assert(frame(.003));
+  assert.equal(history.retention,.5);
+  assert(Math.abs(history.shutter-30/110)<1e-6);
+  assert(!frame(.003,0),'feed switch');
+  assert(frame(.003,0));
+  assert(Math.abs(history.shutter-.5)<1e-6,'Live 30 Hz');
+  assert(!frame(.003,0,250),'suspension');
+  assert(!frame(.4,0),'cut');
+  camera.position.z+=.03;
+  assert(frame(0,0),'translation');
+  camera.fov+=1;
+  camera.updateProjectionMatrix();
+  assert(frame(0,0),'zoom');
+  light.height++;
+  assert(!frame(.003,0),'resize');
+  info.ring.intensity=0;
+  assert(!frame(.003,0),'illumination switch');
+  info.sky=.25;
+  assert(!frame(.003,0),'daylight jump');
+  info.inspect=true;
+  assert(!frame(.003,0),'inspection transition');
+  info.flash=1;
+  assert(!frame(.003,0),'lightning');
+  info.flash=0;
+  assert(frame(.003,0));
+  assert.equal(history.retention,0);
+  history.reset();
+  assert.equal(history.shutter,0);
+  assert(!frame(.003,0),'explicit reset');
+}
+
+// Optional on GPU hosts. A 16px scene with a single contrast edge separates
+// real reprojection from a no-op, unconditional blur, or stale history.
+async function gpuSamples(samples) {
+  const {nativeCamera}=await import('/experimental/src/v2/nativeCamera.js');
+  const T=await import('three');
+  const adapter=await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
+  const device=await adapter.requestDevice();
+  const options={plan:{mobile:false},feed:{mode:1},post:{temporal:{},uniforms:{}}};
+  const resolve=await nativeCamera(device,'bgra8unorm',options,samples);
+  const history=options.post.temporal.native;
+  const camera=new T.PerspectiveCamera(55,1,.05,500);
+  const size=[16,16],bind=GPUTextureUsage.TEXTURE_BINDING;
+  const light=device.createTexture({size,format:'rgba8unorm',usage:bind|GPUTextureUsage.COPY_DST});
+  const depth=device.createTexture({size,format:'depth32float',sampleCount:samples,usage:bind|GPUTextureUsage.RENDER_ATTACHMENT});
+  const data=device.createBuffer({size:16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+  const cpu=device.createBuffer({size:16,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+  const module=device.createShaderModule({code:`
+    @group(0) @binding(0) var image:texture_2d<f32>;
+    @group(0) @binding(1) var<storage,read_write> value:vec4f;
+    @compute @workgroup_size(1) fn readCentre(){value=textureLoad(image,vec2i(8),0);}`});
+  const pipe=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'readCentre'}});
+  const info={now:0,sky:1};
+  async function frame(red,alpha=255,z=.95) {
+    const bytes=new Uint8Array(16*16*4).fill(255);
+    for(let i=0;i<bytes.length;i+=4) bytes[i]=red;
+    bytes.set([51,255,255,255,red,255,255,alpha,204,255,255,255],(16*8+7)*4);
+    device.queue.writeTexture({texture:light},bytes,{bytesPerRow:64},size);
+    camera.rotation.y+=.0002;
+    camera.updateMatrixWorld();
+    info.now+=16;
+    const encoder=device.createCommandEncoder();
+    encoder.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),
+      depthLoadOp:'clear',depthStoreOp:'store',depthClearValue:z}}).end();
+    const out=history.resolve(encoder,camera,info,light,depth);
+    const group=device.createBindGroup({layout:pipe.getBindGroupLayout(0),entries:[
+      {binding:0,resource:out.createView()},{binding:1,resource:{buffer:data}}]});
+    const pass=encoder.beginComputePass();
+    pass.setPipeline(pipe);
+    pass.setBindGroup(0,group);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    encoder.copyBufferToBuffer(data,0,cpu,0,16);
+    device.queue.submit([encoder.finish()]);
+    await cpu.mapAsync(GPUMapMode.READ);
+    const value=new Float32Array(cpu.getMappedRange())[0];
+    cpu.unmap();
+    return value;
+  }
+  const values=[await frame(102),await frame(102),await frame(128),await frame(102,0),
+    await frame(128),await frame(102,255,.89)];
+  info.flash=1;
+  values.push(await frame(128,255,.89));
+  resolve.release();
+  device.destroy();
+  return values;
+}
+
+async function gpu() {
+  const {launchBrowser}=await import('./sanctuary-gpu-browser.mjs');
+  const {installRoutes,parseQaFlags}=await import('./qa_sanctuary.mjs');
+  const browser=await launchBrowser();
+  try {
+    const page=await browser.newPage();
+    await installRoutes(page,parseQaFlags([]),new Map());
+    const body='<script type="importmap">{"imports":{"three":"/assets/vendor/three@0.186.1/three.module.js"}}</script>';
+    await page.route('https://test.invalid/index.html',route=>route.fulfill({contentType:'text/html',body}));
+    await page.goto('https://test.invalid/index.html');
+    for (const samples of [1,4]) {
+      const actual=await page.evaluate(gpuSamples,samples);
+      const expected=[.4,.4,.45,.4,.5,.4,.5];
+      assert(actual.every((v,i)=>Math.abs(v-expected[i])<.006),samples+'x coverage: '+actual);
+      console.log(samples+'x WebGPU',actual.map(n=>n.toFixed(3)).join(' '));
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+movement();
+assert.equal(temporalBudget(true,4),1048576);
+assert.equal(temporalBudget(true,8),2097152);
+assert.equal(temporalBudget(false,8),4194304);
+if(process.argv.includes('--gpu')) await gpu();
+console.log('Native camera exposure tests passed');

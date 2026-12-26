@@ -1802,7 +1802,9 @@ async function bootstrap() {
     weather.group.visible = city.group.visible;
     renderDetail = THREE.MathUtils.damp(renderDetail, sampleBudget.detail, 5, dt);
     const groveCoverage = botanicalDetail(camera, dayFactor, twilight, wx.lightning, ringVal, renderDetail,
-      { native:roomGPU.native, wind: wx.wind, time, sky, prepareView, instrumentation, walkMode, rasterHeight:sceneRT.height, height:soilLens() ? sceneRT.height : 0 });
+      { native:roomGPU.native, wind: wx.wind, time, sky, prepareView, instrumentation, walkMode,
+        mirrorZ:roomGPU.native && office.windowGlass.visible ? office.windowGlass.position.z : undefined,
+        rasterHeight:sceneRT.height, height:soilLens() ? sceneRT.height : 0 });
     cloth.setDetail(renderDetail);
     hero.incense.setDetail(renderDetail);
     hero.optics.setDetail(renderDetail);
@@ -1916,6 +1918,7 @@ async function bootstrap() {
       splatRoom.solid(groveCoverage);
       splatRoom.overlay.visible = weirSplash.wet;
       roomGPU.draw(camera,{backdrop,now,time,dayFactor,twilight,sky,focus,aperture,flash:wx.lightning,cloud:overcast,
+        detail:sampleBudget.detail,
         ring:ringSpotLight,fill:ringFillLight,hour:activeHour,local:clockMode==='local',
         inspect:closeUp || soilLens() || CAMERA_VIEWS[viewIdx]?.id==='bonsai'});
       cameraElapsed=0;

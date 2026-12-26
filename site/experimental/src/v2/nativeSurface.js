@@ -1,5 +1,6 @@
 import { HALL } from './roomGeometrySpec.js';
 import { CITY } from './bounceVolume.js';
+import { reflectionWGSL } from './nativeReflections.js';
 
 // Linear HDR. Distances are metres. Projection matrices retain Three's
 // clip convention until rasterization, including the three shadow views.
@@ -44,6 +45,12 @@ struct Varying {
 @group(1) @binding(7) var tex5:texture_2d<f32>;
 @group(1) @binding(8) var tex6:texture_2d<f32>;
 @group(2) @binding(0) var background:texture_2d<f32>;
+// The cropped mirror borrows the upper left of the main HDR snapshot.
+// Keep the bilinear footprint inside the pixels written by this eye.
+fn backgroundUV(uv:vec2f)->vec2f {
+  let pixel=clamp(uv*frame.size.xy,vec2f(.5),frame.size.xy-.5);
+  return pixel/vec2f(textureDimensions(background));
+}
 @group(2) @binding(1) var shadows:texture_depth_2d_array;
 @group(2) @binding(2) var compare:sampler_comparison;
 @group(2) @binding(3) var dayProbe:texture_2d<f32>;
@@ -134,7 +141,7 @@ override lightIndex:u32=0u;
 }
 `;
 
-export const illumination = /* wgsl */ `
+export const illumination = reflectionWGSL + /* wgsl */ `
 fn windowEdge(p:vec3f,d:vec3f)->f32{
   let t=(p.z+1.81)/max(.0001,-d.z);
   let at=p.xy+d.xy*t;
@@ -172,7 +179,15 @@ fn probeRGBM(t:texture_2d<f32>,uv:vec2f,lod:f32)->vec3f{
 fn reflectedRoom(p:vec3f,d:vec3f,rough:f32)->vec3f{
   let boundary=select(vec3f(-1.81,0.,-1.81),vec3f(1.81,2.95,1.81),d>vec3f(0.));
   let travel=abs(boundary-p)/max(abs(d),vec3f(.0001));
-  let r=normalize(p+d*min(travel.x,min(travel.y,travel.z))-vec3f(0.,.82,.35));
+  var hit=p+d*min(travel.x,min(travel.y,travel.z));
+  if(textureDimensions(captures).x>1u){
+    if(p.y>.421 && d.y<-.001){
+      let table=p+d*((.42-p.y)/d.y);
+      if(all(abs(table.xz-vec2f(0.,-.58))<vec2f(.775,.41))){hit=table;}
+    }
+    return localRadiance(p,d,hit,rough);
+  }
+  let r=normalize(hit-vec3f(0.,.82,.35));
   let uv=vec2f(.5+atan2(r.x,-r.z)*.15915494,clamp(.5+asin(clamp(r.y,-1.,1.))*.31831,.001,.999));
   let level=clamp(log2(1.+rough*rough*260.),0.,8.);
   let ambient=mix(probeRGBM(nightProbe,uv,level),probeRGBM(dayProbe,uv,level),frame.time.z);
@@ -213,9 +228,12 @@ fn roomView(soft:Bounce,pos:vec3f,dir:vec3f,rough:f32)->vec3f {
   let sky=mix(mix(room,window,dim*outside),frame.pane.rgb,dim*corridor);
   if(rough>.51){return sky;}
   let amount=(1.-smoothstep(.21,.51,rough))*.57;
-  // The probe was rendered with much lighter walls. Only its view of the two
-  // sources is still true to scale.
-  return mix(sky,reflectedRoom(pos,dir,rough)*mix(.2,1.,max(outside,corridor)),amount);
+  let captured=reflectedRoom(pos,dir,rough);
+  if(textureDimensions(captures).x==1u){
+    return mix(sky,captured*mix(.2,1.,max(outside,corridor)),amount);
+  }
+  // Sharp rays trust local silhouettes, even across a bright opening.
+  return mix(sky,captured,1.55*amount);
 }
 fn brdf(l:vec3f,n:vec3f,v:vec3f,albedo:vec3f,f0:vec3f,r:f32)->vec3f {
   let nl=saturate(dot(n,l));
@@ -255,14 +273,29 @@ fn lightSurface(p:vec3f,n:vec3f,base:vec3f,r:f32,metal:f32,ao:f32,s:vec3f,polish
   let led=vec3f(1.,.925,.85)*(frame.ring.w*s.z/max(.08,dot(ring,ring)));
   var direct=key*brdf(frame.sun.xyz,n,v,diffuse,f0,r);
   direct+=lamp*brdf(normalize(l),n,v,diffuse,f0,max(r,.22));
-  direct+=led*brdf(normalize(ring),n,v,diffuse,f0,max(r,.28));
+  if(s.z>0.){
+    let l=normalize(ring);
+    let response=brdf(l,n,v,diffuse,f0,max(r,.28));
+    let polished=1.-smoothstep(.14,.38,r);
+    let image=optics_ring(p,reflect(-v,n),max(.003,r*r*.48));
+    let edge=f0+(1.-f0)*pow(1.-saturate(dot(n,v)),5.);
+    let tube=ringRadiance(image,s.z);
+    let diffuseLED=led*diffuse*(1.-f0)*.31831*saturate(dot(n,l));
+    direct+=mix(led*response,diffuseLED+edge*tube,polished);
+  }
   let soft=bounceAt(p+bounceReach*n);
   var fill=bounceFill(soft,n);
   for(var i=0;i<8;i++) {
     let a=frame.local[i];
     let delta=a.point.xyz-p;
     let d=dot(delta,delta);
-    fill+=a.radiance.rgb*(.32*saturate(dot(n,normalize(delta)))/max(.003,d))*saturate(1.-d*a.point.w);
+    let energy=dot(a.radiance.rgb,vec3f(1.));
+    if(a.radiance.w==1.){fill+=a.radiance.rgb*lanternReturn(p,n,delta);}
+    if(energy>0. && d*a.point.w<1. && dot(n,delta)>0.){
+      let mask=transmission(-delta,sqrt(d),i32(a.radiance.w));
+      let falloff=.32*saturate(dot(n,normalize(delta)))/max(.003,d);
+      fill+=a.radiance.rgb*falloff*(1.-d*a.point.w)*mask;
+    }
   }
   let f=mix(f0,vec3f(1.),pow(1.-saturate(max(dot(n,v),.8*facing)),5.)*(1.-r));
   let d=reflect(-v,n);

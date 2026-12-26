@@ -102,27 +102,28 @@ export async function nativeGrove(bytes, transfer) {
   const tree = new THREE.Points(geo,mat);
   tree.name = 'Redwood | native Gaussian capture';
   tree.raycast = () => {};
-  tree.userData.sort = viewOrder(geo);
+  const sort = viewOrder(geo);
+  geo.setIndex(sort.index);
+  tree.userData.sort = camera => sort.update(camera,false);
   return tree;
 }
 
 // A translation alone never changes camera-space depth order. When the
 // view turns, bucket the centres back-to-front in quarter-millimetre bins.
 // Reuse the scratch arrays and upload indices only. Cap sorting at 12 Hz.
-function viewOrder(geo) {
+export function viewOrder(geo) {
   const count = geo.attributes.position.count;
   const pos = geo.attributes.position.array;
   const bins = new Uint32Array(4096), keys = new Uint16Array(count);
   const index = new THREE.BufferAttribute(new Uint32Array(count),1).setUsage(THREE.DynamicDrawUsage);
-  geo.setIndex(index);
   const { center, radius } = geo.boundingSphere;
   const axis = new THREE.Vector3(), last = new THREE.Vector3();
   const gain = 2047 / radius;
   let updated = -Infinity;
-  return camera => {
+  function update(camera,reflected) {
     const now = performance.now();
     const view = camera.matrixWorldInverse.elements;
-    axis.set(view[2],view[6],view[10]);
+    axis.set(view[2],view[6],reflected ? -view[10] : view[10]);
     if (now - updated < 84 || axis.dot(last) > .99955) return;
     last.copy(axis);
     updated = now;
@@ -142,7 +143,8 @@ function viewOrder(geo) {
     }
     for (let i=0; i<count; i++) index.array[bins[keys[i]]++] = i;
     index.needsUpdate = true;
-  };
+  }
+  return {index,update};
 }
 
 async function load() {
@@ -153,25 +155,47 @@ async function load() {
   return nativeGrove(...buffers);
 }
 
+// The main camera can look past the tree while its reflection is still
+// clearly visible. Stream the same asset for either view. Keep the near
+// mesh when active and never change the primary camera's visibility.
+const views = new WeakMap();
+const crown = new THREE.Sphere(new THREE.Vector3(-1.32,.66,-.78),.77);
+export function reflectedGrove(scene,mirror) {
+  if (!mirror?.capture || !views.has(scene) || !mirror.frustum.intersectsSphere(crown)) return;
+  return views.get(scene)();
+}
+
 export function nativeGroveView(scene, sun) {
-  let loading = false, tree;
+  let loading = false, tree, meshActive = false;
+  function request() {
+    if (loading) return;
+    loading = true;
+    load().then(points => {
+      tree = points;
+      tree.visible = false;
+      scene.add(tree);
+    }).catch(error => console.warn('Keeping the solid redwood',error));
+  }
+  function relight() {
+    // Invert the solar track once here. The last two hours of the
+    // arc lie beyond the last baked sample and both clamp to it.
+    const x = (sun?.position.x ?? 0) / 4.86;
+    const hour = 11 + Math.asin(THREE.MathUtils.clamp(x,-1,1)) / .207;
+    tree.material.uniforms.domoto.value = sunBracket(hour);
+  }
+  views.set(scene,()=>{
+    if (meshActive) return;
+    request();
+    if (tree && !tree.visible) relight();
+    return tree;
+  });
   return function display(native, visible, near, camera) {
-    if (native && visible && !near && !loading) {
-      loading = true;
-      load().then(points => {
-        tree = points;
-        tree.visible = false;
-        scene.add(tree);
-      }).catch(error => console.warn('Keeping the solid redwood',error));
-    }
+    meshActive = native && near && visible;
+    if (native && visible && !near) request();
     if (tree) tree.visible = Boolean(native && visible && !near);
     if (tree?.visible) {
       tree.userData.sort(camera);
-      // Invert the solar track once here. The last two hours of the
-      // arc lie beyond the last baked sample and both clamp to it.
-      const x = (sun?.position.x ?? 0) / 4.86;
-      const hour = 11 + Math.asin(THREE.MathUtils.clamp(x,-1,1)) / .207;
-      tree.material.uniforms.domoto.value = sunBracket(hour);
+      relight();
     }
     return tree?.visible;
   };

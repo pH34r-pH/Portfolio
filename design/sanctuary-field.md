@@ -192,6 +192,51 @@ leaves can overlap that surface and remain separate meshes.
    The earlier compute-to-WebGL point renderer is available for diagnosis
    through `?renderer=hybrid`.
 
+## Room reflections and visibility
+
+The native renderer combines the diffuse bounce volume with three local
+captures at the toy, inlet and room centre. Each stores distance and
+log-encoded HDR colour for day, dusk and night. Filtering runs in linear
+light. Sharp rays use the desk and wall boundaries and the measured range
+to correct parallax. The same 1.25 MiB atlas holds depth from the lantern
+and heater, plus the light returned to the sand by the lantern roof.
+The flame controls this return live. Moving the lights away from their
+baked centres disables the corresponding visibility lookup.
+
+Rebuild the atlas after changing static geometry, emitter positions or
+surface reflectance. The export excludes the moving toys and camera ring.
+Keep the binary and the layout in `reflectionLayout.js` together.
+
+```sh
+node scripts/bake-sanctuary-reflections.mjs
+node scripts/test-sanctuary-reflections.mjs
+```
+
+The WebGPU window mirrors the camera across the pane. A cropped projection
+covers the visible glass plus a small margin for camera motion. The
+reflection uses the room's opaque materials and shadows, its own visible
+set of bonsai instances, and a separate pass for glass, water, gems and
+smoke. It borrows the main refraction snapshot before the main view uses
+it. The single-sample HDR colour and depth targets follow the room's
+quality budget. Together they use at most 6 MiB on constrained devices.
+
+The mirror normally captures at 30 Hz, rising to 60 Hz on unconstrained
+devices sustaining frame intervals below 12 ms. Between captures the
+glass shader uses stored depth to reproject the reflected room for the
+current eye. Transparent layers share the depth of the opaque surface
+behind them, so their movement can lag by one capture interval. Camera
+cuts, uncovered edges and lighting changes can force an early refresh.
+Turning away stops captures and discards the previous camera state.
+The exterior rain field updates at 20 Hz only on wet, visible glass.
+
+Sun, task and ring shadows reuse depth while the caster geometry,
+placements and light matrices stay unchanged. The magnetic surface
+forces a refresh because its vertices move inside the shader.
+
+Moving Live and Professional views can reproject static room surfaces.
+Camera cuts, changes in depth and transparent or moving coverage reject
+history. Unfiltered and oversized views retain spatial antialiasing.
+
 ## Verification
 
 Use `?target=120` or `?target=144` to request adaptive high refresh.
@@ -212,6 +257,17 @@ node scripts/test-sanctuary-native-grove.mjs
 node scripts/test-sanctuary-fittings.mjs
 node scripts/test-weir-joinery.mjs
 node scripts/qa-sanctuary-room-gpu.mjs --default --finishes
+node scripts/test-native-mirror.mjs
+node scripts/test-native-mirror-list.mjs
+node scripts/test-native-mirror-optics.mjs
+node scripts/qa-sanctuary-mirror.mjs
+node scripts/qa-sanctuary-mirror.mjs --phone
+node scripts/test-native-shadows.mjs
+node scripts/test-native-textiles.mjs
+node scripts/test-native-temporal.mjs --gpu
+node scripts/qa-sanctuary-room-gpu.mjs --study
+node scripts/qa-sanctuary-room-gpu.mjs --phone --study
+node scripts/sanctuary-reference.mjs target/room-native-desktop-study
 node scripts/qa-sanctuary-room-gpu.mjs --phone --finishes
 node scripts/qa-sanctuary-room-gpu.mjs --phone --spout --single
 node scripts/test-room-radiance.mjs
@@ -235,6 +291,20 @@ node scripts/qa-sanctuary-field.mjs --phone --require-gpu
 node scripts/qa-sanctuary-field.mjs --phone --fallback
 node scripts/qa-sanctuary-field.mjs --phone --uhd --target=120 --require-gpu
 ```
+
+The mirror replay isolates the reflection in Playwright. It compares a
+side step with both a held image and a fresh render from the new eye.
+It also checks capture cadence during a pan and stops and restarts the
+mirror by looking away from the window and back.
+
+Use `--wet` for the isolated splash registration and wipe check. The
+`--study` path also moves past the window, toggles the ring, measures
+the flame on sand and stone, and visits the bonsai and shelf. The
+reference script uses these saved camera transforms and light settings.
+Its comparison sheet shows static, diffuse path tracing on the left and
+the WebGPU image on the right. Compare silhouettes and shadow placement.
+The offline tracer omits the city plate, rain, water film, moving props
+and specular shading.
 
 Whole-room screenshots and logs go in `target/room-native-*`. The replay
 checks WebGPU presentation and the WebGL frame counter at every native

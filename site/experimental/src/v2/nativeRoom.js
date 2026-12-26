@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { vertexLayout, issue } from './nativeGeometry.js';
+import { vertexLayout, issue, drawWith, layDepth } from './nativeGeometry.js';
+import { smokeLayout } from './nativeSmoke.js';
 import { declarations, depthVertex, illumination, vertices } from './nativeSurface.js';
 import { finishWGSL } from './nativeFinish.js';
 import { skyWGSL } from './nativeSky.js';
@@ -8,9 +9,13 @@ import { waterWGSL } from './nativeWater.js';
 import { particlesWGSL } from './nativeParticles.js';
 import { materialList } from './nativeMaterials.js';
 import { nativeCamera } from './nativeCamera.js';
+import { createMirror } from './nativeMirror.js';
+import { mirrorPrograms, mirrorOpticsWGSL } from './nativeMirrorOptics.js';
 import { roomOutput, outputSurface } from './roomGPU.js';
 import { variantPipelines } from './nativeVariants.js';
 import { bounceVolume } from './nativeBounce.js';
+import { localReflections } from './nativeReflections.js';
+import { FIXED_LIGHTS } from './reflectionLayout.js';
 import { bounceWGSL, PANE } from './bounceVolume.js';
 import { HALL } from './roomGeometrySpec.js';
 import { shadowTaps, shadowWGSL } from './nativeShadow.js';
@@ -27,29 +32,42 @@ function layouts(device) {
   const scene=group(['uniform',...Array(3).fill('read-only-storage')].map(type=>({buffer:{type}})));
   const maps=group([{sampler:{}},{sampler:{}},...Array(7).fill({texture:{}})]);
   const light=group([{texture:{}},{texture:{sampleType:'depth',viewDimension:'2d-array'}},{sampler:{type:'comparison'}},
-    {texture:{}},{texture:{}},{texture:{}},...Array(3).fill({texture:{viewDimension:'3d'}})]);
+    {texture:{}},{texture:{}},{texture:{}},...Array(3).fill({texture:{viewDimension:'3d'}}),
+    {texture:{viewDimension:'2d-array'}}]);
   return {scene,maps,light,depth:device.createPipelineLayout({bindGroupLayouts:[scene]}),
     full:device.createPipelineLayout({bindGroupLayouts:[scene,maps,light]})};
 }
 
 function pipelineCompiler(device,groups,module,samples) {
-  const vertex={module,buffers:[vertexLayout],entryPoint:'surface'};
-  return (entryPoint,{blend,writeMask,constants,cullMode='none',depthWriteEnabled=!blend}={})=>
-    device.createRenderPipelineAsync({layout:groups.full,multisample:{count:samples},primitive:{cullMode},vertex,
+  const surface={module,buffers:[vertexLayout],entryPoint:'surface'};
+  return (entryPoint,{blend,writeMask,constants,cullMode='none',depthWriteEnabled=!blend,vertex=surface,topology='triangle-list'}={})=>
+    device.createRenderPipelineAsync({layout:groups.full,multisample:{count:samples},primitive:{cullMode,topology},vertex,
       fragment:{module,entryPoint,constants,targets:[{format:hdr,blend,writeMask}]},
       depthStencil:{format:depthFormat,depthWriteEnabled,depthCompare:'less-equal'}});
 }
 function blendInto(dstFactor) {
-  return {color:{srcFactor:'src-alpha',dstFactor},alpha:{srcFactor:'one',dstFactor}};
+  // Remove translucent coverage from the weight of static temporal history.
+  return {color:{srcFactor:'src-alpha',dstFactor},alpha:{srcFactor:'zero',dstFactor:'one-minus-src-alpha'}};
 }
 async function settle(promises) {
   const entries=await Promise.all(Object.entries(promises).map(async([key,p])=>[key,await p]));
   return Object.fromEntries(entries);
 }
 
+async function mirrorPipelines(make) {
+  const sides=(name,options)=>settle({none:make(name,options),back:make(name,{...options,cullMode:'front'})});
+  const [depth,generic]=await Promise.all([
+    sides('mirrorDepth',{writeMask:0}),sides('mirrorCapture'),
+  ]);
+  const variant=variantPipelines((bits,cull)=>make('mirrorCapture',{
+    cullMode:cull==='back'?'front':'none',constants:{VARIANT:bits},
+  }),generic);
+  return {depth,generic,variant};
+}
+
 async function programs(device,groups,samples,mobile) {
   const lighting=bounceWGSL+shadowWGSL(shadowTaps(mobile))+illumination;
-  const code=[declarations,lighting,skyWGSL,opticsWGSL,waterWGSL,particlesWGSL,vertices,finishWGSL].join('\n');
+  const code=[declarations,lighting,skyWGSL,opticsWGSL,waterWGSL,particlesWGSL,vertices,finishWGSL,mirrorOpticsWGSL].join('\n');
   const module=device.createShaderModule({code,label:'Sanctuary materials'});
   const compilation=await module.getCompilationInfo();
   const errors=compilation.messages.filter(m=>m.type==='error');
@@ -59,6 +77,7 @@ async function programs(device,groups,samples,mobile) {
     vertex:{module:depth,buffers:[vertexLayout],entryPoint:'caster',constants:{lightIndex}},
     depthStencil:{format:depthFormat,depthWriteEnabled:true,depthCompare:'less-equal',depthBias:1,depthBiasSlopeScale:1.35}});
   const make=pipelineCompiler(device,groups,module,samples);
+  const reflected=pipelineCompiler(device,groups,module,1);
   const over=blendInto('one-minus-src-alpha');
   // Both face-culling modes of the depth pre-pass and of the generic shader.
   const culled=(entryPoint,options)=>settle({none:make(entryPoint,options),back:make(entryPoint,{...options,cullMode:'back'})});
@@ -67,7 +86,11 @@ async function programs(device,groups,samples,mobile) {
     depth:culled('nothing',{writeMask:0}),
     generic:culled('ordinary'),
     city:make('exterior'),
+    mirror:mirrorPipelines(reflected),
+    reflected:mirrorPrograms(reflected,module,blendInto),
     glass:make('ordinary',{blend:over}),
+    smoke:make('smokeFragment',{blend:over,topology:'triangle-strip',
+      vertex:{module,buffers:[smokeLayout],entryPoint:'smokeVertex'}}),
     add:make('ordinary',{blend:blendInto('one')}),
     water:make('liquid',{blend:over}),
     optics:make('crystalline',{blend:over,depthWriteEnabled:true}),
@@ -92,7 +115,7 @@ function targets(device,layout,size,probe,volume,samples) {
       const multi=(format,usage)=>device.createTexture({size:[width,height],format,sampleCount:samples,usage});
       depth=multi(depthFormat,usages());
       light=create(hdr,samples===1?GPUTextureUsage.COPY_SRC:0);
-      snapshot=create(hdr,samples===1?GPUTextureUsage.COPY_DST:0);
+      snapshot=create(hdr,GPUTextureUsage.COPY_DST);
       if(samples>1) coverage=multi(hdr,GPUTextureUsage.RENDER_ATTACHMENT);
       binding=null;
     }
@@ -109,6 +132,8 @@ function targets(device,layout,size,probe,volume,samples) {
   return {fit,release};
 }
 
+// A moved or animated light must never inherit a baked shadow.
+const centres=FIXED_LIGHTS.map(p=>new THREE.Vector3(...p));
 function frameState({sun,lamp,scene,office},words) {
   const matrix=new THREE.Matrix4(),point=new THREE.Vector3();
   function source(light,index) {
@@ -147,15 +172,18 @@ function frameState({sun,lamp,scene,office},words) {
       if(node===info.fill || node===office.spillLight) return;
       point.setFromMatrixPosition(node.matrixWorld).toArray(words,cursor);
       words[cursor+3]=node.distance>0?1/(node.distance*node.distance):0;
+      words[cursor+7]=1+centres.findIndex(p=>point.distanceToSquared(p)<1e-8);
       point.set(node.color.r,node.color.g,node.color.b).multiplyScalar(node.intensity).toArray(words,cursor+4);
       cursor+=8;
     });
   };
 }
 
-function drawShadows(encoder,programs,binding,rt,casters,words) {
+function drawShadows(encoder,programs,binding,rt,casters,words,cache) {
+  let draws=0;
   for(let i=0;i<3;i++){
-    if(words[87+i*4]<=.0001) continue;
+    if(words[87+i*4]<=.0001 || !cache.needsDraw(i,words)) continue;
+    draws++;
     const pass=encoder.beginRenderPass({colorAttachments:[],depthStencilAttachment:{
       view:rt.layers[i],depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'}});
     pass.setPipeline(programs.casters[i]);
@@ -163,23 +191,7 @@ function drawShadows(encoder,programs,binding,rt,casters,words) {
     for(const item of casters) issue(pass,item);
     pass.end();
   }
-}
-// Draw consecutive items that share a pipeline without rebinding it.
-function drawWith(pass,items,choose) {
-  let current;
-  for(const item of items) {
-    const pipeline=choose(item);
-    if(!pipeline) continue;
-    if(pipeline!==current) pass.setPipeline(pipeline);
-    current=pipeline;
-    pass.setBindGroup(1,item.group);
-    issue(pass,item);
-  }
-}
-// Resolve the opaque surfaces in depth first. Each sample of the room is
-// then shaded once, by the surface that ends up visible.
-function layDepth(pass,programs,items) {
-  drawWith(pass,items,({variant})=>variant && !variant.cutout && programs.depth[variant.cull]);
+  return draws;
 }
 function shade(pass,programs,items) {
   drawWith(pass,items,item=>item.variant?programs.variant(item.variant):programs[item.pass]);
@@ -208,15 +220,17 @@ export async function nativeRoom(device,format,options,stats) {
   const params=new URLSearchParams(location.search);
   const lowMemory=options.plan.mobile && navigator.deviceMemory<=4;
   const samples=stats.samples=options.plan.fixed || lowMemory || params.get('msaa')==='1' ? 1 : 4;
-  const [pipelines,resolve,bounce]=await Promise.all([
+  const [visibility,pipelines,resolve,bounce]=await Promise.all([
+    localReflections(device),
     programs(device,groups,samples,options.plan.mobile),nativeCamera(device,format,options,samples),bounceVolume(device,options),
   ]);
   const assets=materialList(device,groups.maps,stats,options.reflections);
   const {officeIBL:ibl,plan}=options;
   const probes=()=>[ibl?.iblDayTex,ibl?.iblNightTex,ibl?.iblGoldenTex].map(assets.view);
-  const target=targets(device,groups.light,plan.shadowSize,probes,bounce.views,samples);
+  const target=targets(device,groups.light,plan.shadowSize,probes,[...bounce.views,visibility],samples);
   const words=new Float32Array(184);
   const frame=frameState(options,words);
+  const mirror=createMirror(device,groups,options,assets.buffers,words,stats);
   const uniform=device.createBuffer({size:words.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const binding=bind(device,groups.scene,[uniform,...assets.buffers].map(buffer=>({buffer})));
   const source=options.renderer.domElement;
@@ -229,7 +243,7 @@ export async function nativeRoom(device,format,options,stats) {
       surface.hide();
       // Don't continually reallocate the room's MSAA targets when
       // the camera rocks back and forth across the pot silhouette.
-      releaseTimer=setTimeout(()=>{target.release();releaseTimer=0;},750);
+      releaseTimer=setTimeout(()=>{target.release();mirror.release();resolve.release();releaseTimer=0;},750);
     }
     function present(camera,native,info) {
       if(releaseTimer) {clearTimeout(releaseTimer);releaseTimer=0;}
@@ -238,10 +252,12 @@ export async function nativeRoom(device,format,options,stats) {
       frame(camera,info,width,height);
       device.queue.writeBuffer(uniform,0,words);
       const rt=target.fit(width,height);
-      const {solid,glass,casters}=assets.list(options.scene,camera,info.backdrop);
+      const pane=mirror.prepare(camera,info);
+      const {solid,glass,casters}=assets.list(options.scene,camera,info.backdrop,pane);
       const encoder=device.createCommandEncoder();
       bounce.update(encoder,info);
-      drawShadows(encoder,pipelines,binding,rt,casters,words);
+      stats.shadowPasses=drawShadows(encoder,pipelines,binding,rt,casters,words,assets.cache);
+      mirror.draw(encoder,pipelines,rt,pane);
       drawSurfaces(encoder,pipelines,binding,rt,solid,'clear',!glass.length);
       if(glass.length) {
         if(!rt.coverage) encoder.copyTextureToTexture({texture:rt.light},{texture:rt.snapshot},[width,height]);
@@ -259,6 +275,6 @@ export async function nativeRoom(device,format,options,stats) {
     }
     return {present,busy:()=>pending>=2,drain:()=>device.queue.onSubmittedWorkDone(),
       hide,
-      dispose(){clearTimeout(releaseTimer);surface.dispose();target.release();device.destroy();}};
+      dispose(){clearTimeout(releaseTimer);surface.dispose();target.release();mirror.release();resolve.release();device.destroy();}};
   };
 }

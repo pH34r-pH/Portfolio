@@ -2,11 +2,7 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { sunAperture } from './skylineLight.js';
 
 // Wetness map world bounds shared with deskFilm.js and workspaceProps.js.
-const WET_RES = 192;
-const WET_MIN_X = -1.15;
-const WET_SPAN_X = 2.3;
-const WET_MIN_Z = -1.15;
-const WET_SPAN_Z = 1.6;
+import { WET_RES, WET_MIN_X, WET_SPAN_X, WET_MIN_Z, WET_SPAN_Z } from './wetBounds.js';
 
 const MAX_DROPS = 280;
 

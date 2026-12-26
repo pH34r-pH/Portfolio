@@ -193,7 +193,7 @@ fn water_through(p: vec3f, ray: vec3f, n: vec3f, hull: f32, sun: f32) -> vec3f {
   let edge = min(imageUV,1.-imageUV);
   let original = water_screen(p);
   let uv = mix(original,imageUV,smoothstep(.0,.01,min(edge.x,edge.y)));
-  let lit = textureSampleLevel(background,clampSampler,uv,0.).rgb;
+  let lit = textureSampleLevel(background,clampSampler,backgroundUV(uv),0.).rgb;
   let sunRay = refract(-frame.sun.xyz,n,.7502);
   let projection = p.xz+sunRay.xz*(depth/max(.25,-sunRay.y));
   let flux = water_area(p.xz)/max(water_area(projection),1e-10);
@@ -206,17 +206,14 @@ fn water_through(p: vec3f, ray: vec3f, n: vec3f, hull: f32, sun: f32) -> vec3f {
 // Only a visible source can produce a hot glint. Project the actual
 // 88 mm camera ring onto its own plane for broad and tiny lenses alike.
 fn water_light(p: vec3f, ray: vec3f, shadow: vec3f, fresnel: f32) -> vec3f {
-  let reflected = (frame.view*vec4f(ray,0.)).xyz;
-  let origin = (frame.view*vec4f(p,1.)).xyz;
-  let hit = origin.xy+reflected.xy*(-origin.z/max(.001,reflected.z));
-  let distance = abs(length(hit)-.088);
-  let aa = max(fwidth(distance)*.6,.0001);
-  let tube = (1.-smoothstep(.0082-aa,.0082+aa,distance))*min(1.,.0082/aa);
-  let ring = vec3f(1.,.975,.94)*(frame.ring.w/6.8)*step(0.,reflected.z)*35.*tube;
+  let hit = ringHit(p,ray);
+  let aa = max(fwidth(hit.x)*.6,.0001);
+  let tube = (1.-smoothstep(.0082-aa,.0082+aa,hit.x))*min(1.,.0082/aa);
+  let ring = ringRadiance(select(0.,tube,hit.y>0.),shadow.z);
   let lamp = frame.lamp.xyz-p;
   let warm = pow(saturate(dot(normalize(lamp),ray)),85.)*frame.lamp.w/max(.095,dot(lamp,lamp));
   let sun = pow(saturate(dot(frame.sun.xyz,ray)),145.)*frame.sun.w;
-  return fresnel*(ring*shadow.z+vec3f(1.,.79,.52)*warm*shadow.y*4.+frame.solar.rgb*sun*shadow.x*23.);
+  return fresnel*(ring+vec3f(1.,.79,.52)*warm*shadow.y*4.+frame.solar.rgb*sun*shadow.x*23.);
 }
 
 fn water_lens(v: Varying, m: u32, n: vec3f, shadow: vec3f, view: vec3f) -> vec4f {
@@ -250,7 +247,7 @@ fn water_lens(v: Varying, m: u32, n: vec3f, shadow: vec3f, view: vec3f) -> vec4f
   let bend = (frame.view*vec4f(select(internal,exitRay,sheet)+view,0.)).xy;
   let pixels = select(9.,frame.size.y*mix(.036,.108,smoothstep(.005,.050,v.uv.y)),sheet);
   let uv = (v.position.xy+vec2f(1.,-1.)*bend*pixels)/frame.size.xy;
-  let transmission = textureSampleLevel(background,clampSampler,uv,0.).rgb;
+  let transmission = textureSampleLevel(background,clampSampler,backgroundUV(uv),0.).rgb;
   let reflected = environment(v.world,ray,.095);
   let hot = water_light(v.world,ray,shadow,fresnel);
   let alpha = coverage*min(.99,select(.52,.87,sheet)+fresnel+length(hot));

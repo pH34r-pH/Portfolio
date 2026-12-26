@@ -121,20 +121,31 @@ fn optics_room(p: vec3f, d: vec3f, width: f32) -> vec3f {
   let available = smoothstep(0.,.065,min(edge.x,edge.y))
                 * smoothstep(.15,.62,dot(d,normalize(hit-frame.eye.xyz)));
   if (available <= 0.) { return indirect; }
-  return mix(indirect,textureSampleLevel(background,clampSampler,uv,0.).rgb,available);
+  return mix(indirect,textureSampleLevel(background,clampSampler,backgroundUV(uv),0.).rgb,available);
 }
 
+// The physical emitter stays on the real camera even when the virtual
+// eye is behind the glass. Intersect its plane in world space. Return
+// distance from the tube centreline and travel along a front-side ray.
+fn ringHit(p: vec3f, d: vec3f) -> vec2f {
+  let delta = p - frame.ring.xyz;
+  let front = -dot(d,frame.studio.xyz);
+  let t = dot(delta,frame.studio.xyz) / max(.001,front);
+  return vec2f(abs(length(delta + t*d) - .088),select(0.,t,front > .001 && t > 0.));
+}
 fn optics_ring(p: vec3f, d: vec3f, width: f32) -> f32 {
-  let o = (frame.view * vec4f(p - frame.ring.xyz,0.)).xyz;
-  let w = (frame.view * vec4f(d,0.)).xyz;
-  if (w.z <= .001 || o.z >= 0.) { return 0.; }
-  let t = -o.z / w.z;
-  let radius = length(o.xy + t * w.xy);
-  let blur = clamp(t * width, .002, .20);
-  let coverage = 1. - smoothstep(max(0., .0082 - blur), .0082 + blur, abs(radius - .088));
+  let hit = ringHit(p,d);
+  if (hit.y <= 0.) { return 0.; }
+  let blur = clamp(hit.y * width, .002, .20);
+  let coverage = 1. - smoothstep(max(0., .0082 - blur), .0082 + blur, hit.x);
   return coverage * min(1., .0164 / blur);
 }
-const optics_white = vec3f(1., .963, .91);
+// The effective emitting area is pi * (0.0962² - 0.0798²) m².
+// Use the same pre-exposed intensity as the spot that lights the scene.
+// The material supplies Fresnel and the fraction of the tube it resolves.
+fn ringRadiance(coverage:f32,visible:f32)->vec3f {
+  return vec3f(1.,.925,.85)*(coverage*visible*frame.ring.w/.00907);
+}
 fn optics_sources(p: vec3f, d: vec3f, width: f32, m: u32, shadow: vec3f) -> vec3f {
   let lamp = frame.lamp.xyz - p;
   let soft = max(.013, width * length(lamp));
@@ -143,7 +154,7 @@ fn optics_sources(p: vec3f, d: vec3f, width: f32, m: u32, shadow: vec3f) -> vec3
   let solar = 1.-smoothstep(max(0.,.00465-width),.00465+width,length(d-frame.sun.xyz));
   let disk = max(.00465,width);
   let sun = max(materials[m].p[1].xyz-.055,vec3f(0.)) * (.0056 * solar * shadow.x / (disk * disk));
-  let ring = optics_white * (68. * materials[m].p[0].w * shadow.z * optics_ring(p,d,width));
+  let ring = ringRadiance(optics_ring(p,d,width),shadow.z);
   return warm + sun + ring;
 }
 
@@ -173,7 +184,7 @@ fn ferro(v: Varying, m: u32, n: vec3f, shadow: vec3f) -> vec4f {
   let openness = smoothstep(-.14,.25,dot(d,normalize(radial)));
   let ao = .20 + .80 * max(openness,smoothstep(0.,.045,length(radial)-radius));
   let key = optics_sources(v.world,d,width,m,shadow)
-          + optics_white * (68. * materials[m].p[0].w * shadow.z * optics_smallRing(v.world,d));
+          + ringRadiance(optics_smallRing(v.world,d),shadow.z);
   var light = (1.45 * optics_room(v.world,d,width) + key) * ao;
   // A ray between spikes may hit the fluid again before leaving the pool.
   let approach = -dot(radial,d);

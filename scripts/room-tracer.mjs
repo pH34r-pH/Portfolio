@@ -133,7 +133,7 @@ export function buildTree(points) {
 // ---------------------------------------------------------------------------
 // Intersection
 // ---------------------------------------------------------------------------
-function createCaster({ box, link, triangles }) {
+export function createCaster({ box, link, triangles }) {
   const stack = new Int32Array(128);
   const hit = { distance: 0, slot: -1 };
   // Slab test. Returns whether the ray meets node n before `limit`.
@@ -244,7 +244,7 @@ function scatter(n, random) {
   ];
 }
 
-export function createTracer({ tree, albedo, emission, kind }) {
+export function createTracer({ tree, albedo, emission, kind }, sunSamples = SUN_SAMPLES, localLight = null) {
   const cast = createCaster(tree), random = createRandom();
   const { triangles, order } = tree;
   const throughput = [1, 1, 1];
@@ -265,11 +265,20 @@ export function createTracer({ tree, albedo, emission, kind }) {
   }
   // Direct sun and lamp on a surface, as radiant exitance over pi.
   function illuminate(p, n, sum) {
-    SUN_SAMPLES.forEach(({ direction }, i) => {
+    sunSamples.forEach(({ direction }, i) => {
       const cosine = dot(n, direction);
       if (cosine <= 0 || !throughWindow(p, direction) || cast(p, direction, Infinity, true).slot >= 0) return;
       deposit(sum, SUN + i, cosine / Math.PI, white);
     });
+    // The reference camera can request a separate, switchable local source.
+    // Static probe bakes leave this out so a flame cannot get baked in.
+    if (localLight) {
+      const q = localLight.map((v, k) => v - p[k]), r = Math.hypot(...q);
+      const dir = q.map(v => v / r), nl = dot(n, dir);
+      if (nl > 0 && cast(p, dir, r - .003, true).slot < 0) {
+        deposit(sum, SOURCES, nl / (Math.PI * Math.max(.003, r * r)), white);
+      }
+    }
     const ray = LAMP.position.map((v, k) => v - p[k]), distance = Math.hypot(...ray), l = ray.map((v) => v / distance);
     const cosine = dot(n, l), t = Math.min(1, Math.max(0, (-dot(l, lampAxis) - lampEdge) / (lampCore - lampEdge)));
     if (cosine <= 0 || t <= 0 || cast(p, l, distance - 0.14, true).slot >= 0) return;

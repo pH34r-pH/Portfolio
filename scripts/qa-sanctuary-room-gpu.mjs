@@ -5,6 +5,8 @@
 // --spout isolates the moving inspection, --single compares single-sample shading.
 // --instruments checks clock and barometer controls, then photographs their cases.
 // --patterns checks rendered fabric after each handkerchief swatch selection.
+// --wet tests splash registration and wiping and saves the reference camera.
+// --study adds camera paths, a rainy night, and the oil light response.
 // --interactions checks direct inspection taps, drags and lens transitions.
 // --quick skips the drawers and walk. Use --target=120 or --target=144 for a budget.
 import assert from 'node:assert/strict';
@@ -13,6 +15,8 @@ import { launchBrowser, reportGPU } from './sanctuary-gpu-browser.mjs';
 import sharp from 'sharp';
 import { installRoutes, parseQaFlags } from './qa_sanctuary.mjs';
 import { checkPatterns } from './sanctuary-patterns.mjs';
+import { checkWetFilm } from './sanctuary-wet-check.mjs';
+import { lightStudy } from './sanctuary-light-study.mjs';
 
 const args = new Set(process.argv.slice(2));
 const phone = args.has('--phone'), uhd = args.has('--uhd'), quick = args.has('--quick');
@@ -22,10 +26,8 @@ const target = [120, 144].find(hz => args.has('--target=' + hz));
 const wantsGPU = !baseline && !fallback;
 const shading=Number(process.argv.find(x=>x.startsWith('--shading='))?.split('=')[1] ?? 1);
 assert.ok(shading>=.5 && shading<=1);
-const tag = [phone ? 'phone' : 'desktop', uhd && 'uhd', target, shading<1 && 's'+shading, baseline && 'baseline', fallback && 'fallback',
-  args.has('--instruments') && 'instruments', args.has('--interactions') && 'interactions',
-  args.has('--patterns') && 'patterns',
-  args.has('--spout') && 'spout', args.has('--hotei') && 'hotei', args.has('--single') && 'single'];
+const modes = ['baseline','fallback','instruments','interactions','patterns','wet','study','spout','hotei','single'];
+const tag = [phone ? 'phone' : 'desktop', uhd && 'uhd', target, shading<1 && 's'+shading, ...modes.filter(id=>args.has('--'+id))];
 const out = 'target/room-native-' + tag.filter(Boolean).join('-');
 const [width, height] = phone ? (uhd ? [432,768] : [412,892]) : uhd ? [3840,2160] : [1440,900];
 const phoneOptions = {
@@ -521,7 +523,9 @@ try {
   await reportGPU(browser, out);
   const page = await openRoom(browser,errors);
   const shot=recorder(page,errors);
-  if(args.has('--patterns')) {
+  if(args.has('--study')) await lightStudy(page,out);
+  else if(args.has('--wet')) await checkWetFilm(page,out);
+  else if(args.has('--patterns')) {
     await button(page,'focus');
     await checkPatterns(page,shot,out,phone);
   } else await replay(page,shot);
