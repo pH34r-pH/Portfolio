@@ -159,8 +159,7 @@ fn stone_finish(v:Varying,model:f32,n0:vec3f,base:vec3f,uv:vec2f)->vec4f {
   let f0=stone.reflectance*(1.-coat)+coat;
   let coatShare=coat/max(.001,f0);
   let rough=mix(stone.rough,mix(.26,.105,stone.wet),coatShare);
-  let spread=dot(fwidth(n),fwidth(n));
-  let aa=clamp(sqrt(rough*rough+min(.13,.07*spread)),.105,1.);
+  let aa=filteredRoughness(n,rough);
   let s=visibility(v.world,normalize(v.normal));
   var color=lightSurface(v.world,n,stone.color,aa,0.,1.,s,f0/.04,false);
   if(model>2.5){color+=stone_backlight(v.world,n,v.extra.y,stone.color,s);}

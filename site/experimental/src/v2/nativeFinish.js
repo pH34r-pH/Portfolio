@@ -172,9 +172,8 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
     fuzz=cloth.fuzz;
     transmitted=cloth.pigment*cloth.transmission;
   }
-  let spread=dot(fwidth(n),fwidth(n));
-  r=clamp(sqrt(r*r+min(.13,.07*spread)),.105,1.);
   r=mix(r,max(.14,materials[m].p[7].z),.29*materials[m].finish.z);
+  r=filteredRoughness(n,r);
   polish+=.44*materials[m].finish.z;
   var emission=materials[m].emission.rgb*materials[m].emission.w;
   if((flags&16u)!=0u){emission*=textureSample(tex4,repeatSampler,mapped(v.uv,materials[m].p[5])).rgb;}

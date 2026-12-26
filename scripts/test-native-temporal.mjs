@@ -109,6 +109,67 @@ async function gpuSamples(samples) {
   return values;
 }
 
+// Run the shipping lens code on a two-plane silhouette. Red marks the
+// foreground and green is uniform to detect changes to total light.
+async function lensProfiles() {
+  const {lensWGSL}=await import('/experimental/src/v2/nativeLens.js');
+  const device=await (await navigator.gpu.requestAdapter()).requestDevice();
+  const module=device.createShaderModule({code:`
+    struct Lens {focus:vec4f, focal:vec4f, output:vec4f}
+    var<private> f:Lens;
+    var<private> axis:vec2f;
+    fn metres(p:vec2f)->f32 {return select(3.,.5,dot(axis,p)<0.);}
+    fn read(p:vec2f)->vec3f {return vec3f(select(0.,1.,metres(p)<1.),.4,0.);}
+    ${lensWGSL}
+    @group(0) @binding(0) var<storage,read_write> samples:array<vec2f,120>;
+    @compute @workgroup_size(10)
+    fn edge(@builtin(global_invocation_id) id:vec3u) {
+      let row=id.x/10u;
+      axis=select(vec2f(1.,0.),vec2f(.8,.6),row>=6u);
+      let p=axis*(f32(id.x%10u)-4.5);
+      let z=metres(p);
+      // Foreground, background, then an intermediate focus where the
+      // foreground has the smaller blur disk but still spans the edge.
+      let power=array<f32,3>(2.,1./3.,1.5);
+      f.focus=vec4f(power[row%3u],1.,.42,0.);
+      f.focal.w=f32((row/3u)%2u);
+      f.output.y=1080.;
+      samples[id.x]=defocus(read(p),p,z,blurRadius(z)).rg;
+    }`});
+  const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'edge'}});
+  const size=120*8;
+  const out=device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+  const copy=device.createBuffer({size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+  const encoder=device.createCommandEncoder();
+  const pass=encoder.beginComputePass();
+  pass.setPipeline(pipeline);
+  pass.setBindGroup(0,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
+    entries:[{binding:0,resource:{buffer:out}}]}));
+  pass.dispatchWorkgroups(12);
+  pass.end();
+  encoder.copyBufferToBuffer(out,0,copy,0,size);
+  device.queue.submit([encoder.finish()]);
+  await copy.mapAsync(GPUMapMode.READ);
+  const data=Array.from(new Float32Array(copy.getMappedRange()));
+  copy.unmap();
+  device.destroy();
+  return data;
+}
+
+function checkLens(data) {
+  for(let row=0;row<12;row++){
+    const strip=data.slice(row*20,row*20+20);
+    assert(strip.every((v,i)=>i%2===0 || Math.abs(v-.4)<1e-5),'Constant light must remain uniform');
+    const red=strip.filter((v,i)=>i%2===0);
+    assert.equal(red[0],1);
+    assert.equal(red[9],0);
+    assert(red.every((v,i)=>i===0 || v<=red[i-1]+1e-5),'No bright fringe: '+red);
+    if(row%3===2)assert(red[4]<.86 && red[5]>.14,'Partial focus must keep both layers: '+red);
+    else if(row%3===0)assert.deepEqual(red.slice(4,6),[1,0],'In-focus object blocks the skyline');
+    else assert(red[4]<.8 && red[5]>.2,'The blurred outline must cover both sides: '+red);
+  }
+}
+
 async function gpu() {
   const {launchBrowser}=await import('./sanctuary-gpu-browser.mjs');
   const {installRoutes,parseQaFlags}=await import('./qa_sanctuary.mjs');
@@ -119,6 +180,7 @@ async function gpu() {
     const body='<script type="importmap">{"imports":{"three":"/assets/vendor/three@0.186.1/three.module.js"}}</script>';
     await page.route('https://test.invalid/index.html',route=>route.fulfill({contentType:'text/html',body}));
     await page.goto('https://test.invalid/index.html');
+    checkLens(await page.evaluate(lensProfiles));
     for (const samples of [1,4]) {
       const actual=await page.evaluate(gpuSamples,samples);
       const expected=[.4,.4,.45,.4,.5,.4,.5];

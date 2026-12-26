@@ -711,8 +711,23 @@ await section('Image formation runs in the blueprint order', () => {
   };
   order(path, ['sensorBase(', 'exposeSubject(', 'lateralColor(', 'defocusBlend(', 'integrateShutter(', 'computeContactAO(', 'scatterField(', 'anamorphicStreak(']);
   order(main, ['opticalPath(', 'float exposure =', 'addSensorNoise(', 'displayResponse(', 'sharpenDisplay(', 'displayDither(']);
-  assert(/defocusBlend[\s\S]*abs\(neighbor - z\)/.test(mod.optics.opticsGLSL), 'defocus rejects across depth discontinuities');
+  assert(/defocusBlend[\s\S]*abs\(neighbor - z\)/.test(mod.optics.opticsGLSL), 'defocus separates near and far layers');
   assert(/integrateShutter[\s\S]*abs\(texture\(uDepthTex,at\)\.r-depth\)/.test(mod.lens.lensGLSL), 'shutter rejects across depth discontinuities');
+});
+
+await section('Defocus covers silhouettes from either side with a centred aperture', () => {
+  const source = mod.optics.opticsGLSL;
+  const kernel = source.match(/const vec3 points\[12\] = vec3\[12\]\((.*)\);/)[1];
+  const points = [...kernel.matchAll(/vec3\(([^)]+)\)/g)].map(m => m[1].split(',').map(Number));
+  assert.equal(points.length, 12);
+  for (const count of [8, 12]) {
+    const taps = points.slice(0, count);
+    for (const [x, y, r] of taps) near(Math.hypot(x, y), r, 1e-8);
+    for (const axis of [0, 1]) near(taps.reduce((s, a) => s + a[axis], 0), 0, 1e-8);
+    assert(taps.some(([x]) => x > .7) && taps.some(([x]) => x < -.7));
+  }
+  assert(source.includes('defocusRadius(neighbor)'), 'probe the focus of the occluding surface');
+  assert(!/if \(radius > .44\)/.test(mod.post.shaders.fragment), 'allow foreground coverage on a sharp background');
 });
 
 await section('Focus breathing is preserved', () => {
@@ -1231,6 +1246,30 @@ try {
   renderer.setRenderTarget(rt); renderer.clear(); post.capture(renderer, scene, camera, 1 / 60, 0, false);
   const a1 = shoot(7, 0), a2 = shoot(7, 0), a3 = shoot(8, 0), c1 = shoot(7, 1), c2 = shoot(8, 1);
   out.sameSeed = diff(a1, a2); out.newSeed = diff(a1, a3); out.cleanSeed = diff(c1, c2); out.cleanVsLive = diff(c1, a1);
+  // A bright half-plane ends exactly at the centre of the sensor. Inspect
+  // both sides, beyond the core PSF, while racking focus between the two depths.
+  const split = new THREE.Scene();
+  split.background = new THREE.Color(.03, .03, .03);
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(2, 2),
+    new THREE.MeshBasicMaterial({color:new THREE.Color(.55, .55, .55)}));
+  plane.position.set(-1, 0, -.35);
+  split.add(plane);
+  renderer.setRenderTarget(rt); renderer.clear(); renderer.render(split, camera);
+  const u = post.uniforms;
+  const controls = {uSceneTex:rt.texture, uDepthTex:rt.depthTexture, uPsfSigma:.5, uAperture:1, uLensDof:.42,
+    uAutoExposure:1, uScatter:0, uResidualAo:0, uBarrel:0, uShutter:0, uSubjectExposure:0, uLensCA:0,
+    uShotScale:0, uReadVar:0, uAnamorphic:0, uLensSharpen:0};
+  for (const key in controls) u[key].value = controls[key];
+  u.uRaster.value.set(W, H);
+  const line = focus => {
+    u.uFocusDist.value = focus;
+    const image = shoot(7, 0);
+    return [-8, -2, 1, 7].map(x => image[4 * (W * H / 2 + W / 2 + x)]);
+  };
+  out.edges = [0, 1].map(mobile => {
+    u.uMobile.value = mobile;
+    return {focused:line(.35), defocused:line(420)};
+  });
   out.programs = renderer.info.programs.length;
   out.glError = renderer.getContext().getError();
 } catch (e) { out.fatal = String((e && e.stack) || e); }
@@ -1268,6 +1307,13 @@ window.__out = out;
     assert.equal(out.cleanSeed.mean, 0, 'Unfiltered is noise free and seed independent');
     assert(out.cleanVsLive.mean > 1e-3, 'Unfiltered differs from the optical chain');
     assert.equal(out.sameSeed.bad + out.newSeed.bad + out.cleanSeed.bad + out.cleanVsLive.bad, 0, 'no NaN/Inf output');
+    for (const {focused, defocused} of out.edges) {
+      near(focused[0], focused[1], .015, 'a sharp foreground keeps its inside edge');
+      assert(defocused[1] < focused[1] - .01, 'soft foreground reveals the background at its inside edge');
+      assert(defocused[2] > focused[2] + .025, 'soft foreground spreads over focused background');
+      near(defocused[0], focused[0], .01, 'uniform foreground keeps its energy');
+      near(defocused[3], focused[3], .01, 'no halo beyond the aperture');
+    }
     return out.programs;
   } finally {
     await browser.close();

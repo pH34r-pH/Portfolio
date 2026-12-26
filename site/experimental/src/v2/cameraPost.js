@@ -128,10 +128,7 @@ vec3 opticalPath(vec2 vUv, vec2 centered, float r2, float z, float rawDepth, out
   if (uSubjectExposure > 0.) col = exposeSubject(col, vUv, z);
   col = max(vec3(0.), lateralColor(col, vUv, centered, centerRB));
   float radius = defocusRadius(z);
-  if (radius > .44) {
-    col = defocusBlend(col, vUv, z, radius);
-    ring = col;
-  }
+  col = defocusBlend(col, vUv, z, radius, ring);
   if (uShutter > 0.) col = integrateShutter(col, vUv, rawDepth);
   // Contact occlusion precedes optical scatter.
   float ao = computeContactAO(vUv, z, texel);

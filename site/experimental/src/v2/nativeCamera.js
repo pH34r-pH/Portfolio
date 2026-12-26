@@ -6,6 +6,7 @@ import { scatterFraction } from './cameraOptics.js';
 import { isoShot, isoRead } from './cameraSensor.js';
 import { localTone, toneStrength, toneWGSL } from './nativeTone.js';
 import { nativeTemporal } from './nativeTemporal.js';
+import { lensWGSL } from './nativeLens.js';
 
 const fields = `
   stops:vec4f,   // automatic gain, profile gain, full well and its display white
@@ -73,23 +74,7 @@ fn sense(raw:vec3f,p:vec2f)->vec3f {
   return charge+sigma*(.824621*g.xyz+.565685*g.w);
 }
 
-const aperture = array<vec2f,9>(
-  vec2f(.692,.147),vec2f(-1.055,.621),vec2f(.464,-1.512),vec2f(.804,1.689),
-  vec2f(-1.966,-.798),vec2f(2.202,-.819),vec2f(-1.165,2.267),vec2f(-.725,-2.641),vec2f(2.459,1.566)
-);
-fn defocus(rgb:vec3f,p:vec2f,z:f32,radius:f32)->vec3f {
-  let taps=select(9,6,f.focal.w>.5);
-  let spacing=radius*inverseSqrt(f32(taps));
-  var sum=rgb;
-  var weight=1.;
-  for(var i=0;i<taps;i++){
-    let at=p+aperture[i]*spacing;
-    let w=1.-smoothstep(.065,.24,abs(metres(at)-z)/max(.3,z));
-    sum+=w*read(at);
-    weight+=w;
-  }
-  return mix(rgb,sum/weight,smoothstep(.44,1.2,radius));
-}
+${lensWGSL}
 
 fn flare(p:vec2f)->vec3f {
   let c=read(p);
@@ -119,7 +104,7 @@ fn shutter(rgb:vec3f,p:vec2f,z:f32,radius:f32)->vec3f {
   }
   return mix(rgb,sum/weight,smoothstep(.45,1.7,distance)/(1.+radius*radius*.45));
 }
-fn photograph(p:vec2f,xy:vec2f,z:f32,base:vec3f,ao:f32)->vec3f {
+fn photograph(p:vec2f,xy:vec2f,z:f32,base:vec3f,visibility:f32)->vec3f {
   let q=p*f.output.zw-.5;
   let r2=dot(q,q);
   let d=1.7*f.lensPSF.x*(1.+f.lensPSF.y*smoothstep(.055,.48,r2));
@@ -138,12 +123,16 @@ fn photograph(p:vec2f,xy:vec2f,z:f32,base:vec3f,ao:f32)->vec3f {
     let off=q*(ca/max(.0001,length(q)));
     rgb+=.65*vec3f(read(p+off).r-base.r,0.,read(p-off).b-base.b);
   }
-  let error=max(0.,abs(1./max(.2,z)-f.focus.x)-.095);
-  let radius=f.focus.y*min(3.8,error*f.focus.z*min(10.,.012*f.output.y));
-  if(radius>.44){rgb=defocus(rgb,p,z,radius);ring=rgb;}
+  let radius=blurRadius(z);
+  let lens=defocus(rgb,p,z,radius);
+  rgb=lens.rgb;
+  ring=mix(ring,rgb,lens.a);
   if(f.tone.y>0.){rgb=shutter(rgb,p,z,radius);ring=rgb;}
   let s=vec2f(4.8,2.4);
   let scatter=.25*(read(p+s)+read(p-s)+read(p+vec2f(-s.y,s.x))+read(p+vec2f(s.y,-s.x)));
+  // Meter the integrated light so local contrast cannot draw the pinhole
+  // silhouette back over an out-of-focus edge.
+  let ao=visibility*localExposure(p,rgb);
   rgb=mix(ao*rgb,scatter,f.focus.w);
   if(f.display.z>.01){
     let dx=vec2f(7.5,0.);
@@ -181,7 +170,8 @@ fn edgeColor(p:vec2f,base:vec3f)->vec3f {
   let lo=min(min(a.w,b.w),min(c.w,d.w));
   let contrast=max(hi,mid.w)-min(lo,mid.w);
   if(contrast < .034){return base;}
-  let tangent=vec2f(a.w+b.w-c.w-d.w,a.w+c.w-b.w-d.w);
+  // Rotate the gradient by 90 degrees in screen coordinates.
+  let tangent=vec2f(a.w+b.w-c.w-d.w,b.w+d.w-a.w-c.w);
   let length2=dot(tangent,tangent);
   let dir=pixel*tangent*inverseSqrt(max(.00001,length2));
   let along=.5*(compact(read(p-dir*.95))+compact(read(p+dir*.95)));
@@ -199,8 +189,8 @@ fn edgeColor(p:vec2f,base:vec3f)->vec3f {
   let p=sensor(pixel.xy);
   let z=metres(p);
   let color=edgeColor(p,resolve(p,p,z));
-  let gain=shading(p,z)*localExposure(p,color);
-  if(f.lens.w>.5){return vec4f(agx(color*gain*f.stops.x),1.);}
+  let gain=shading(p,z);
+  if(f.lens.w>.5){return vec4f(agx(color*gain*localExposure(p,color)*f.stops.x),1.);}
   return vec4f(photograph(p,pixel.xy,z,color,gain),1.);
 }
 

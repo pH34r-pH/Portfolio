@@ -237,6 +237,18 @@ Moving Live and Professional views can reproject static room surfaces.
 Camera cuts, changes in depth and transparent or moving coverage reject
 history. Unfiltered and oversized views retain spatial antialiasing.
 
+In Live and Professional, the nearer surface controls the outline. A
+focused carving blocks a blurred skyline. When the carving falls out of
+focus, the lens mixes light on both sides of its contour. The camera
+estimates this coverage from the visible depth and colour, so it can
+only approximate background detail hidden behind a thin edge. WebGPU
+uses eight off-centre samples on phones and up to twenty on desktop.
+
+WebGPU averages the brass tool marks in linear mip levels and filters
+the reflected skyline using the change in ray direction across each
+pixel. Normal variation also broadens the final specular lobe after the
+clearcoat is applied. These material filters remain active in Unfiltered.
+
 ## Verification
 
 Use `?target=120` or `?target=144` to request adaptive high refresh.
@@ -265,6 +277,8 @@ node scripts/qa-sanctuary-mirror.mjs --phone
 node scripts/test-native-shadows.mjs
 node scripts/test-native-textiles.mjs
 node scripts/test-native-temporal.mjs --gpu
+node scripts/test-native-specular.mjs
+node scripts/test-sanctuary-camera-optics.mjs --gpu
 node scripts/qa-sanctuary-room-gpu.mjs --study
 node scripts/qa-sanctuary-room-gpu.mjs --phone --study
 node scripts/sanctuary-reference.mjs target/room-native-desktop-study

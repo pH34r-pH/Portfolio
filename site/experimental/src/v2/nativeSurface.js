@@ -235,6 +235,17 @@ fn roomView(soft:Bounce,pos:vec3f,dir:vec3f,rough:f32)->vec3f {
   // Sharp rays trust local silhouettes, even across a bright opening.
   return mix(sky,captured,1.55*amount);
 }
+// Filter the combined finish in GGX slope space (alpha = roughness²).
+// Across a square pixel, linear normal variation has variance |dn|²/12.
+// Use both axes independently so a rotating highlight keeps its width.
+fn filteredRoughness(n:vec3f,rough:f32)->f32 {
+  let dx=dpdx(n);
+  let dy=dpdy(n);
+  let variance=(dot(dx,dx)+dot(dy,dy))/12.;
+  let alpha=rough*rough;
+  // Limit extrapolated derivatives on the last sliver of a triangle.
+  return clamp(sqrt(sqrt(alpha*alpha+min(.04,2.*variance))),.105,1.);
+}
 fn brdf(l:vec3f,n:vec3f,v:vec3f,albedo:vec3f,f0:vec3f,r:f32)->vec3f {
   let nl=saturate(dot(n,l));
   let nv=max(.001,dot(n,v));

@@ -54,6 +54,14 @@ function upload(device,texture,tex) {
   device.queue.writeTexture({texture},data,{bytesPerRow:data.byteLength/height},[width,height]);
 }
 
+// The tool-mark map packs oxide, roughness and normal slope in linear
+// bytes. Average those channels across a pixel, even on the receding
+// side of a bezel. Keep data lookup tables and live fields at level 0.
+function mipLevels(tex,{width,height,data}) {
+  if(!tex.generateMipmaps || (data && !tex.userData.mipmappedFinish)) return 1;
+  return 1+Math.floor(Math.log2(Math.max(width,height)));
+}
+
 function needsAllocation(t,width,height,format,mipLevelCount) {
   return !t || t.width!==width || t.height!==height || t.format!==format || t.mipLevelCount!==mipLevelCount;
 }
@@ -84,7 +92,7 @@ export function nativeTextures(device,layout) {
     const slot=cache.get(tex) ?? record(tex);
     if(slot.version===tex.version && slot.image===img) return slot.view;
     const {width,height}=img,format=textureFormat(tex);
-    const mipLevelCount=tex.generateMipmaps && !img.data?1+Math.floor(Math.log2(Math.max(width,height))):1;
+    const mipLevelCount=mipLevels(tex,img);
     const t=slot.texture;
     if(needsAllocation(t,width,height,format,mipLevelCount)) {
       t?.destroy();

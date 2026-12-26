@@ -163,6 +163,7 @@ function turningMap() {
   }
   const texture = new THREE.DataTexture(new Uint8Array(pixels.buffer), w, h);
   texture.name = 'Turned fittings / oxide, roughness, slope';
+  texture.userData.mipmappedFinish = true;
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;

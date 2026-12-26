@@ -111,6 +111,12 @@ fn instrumentRoom(p:vec3f,d:vec3f,r:f32)->vec3f {
   let blur=.001+spread*desk;
   let onDesk=smoothstep(-blur,blur,min(edge.x,edge.y))*smoothstep(.0,.06,-d.y);
   var color=reflectedRoom(p,d,r);
+  // Adjacent pixels on a curved bezel can reflect distant parts of the
+  // skyline. Measure ray motion in plate pixels before the window branch.
+  let px=sky_project(d);
+  let dx=dpdx(px);
+  let dy=dpdy(px);
+  let pitch=sqrt(max(dot(dx,dx),dot(dy,dy)))/sky_size.x;
   if(d.z<-.01){
     let dist=(p.z+1.81)/-d.z;
     let hit=p.xy+dist*d.xy;
@@ -118,11 +124,10 @@ fn instrumentRoom(p:vec3f,d:vec3f,r:f32)->vec3f {
     let gap=vec2f(1.76,1.37)-abs(hit-vec2f(0.,1.46));
     let opening=smoothstep(-w,w,min(gap.x,gap.y));
     let bar=smoothstep(.03-w,.03+w,abs(abs(hit.x)-1.16));
-    let px=sky_project(d)/sky_size;
-    let uv=vec2f(px.x,1.-px.y);
+    let uv=vec2f(px.x/sky_size.x,1.-px.y/sky_size.y);
     // The lacquer on the polished case gives a sharper image than
     // the satin metal beneath it. Filter each plate at its own scale.
-    let footprint=.18*spread;
+    let footprint=max(.18*spread,pitch);
     let dayMip=log2(max(1.,footprint*f32(textureDimensions(tex4).x)));
     let nightMip=log2(max(1.,footprint*f32(textureDimensions(tex5).x)));
     let day=textureSampleLevel(tex4,clampSampler,uv,dayMip).rgb;
