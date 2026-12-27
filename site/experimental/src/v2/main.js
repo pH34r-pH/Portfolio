@@ -512,6 +512,10 @@ async function bootstrap() {
   const awayFromDesk = () => walkMode || viewIdx !== 0;
   let closeUp=false;
   let weirView = false;
+  // Inspecting the water gives the rail continuous travel, independent of
+  // cloth playback, gemstone detents and the other drawers' saved settings.
+  const waterRail = new Spring1D(0, 140, 20);
+  const currentRail = () => weirView ? waterRail : weirParamSpring;
   let hoteiView = false;
   const trayView = new Spring1D(0,53,14);
   const drawerView = new Spring1D(0,82,18);
@@ -562,6 +566,10 @@ async function bootstrap() {
     menu.open = false;
     if (awayFromDesk()) applyCameraView(0);
     closeUp = true;
+    if (!weirView) {
+      waterRail.target = waterRail.value = weirParamSpring.value;
+      waterRail.velocity = 0;
+    }
     weirView = true;
     glassUI.setMobileExpanded(false);
     weirTray.warm();
@@ -1050,9 +1058,9 @@ async function bootstrap() {
     else if (k === 'v') applyCameraView(walkMode ? 0 : viewIdx + 1);
     else if (!awayFromDesk() && !cabinet.paused && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault();
-      const next=weirParamSpring.target+(e.key==='ArrowRight'?1:-1)*(activeDemoIdx===2?1/9:.08);
-      setWeir(next);
-      if(activeDemoIdx===0) cloth.resume();
+      const step=!weirView && activeDemoIdx===2 ? 1/9 : .08;
+      setWeir(currentRail().target+(e.key==='ArrowRight'?1:-1)*step);
+      releaseWeir();
     }
   });
   window.addEventListener('keyup', (e) => {
@@ -1145,6 +1153,10 @@ async function bootstrap() {
   let lastPinchDist = 0;
 
   function setWeir(x){
+    if (weirView) {
+      waterRail.target=THREE.MathUtils.clamp(x,0,1);
+      return;
+    }
     autoPlayFlow=false;
     autoBtn.classList.remove('is-active');
     autoBtn.textContent='FLOW: MANUAL';
@@ -1153,6 +1165,7 @@ async function bootstrap() {
   }
   const syncWeir = connectWeir({seek:setWeir, finish:releaseWeir});
   function releaseWeir(){
+    if (weirView) return;
     if(activeDemoIdx===0) cloth.resume();
     if(activeDemoIdx===2) setWeir(Math.round(weirParamSpring.target*9)/9);
   }
@@ -1305,7 +1318,7 @@ async function bootstrap() {
       tryCapture(e.pointerId);
     } else if(hit.kind==='weir' && !cabinet.busy){
       dragMode='weir';
-      setWeir(weirParamSpring.value);
+      setWeir(currentRail().value);
       audio.playStoneClick(1);
       tryCapture(e.pointerId);
     } else if (hit.kind === 'hero') {
@@ -1667,6 +1680,7 @@ async function bootstrap() {
     weirSplash.group.visible = desk.weirStone.visible = desk.weirTicks.visible = hero.waterMesh.visible = !paused;
     const gyroOffNow = gyro.step(dt);
     let weirParam = weirParamSpring.value, weirX = desk.weirStone.position.x;
+    let railParam = currentRail().value;
     if (paused) {
       audio.pauseWater();
       weirSplash.dryDesk(dt);
@@ -1678,14 +1692,15 @@ async function bootstrap() {
       if (autoPlayFlow && activeDemoIdx!==0 && dragMode !== 'weir') {
         weirParamSpring.target = 0.5 + 0.44 * Math.sin(time * 0.28);
       }
-      const prevWeir = weirParamSpring.value;
+      const prevWeir = railParam;
       if(activeDemoIdx===0){
         weirParamSpring.value=weirParamSpring.target=cloth.progress;
         weirParamSpring.velocity=0;
       }
       weirParam = Math.max(0, Math.min(1, weirParamSpring.step(dt)));
-      const weirVel = (WEIR_MAX_X-WEIR_MIN_X)*(weirParam - prevWeir) / Math.max(dt, 0.001);
-      weirX = WEIR_MIN_X + weirParam * (WEIR_MAX_X - WEIR_MIN_X);
+      railParam = weirView ? THREE.MathUtils.clamp(waterRail.step(dt),0,1) : weirParam;
+      const weirVel = (WEIR_MAX_X-WEIR_MIN_X)*(railParam - prevWeir) / Math.max(dt, 0.001);
+      weirX = WEIR_MIN_X + railParam * (WEIR_MAX_X - WEIR_MIN_X);
       // Hold the camera while a pointer owns the 3D stone. Tracking the
       // pointer and the camera simultaneously would feed back into picking.
       if (weirView && dragMode !== 'weir') {
@@ -1699,11 +1714,11 @@ async function bootstrap() {
       }
       hero.waterUniforms.uDayFactor.value = dayFactor;
       weirSplash.step(dt,weirX,weirVel,gyroOffNow.yaw*.6,gyroOffNow.pitch*.6,dayFactor,
-        cabinet.busy || (activeDemoIdx===0 && dragMode!=='weir'));
+        cabinet.busy || (!weirView && activeDemoIdx===0 && dragMode!=='weir'));
 
       weirTray.sync();
       audio.updateWater(
-        weirParam * 0.55 + weirSplash.getSplashEnergy() * 0.45,
+        railParam * 0.55 + weirSplash.getSplashEnergy() * 0.45,
         Math.abs(weirVel) * 0.40 + weirSplash.getSplashEnergy() * 0.55,
         { x: weirX, y: DESK_Y, z: WEIR_Z }
       );
@@ -1911,7 +1926,7 @@ async function bootstrap() {
       feed.nativeExposure();
     }
     cameraElapsed+=elapsed;
-    garden.update(dt);
+    garden.update(dt,dayFactor);
     if (drawRoom && roomGPU.native) {
       textures.warmBatch({native:true});
       splatRoom.solid(groveCoverage);
@@ -1953,7 +1968,9 @@ async function bootstrap() {
     }
 
     // 8. Update Etched Glass Pane & 3D-Projected Diegetic Labels (hover-peek in clean camera mode!)
-    glassUI.updateContextual(weirParam);
+    const stone = weirView ? weirTray.name : null;
+    glassUI.updateContextual(railParam, stone);
+    autoBtn.hidden=weirView;
     glassUI.update(dt, isPortrait ? gyroOff.yaw * 3.0 : pointerNdc.x, isPortrait ? gyroOff.pitch * 3.0 : pointerNdc.y);
 
     const atDesk=!away;
@@ -1990,11 +2007,12 @@ async function bootstrap() {
     });
     if(activeDemoIdx===2){
       const name=hero.optics.gemNames[Math.round(weirParam*9)];
-      weirTagText.textContent=name;
-      glassUI.weirReadoutEl.textContent=name;
+      if (!weirView) glassUI.weirReadoutEl.textContent=name;
       cutButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(cabinet.cut===i)));
     }
-    syncWeir(weirParam, glassUI.weirReadoutEl.textContent, away || hoteiView || cabinet.busy);
+    const tag=stone || (activeDemoIdx===2 ? glassUI.weirReadoutEl.textContent : DEMOS[activeDemoIdx].weirLabel);
+    if(weirTagText.textContent!==tag) weirTagText.textContent=tag;
+    syncWeir(railParam, glassUI.weirReadoutEl.textContent, away || hoteiView || cabinet.busy);
     const hint=instrumentUntil>now?instrumentKind:'';
     const cp = projectToScreen(new THREE.Vector3(desk.clockGroup.position.x, desk.clockGroup.position.y + 0.082, desk.clockGroup.position.z), camera, vpWidth, vpHeight);
     if (cp) {

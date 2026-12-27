@@ -120,7 +120,7 @@ function ordered(...needles) {
 }
 const dark = 'geometryNormal = normalize(mix(nonPerturbedNormal,normal,.23));';
 const flux = 'if (directLight.color != vec3(0.))';
-ordered(dark, 'if (pointLight.color != vec3(0.) && !roomSource(', 'getPointLightInfo(', flux, 'RE_Direct(');
+ordered(dark, 'if (pointLight.color != vec3(0.) && !roomSource(', 'behindWalnut(', 'getPointLightInfo(', flux, 'RE_Direct(');
 ordered('spotLight = spotLights[ i ]', dark, 'if (spotLight.color !=', 'getSpotLightInfo(', 'hallF = hallIrradiance(',
   'spotLightShadow.shadowIntensity > 0.', flux, 'vec3 localBeam', 'RE_Direct(');
 ordered('directionalLight = directionalLights[ i ]', dark, 'if (directionalLight.color !=', 'getDirectionalLightInfo(',

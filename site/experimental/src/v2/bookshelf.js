@@ -31,12 +31,13 @@ const surface = /* glsl */ `
   float fiber = bookGrain(floor(p*3.7))-.5;
   float mottling = bookGrain(floor(p*.81));
   float fine = 1.-smoothstep(.2,1.15,length(fwidth(p)));
+  float age = bindingAge(vTrim.w);
   float stock = floor(vTrim.z);
   float cloth = step(1.5,stock);
   float soft = 1.-step(.5,stock);
   float stockRoughness = fract(vTrim.z);
   float grain = printedWave(p.x*14.3) * printedWave(p.y*12.2);
-  float line = 3.2*pt.x + .01*pt.z;
+  float line = 3.2*pt.x*(.91+.18*age) + .008*(pt.z+.42*pt.y);
   float leaves = .052*printedWave(4.2*line) + .049*printedWave(line)
                 + .033*printedWave(.345*line);
   // Alpha is the registered die, unrelated to the colour of the inks.
@@ -50,7 +51,7 @@ const surface = /* glsl */ `
     // Thread, polished cloth at the shoulders and small losses of ink.
     float crease = 1.-smoothstep(.12,.63,abs(side-(1.18+.02*bindingWidth)));
     float fade = 1.-smoothstep(.13,2.9+fiber,min(end,side));
-    float damage = fade*smoothstep(.42,.9,mottling+fiber*fine);
+    float damage = fade*smoothstep(.42,.9,mottling+fiber*fine)*(.34+age);
     foil *= 1.-damage*.72;
     varnish = stockRoughness-.08*fade;
     printed *= (1.-.31*crease)*(.59+.41*smoothstep(.06,2.2,side));
@@ -62,16 +63,22 @@ const surface = /* glsl */ `
     float access = exp2(.034*pt.z);
     if(kind>4.5) diffuseColor.rgb *= printed;
     diffuseColor.rgb *= (.91-.24*hinge)*(.52+.48*access);
-    varnish = stockRoughness-.09*hinge;
+    float corner = min(end,fract(vTrim.w)*512.+pt.z);
+    float rub = (1.-smoothstep(.2,1.7,corner))*age*smoothstep(.4,.88,mottling+.2*fiber*fine);
+    diffuseColor.rgb *= 1.+rub*.44;
+    varnish = stockRoughness+.14*rub-.09*hinge;
     relief = -.13*hinge;
   } else if (kind < 2.5) {
     float fox = smoothstep(.61,.94,mottling+.29*fiber*fine);
     diffuseColor.rgb *= (1.+leaves) * (.63+.37*smoothstep(.4,4.2,side));
-    diffuseColor.rgb *= mix(vec3(.99,.98,.95),vec3(.86,.74,.53),fox*.38);
+    diffuseColor.rgb *= mix(vec3(.99,.98,.95),vec3(.78,.61,.37),age*(.35*fox+.53*cutEdge(pt,vTrim)));
     varnish = .91;
     relief = .12*leaves;
   } else if (kind < 3.5) {
-    diffuseColor.rgb *= .72+.25*printedWave(pt.x*9.);
+    float thread = printedWave(pt.x*(5.2+2.*age));
+    diffuseColor.rgb *= .78+.31*thread;
+    relief = .024*thread;
+    varnish = .74;
   }
   vec2 boardUV = vec2(0.);
   vec2 boardSlope = vec2(0.);

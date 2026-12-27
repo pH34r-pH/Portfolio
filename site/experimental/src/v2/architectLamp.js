@@ -313,16 +313,30 @@ function mains(add) {
     vec(-1.46, 0.024, -0.05),
   ]);
   add('rubber', new THREE.TubeGeometry(cord, 48, 0.0042, 8, false));
+  armFlex(add);
+}
+
+// The supply leaves the rear of the hollow stem through a rubber gland.
+// Allow a free bend behind each pivot and keep the lead outside the coils.
+function armFlex(add) {
+  const stem = offset(shoulder, up, -0.038);
+  const rear = vec(pivot.x, 0, pivot.z).normalize();
+  const exit = distance => offset(stem, rear, distance);
+  cylinder(add, 'brass', exit(0.013), exit(0.017), 0.0066, 24);
+  cylinder(add, 'rubber', exit(0.017), exit(0.023), 0.0052);
   const flex = new THREE.CatmullRomCurve3([
-    offset(shoulder, up, -0.036),
-    offset(shoulder, pivot, -0.039),
-    offset(midpoint(shoulder, elbow), pivot, -0.015),
-    offset(elbow, pivot, -0.043),
-    offset(midpoint(elbow, wrist), pivot, -0.033),
-    offset(wrist, pivot, -0.041),
+    exit(0.021),
+    exit(0.031),
+    offset(exit(0.043), up, 0.009),
+    offset(shoulder, pivot, 0.045),
+    offset(midpoint(shoulder, elbow), pivot, 0.032),
+    offset(elbow, pivot, 0.043),
+    offset(midpoint(elbow, wrist), pivot, 0.024),
+    offset(wrist, pivot, 0.043),
+    offset(offset(light, axis, 0.115), pivot, 0.034),
     offset(light, axis, 0.11),
   ]);
-  add('rubber', new THREE.TubeGeometry(flex, 64, 0.0029, 7, false));
+  add('rubber', new THREE.TubeGeometry(flex, 112, 0.0029, 9, false));
 }
 
 export function addArchitectLamp(room, textures) {

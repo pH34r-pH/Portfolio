@@ -18,6 +18,7 @@ fn printStock(v:Varying,atlas:vec4f,n:vec3f)->Stock {
   }
   let side=.5*v.trim.x-abs(pt.x);
   let margin=min(pt.y,v.trim.y-pt.y);
+  let age=bindingAge(v.trim.w);
   let cloth=step(2.,v.trim.z);
   let soft=1.-step(1.,v.trim.z);
   let panel=select(pt.xy+pt.z*vec2f(.41,-.63),pt.zy,kind>4.5);
@@ -36,7 +37,7 @@ fn printStock(v:Varying,atlas:vec4f,n:vec3f)->Stock {
     // Rolled spine shoulders lose printed dye before the central panel.
     let groove=1.-smoothstep(.12,.63,abs(side-1.18-.02*v.trim.x));
     let wear=1.-smoothstep(.13,2.9+fibre,min(side,margin));
-    let scuff=wear*smoothstep(.09,.45,fleck+.44*fibre);
+    let scuff=wear*smoothstep(.09,.45,fleck+.44*fibre)*(.34+age);
     pigment*=(1.-.31*groove)*(.59+.41*smoothstep(.06,2.2,side));
     pigment=mix(pigment,vec3f(.58,.46,.29),scuff*(.09+.38*soft));
     foil*=1.-.72*scuff;
@@ -45,18 +46,23 @@ fn printStock(v:Varying,atlas:vec4f,n:vec3f)->Stock {
   }else if(kind<1.5 || kind>4.5){
     let hinge=1.-smoothstep(0.,1.65,abs(10.+pt.z));
     pigment*=(.91-.24*hinge)*(.52+.48*exp2(.034*pt.z));
-    varnish-=.09*hinge;
+    let corner=min(margin,fract(v.trim.w)*512.+pt.z);
+    let rub=(1.-smoothstep(.2,1.7,corner))*age*smoothstep(-.1,.38,fleck+.2*fibre);
+    pigment*=1.+rub*.44;
+    varnish+=.14*rub-.09*hinge;
     relief=-.13*hinge;
   }else if(kind<2.5){
-    let leaf=stockLeaves(pt.x,pt.z);
+    let leaf=stockLeaves(pt.x*(.91+.18*age),pt.z+.42*pt.y);
+    let edge=cutEdge(pt,v.trim);
     let fox=smoothstep(.12,.41,fleck+.29*fibre);
-    pigment=mix(vec3f(.99,.98,.95),vec3f(.86,.74,.53),.38*fox);
+    pigment=mix(vec3f(.99,.98,.95),vec3f(.78,.61,.37),age*(.35*fox+.53*edge));
     pigment*=(1.+leaf)*(.63+.37*smoothstep(.4,4.2,side));
     varnish=.91;
     relief=.12*leaf+.008*fibre;
   }else if(kind<3.5){
-    let thread=stockWave(pt.x*9.);
-    pigment*=.72+.25*thread;
+    let thread=stockWave(pt.x*(5.2+2.*age));
+    pigment*=.78+.31*thread;
+    varnish=.74;
     relief=.024*thread;
   }
   var boardNormal=n;

@@ -130,6 +130,39 @@ function checkJackets(mesh, books) {
 }
 caseGroup.children.forEach((mesh,i)=>checkJackets(mesh,rows[i]));
 
+// Inspect each volume in its original millimetre frame. The case stays
+// proud of the cut edges even when turned flat in the centre stack.
+function measureSection(mesh, book) {
+  const { binding, trim, color } = mesh.geometry.attributes;
+  const pages = [], bands = [];
+  for (let i = 0; i < trim.count; i++) {
+    if (trim.getW(i) !== book.seed + book.d / 512) continue;
+    if (binding.getW(i) === 2) pages.push(i);
+    if (binding.getW(i) === 3) bands.push(binding.getY(i));
+  }
+  const inset = Math.min(...pages.map(i => binding.getY(i)));
+  const fore = pages.map(i => binding.getZ(i)).filter(z => z < -book.d * .5);
+  assert.ok(Math.min(...fore) > -book.d && inset > 0, book.title);
+  const hollow = Math.max(...fore) - Math.min(...fore);
+  if (book.soft) {
+    assert.equal(bands.length, 0);
+    assert.equal(hollow, 0);
+  } else {
+    assert.ok(hollow > .75 && hollow < 4.3, book.title);
+    assert.ok(Math.min(...bands) < inset && Math.max(...bands) > book.h - inset);
+    assert.ok(Math.min(...bands) > 0 && Math.max(...bands) < book.h);
+  }
+  return { inset, tint: color.getZ(pages[0]), hollow };
+}
+
+const sections = rows.map((row, index) =>
+  row.map(book => measureSection(caseGroup.children[index], book))
+);
+const horizontal = sections[2].filter((_, i) => rows[2][i].angle > 1);
+for (const field of ['inset', 'tint', 'hollow']) {
+  assert.equal(new Set(horizontal.map(s => s[field])).size, 3, 'Distinct stack ' + field);
+}
+
 let triangles = 0;
 for (const { geometry, material } of caseGroup.children) {
   assert.equal(material.map.image, null, 'do not rasterize unseen shelves');

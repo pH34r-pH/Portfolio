@@ -27,6 +27,17 @@ export function coverStock() {
 // shoulder in bookGeometry. Each edition turns the sheet and shifts the
 // interior grain slightly while keeping the rubbed edges on the trim.
 export const coverGLSL = /* glsl */ `
+// Keep the exposed paper, abrasions and spine wear at the same age as
+// the stock mixed in bookGeometry. Dims.w packs the depth after the seed.
+float bindingAge(float encoded) {
+  return fract((floor(encoded)*97.+29.)/251.);
+}
+float cutEdge(vec3 point, vec4 dims) {
+  // Paper yellows at the exposed edge and collects dust on the head.
+  float fore=fract(dims.w)*512.+point.z;
+  float head=dims.y-point.y;
+  return max(1.-smoothstep(.8,18.,fore),.68*(1.-smoothstep(2.,10.,head)));
+}
 vec2 editionUV(vec3 point, vec4 dims, float face) {
   float seed=floor(dims.w);
   float depth=fract(dims.w)*512.;
@@ -43,6 +54,8 @@ vec2 editionUV(vec3 point, vec4 dims, float face) {
 `;
 
 export const coverWGSL = coverGLSL
+  .replace('float bindingAge(float encoded)', 'fn bindingAge(encoded:f32)->f32')
+  .replace('float cutEdge(vec3 point, vec4 dims)', 'fn cutEdge(point:vec3f,dims:vec4f)->f32')
   .replace('vec2 editionUV(vec3 point, vec4 dims, float face)', 'fn editionUV(point:vec3f,dims:vec4f,face:f32)->vec2f')
   .replace(/\b(?:float|vec2) (\w+)=/g, 'let $1=')
   .replace(/\bvec2\(/g, 'vec2f(');

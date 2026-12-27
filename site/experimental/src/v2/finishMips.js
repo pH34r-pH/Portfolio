@@ -5,9 +5,10 @@
 function gain(tilt,rough,weight) {
   return weight*tilt*tilt/(rough**4);
 }
+export const barkSlope = 0.63;
 export const slopeGain = Object.freeze({
   slate:gain(.026,.41,1),
-  bark:gain(.89,.92,.75),
+  bark:gain(barkSlope,.92,.75),
 });
 
 function ready(texture) {

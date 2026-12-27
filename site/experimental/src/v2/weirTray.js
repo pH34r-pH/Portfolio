@@ -52,5 +52,5 @@ export function createWeirTray(desk, water, onSelect, compile) {
     mesh.position.y = DESK_Y + body.pose.y + body.carry;
     mesh.rotation.z = body.roll;
   }
-  return { tray, sync, warm };
+  return { tray, sync, warm, get name() { return FORMS[body.next]; } };
 }
