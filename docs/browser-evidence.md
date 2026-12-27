@@ -5,6 +5,34 @@ matrix and release gates. The capture tool reads the reviewed checkout's
 [publication policy](../publication.schema.json). A downloaded candidate
 cannot select its own browser profiles or acceptance rules.
 
+## Automatic qualification
+
+The workflow hashes every finished bundle before upload. Its
+`browser-receipt` job downloads the named artifact, compares the tree
+digest and checks that the manifest names the expected Portfolio commit.
+It captures the four views from that original bundle. The reader then
+checks the receipt against the digest emitted by the capture command
+and verifies the complete evidence directory. The `ux` gate requires
+success whenever a bundle is built, including a main push with fewer
+audits. A review that produces no bundle can skip this job.
+
+The job summary records the commit, tree and receipt digests, capture
+count and scanner diagnostic count. To keep the screenshots, ARIA files,
+diagnostics and receipt together, select `retain_detailed_evidence` in a
+manual UX run. Leave `deploy_pages` off for evidence review. Download
+`browser-evidence-<run>-<attempt>` within three days and keep it with
+that run's original bundle, which expires after one day on a manual run.
+The two artifact names and their hashes belong to that run. Reuse
+neither as evidence for a different candidate. The workflow records
+integrity and observations. Promotion still requires separate review.
+
+A failed capture stops qualification. Its log records the producer's
+receipt digest when available or a recognized browser failure stage.
+An incomplete capture can leave partial files in the manual artifact.
+Keep those files separate from a successful retry.
+
+## Reproduce locally
+
 Use the completed [Portfolio UX workflow](../.github/workflows/ux-quality.yml)
 on an exact reviewed source revision. Retain its candidate artifact ID and
 full bundle-tree SHA-256 from the producer run. Download that candidate into

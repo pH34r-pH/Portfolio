@@ -388,6 +388,7 @@ jobs:
       contents: read
     outputs:
       bundle_artifact: ${{ steps.names.outputs.bundle }}
+      bundle_sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -649,7 +650,6 @@ jobs:
           fi
           echo "bundle=$name" >> "$GITHUB_OUTPUT"
       - name: Hash exact upload bytes
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         id: digest
         shell: bash
         run: echo "sha256=$(uv run --project Portfolio --no-sync python Portfolio/scripts/digest_bundle.py bundle)" >> "$GITHUB_OUTPUT"
@@ -690,6 +690,53 @@ jobs:
             echo '- Private Fleet must recheck all source gates and the downloaded bundle digest before publication.'
           } >> "$GITHUB_STEP_SUMMARY"
 
+
+  # Qualify every original bundle, including a main push with a reduced audit matrix.
+  browser-receipt:
+    name: browser-receipt
+    needs: [build]
+    if: ${{ needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: Portfolio
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ./Portfolio/.github/actions/node-ux
+        with:
+          directory: Portfolio
+      - name: Retrieve the exact bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.bundle_artifact }}
+          path: bundle
+      - name: Capture and verify the exact candidate
+        env:
+          BUNDLE_SHA256: ${{ needs.build.outputs.bundle_sha256 }}
+          PORTFOLIO_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 Portfolio/scripts/qualify_browser_candidate.py \
+            --bundle bundle --output browser-evidence \
+            --expected-sha256 "$BUNDLE_SHA256" --source-commit "$PORTFOLIO_SHA" \
+            | tee "$RUNNER_TEMP/browser-verification.json"
+          echo "### Browser evidence for the original bundle" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/    /' "$RUNNER_TEMP/browser-verification.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain detailed browser evidence on manual review
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.retain_detailed_evidence }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: browser-evidence/
+          retention-days: 3
+          if-no-files-found: error
 
   # One job per audit, all against the finished bundle, in parallel. The matrix comes from scripts/select_ux_audits.py.
   audit:
@@ -880,7 +927,7 @@ jobs:
   # needed succeeded (see scripts/require_ux_jobs.py), so one required check covers the run.
   ux:
     name: ux
-    needs: [scope, checks, record, lighthouse, build, audit, pages-copy]
+    needs: [scope, checks, record, lighthouse, build, browser-receipt, audit, pages-copy]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
