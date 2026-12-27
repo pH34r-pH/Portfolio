@@ -108,6 +108,38 @@ class PublicationHandoffTests(unittest.TestCase):
         self.assertEqual(upload["with"]["path"], "browser-evidence/")
         self.assertEqual(upload["with"]["if-no-files-found"], "error")
 
+    def test_lighthouse_qualifies_the_producer_bundle(self):
+        job = self.jobs["lighthouse"]
+        self.assertEqual(set(job["needs"]), {"scope", "build"})
+        self.assertEqual(job["if"], "${{ needs.build.result == 'success' }}")
+        download, = [s for s in job["steps"] if s.get("uses") == "actions/download-artifact@v4"]
+        self.assertEqual(download["with"], {"name": "${{ needs.build.outputs.bundle_artifact }}", "path": "bundle"})
+        before = named_step(job, "Verify candidate before Lighthouse")
+        after = named_step(job, "Verify candidate after Lighthouse")
+        for step in (before, after):
+            self.assertEqual(step["env"]["BUNDLE_SHA256"], "${{ needs.build.outputs.bundle_sha256 }}")
+            self.assertEqual(step["env"]["PORTFOLIO_SHA"], "${{ github.event.pull_request.head.sha || github.sha }}")
+            self.assertIn('python3 scripts/check_candidate_identity.py bundle "$BUNDLE_SHA256" "$PORTFOLIO_SHA"', step["run"])
+            self.assertNotIn("if", step)
+            self.assertNotIn("continue-on-error", step)
+        lighthouse = named_step(job, "Enforce Lighthouse budgets (mobile and desktop)")
+        transfer = named_step(job, "Check initial-page transfer policy")
+        self.assertIn("node scripts/serve-lhci.mjs bundle", lighthouse["run"])
+        self.assertEqual(lighthouse["id"], "measurement")
+        self.assertIn('origin=$PORTFOLIO_LHCI_BASE_URL', lighthouse["run"])
+        self.assertEqual(transfer["env"]["CANDIDATE_ORIGIN"], "${{ steps.measurement.outputs.origin }}")
+        self.assertIn('--origin "$CANDIDATE_ORIGIN"', transfer["run"])
+        self.assertIn('--lighthouse "$BUNDLE_ARTIFACT"', after["run"])
+        self.assertIn("lighthouse-candidate.json", after["run"])
+        steps = job["steps"]
+        self.assertLess(steps.index(download), steps.index(before))
+        self.assertLess(steps.index(before), steps.index(lighthouse))
+        self.assertLess(steps.index(lighthouse), steps.index(transfer))
+        self.assertLess(steps.index(transfer), steps.index(after))
+        retain = named_step(job, "Retain raw Lighthouse reports")
+        self.assertEqual(retain["if"], "${{ always() && github.event_name == 'workflow_dispatch' && inputs.retain_detailed_evidence }}")
+        self.assertIn("lighthouse-candidate.json", retain["with"]["path"])
+
     def test_scope_checks_out_the_exact_head_and_passes_event_pins(self):
         scope = self.jobs["scope"]
         checkout = next(

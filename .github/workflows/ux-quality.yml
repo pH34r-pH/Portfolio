@@ -137,6 +137,7 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s scripts -p test_select_ux_audits.py -v
           python3 -m unittest discover -s scripts -p test_require_ux_jobs.py -v
+          python3 -m unittest discover -s scripts -p test_check_candidate_identity.py -v
           python3 scripts/select_ux_audits.py --event "$GITHUB_EVENT_NAME" --fast-path "$FAST_PATH" --scope "$REVIEW_SCOPE" | tee -a "$GITHUB_OUTPUT"
       - name: Validate scoped ARCC routing contract
         if: ${{ steps.scope.outputs.fast_path == 'true' && steps.scope.outputs.review_scope != 'documentation' }}
@@ -268,11 +269,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Lighthouse budgets for the source site. Independent of the bundle, so it runs beside it.
+  # Qualify the exact candidate, including bundles built on reduced audit paths.
   lighthouse:
     name: lighthouse
-    needs: [scope, record]
-    if: ${{ needs.scope.outputs.lighthouse == 'true' && needs.record.result == 'success' }}
+    needs: [scope, build]
+    if: ${{ needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -280,29 +281,31 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: ./.github/actions/node-ux
         with:
           browser: 'false'
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ needs.record.outputs.media_artifact }}
-          path: site/assets
-      - name: Verify transferred homepage media and source identity
+          name: ${{ needs.build.outputs.bundle_artifact }}
+          path: bundle
+      - name: Verify candidate before Lighthouse
         shell: bash
         env:
-          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BUNDLE_SHA256: ${{ needs.build.outputs.bundle_sha256 }}
+          PORTFOLIO_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          test "$(cat site/assets/homepage-model-loop.source)" = "$SOURCE_SHA"
-          sha256sum --check site/assets/homepage-model-loop.sha256
-          rm -- site/assets/homepage-model-loop.source site/assets/homepage-model-loop.sha256
-          node scripts/verify-homepage-recording.mjs
+          python3 scripts/check_candidate_identity.py bundle "$BUNDLE_SHA256" "$PORTFOLIO_SHA"
       - name: Enforce Lighthouse budgets (mobile and desktop)
+        id: measurement
         shell: bash
         run: |
           set -uo pipefail
           rm -f lhci-server.log
-          node scripts/serve-lhci.mjs site > lhci-server.log 2>&1 &
+          node scripts/serve-lhci.mjs bundle > lhci-server.log 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
           port=''
@@ -326,6 +329,7 @@ jobs:
             exit 1
           fi
           export PORTFOLIO_LHCI_BASE_URL="http://127.0.0.1:$port"
+          echo "origin=$PORTFOLIO_LHCI_BASE_URL" >> "$GITHUB_OUTPUT" || exit 1
           run_lhci() {
             local config="$1" profile="$2" result=0
             local log="$RUNNER_TEMP/portfolio-lhci-$profile.log"
@@ -361,7 +365,24 @@ jobs:
             exit 1
           fi
       - name: Check initial-page transfer policy
-        run: node scripts/lighthouse-transfer-budget.mjs --dir ./lighthouse-results --dir ./lighthouse-results-desktop
+        env:
+          CANDIDATE_ORIGIN: ${{ steps.measurement.outputs.origin }}
+        run: node scripts/lighthouse-transfer-budget.mjs --origin "$CANDIDATE_ORIGIN" --dir ./lighthouse-results --dir ./lighthouse-results-desktop
+      - name: Verify candidate after Lighthouse
+        shell: bash
+        env:
+          BUNDLE_SHA256: ${{ needs.build.outputs.bundle_sha256 }}
+          PORTFOLIO_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BUNDLE_ARTIFACT: ${{ needs.build.outputs.bundle_artifact }}
+        run: |
+          set -euo pipefail
+          python3 scripts/check_candidate_identity.py bundle "$BUNDLE_SHA256" "$PORTFOLIO_SHA" --lighthouse "$BUNDLE_ARTIFACT" > lighthouse-candidate.json
+          {
+            echo '### Lighthouse candidate identity'
+            echo "- Artifact: $BUNDLE_ARTIFACT"
+            echo "- Run and attempt: $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
+            sed 's/^/    /' lighthouse-candidate.json
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Retain raw Lighthouse reports
         if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.retain_detailed_evidence }}
         uses: actions/upload-artifact@v4
@@ -370,6 +391,7 @@ jobs:
           path: |
             lighthouse-results/
             lighthouse-results-desktop/
+            lighthouse-candidate.json
             lhci-server.log
             ${{ runner.temp }}/portfolio-lhci-*.log
             ${{ runner.temp }}/portfolio-lhci-*-first-state/

@@ -47,6 +47,23 @@ const matrix = [...profiles].flatMap(([reportDir, profile]) => EXPECTED_ROUTES.f
   })),
 ));
 assert.doesNotThrow(() => validateFindingMatrix(matrix, profiles));
+const origin = 'http://127.0.0.1:40000';
+const collected = matrix.map((finding, i) => ({
+  ...finding, finalUrl: finding.url, digest: String(i).padStart(64, '0'),
+}));
+assert.doesNotThrow(() => validateFindingMatrix(collected, profiles, origin));
+for (const patch of [
+  { url: 'http://127.0.0.1:41234/' },
+  { requestedUrl: 'http://127.0.0.1:41234/' },
+  { finalUrl: 'https://example.invalid/' },
+  { finalUrl: origin + '/other/' },
+  { requestedUrl: origin + '/?preview=true' },
+  { digest: collected[1].digest },
+  { digest: '' },
+]) {
+  assert.throws(() => validateFindingMatrix([{ ...collected[0], ...patch }, ...collected.slice(1)], profiles, origin));
+}
+assert.throws(() => validateFindingMatrix(collected, profiles, ''));
 assert.throws(() => validateFindingMatrix(matrix.slice(1), profiles), /Expected 24 Lighthouse reports/);
 const oneMissingAbout = matrix.filter((finding) => !finding.url.endsWith('/about/') || finding.profile !== 'mobile' || finding !== matrix.find((item) => item.url.endsWith('/about/') && item.profile === 'mobile'));
 oneMissingAbout.push({ ...matrix.find((item) => item.url.endsWith('/research/') && item.profile === 'mobile') });

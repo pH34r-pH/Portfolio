@@ -33,7 +33,19 @@ class GateTests(unittest.TestCase):
         del needs['browser-receipt']
         self.assertTrue(failures(needs, fast_bundle))
         needs['browser-receipt'] = {'result': 'success'}
+        needs['lighthouse'] = {'result': 'success'}
         self.assertEqual(failures(needs, fast_bundle), [])
+
+    def test_candidate_requires_lighthouse_on_reduced_paths(self):
+        selection = {**FULL, 'lighthouse': 'false'}
+        for result in ('skipped', 'failure', 'cancelled'):
+            with self.subTest(result=result):
+                self.assertTrue(failures({**OK, 'lighthouse': {'result': result}}, selection))
+        without = {key: value for key, value in OK.items() if key != 'lighthouse'}
+        self.assertTrue(failures(without, selection))
+        self.assertEqual(failures(OK, selection), [])
+        self.assertTrue(failures({**OK, 'lighthouse': {'result': 'skipped'}},
+                                 {**selection, 'bundle': ''}))
 
     def test_a_built_bundle_requires_a_receipt_even_if_scope_is_missing(self):
         needs = {**OK, 'browser-receipt': {'result': 'skipped'}}

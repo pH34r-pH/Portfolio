@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from digest_bundle import digest_tree
+from check_candidate_identity import check_candidate
 from verify_browser_evidence import BROWSER, read_json, require, verify_browser_evidence
 
 TOOL = Path(__file__).with_name("capture-browser-evidence.mjs")
@@ -52,14 +52,7 @@ def capture(bundle: Path, output: Path, tree: str) -> str:
 
 
 def qualify(bundle: Path, output: Path, tree: str, commit: str) -> dict:
-    require(re.fullmatch("[0-9a-f]{64}", tree) and digest_tree(bundle) == tree, "producer tree")
-    manifest = read_json((bundle / "publication.json").read_bytes())
-    try:
-        source = manifest["sources"]["portfolio"]
-        require(source["repository"] == "pH34r-pH/Portfolio", "source repository")
-        require(re.fullmatch("[0-9a-f]{40}", commit) and source["commit"] == commit, "source commit")
-    except (KeyError, TypeError) as error:
-        raise ValueError("Missing candidate source identity") from error
+    check_candidate(bundle, tree, commit)
     receipt = capture(bundle, output, tree)
     result = verify_browser_evidence(bundle, output, expected_tree=tree, expected_receipt=receipt)
     require(result["commit"] == commit, "verified source commit")

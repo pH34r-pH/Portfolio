@@ -13,7 +13,7 @@ import sys
 
 # needs-job id -> scope output that says the job was expected to run.
 EXPECTED = {
-    'checks': 'checks', 'record': 'media', 'lighthouse': 'lighthouse',
+    'checks': 'checks', 'record': 'media', 'lighthouse': 'bundle',
     'build': 'bundle', 'browser-receipt': 'bundle', 'pages-copy': 'pages',
 }
 
@@ -25,6 +25,7 @@ def evaluate(needs: dict, selection: dict) -> tuple[list[tuple[str, str, bool]],
     expected = {job: selection.get(key) == 'true' for job, key in EXPECTED.items()}
     if needs.get('build', {}).get('result') == 'success':
         expected['browser-receipt'] = True
+        expected['lighthouse'] = True
     expected['audit'] = selection.get('audits', '[]') != '[]'
     for job, required in expected.items():
         if required and job not in needs:

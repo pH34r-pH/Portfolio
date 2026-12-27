@@ -8,8 +8,8 @@ public build. Fleet publishes only an exact `main` SHA whose run succeeded and w
 
 ```
 scope ─┬─ checks ─────────────────────────────────────────────┐
-       ├─ record ─┬─ lighthouse ──────────────────────────────┤
-       │          ├─ build ("Public publication candidate") ──┼─ ux (gate)
+       ├─ record ─┬─ build ("Public publication candidate") ──┼─ ux (gate)
+       │          │    ├─ lighthouse and browser-receipt ─────┤
        │          │    ├─ audit × N (parallel, one per audit) ┤
        │          │    └─ pages-copy ─────────────────────────┤
        │          └─ evidence (manual review only)            │
@@ -20,8 +20,9 @@ scope ─┬─ checks ───────────────────
 | `scope` | Which jobs and audits this change needs | Rules live in `scripts/select_ux_audits.py` and are unit tested. |
 | `checks` | Syntax, unit tests, committed poster provenance | Needs no bundle and no recording. |
 | `record` | The homepage recording renders and matches the trained tensors | PR runs reuse a cached recording keyed on its exact inputs. Main always renders fresh. |
-| `lighthouse` | Performance, accessibility and transfer budgets on the source site | Runs beside the bundle, not after it. |
+| `lighthouse` | Performance, accessibility and transfer budgets on the exact finished bundle | Checks its producer digest and source revision before and after the matrix. |
 | `build` | The exact public bundle assembles and qualifies | On `main` its artifact is the candidate Fleet consumes. Elsewhere it is one-day staging. |
+| `browser-receipt` | Responsive browser and accessibility checks against the finished bundle | Detailed evidence is retained only on an opted-in manual run. |
 | `audit (name)` | One browser audit against the finished bundle | Every audit runs once, on the bytes that would be published. |
 | `pages-copy` | The project-path GitHub Pages copy works | Pull requests and manual runs only. |
 | `ux` | Every job this change needed succeeded | See `scripts/require_ux_jobs.py`; a needed job that was skipped fails the gate. |

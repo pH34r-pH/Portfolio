@@ -7,6 +7,15 @@ cannot select its own browser profiles or acceptance rules.
 
 ## Automatic qualification
 
+The Lighthouse job downloads the original bundle and checks its producer tree
+digest and Portfolio revision before and after the existing mobile and desktop
+performance matrix. Each observation must be distinct and refer to the
+route and loopback origin served in that job. The summary records the
+artifact, measurement attempt, source and bundle identity, hashes of the
+policy and tools, and a digest for each profile's report directory.
+Only an opted-in manual run uploads detailed reports. Retained human
+review and promotion decisions remain separate.
+
 The workflow hashes every finished bundle before upload. Its
 `browser-receipt` job downloads the named artifact, compares the tree
 digest and checks that the manifest names the expected Portfolio commit.

@@ -18,7 +18,8 @@ class SelectionTests(unittest.TestCase):
     def test_fast_path_push_still_builds_and_audits_the_candidate(self):
         selection = select('push', True, 'full')
         self.assertTrue(selection['bundle'] and selection['media'])
-        self.assertFalse(selection['checks'] or selection['lighthouse'])
+        self.assertFalse(selection['checks'])
+        self.assertTrue(selection['lighthouse'])
         self.assertEqual(sorted(names(selection)), sorted(AUDITS))
 
     def test_fast_path_pull_request_runs_nothing_heavy(self):
@@ -36,7 +37,8 @@ class SelectionTests(unittest.TestCase):
     def test_article_audit_scope_only_runs_the_article_audit(self):
         selection = select('pull_request', False, 'article-audit')
         self.assertEqual(names(selection), ['article-model-sticky'])
-        self.assertFalse(selection['lighthouse'] or selection['pages'])
+        self.assertTrue(selection['lighthouse'])
+        self.assertFalse(selection['pages'])
 
     def test_manual_runs_build_pages_and_audit_everything(self):
         selection = select('workflow_dispatch', False, 'full')
