@@ -1,6 +1,5 @@
 """Regression coverage for links and landmarks in generated notebook readers."""
 import tempfile
-import re
 import copy
 import shutil
 from compiled_experiment_reference import resolve_reference, render_handoff
@@ -21,7 +20,7 @@ from prepare_github_pages import rewrite_urls
 from build_portfolio_bundle import (prepare_reader, publish_notebook, copy_lab_contents, apply_output_descriptions, write_research_catalog,
                                     add_article_contents, article_reading_navigation,
                                     _myst_asset_path, _prepare_article_execution, copy_thebe_assets,
-                                    _source_file_index, _rewrite_myst_article_routes, _prepare_stylesheet_imports,
+                                    _source_file_index, _rewrite_myst_article_routes,
                                     main as build_bundle)
 from digest_bundle import digest_tree
 from finish_portfolio_lab import finish_lab
@@ -597,49 +596,50 @@ class ReaderPublicationTest(unittest.TestCase):
 
     def test_shared_tokens_stay_layered_beneath_portfolio_styles(self):
         assets = Path(__file__).parents[1] / 'site/assets'
-        css = (assets / 'site.css').read_text(encoding='utf-8')
-        tokens = css.index("@import url('./tokens.css') layer(tokens);")
-        self.assertLess(tokens, css.index("@import url('./material-system.css');"))
-        self.assertIn('--sp-13: 160px;', (assets / 'tokens.css').read_text(encoding='utf-8'))
+        tokens = (assets / 'tokens.css').read_text(encoding='utf-8')
+        self.assertIn('--sp-13: 160px;', tokens)
+        self.assertLess(tokens.index('@layer tokens {'), tokens.index(':root {'))
+        self.assertTrue(tokens.rstrip().endswith('} /* layer tokens */'))
+        for name in ('tokens.css', 'material-system.css', 'site.css'):
+            self.assertNotIn('@import', (assets / name).read_text(encoding='utf-8'))
 
-    def test_stylesheet_imports_in_local_preview_publication_and_pages(self):
-        imports = re.compile(r"""^@import url\(['"]([^'"]+)['"]\)""", re.MULTILINE)
-        names = ("tokens.css", "material-system.css")
+    def _check_shared_stylesheets(self, html, route):
+        names = ['tokens.css', 'material-system.css', 'site.css']
+        for prefix, document in (('', html), ('/Portfolio', rewrite_urls(html, '/Portfolio'))):
+            page = BeautifulSoup(document, 'html.parser')
+            links = [node['href'] for node in page.select('link[rel="stylesheet"][href]')
+                     if node['href'].split('/')[-1] in names]
+            with self.subTest(route=route, prefix=prefix):
+                self.assertEqual([urljoin(prefix + '/' + route, link) for link in links],
+                                 [prefix + '/assets/' + name for name in names])
+
+    def test_shared_stylesheets_resolve_in_preview_and_on_both_hosts(self):
+        root = Path(__file__).parents[1]
+        site = root / 'site'
+        homepage = site / 'index.html'
+        for page in site.rglob('*.html'):
+            html = page.read_text(encoding='utf-8')
+            if page == homepage or 'assets/site.css' in html:
+                self._check_shared_stylesheets(html, page.relative_to(site).as_posix())
+        document = BeautifulSoup(homepage.read_text(encoding='utf-8'), 'html.parser')
+        links = [link['href'] for link in document.select('link[rel="stylesheet"][href]')]
+        for name in ('tokens.css', 'material-system.css', 'site.css'):
+            self.assertIn((site / 'assets' / name).as_uri(),
+                          [urljoin(homepage.as_uri(), link) for link in links])
+        fixture = (root / 'scripts/fixtures/article-model.html').read_text(encoding='utf-8')
+        self._check_shared_stylesheets(fixture, 'fixtures/article-model.html')
+
+    def test_shared_stylesheets_survive_publication_byte_for_byte(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             args, _, _, bundle, _ = self._article_bundle_fixture(root)
-            local = root / "Portfolio/site/assets/site.css"
-            original = local.read_bytes()
-            paths = imports.findall(original.decode())
-            with self.subTest(mode="file"):
-                self.assertEqual([urljoin(local.as_uri(), path) for path in paths],
-                                 [local.with_name(name).as_uri() for name in names])
             self._build_fixture_bundle(args)
-            self.assertEqual(local.read_bytes(), original)
-            css = (bundle / "assets/site.css").read_text(encoding="utf-8")
-            self.assertIn("@import url('/assets/tokens.css') layer(tokens);", css.splitlines())
-            for prefix, content in (("", css), ("/Portfolio", rewrite_urls(css, "/Portfolio"))):
-                expected = [f"{prefix}/assets/{name}" for name in names]
-                for base in ("/assets/site.css", "/research/", "/articles/example/"):
-                    with self.subTest(prefix=prefix, base=base):
-                        self.assertEqual([urljoin(prefix + base, path) for path in imports.findall(content)], expected)
-
-    def test_stylesheet_imports_reject_drift_before_writing(self):
-        with tempfile.TemporaryDirectory() as directory:
-            assets = Path(directory)
-            sheet = assets / "site.css"
-            tokens = "@import url('./tokens.css') layer(tokens);\n"
-            material = "@import url('./material-system.css');\n"
-            (assets / "tokens.css").touch()
-            for name, css in (("missing file", tokens + material), ("missing rule", tokens),
-                              ("duplicate rule", tokens + material + material)):
-                with self.subTest(case=name):
-                    if name != "missing file":
-                        (assets / "material-system.css").touch()
-                    sheet.write_bytes(css.encode())
-                    with self.assertRaisesRegex(ValueError, "material-system.css"):
-                        _prepare_stylesheet_imports(assets)
-                    self.assertEqual(sheet.read_bytes(), css.encode())
+            for name in ('tokens.css', 'material-system.css', 'site.css'):
+                self.assertEqual((bundle / 'assets' / name).read_bytes(),
+                                 (root / 'Portfolio/site/assets' / name).read_bytes())
+            for route in ('articles/sample-article', 'notebooks/001_reader'):
+                html = (bundle / route / 'index.html').read_text(encoding='utf-8')
+                self._check_shared_stylesheets(html, route + '/')
 
     def test_public_project_boundaries(self):
         site = Path(__file__).parents[1] / "site"
