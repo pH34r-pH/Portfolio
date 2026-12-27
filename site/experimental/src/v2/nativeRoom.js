@@ -264,7 +264,7 @@ export async function nativeRoom(device,format,options,stats) {
       device.queue.writeBuffer(uniform,0,words);
       const rt=target.fit(width,height);
       const pane=mirror.prepare(camera,info);
-      const {solid,glass,casters}=assets.list(options.scene,camera,info.backdrop,pane);
+      const {solid,glass,casters,subjects}=assets.list(options.scene,camera,info.backdrop,pane);
       const encoder=device.createCommandEncoder();
       if(bounce.update(encoder,info)) field.update(encoder);
       stats.shadowPasses=drawShadows(encoder,pipelines,binding,rt,casters,words,assets.cache);
@@ -275,7 +275,7 @@ export async function nativeRoom(device,format,options,stats) {
         if(!rt.coverage) encoder.copyTextureToTexture({texture:rt.light},{texture:rt.snapshot},[width,height]);
         drawSurfaces(encoder,pipelines,binding,rt,glass,'load',true);
       }
-      resolve(encoder,camera,info,rt.light,rt.depth,surface.view(w,h),w,h);
+      resolve(encoder,camera,info,rt.light,rt.depth,surface.view(w,h),w,h,subjects);
       device.queue.submit([encoder.finish()]);
       pending++;
       device.queue.onSubmittedWorkDone().then(()=>pending--,()=>pending--);

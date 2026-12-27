@@ -1,4 +1,5 @@
 import { instrumentWGSL } from './instrumentOptics.js';
+import { mappedNormalWGSL } from './surfaceNormals.js';
 import { glazingWGSL } from './nativeGlazing.js';
 import { filmWGSL } from './nativeFilm.js';
 import { cradleFootprint } from './instrumentLayout.js';
@@ -8,13 +9,15 @@ import { mahoganyWGSL } from './mahogany.js';
 import { stockWGSL } from './nativeStock.js';
 import { LIBRARY, libraryWGSL } from './nativeLibrary.js';
 import { stoneWGSL } from './nativeStone.js';
-import { variantWGSL } from './nativeVariants.js';
+import { variantWGSL, ORM, TEA_CONTACT } from './nativeVariants.js';
+import { teaContact } from './teaSetting.js';
 import { linenWGSL } from './nativeLinen.js';
 import { UPHOLSTERY, upholsteryWGSL } from './nativeUpholstery.js';
 import { architectureWGSL, CONCRETE, PILE } from './nativeArchitecture.js';
 
 export const finishWGSL = variantWGSL + rosewoodWGSL + stoneWGSL + instrumentWGSL + architectureWGSL + /* wgsl */ `
 ${standContact(true)}
+${teaContact(true)}
 ${mahoganyWGSL}
 ${linenWGSL}
 ${upholsteryWGSL}
@@ -37,15 +40,7 @@ fn worktopAccess(p:vec2f,dials:vec4f,pad:vec4f)->f32 {
   return dial*standLight(p)*footAccess(p-pad.xy,vec2f(.0785,.105),pad.zw,.012);
 }
 fn mapped(uv:vec2f,t:vec4f)->vec2f {return uv*t.xy+t.zw;}
-fn mappedNormal(n:vec3f,p:vec3f,uv:vec2f,tangent:vec3f)->vec3f{
-  let a=cross(dpdy(p),n);
-  let b=cross(n,dpdx(p));
-  let t=a*dpdx(uv.x)+b*dpdy(uv.x);
-  let u=a*dpdx(uv.y)+b*dpdy(uv.y);
-  let scale=inverseSqrt(max(max(dot(t,t),dot(u,u)),1e-20));
-  let signUV=select(-1.,1.,dot(a,dpdx(p))>=0.);
-  return normalize(n*tangent.z+signUV*scale*(t*tangent.x+u*tangent.y));
-}
+${mappedNormalWGSL}
 fn normalAt(v:Varying,m:u32,n:vec3f,flags:u32,boardUV:vec2f)->vec3f{
   if((flags&2u)!=0u){
     let uv=select(mapped(v.uv,materials[m].p[2]),boardUV,(flags&64u)!=0u);
@@ -137,6 +132,7 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
     let metalUV=select(mapped(v.uv,materials[m].p[3]),uv,(flags&64u)!=0u);
     let finish=textureSample(tex2,repeatSampler,metalUV);
     r*=finish.g;
+    if((flags&${ORM}u)!=0u){metal*=finish.b;}
     if((flags&8192u)!=0u){
       let patina=finish.r*materials[m].extra.x;
       base*=vec4f(mix(vec3f(1.),vec3f(.43,.24,.16),patina),1.);
@@ -169,9 +165,11 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
     base=vec4f(oiled.color,base.a);
     r=oiled.rough;
     polish=oiled.polish;
+    if((flags&${TEA_CONTACT}u)!=0u){ao*=teaAccess(v.local);}
   }
   if((flags&${PILE}u)!=0u){
     let wool=loop_pile(v.world,n0,n,uv,dye,fibre,r);
+    n=wool.normal;
     base=vec4f(wool.color,1.);
     r=wool.rough;
     polish=wool.polish;
@@ -257,8 +255,13 @@ fn overlay(v:Varying,m:u32,kind:i32)->vec4f{
   let result=solidFinish(v,m,select(-1.,1.,front)*normalize(v.normal));
   // Reserve opaque alpha for static geometry in the temporal pass.
   // Keep real opacity on blended surfaces, which mask history in hardware.
-  let moves=(finishFlags(materials[m].p[0].x)&(512u|2048u))!=0u || stoneFeature(materials[m].extra.y);
-  if(moves && materials[m].flags.z==0. && materials[m].p[7].w==0.){return vec4f(result.rgb,0.);}
+  let flags=finishFlags(materials[m].p[0].x);
+  let drawer=materials[m].flags.w;
+  let tracked=(flags&2048u)!=0u || drawer==-1.;
+  let moves=tracked || drawer==-2. || (flags&512u)!=0u || stoneFeature(materials[m].extra.y);
+  if(moves && materials[m].flags.z==0. && materials[m].p[7].w==0.){
+    return vec4f(result.rgb,select(0.,-1.,tracked));
+  }
   return result;
 }
 @fragment fn crystalline(v:Varying,@builtin(front_facing) face:bool)->@location(0) vec4f{

@@ -60,7 +60,7 @@ function presentation(device,pass,format,stats,failed) {
     return stats.composite ? 'composite' : true;
   }
   return {present,hide,drain:pass.drain,dispose(){
-    hide();canvas.remove();device.destroy();
+    hide();pass.dispose();canvas.remove();device.destroy();
   }};
 }
 

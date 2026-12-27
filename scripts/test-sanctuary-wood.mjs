@@ -86,6 +86,22 @@ function checkBorders() {
   );
 }
 checkBorders();
+
+// Measure across the flutes on the furnished mesh, including the welded
+// seam. Sparse horizontal UVs here smear the bark into long streaks.
+function checkRootChart() {
+  const widths = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i], b = indices[i + 1];
+    if (p.getY(a) < 0.365 || p.getY(a) > 0.385 || p.getY(a) !== p.getY(b)) continue;
+    const metres = Math.hypot(p.getX(b) - p.getX(a), p.getZ(b) - p.getZ(a));
+    const repeats = 2 * Math.abs(uv.getX(b) - uv.getX(a));
+    widths.push(metres / repeats);
+  }
+  assert(widths.length > 1000);
+  assert(Math.min(...widths) > 0.03 && Math.max(...widths) < 0.095, 'root scan width in metres');
+}
+checkRootChart();
 // Group the indexed pieces by connectivity, independent of submission order.
 // Measure where each piece crosses the same grade used to grow the moss.
 function groundContact(name) {

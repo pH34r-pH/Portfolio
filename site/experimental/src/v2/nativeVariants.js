@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 
-// Each opaque material compiles to a pipeline of its own. The low 22 bits
+// Each opaque material compiles to a pipeline of its own. The low 24 bits
 // repeat the flags from finish(), the rest select a special finish. WGSL
 // tests the same word as a constant, so a branch that a material never
 // takes is compiled out and only cutouts keep a discard. Records in the
 // storage buffer stay complete for the generic pipeline, which draws the
 // same pixels while a variant compiles.
-const SLAB=1<<22,UNLIT=1<<23,CUTOUT=1<<24,MAHOGANY=1<<25,STONE=1<<26,ROSEWOOD=1<<27;
+// The generic path reads these flags as an f32, so use only its exact
+// integer range. The remaining features live in the u32 pipeline key.
+export const ORM=1<<22,TEA_CONTACT=1<<23,FINISH_MASK=(1<<24)-1;
+const SLAB=1<<24,UNLIT=1<<25,CUTOUT=1<<26,MAHOGANY=1<<27,STONE=1<<28,ROSEWOOD=1<<29;
 
 export function opaqueVariant({kind,params,stone},mat) {
   if(kind>1 || mat.transparent || mat.transmission || mat.side===THREE.BackSide) return null;
@@ -24,7 +27,7 @@ fn feature(generic:bool,bit:u32)->bool {
   return generic;
 }
 fn finishFlags(generic:f32)->u32 {
-  if(VARIANT!=GENERIC){return VARIANT&0x3fffffu;}
+  if(VARIANT!=GENERIC){return VARIANT&${FINISH_MASK}u;}
   return u32(generic);
 }
 fn stoneFeature(id:f32)->bool {return feature(id>.5,${STONE}u);}

@@ -4,13 +4,17 @@ Open the camera menu in **Experimental** and tap **Feed**, or press **F**. Switc
 
 - **Professional** is the default. It keeps the optical response with a shorter shutter, milder processing, full chroma and up to 1920 × 1080 at render cadence.
 - **Live Tokyo** runs at up to 1280 × 720 and 30 exposures per second. The scene, input and interface continue at the device's rendering cadence. The status overlay on a wide display shows the actual transmitted dimensions and measured cadence. The clock follows the scene and identifies local or manual time.
-- **Unfiltered** uses the current scene resolution without simulated lens, sensor or transmission effects. It retains temporal antialiasing, contact shading, automatic exposure and the display tone curve.
+- **Unfiltered** uses the current scene resolution without simulated lens, sensor or transmission effects. WebGPU skips temporal history here. Contact shading, automatic exposure and the display tone curve remain active.
 
 The caps rotate in portrait. Framing follows the viewport and the feed never upscales the sensor to reach a cap. A 1440 × 900 scene gives 1152 × 720 in Live Tokyo. A 645 × 1398 portrait sensor gives 590 × 1280. The existing render budget still governs the sensor. Interface text remains at display resolution.
 
 ## Image formation
 
-The HDR resolve reprojects history through the previous view, rejects depth changes and clamps the surviving energy against current neighbours. A camera cut, large time gap or resize clears history. The camera integrates up to six depth-tested offsets along the projected path for a nominal 1/60 s exposure in Live Tokyo and 1/110 s in Professional. On a stationary view, moving subjects draw on two successive HDR instants. This approximation suppresses stale highlights and double edges. It cannot reconstruct continuous motion for a fast occluding subject.
+The HDR resolve reprojects history through the previous view, rejects depth changes and clamps surviving light values to the range of current neighbours. Camera cuts, long gaps, lighting jumps and resizes clear history. During a pan the camera integrates up to six depth-tested offsets along the projected path for a nominal 1/60 s exposure in Live Tokyo and 1/110 s in Professional.
+
+On WebGPU, the camera also follows moving drawer boards and the visible handkerchief mesh. It draws their current triangles into the existing history buffer using the last model transform and, for a changing fold, the previous positions of the fabric vertices. A stationary camera leaves the rest of the image alone. Each drawer and the cloth have separate depth ranges. All four previous samples must agree on the visible surface before blending. Newly revealed surfaces, changes of print, shiny drawer fittings and partially covered edges use the current exposure.
+
+The history budget is 4,194,304 pixels on desktop, 2,097,152 on mobile and 1,048,576 on phones reporting at most 4 GB of memory. Above that budget the camera keeps spatial filtering. Run `node scripts/test-native-temporal.mjs --gpu` to check moving pixels, occlusion and print changes at 1× and 4× sampling.
 
 Metering reuses the existing 16 × 16 asynchronous readback to estimate white balance from midtones, exclude highly saturated samples and slowly adapt. Under WebGPU, inspecting something in near darkness, such as the bonsai at night, holds the exposure up to 0.7 stops longer. Daylight also gets a local exposure that lifts shaded parts of the room and fades out with the sun. Focus changes the actual field of view. Pointer picking, projected labels and garden tools share the last displayed lens and pose. Mild lateral colour separation, corner softness, gain-dependent noise, highlight clipping and local contrast operate before transmission.
 

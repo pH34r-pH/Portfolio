@@ -8,7 +8,7 @@ import { waterMaterial } from './nativeWater.js';
 import { stoneTextures } from './nativeStone.js';
 import { geometryCache, writeInstances } from './nativeGeometry.js';
 import { nativeTextures } from './nativeTextures.js';
-import { opaqueVariant } from './nativeVariants.js';
+import { opaqueVariant, ORM, TEA_CONTACT } from './nativeVariants.js';
 import { CONCRETE, PILE } from './nativeArchitecture.js';
 import { UPHOLSTERY } from './nativeUpholstery.js';
 import { LIBRARY } from './nativeLibrary.js';
@@ -57,7 +57,8 @@ function finishFlags(a,mat) {
     flag(bumpMap,1024)+flag(a.moistureFold,2048)+flag(a.aPhyllid,4096)+flag(mat.userData.turningOxide,8192)+
     flag(mat.userData.instrumentGlass,16384)+flag(mat.userData.instrumentBrass,32768)+flag(mat.userData.dial,65536)+
     flag(mat.userData.loopPile,PILE)+flag(mat.userData.concrete,CONCRETE)+flag(mat.userData.upholstery,UPHOLSTERY)+
-    flag(mat.library,LIBRARY);
+    flag(mat.library,LIBRARY)+flag(roughnessMap && roughnessMap===mat.metalnessMap,ORM)+
+    flag(mat.userData.teaLoaded,TEA_CONTACT);
 }
 // Fabric uses the spare emission and bump transforms for sheen and panel size.
 function fabricFinish(mat,params) {
@@ -72,6 +73,7 @@ function finish(obj,mat) {
   const stone=stoneTextures(mat.userData,textures);
   if(mat.userData.slabWear) slabContacts(mat.userData,textures,params);
   if(mat.trayWear) textures[6]=mat.trayWear();
+  if(mat.bookCover) textures[5]=mat.bookCover;
   if(mat.library) {
     textures[6]=mat.library.field;
     params.splice(24,4,mat.library.x,mat.library.z,Number(mat.library.wood),1);
@@ -183,20 +185,44 @@ function prepareBinding(obj,mat,device,scene,camera) {
   }
 }
 
+// Repurpose the point-sprite lane on opaque meshes. Settled drawers
+// take the ordinary camera path, so panning never replays the carvings.
+function trackSurfaces() {
+  const lastZ=new WeakMap();
+  return (subjects,obj,item,data,id)=>{
+    if(obj.geometry.attributes.moistureFold) {
+      subjects.push({obj,item,drawer:0});
+      return;
+    }
+    const drawer=obj.parent?.userData.drawerNumber;
+    if(!drawer) return;
+    const z=obj.matrixWorld.elements[14];
+    const old=lastZ.get(obj);
+    lastZ.set(obj,z);
+    if(old===undefined || old===z) return;
+    // The engraved cutout and bright fittings use the current frame only.
+    const replay=obj.material.metalness<.25 && !obj.material.alphaTest;
+    data[id*words+43]=replay?-1:-2;
+    if(replay) subjects.push({obj,item,drawer});
+  };
+}
+
 export function materialList(device,layout,stats,reflections) {
   const materials=pool(device,words*2048),instances=pool(device,20*131072),optics=pool(device,4096);
   const maps=nativeTextures(device,layout),geometry=geometryCache(device),cache=shadowCache();
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4(),point=new THREE.Vector3();
   const reflectionsFor=mirrorList(device);
+  const track=trackSurfaces();
   function list(scene,camera,backdrop=false,mirror=null) {
     frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     let id=0,first=0;
-    const solid=[],glass=[],casters=[];
+    const solid=[],glass=[],casters=[],subjects=[];
     const reflection=reflectionsFor(scene,camera,mirror);
     function submit(item,obj) {
       item.distance=point.setFromMatrixPosition(obj.matrixWorld).distanceToSquared(camera.position);
       if(item.pass!=='solid' && item.pass!=='city') return void glass.push(item);
       item.near=item.pass==='city'?Infinity:nearDistance(obj,camera.position);
+      track(subjects,obj,item,materials.data,id-1);
       const plants=obj.userData.primaryPlants;
       if(plants===undefined) solid.push(item);
       else if(plants>0) solid.push({...item,instances:plants});
@@ -250,7 +276,7 @@ export function materialList(device,layout,stats,reflections) {
     glass.sort((a,b)=>a.order-b.order || b.distance-a.distance);
     // The skyline fills whatever the room leaves uncovered.
     solid.sort((a,b)=>a.near-b.near || 0);
-    return {solid,glass,casters};
+    return {solid,glass,casters,subjects};
   }
   return {list,cache,view:maps.view,buffers:[materials.buffer,instances.buffer,optics.buffer]};
 }

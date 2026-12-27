@@ -3,10 +3,13 @@ import { shelfLayout, atlasSize } from './bookLayout.js';
 import { boundBooks } from './bookGeometry.js';
 import { printRun } from './bookPrint.js';
 import { shelfField } from './bookContacts.js';
+import { coverStock, coverGLSL } from './bookCover.js';
 
 const paper = /* glsl */ `
   varying vec4 vBinding;
   varying vec4 vTrim;
+  uniform sampler2D bookCover;
+  ${coverGLSL}
   float bookGrain(vec2 p) {
     vec3 a = fract(p.xyx*vec3(.1031,.103,.0973));
     a += dot(a,a.yzx+33.33);
@@ -24,7 +27,7 @@ const surface = /* glsl */ `
   float side = bindingWidth*.5 - abs(pt.x);
   float end = min(pt.y,vTrim.y-pt.y);
   vec2 p = kind < .5 ? pt.xy : (kind > 4.5 ? pt.zy : pt.xy+pt.z*vec2(.41,-.63));
-  p += vTrim.w;
+  p += floor(vTrim.w);
   float fiber = bookGrain(floor(p*3.7))-.5;
   float mottling = bookGrain(floor(p*.81));
   float fine = 1.-smoothstep(.2,1.15,length(fwidth(p)));
@@ -70,18 +73,30 @@ const surface = /* glsl */ `
   } else if (kind < 3.5) {
     diffuseColor.rgb *= .72+.25*printedWave(pt.x*9.);
   }
+  vec2 boardUV = vec2(0.);
+  vec2 boardSlope = vec2(0.);
   if (kind < 1.5 || kind > 4.5) {
     // Blocking compresses the bookcloth, with occasional missed threads.
     // A raised seal on a laminated jacket catches light on the opposite rim.
     foil *= 1.-.34*cloth*smoothstep(.52,.97,-grain);
-    diffuseColor.rgb *= 1.+(.12*fiber*fine+.11*grain*cloth)*(1.-.72*foil);
+    float scanWeight = 0.;
+    if(soft<.5 && textureSize(bookCover,0).x>1){
+      boardUV = editionUV(pt,vTrim,kind);
+      vec4 board = texture2D(bookCover,boardUV);
+      scanWeight = mix(.82,1.,cloth)*(1.-foil);
+      diffuseColor.rgb *= 1.+scanWeight*(board.b*(255./128.)-1.);
+      varnish += scanWeight*(board.a-150./255.);
+      boardSlope = (board.rg*(255./128.)-1.)*scanWeight;
+    }
+    diffuseColor.rgb *= 1.+(.12*fiber*fine*(1.-.65*scanWeight)+.11*grain*cloth)*(1.-.72*foil);
     float tooth = .014*grain*cloth + (.003+.008*cloth)*fiber*fine;
     relief += tooth*(1.-.74*foil) + mix(.094,-.062,cloth)*foil;
     varnish = mix(varnish,.215+.064*cloth+.028*grain,foil);
   }
 `;
 
-function shadeEditions(shader) {
+function shadeEditions(shader, cover) {
+  shader.uniforms.bookCover = { value: cover };
   shader.vertexShader =
     `
     attribute vec4 binding;
@@ -113,7 +128,11 @@ function shadeEditions(shader) {
       vec3 horizontal = cross(dy,normal), vertical = cross(normal,dx);
       float area = dot(dx,horizontal);
       vec3 slope = horizontal*dFdx(relief) + vertical*dFdy(relief);
-      normal = normalize(normal - sign(area)*slope/max(.004,abs(area)));
+      vec3 along = horizontal*dFdx(boardUV.x) + vertical*dFdy(boardUV.x);
+      vec3 across = horizontal*dFdx(boardUV.y) + vertical*dFdy(boardUV.y);
+      float gain = inversesqrt(max(1e-20,max(dot(along,along),dot(across,across))));
+      vec3 boardTilt = gain*(along*boardSlope.x+across*boardSlope.y);
+      normal = normalize(normal + sign(area)*(boardTilt - slope/max(.004,abs(area))));
     `
       )
       .replace(
@@ -146,7 +165,7 @@ function shadeEditions(shader) {
       );
 }
 
-function addRow(group, books, row, y) {
+function addRow(group, books, row, y, cover) {
   const size = atlasSize(books, row);
   const map = new THREE.Texture();
   map.colorSpace = THREE.SRGBColorSpace;
@@ -154,7 +173,8 @@ function addRow(group, books, row, y) {
   const material = new THREE.MeshStandardMaterial({ map, vertexColors: true });
   // The live window probe must see metallic areas within this mixed row.
   material.userData.reflectiveFinish = true;
-  material.onBeforeCompile = shadeEditions;
+  material.bookCover = cover.map;
+  material.onBeforeCompile = (shader) => shadeEditions(shader, cover.map);
   const mesh = new THREE.Mesh(boundBooks(books, size), material);
   mesh.name = 'Bound editions / shelf ' + (row + 1);
   mesh.position.y = y;
@@ -169,6 +189,7 @@ function addRow(group, books, row, y) {
   mesh.onBeforeRender = (renderer, scene, camera) => {
     clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(mesh.matrixWorld);
     if (!frustum.setFromProjectionMatrix(clip).intersectsBox(mesh.geometry.boundingBox)) return;
+    cover.load();
     const touch = globalThis.matchMedia?.('(pointer:coarse)').matches;
     const limit = Math.min(renderer.capabilities.maxTextureSize, touch ? 2048 : Infinity);
     map.image = printRun(books, size.width, size.height, limit);
@@ -180,6 +201,7 @@ function addRow(group, books, row, y) {
 
 export function fillBooks(group, shelfYs, wood) {
   const rows = shelfLayout();
-  rows.forEach((books, row) => addRow(group, books, row, shelfYs[row] + 0.014));
+  const cover = coverStock();
+  rows.forEach((books, row) => addRow(group, books, row, shelfYs[row] + 0.014, cover));
   return { wood, group, field: shelfField(rows, group.children, shelfYs) };
 }

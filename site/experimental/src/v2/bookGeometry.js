@@ -48,7 +48,9 @@ function compositor(b, data, size) {
       data.uv.push((left + (right - left) * (0.5 + x / w)) / size.width, 1 - line / size.height);
     }
     data.binding.push(x, y, z, surface);
-    data.trim.push(w, h, finish, seed);
+    // Preserve the board depth alongside the integer edition seed. All
+    // depths fit in nine bits and remain exact in a float32 attribute.
+    data.trim.push(w, h, finish, seed + d / 512);
     return count;
   };
 }

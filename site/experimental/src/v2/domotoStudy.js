@@ -266,8 +266,10 @@ function attachment(a, y, radius, joins, mark) {
   }
 }
 
-// Sample one horizontal cut of the bole. UVs below account for the
-// (2,4) repeat on the existing scan shared by Three and Cycles.
+// Six copies of the scan wrap the flared foot. The shared material
+// repeats twice in U, so the weld spans three whole UV units.
+export const stemSpan = 3;
+
 // The shaded split, newly exposed inner fibres and worn, grey outer
 // face belong to one relief field. Keep the narrow walls warm even
 // where the opposing lips have bleached almost to the colour of ash.
@@ -296,6 +298,9 @@ export function boleSection(p, radius, joints) {
   const strips = rents.filter((r) => Math.abs(h - r.mid) < r.half);
   const foot = exp(-(((h - 0.013) / 0.037) ** 2));
   const drift = 0.076 * sin(h * 26) + 0.018 * sin(h * 83 + 1) + 0.165 * sin(h * 12.3);
+  // Integrate a shorter repeat on the narrower upper stem. At the foot
+  // the scan covers ~60 mm vertically, matching the broad buttresses.
+  const along = 0.25 * (29 * h - 0.32 * Math.tanh(h * 38) + 0.047 * sin(h * 31));
   return (a) => {
     const mark = { width: 1 + rootField(a, y), tone: 1, warp: 0 };
     wound(a, mark);
@@ -318,14 +323,7 @@ export function boleSection(p, radius, joints) {
     const weather = 0.52 + Math.min(0.48, radius * 28) + 0.14 * sin(3 * a + h * 40);
     const rgb = rind(long, fine, mark.tone * (1 + fluting), patina, weather);
     const warp = 0.016 * sin(4 * a + h * 41) + 0.004 * sin(9 * a - h * 123) - 0.092 * mark.warp;
-    // Weight the skirt by its larger circumference and steeper slope.
-    // Retain integer wrap at the seam, redistributing width around the flutes.
-    const buttress = 0.007 * foot * sin(7 * a + 9 * h - 0.84 * sin(4 * a));
-    const uv = [
-      (a / Math.PI + drift + warp + buttress) * 0.5,
-      0.25 *
-        (h * 17.6 + 0.18 * sin(h * 31) + 0.066 * cos(h * 78) - 0.62 * exp(-Math.max(0, h + 0.022) * 27)),
-    ];
+    const uv = [0.5 * (stemSpan * (a / Math.PI + warp) + drift), along];
     return { x: p.x + sin(a) * r, y: p.y, z: p.z + cos(a) * r, rgb, uv };
   };
 }

@@ -69,14 +69,16 @@ function textureQueue(renderer, mobile) {
   const loader = new THREE.ImageLoader();
   const entries = [];
   let active = 0, priority = '', lost = false;
-  function enqueue(url, filename) {
+  function enqueue(url, filename, complete) {
     const tex = placeholder(filename);
     const region = regions[filename.split('_')[0]] || 'desk';
-    entries.push({ tex, filename, url, region, state: 'waiting' });
+    entries.push({ tex, filename, url, region, complete, state: 'waiting' });
     return tex;
   }
   function fail(item) {
     item.state = 'failed';
+    item.complete?.(null);
+    item.complete = null;
     console.warn('Using neutral texture for', item.filename);
   }
   function decode(item) {
@@ -104,6 +106,8 @@ function textureQueue(renderer, mobile) {
     tex.needsUpdate = true;
     if(!native) renderer.initTexture(tex);
     item.state = 'uploaded';
+    item.complete?.(tex);
+    item.complete = null;
   }
   function warmBatch({ maxDecode = 2, maxUpload = 1, native=false, instrumentation } = {}) {
     if (lost) return;
@@ -152,7 +156,12 @@ export function createTextureLibrary(renderer, isMobile = false) {
     return tex;
   }
 
-  return { ...queue, ...materialSets(loadTex) };
+  const sets = materialSets(loadTex);
+  for (const name of ['slate', 'bark']) {
+    sets[name].normalMap.userData.slopeProfile = name;
+    sets[name].roughnessMap.userData.slopeProfile = name;
+  }
+  return { ...queue, ...sets };
 }
 
 function materialSets(loadTex) {
@@ -277,6 +286,21 @@ void main() {
 }
 `;
 
+// RGBM encodes the intensity multiplier in alpha. Both renderers decode
+// these environment probes separately from the material mip filters.
+function probeLoader(onLoad) {
+  const loader = new THREE.TextureLoader();
+  return (name) => {
+    const t = loader.load(V4_IBL_BASE + name, onLoad);
+    t.colorSpace = THREE.NoColorSpace;
+    t.minFilter = THREE.LinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+    return t;
+  };
+}
+
 export class DynamicOfficeIBL {
   constructor(renderer, prefix = 'ibl_office', hasGolden = true, rtW = 1024, rtH = 512) {
     this.renderer = renderer;
@@ -284,23 +308,12 @@ export class DynamicOfficeIBL {
     // WebGPU filters the RGBM probes directly. Only allocate the GL filter on demand.
     this.pmrem = null;
 
-    // Load TRUE 360° Blender Cycles Path-Traced HDR IBL probes (2K Night + Golden Hour + Day!)
-    const loader = new THREE.TextureLoader();
     this.iblReadyCount = 0;
     this.neededCount = hasGolden ? 3 : 2;
-    const onIblLoad = () => {
+    const loadIbl = probeLoader(() => {
       this.iblReadyCount++;
-      if (this.iblReadyCount >= this.neededCount) this.lastKey = ''; // Force immediate PMREM upgrade!
-    };
-    const loadIbl = (name) => {
-      const t = loader.load(V4_IBL_BASE + name, onIblLoad);
-      t.colorSpace = THREE.NoColorSpace;
-      t.minFilter = THREE.LinearFilter;
-      t.magFilter = THREE.LinearFilter;
-      t.wrapS = THREE.RepeatWrapping;
-      t.wrapT = THREE.ClampToEdgeWrapping;
-      return t;
-    };
+      if (this.iblReadyCount >= this.neededCount) this.lastKey = '';
+    });
     this.iblNightTex = loadIbl(`${prefix}_night.webp`);
     this.iblDayTex = loadIbl(`${prefix}_day.webp`);
     this.iblGoldenTex = hasGolden ? loadIbl(`${prefix}_golden.webp`) : this.iblDayTex;

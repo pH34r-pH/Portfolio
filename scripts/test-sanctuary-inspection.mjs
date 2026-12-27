@@ -1,9 +1,57 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { insidePot } from '../site/experimental/src/v2/inspectionView.js';
+import { inspectionBark } from '../site/experimental/src/v2/inspectionPass.js';
 import { fieldView } from '../site/experimental/src/v2/soilField.js';
 import { fieldCut, inspectionTiles, patchIndices, soilBounds } from '../site/experimental/src/v2/inspectionTiles.js';
 import { pitch, grainLimit, FIRST_GRAIN, visibleTiles } from '../site/experimental/src/v2/fieldTiles.js';
+
+// Enter the close view before the scans finish loading. Each replacement
+// must reach the secondary device without rebuilding stable bindings.
+function checkBark() {
+  globalThis.GPUTextureUsage ??= {COPY_DST:1,TEXTURE_BINDING:2,RENDER_ATTACHMENT:4};
+  const released=[];
+  const device={
+    createSampler(){},
+    createTexture({size:[width,height],format,mipLevelCount}){
+      return {width,height,format,mipLevelCount,createView(){return this;},destroy(){released.push(this);}};
+    },
+    createBindGroup({entries}){return entries.map(e=>e.resource);},
+    queue:{writeTexture(){},copyExternalImageToTexture(){}},
+  };
+  const scans=Array.from({length:3},()=>{
+    const texture=new THREE.Texture({width:1,height:1});
+    texture.generateMipmaps=false;
+    texture.repeat.set(2,4);
+    texture.offset.set(.23,.51);
+    return texture;
+  });
+  const [map,normalMap,roughnessMap]=scans;
+  map.colorSpace=THREE.SRGBColorSpace;
+  map.userData.gain=1.3;
+  const bark=inspectionBark(device,{},{
+    map,normalMap,roughnessMap,normalScale:new THREE.Vector2(.89,.89),roughness:.92,userData:{},
+  },[]);
+  assert.deepEqual(bark.finish,[2,4,.23,.51,.89,.89,.92,1.3]);
+  const start=bark.bind();
+  assert.deepEqual(start.map(v=>v.format),['rgba8unorm-srgb','rgba8unorm','rgba8unorm']);
+  for(const [i,tex] of scans.entries()) {
+    tex.image={width:1024,height:1024};
+    tex.needsUpdate=true;
+    const live=bark.bind();
+    assert.equal(live[i].width,1024);
+    assert.equal(live,bark.bind());
+    assert.equal(released[i],start[i]);
+  }
+  bark.dispose();
+  for(const tex of scans) tex.dispose();
+  assert.equal(released.length,6,'Inspection releases its own views and removes its disposal listeners');
+  const plain=inspectionBark(device,{},new THREE.MeshStandardMaterial(),[]);
+  assert.deepEqual(plain.finish,[1,1,0,0,0,0,1,1]);
+  assert.equal(new Set(plain.bind()).size,1,'Untextured geometry can share one neutral fallback');
+  plain.dispose();
+}
+checkBark();
 
 const patch=patchIndices();
 assert.equal(patch.length,16*16*6);
