@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Observe transfer size while establishing the visual quality baseline.
-import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readFile, realpath } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import process from 'node:process';
@@ -47,7 +49,7 @@ async function main() {
   const dirs = reportDirectories(process.argv);
   const expected = validateReportMatrix(dirs);
   const findings = await readAllFindings(dirs);
-  validateFindingMatrix(findings, expected);
+  validateFindingMatrix(findings, expected, candidateOrigin(process.argv));
   findings.forEach(printFinding);
   const blocked = findings.some((finding) => finding.severity === 'error');
   const invalid = findings.some((finding) => finding.invalidReason);
@@ -74,7 +76,32 @@ function validateReportMatrix(dirs) {
   return new Map(dirs.map((dir, index) => [dir, profiles[index]]));
 }
 
-export function validateFindingMatrix(findings, expectedProfiles) {
+function candidateOrigin(args) {
+  const index = args.indexOf('--origin');
+  if (index < 0) return undefined;
+  const origin = args[index + 1];
+  if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(origin) || new URL(origin).origin !== origin) {
+    throw new Error('Expected the loopback origin assigned to this Lighthouse run');
+  }
+  return origin;
+}
+
+function validateCandidateReports(findings, origin) {
+  const seen = new Set();
+  for (const finding of findings) {
+    const expected = origin + routePath(finding.url);
+    if (finding.url !== expected || finding.requestedUrl !== expected || finding.finalUrl !== expected) {
+      throw new Error('Lighthouse navigation differs from the measured candidate');
+    }
+    if (!/^[a-f0-9]{64}$/.test(finding.digest) || seen.has(finding.digest)) {
+      throw new Error('Missing or duplicate Lighthouse observation');
+    }
+    seen.add(finding.digest);
+  }
+}
+
+export function validateFindingMatrix(findings, expectedProfiles, origin) {
+  if (origin !== undefined) validateCandidateReports(findings, origin);
   const expectedCount = EXPECTED_ROUTES.length * RUNS_PER_ROUTE_PROFILE * expectedProfiles.size;
   if (findings.length !== expectedCount) {
     throw new Error(`Expected ${expectedCount} Lighthouse reports (${EXPECTED_ROUTES.length} routes × ${RUNS_PER_ROUTE_PROFILE} runs × ${expectedProfiles.size} profiles), got ${findings.length}`);
@@ -93,6 +120,10 @@ export function validateFindingMatrix(findings, expectedProfiles) {
     const key = `${profile} ${route}`;
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
+  validateRouteCounts(counts);
+}
+
+function validateRouteCounts(counts) {
   for (const profile of EXPECTED_PROFILES) {
     for (const route of EXPECTED_ROUTES) {
       const count = counts.get(`${profile} ${route}`) ?? 0;
@@ -126,12 +157,18 @@ async function readDirectoryFindings(reportDir) {
 
 async function readFinding(entry, reportDir, profile) {
   if (typeof entry.jsonPath !== 'string') throw new Error('Lighthouse manifest entry has no jsonPath');
-  const reportPath = path.resolve(entry.jsonPath);
-  const lhr = JSON.parse(await readFile(reportPath, 'utf8'));
+  const reportPath = await realpath(entry.jsonPath);
+  if (path.dirname(reportPath) !== await realpath(reportDir) || !reportPath.endsWith('.json')) {
+    throw new Error('Lighthouse report is outside its profile directory');
+  }
+  const raw = await readFile(reportPath);
+  const lhr = JSON.parse(raw.toString('utf8'));
   const bytes = totalTransferBytes(lhr);
   return {
     url: entry.url ?? lhr.finalDisplayedUrl ?? lhr.finalUrl,
     requestedUrl: lhr.requestedUrl,
+    finalUrl: lhr.finalDisplayedUrl ?? lhr.finalUrl,
+    digest: createHash('sha256').update(raw).digest('hex'),
     formFactor: lhr.configSettings?.formFactor,
     reportDir,
     profile,
@@ -152,7 +189,7 @@ function emitAnnotation(severity, message) {
   process.stderr.write(`${severity.toUpperCase()}: ${message}\n`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
     process.stderr.write(`Lighthouse transfer-budget check failed: ${error.message}\n`);
     process.exitCode = 2;
