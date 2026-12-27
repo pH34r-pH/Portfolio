@@ -113,3 +113,44 @@ This check establishes internal consistency with an independently pinned
 capture. The browser executable identity is recorded in the receipt.
 Reproducing the observations requires a fresh browser run. Human review,
 performance budgets and publication authorization remain separate.
+
+## Verify a retained browser and Lighthouse set
+
+`scripts/verify_retained_candidate.py` checks a candidate and its independently
+pinned browser receipt and Lighthouse identity record offline. It uses the
+existing browser verifier and Lighthouse matrix validator. Give it the artifact
+name, source commit and tree digest from the producer, plus receipt and record
+digests saved independently when evidence was produced:
+
+```sh
+python scripts/verify_retained_candidate.py \
+  --bundle "$CANDIDATE_DIRECTORY" --artifact "$PRODUCER_ARTIFACT" \
+  --source-commit "$PRODUCER_COMMIT" --tree-sha256 "$PRODUCER_TREE_SHA256" \
+  --browser "$BROWSER_EVIDENCE" --browser-receipt-sha256 "$BROWSER_RECEIPT_SHA256" \
+  --mobile "$MOBILE_REPORTS" --desktop "$DESKTOP_REPORTS" \
+  --lighthouse-record "$LIGHTHOUSE_RECORD" --lighthouse-record-sha256 "$LIGHTHOUSE_RECORD_SHA256" \
+  --mobile-sha256 "$MOBILE_TREE_SHA256" --desktop-sha256 "$DESKTOP_TREE_SHA256"
+```
+
+Use the reviewed tool checkout whose policy, lockfile and Lighthouse scripts
+match the record. The checker verifies the candidate and report trees before
+and after reading them, rechecks browser evidence and validates the complete
+route, profile and run matrix. LHCI manifest paths can refer to the original
+runner. The checker rewrites paths only in private temporary copies, leaving the
+retained reports unchanged. Its result is an integrity check, not a substitute
+for the original successful Lighthouse assertions or human review.
+
+For a hosted record, retain the successful job's identity record and the report
+trees it binds. For `local-retained-replay`, retain its successful result and
+independently pin both report trees with `python scripts/digest_bundle.py`.
+The local result identifies the producer artifact and candidate, records both
+profile and matrix success, and states that the candidate remained unchanged.
+It does not itself bind report tree hashes. Save the record and tree pins in a
+trusted independent record and retain the measurement log to establish their
+association. These pins prove integrity, not that an untrusted record is true.
+The producer's main-push job does not upload raw reports, so this verifier
+cannot reconstruct evidence already discarded. A later manual build is a
+different candidate even when its source commit is the same. Do not label a
+local measurement as the producer's hosted run.
+Keep screenshots, reports and diagnostics in private storage. No publication or
+promotion is authorized by this command.
