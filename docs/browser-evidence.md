@@ -92,8 +92,10 @@ its viewport. Each ARIA snapshot and diagnostic record must match its
 receipt. Missing data, a failing page check or a changed file fails the
 command. Preserve failed captures separately.
 
-Review `auditDiagnosticFailures` even when verification succeeds. It counts
+The offline reader preserves `auditDiagnosticFailures` even when the
+evidence is internally consistent. Automatic qualification requires zero
 request failures, blocked requests and page errors during the scanner phase.
+If any occur, the job reports the count and receipt digest for investigation.
 For example, a scanner can resolve a relative CSS import against the page
 path when the browser loaded it relative to the stylesheet. Inspect both
 event logs before drawing an accessibility conclusion.

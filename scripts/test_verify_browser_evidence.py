@@ -291,13 +291,47 @@ class BrowserEvidenceTests(unittest.TestCase):
         capture["accessibilityAuditCounts"] = phase["counts"]
         path.write_bytes(encoded(data))
         capture["files"][filename] = sha(path.read_bytes())
-        self.assertEqual(self.check()["auditDiagnosticFailures"], 1)
+        report = self.check()
+        self.assertEqual(report["auditDiagnosticFailures"], 1)
+        self.assert_scanner_blocked(report["receiptSha256"])
         data["page"] = phase
         capture["diagnosticCounts"] = phase["counts"]
         path.write_bytes(encoded(data))
         capture["files"][filename] = sha(path.read_bytes())
         with self.assertRaises(ValueError):
             self.check()
+
+    def assert_scanner_blocked(self, receipt):
+        from qualify_browser_candidate import qualify
+
+        with (
+            patch("qualify_browser_candidate.capture", return_value=receipt),
+            self.assertRaisesRegex(ValueError, "scanner.*" + receipt) as caught,
+        ):
+            qualify(self.bundle, self.evidence, self.tree, "a" * 40)
+        self.assertNotIn("private", str(caught.exception))
+
+    def test_scanner_errors_stop_qualification_but_leave_the_receipt_readable(self):
+        capture = self.receipt["captures"][-1]
+        filename = next(name for name in capture["files"] if name.endswith(".events.json"))
+        path = self.evidence / filename
+        original = path.read_bytes()
+        for kind, detail, counter in (
+            ("page-error", "private page data", "pageErrors"),
+            ("blocked", "private origin", "blockedRequests"),
+            ("request-failed", "/private.js failed", "localRequestFailures"),
+        ):
+            with self.subTest(kind=kind):
+                data = json.loads(original)
+                phase = data["accessibilityAudit"]
+                phase["events"].append({"kind": kind, "detail": detail})
+                phase["counts"][counter] += 1
+                capture["accessibilityAuditCounts"] = phase["counts"]
+                path.write_bytes(encoded(data))
+                capture["files"][filename] = sha(path.read_bytes())
+                report = self.check()
+                self.assertEqual(report["auditDiagnosticFailures"], 1)
+                self.assert_scanner_blocked(report["receiptSha256"])
 
     def test_repinning_both_counts_does_not_hide_a_missing_event(self):
         capture = self.receipt["captures"][0]

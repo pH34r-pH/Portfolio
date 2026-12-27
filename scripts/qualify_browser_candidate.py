@@ -63,6 +63,11 @@ def qualify(bundle: Path, output: Path, tree: str, commit: str) -> dict:
     receipt = capture(bundle, output, tree)
     result = verify_browser_evidence(bundle, output, expected_tree=tree, expected_receipt=receipt)
     require(result["commit"] == commit, "verified source commit")
+    issues = result["auditDiagnosticFailures"]
+    if issues:
+        raise ValueError(
+            f"Accessibility scanner recorded {issues} diagnostic failures. Receipt SHA-256 {receipt}"
+        )
     return result
 
 
