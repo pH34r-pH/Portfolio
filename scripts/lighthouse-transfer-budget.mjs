@@ -120,6 +120,10 @@ export function validateFindingMatrix(findings, expectedProfiles, origin) {
     const key = `${profile} ${route}`;
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
+  validateRouteCounts(counts);
+}
+
+function validateRouteCounts(counts) {
   for (const profile of EXPECTED_PROFILES) {
     for (const route of EXPECTED_ROUTES) {
       const count = counts.get(`${profile} ${route}`) ?? 0;
