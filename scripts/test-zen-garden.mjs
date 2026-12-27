@@ -6,6 +6,24 @@ import {
 } from '../site/experimental/src/v2/zenSand.js';
 import { createSandRelief } from '../site/experimental/src/v2/zenRelief.js';
 import { gardenTools } from '../site/experimental/src/v2/zenTools.js';
+import { rakePower, sandLighting } from '../site/experimental/src/v2/zenLight.js';
+
+// Close-up fill only follows the editing tray, including with the oil lamp out.
+const after = (hz, daylight, editing, start = 0) => {
+  let power = start;
+  for (let k = 0; k < hz; k++) power = rakePower(power, 1 / hz, daylight, editing);
+  return power;
+};
+const night = after(30, 0, true);
+assert(night > .1 && Math.abs(night - after(144, 0, true)) < 1e-6);
+assert.equal(after(60, 0, false), 0);
+assert.equal(after(60, 1, true), 0);
+assert(after(60, 0, false, night) < .0001);
+for (const native of [false, true]) {
+  const source = sandLighting(native);
+  assert.match(source, /dot\(n,beam\)/);
+  assert.match(source, /max\(nearRock.*farRock/);
+}
 
 const saved = new Map();
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {

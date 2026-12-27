@@ -243,8 +243,10 @@ function peel(turn, h, strips, mark) {
     const fade = strip.depth * (1 - f * f);
     const cleft = exp(-t * t * 1.64) * fade;
     const edge = exp(-((t - 1.18) ** 2) * 2.5) * fade;
-    mark.width += 0.073 * edge - 0.093 * cleft;
-    mark.tone *= (1 - 0.92 * cleft) * (1 + 0.54 * edge);
+    // The mesh and its shadow already shelter the split. Keep the colour
+    // change for raw fibre independent of that shading, even on deep cuts.
+    mark.width += 0.044 * edge - 0.054 * cleft;
+    mark.tone *= (1 - 0.49 * cleft) * (1 + 0.25 * edge);
   }
 }
 
@@ -277,12 +279,10 @@ export function rind(long, fine, tone, patina, age) {
   const split = Math.max(long.crack, 0.64 * fine.crack);
   const worn = Math.min(1, age * (0.26 + 0.8 * long.fleck + 0.39 * fine.fleck + 0.3 * fine.lip));
   const face = worn * (1 - Math.sqrt(split));
-  const edge = long.lip * 0.25 + fine.lip * 0.17;
-  const light =
-    tone *
-    (0.64 + 0.44 * long.fleck + 0.2 * fine.fleck + edge) *
-    (1 - 0.84 * long.crack) *
-    (1 - 0.55 * fine.crack);
+  const edge = long.lip * 0.15 + fine.lip * 0.09;
+  // A crossing exposes the same cinnamon-coloured fibres once. Using the
+  // deepest split avoids multiplying two occlusion terms into the albedo.
+  const light = tone * (0.67 + 0.34 * long.fleck + 0.15 * fine.fleck + edge) * (1 - 0.52 * split);
   return [
     light * (1.21 - 0.25 * face) * (1 - 0.48 * patina),
     light * (0.63 + 0.45 * face + 0.09 * edge) * (1 - 0.16 * patina),
@@ -297,6 +297,7 @@ export function boleSection(p, radius, joints) {
   const local = joints.filter((j) => Math.abs(p.y - j.origin.y) < 5.5 * j.size);
   const strips = rents.filter((r) => Math.abs(h - r.mid) < r.half);
   const foot = exp(-(((h - 0.013) / 0.037) ** 2));
+  const damp = exp(-(((h - 0.074) / 0.068) ** 2));
   const drift = 0.076 * sin(h * 26) + 0.018 * sin(h * 83 + 1) + 0.165 * sin(h * 12.3);
   // Integrate a shorter repeat on the narrower upper stem. At the foot
   // the scan covers ~60 mm vertically, matching the broad buttresses.
@@ -315,11 +316,15 @@ export function boleSection(p, radius, joints) {
     const u = turn / (2 * Math.PI);
     const long = plate(u, h * 15.6 + 0.14 * sin(6 * a + 13 * h), 19);
     const fine = plate(u + 0.003 * sin(11 * a + h * 253), h * 41.3 + 0.19 * cos(3 * a), 33);
-    const fluting = 0.042 * sin(7 * turn + 13 * h) + 0.026 * cos(11 * turn - 7 * h);
-    const lamina = 0.039 * (long.fleck - 0.5) + 0.131 * long.lift + 0.067 * fine.lift;
+    const fluting = 0.034 * sin(7 * turn + 13 * h) + 0.022 * cos(11 * turn - 7 * h);
+    // Millimetre-scale plates over the broad flutes. Larger excursions
+    // at the same sample pitch turn a ragged edge into a serrated wall.
+    const lamina = 0.028 * (long.fleck - 0.5) + 0.054 * long.lift + 0.026 * fine.lift;
     const r =
-      radius * (mark.width + fluting + 0.011 * sin(a * 41 + h * 105)) + Math.min(radius, 0.02) * lamina;
-    const patina = foot * (0.54 + 0.27 * sin(4 * a + 82 * h) + 0.17 * cos(8 * a - h * 255));
+      radius * (mark.width + fluting + 0.006 * sin(a * 41 + h * 105)) + Math.min(radius, 0.02) * lamina;
+    // Patches follow plates up the damp lower trunk, with darker staining in the grooves.
+    const stain = Math.max(0, 0.64 - long.fleck + 0.45 * long.crack + 0.19 * fine.fleck);
+    const patina = Math.min(1, damp * stain + foot * (0.42 + 0.27 * sin(4 * a + 82 * h) + 0.17 * cos(8 * a - h * 255)));
     const weather = 0.52 + Math.min(0.48, radius * 28) + 0.14 * sin(3 * a + h * 40);
     const rgb = rind(long, fine, mark.tone * (1 + fluting), patina, weather);
     const warp = 0.016 * sin(4 * a + h * 41) + 0.004 * sin(9 * a - h * 123) - 0.092 * mark.warp;

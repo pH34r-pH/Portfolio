@@ -1,4 +1,5 @@
 import { weatherBark } from './redwoodBark.js';
+import { barkSlope } from './finishMips.js';
 import { createCanopyView, cropWood } from './canopyView.js';
 import { canopyMaterial, loadGroveVisibility } from './canopyLight.js';
 import { unit, yaw, tiers, pendantForks, stemSpan } from './domotoStudy.js';
@@ -205,7 +206,7 @@ async function wood(textures, rnd) {
   await yieldFrame();
   const trunks = bark.finish('Redwood | trunks, roots and boughs', {
     ...textures.bark,
-    normalScale: new THREE.Vector2(0.89, 0.89),
+    normalScale: new THREE.Vector2(barkSlope, barkSlope),
     roughness: 0.92,
   });
   return { trunks, layout: new Float32Array(data) };

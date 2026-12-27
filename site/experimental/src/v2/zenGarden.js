@@ -2,6 +2,7 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createSandField, onBed, TOOLS } from './zenSand.js';
 import { createSandRelief, seatStone } from './zenRelief.js';
 import { gardenTools } from './zenTools.js';
+import { rakePower } from './zenLight.js';
 
 function toolTray(choose, clear, undo, exit) {
   const tray = document.createElement('div');
@@ -89,7 +90,9 @@ export function createZenGarden({ garden, sandBed, rock1, rock2 }, exit) {
     const touching = aim(ray);
     if (field?.drawing) yaw = field.move(touching ? point : null);
   }
-  function update(dt) {
+  function update(dt, daylight) {
+    const light = sandBed.material.userData.rakeLight;
+    light.value = rakePower(light.value, dt, daylight, !tray.hidden);
     if (!garden.visible) return;
     prepare();
     sculpt();

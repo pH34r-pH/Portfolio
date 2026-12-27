@@ -222,6 +222,8 @@ async function inspectWeir(page,shot) {
   const rail = page.locator('#weir-control');
   await rail.press('Home');
   await page.waitForFunction(() => qa.desk.weirStone.position.x < -.42 && qa.weirSplash.intercepted>.95);
+  await page.waitForFunction(() => document.getElementById('weir-label').textContent === 'Position');
+  assert.equal(await page.locator('#pane-title').textContent(), 'River stone');
   await shot('weir');
   if(args.has('--finishes')) {
     await inspectMetal(page,shot);
@@ -230,6 +232,7 @@ async function inspectWeir(page,shot) {
       if(phone) await control.tap();
       else await control.click();
       await page.waitForFunction(i=>qa.weirSplash.body.index===i && qa.weirSplash.body.age>.8,index);
+      assert.equal(await page.locator('#pane-title').textContent(), await control.textContent());
       if(index) await shot(name);
     }
   }

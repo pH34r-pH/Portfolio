@@ -9,7 +9,7 @@ import sharp from 'sharp';
 import * as THREE from 'three';
 import { createZabutonMesh } from '../site/experimental/src/v2/zabuton.js';
 import {
-  BLOCKERS, REFLECTANCE, SUN_SAMPLES, blockerCorners, luminance, majorSunShadow, solarDirection, windowSun,
+  BLOCKERS, KOTATSU, REFLECTANCE, SUN_SAMPLES, blockerCorners, luminance, majorSunShadow, solarDirection, windowSun,
 } from '../site/experimental/src/v2/roomGeometrySpec.js';
 
 const n = 256,
@@ -65,7 +65,7 @@ function furniture() {
   }
   box(1.66, 1.258, -1.12, 0.3, 2.444, 1.12);
   for (const z of [-1.662, -0.578]) box(1.66, 0.025, z, 0.3, 0.05, 0.036);
-  box(0.72, 0.19, 1.12, 1.044, 0.38, 1.044);
+  box(KOTATSU.x, KOTATSU.height / 2, KOTATSU.z, KOTATSU.size, KOTATSU.height, KOTATSU.size);
   box(0.72, 0.066, 1.12, 1.19, 0.132, 1.19);
   box(-1.815, 1.34, 0.92, 0.028, 0.68, 0.54);
   box(-1.58, 0.696, 0.209, 0.22, 0.36, 0.24, 0.44 * PI);
@@ -302,7 +302,7 @@ function sunPatches() {
   const X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1];
   plane([0, 0.001, 0], X, Z, 3.66, 3.66, Y, rho('carpet'));
   plane([0, 0.421, -0.58], X, Z, 1.55, 0.82, Y, rho('slate'));
-  plane([0.72, 0.381, 1.12], X, Z, 1.044, 1.044, Y, rho('quilt'));
+  plane([KOTATSU.x, KOTATSU.height + .001, KOTATSU.z], X, Z, KOTATSU.size, KOTATSU.size, Y, rho('quilt'));
   plane([-1.829, 1.475, 0], Z, Y, 3.66, 2.95, X, rho('plaster'));
   plane([0, 1.475, 1.829], X, Y, 3.66, 2.95, [0, 0, -1], rho('plaster'));
   // East wall: walnut bookcase face, glass hall pane (no diffuse bounce).

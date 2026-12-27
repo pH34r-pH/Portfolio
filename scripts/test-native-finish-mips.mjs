@@ -1,7 +1,7 @@
 // node scripts/test-native-finish-mips.mjs [--gpu]
 // Validate uploaded mip texels against the same scans shaded at full resolution.
 import assert from 'node:assert/strict';
-import { finishPair } from '../site/experimental/src/v2/finishMips.js';
+import { barkSlope, finishPair } from '../site/experimental/src/v2/finishMips.js';
 import { createTextureLibrary } from '../site/experimental/src/v2/pbrTextures.js';
 
 function profileTests() {
@@ -166,7 +166,7 @@ async function gpu() {
   const browser=await launchBrowser();
   try{
     const page=await textureFixture(browser);
-    for(const [key,mobile,tilt,base] of [['slate',false,.026,.41],['slate',true,.026,.41],['bark',false,.89,.92]]){
+    for(const [key,mobile,tilt,base] of [['slate',false,.026,.41],['slate',true,.026,.41],['bark',false,barkSlope,.92]]){
       console.log(key,mobile?'mobile size':'desktop size');
       const rows=await page.evaluate(config=>window.testPair(config),{key,mobile});
       for(const angle of [0,25]) compare(rows,tilt,base,angle);

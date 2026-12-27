@@ -153,7 +153,12 @@ for (const x of [-0.26, 0.26]) {
 
 export const BOOKCASE = Object.freeze({ x: 1.66, z: -1.12, width: 1.12, height: 2.48, depth: 0.3, toe: 0.036 });
 export const STAND = Object.freeze({ x: -1.32, z: -0.78, yaw: STAND_YAW, top: [0.64, 0.044, 0.5], topY: 0.26, legHeight: 0.24 });
-export const KOTATSU = Object.freeze({ x: 0.72, z: 1.12, size: 1.044, height: 0.38 });
+// The sun blocker follows the top of the walnut, not the taller walk hull.
+// Its footprint includes the quilt. The heater sees only the solid slab.
+export const KOTATSU = Object.freeze({
+  x: 0.72, z: 1.12, size: 1.044, height: 0.373,
+  halfWidth: 0.34, thickness: 0.036, heaterY: 0.14,
+});
 
 export const BLOCKERS = Object.freeze([
   blocker('desk-top', [0, 0.396, -0.58], [1.55, 0.048, 0.82], { rho: 'slate', major: true, probe: true }),

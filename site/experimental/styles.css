@@ -1049,6 +1049,11 @@ body {
   :is(#gem-tray, #weir-tray) button {padding-inline:4px; min-height:39px}
 }
 #weir-tray button {min-height:44px}
+.glass-pane.is-mobile.is-weir {
+  width:min(400px,calc(100vw - 24px)); max-height:72px; padding:10px 14px 18px;
+}
+.glass-pane.is-mobile.is-weir .weir-badge { display:flex; }
+.glass-pane.is-weir :is(.sheet-handle,.pane-collapsible,.fabric-row,.etch-subtitle) { display:none; }
 @media(orientation:landscape) and (max-height:530px) {
   #weir-tray {display:flex;flex-direction:column;left:auto;right:max(12px,env(safe-area-inset-right));
     width:106px;bottom:48%;transform:translateY(50%)}
