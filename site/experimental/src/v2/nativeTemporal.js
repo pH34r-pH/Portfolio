@@ -1,34 +1,38 @@
 import { createMotion, shutterFraction } from './cameraTemporal.js';
+import { motionBuffers, motionPipeline, motionWGSL, surfaceMotion } from './nativeMotion.js';
 
 // The HDR image is still a pinhole view here. Lens motion, distortion,
 // adaptation and sensor noise are deliberately applied after reprojection.
 export function trackNativeExposure() {
   const motion=createMotion();
   let previous,mode,time,age=0,sky,ring,inspect;
+  function continuousLight(info,power) {
+    return inspect===info.inspect && Math.abs(sky-info.sky)<.08 &&
+      Math.abs(power-ring)<.4 && !info.backdrop && !(info.flash>.001);
+  }
   return {
     motion,retention:0,shutter:0,
     reset(){previous=null;age=0;this.shutter=0;this.retention=0;},
-    update(camera,light,info,feed) {
+    update(camera,light,info,feed,objects=false) {
       // Use the real time between exposures. The exposure meter clamps dt,
       // which would otherwise hide a long pause or a trip to inspection.
       const dt=(info.now-time)*.001;
       const samePoseSequence=motion.update(camera,light,dt);
       const power=info.ring?.intensity??0;
       const continuous=samePoseSequence && light===previous && mode===feed &&
-        inspect===info.inspect && Math.abs(sky-info.sky)<.08 && Math.abs(power-ring)<.4;
+        continuousLight(info,power);
       previous=light;
       time=info.now;
       mode=feed;
       inspect=info.inspect;
       sky=info.sky;
       ring=power;
-      // A settled camera has identical sample locations. Skip this pass
-      // entirely instead of softening static detail or smearing animation.
+      // A moving subject on a tripod should never blur the entire room.
       const moving=motion.speed>0 || motion.shifted;
-      const active=moving && continuous && !info.backdrop && !(info.flash>.001);
+      const active=(moving || objects) && continuous;
       age=active?Math.min(3,age+1):0;
       this.retention=age>0?Math.min(.62,1.-1./age):0;
-      this.shutter=active?shutterFraction(dt,feed===0):0;
+      this.shutter=active && moving?shutterFraction(dt,feed===0):0;
       return active;
     },
   };
@@ -45,7 +49,7 @@ export function temporalShader(samples) {
   return /* wgsl */ `
 struct History {
   previousClip:mat4x4f,
-  range:vec4f, // near, far, fraction retained, unused
+  range:vec4f, // near, far, retained camera and subject fractions
 }
 @group(0) @binding(0) var<uniform> camera:History;
 @group(0) @binding(1) var now:texture_2d<f32>;
@@ -101,19 +105,23 @@ fn integrate(pixel:vec2i,c:vec3f,h:vec3f,weight:f32)->vec3f {
   let weight=camera.range.z*(1.-smoothstep(.32,1.,error));
   return vec4f(integrate(pixel,sample.rgb,history.rgb,weight),metres);
 }
+const sampleOffset=vec2f(${samples>1?'-.125,-.375':'0.'});
+${motionWGSL}
 `;
 }
 
-function historyTargets(device,pipeline) {
+function historyTargets(device,pipeline,replay) {
+  const buffers=motionBuffers(device,replay);
   const usage=GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING;
   const sampler=device.createSampler({minFilter:'linear',magFilter:'linear'});
   const uniform=device.createBuffer({size:80,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const words=new Float32Array(20);
-  let input,depth,images=[],views,groups,write=0;
+  let input,depth,images=[],views,groups,inputs,write=0;
   function release() {
+    buffers.release();
     for(const texture of images) texture.destroy();
     images=[];
-    input=depth=groups=views=null;
+    input=depth=groups=inputs=views=null;
   }
   function fit(light,z) {
     if(light===input && z===depth) return;
@@ -124,20 +132,23 @@ function historyTargets(device,pipeline) {
     images=[0,1].map(()=>device.createTexture({format:'rgba16float',size,usage}));
     views=images.map(t=>t.createView());
     const base=[{buffer:uniform},light.createView(),z.createView()];
-    groups=views.map(previous=>device.createBindGroup({
-      layout:pipeline.getBindGroupLayout(0),
+    const bind=program=>views.map(previous=>device.createBindGroup({
+      layout:program.getBindGroupLayout(0),
       entries:[...base,previous,sampler].map((resource,binding)=>({binding,resource})),
     }));
+    groups=bind(pipeline);
+    inputs=bind(replay);
   }
-  function render(encoder,camera,light,z,tracker) {
+  function render(encoder,camera,light,z,tracker,subjects) {
     fit(light,z);
     tracker.motion.transform.toArray(words);
-    words.set([camera.near,camera.far,tracker.retention],16);
+    words.set([camera.near,camera.far,tracker.shutter?tracker.retention:0,tracker.retention],16);
     device.queue.writeBuffer(uniform,0,words);
     const pass=encoder.beginRenderPass({colorAttachments:[{view:views[write],loadOp:'clear',storeOp:'store'}]});
     pass.setPipeline(pipeline);
     pass.setBindGroup(0,groups[1-write]);
     pass.draw(3);
+    buffers.draw(pass,inputs[1-write],subjects);
     pass.end();
     const image=images[write];
     write=1-write;
@@ -148,32 +159,41 @@ function historyTargets(device,pipeline) {
 
 export async function nativeTemporal(device,samples,{plan,feed}) {
   const module=device.createShaderModule({code:temporalShader(samples),label:'Room reprojection'});
-  const pipeline=await device.createRenderPipelineAsync({layout:'auto',
+  const [pipeline,replay]=await Promise.all([device.createRenderPipelineAsync({layout:'auto',
     vertex:{module,entryPoint:'cover'},
-    fragment:{module,entryPoint:'recover',targets:[{format:'rgba16float'}]}});
+    fragment:{module,entryPoint:'recover',targets:[{format:'rgba16float'}]}}),motionPipeline(device,module)]);
   const maxPixels=temporalBudget(plan.mobile,navigator.deviceMemory);
   const enabled=new URLSearchParams(location.search).get('temporal')!=='0';
-  const history=historyTargets(device,pipeline);
+  const history=historyTargets(device,pipeline,replay);
+  const surfaces=surfaceMotion();
   const tracker=trackNativeExposure();
-  function release() {
-    history.release();
+  let draws=0;
+  function reset() {
+    draws=0;
     tracker.reset();
   }
+  function release() {
+    history.release();
+    reset();
+  }
   return {
-    release,
-    reset(){tracker.reset();},
-    get active(){return tracker.shutter>0;},
+    release,reset,
+    get active(){return tracker.shutter>0 || draws>0;},
     get shutter(){return tracker.shutter;},
     get transform(){return tracker.motion.transform;},
     get speed(){return tracker.motion.speed;},
-    resolve(encoder,camera,info,light,depth) {
-      const active=tracker.update(camera,light,info,feed.mode);
+    get draws(){return draws;},
+    resolve(encoder,camera,info,light,depth,subjects=[]) {
       if(!enabled || feed.mode===2 || light.width*light.height>maxPixels) {
         release();
         return light;
       }
-      if(!active) return light;
-      return history.render(encoder,camera,light,depth,tracker);
+      const moving=surfaces.update(camera,subjects);
+      const active=tracker.update(camera,light,info,feed.mode,moving);
+      const image=active?history.render(encoder,camera,light,depth,tracker,subjects):light;
+      draws=active?subjects.length:0;
+      surfaces.save(subjects);
+      return image;
     },
   };
 }

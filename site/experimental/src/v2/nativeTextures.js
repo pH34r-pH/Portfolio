@@ -1,37 +1,49 @@
 import * as THREE from 'three';
+import { finishFilter, finishPair, slopeGain } from './finishMips.js';
 
 // External images are assets only. All scene colour and depth stay on-device.
+const triangle = `
+@vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4f{
+  return vec4f(vec2f(f32(i&2u),f32((i<<1u)&2u))*2.-1.,0.,1.);
+}`;
+
 const downsample = `
 @group(0) @binding(0) var src:texture_2d<f32>;
 @group(0) @binding(1) var linear:sampler;
-@vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4f{
-  return vec4f(vec2f(f32(i&2u),f32((i<<1u)&2u))*2.-1.,0.,1.);
-}
 @fragment fn fs(@builtin(position) p:vec4f)->@location(0) vec4f{
   let size=vec2f(max(textureDimensions(src)/2u,vec2u(1)));
   return textureSampleLevel(src,linear,p.xy/size,0.);
 }`;
 
 function mipGenerator(device) {
-  const module=device.createShaderModule({code:downsample});
   const sampler=device.createSampler({minFilter:'linear',magFilter:'linear'});
   const pipelines=new Map();
-  return texture=>{
-    const format=texture.format;
-    if(!pipelines.has(format)) pipelines.set(format,device.createRenderPipeline({
-      layout:'auto',vertex:{module,entryPoint:'vs'},fragment:{module,entryPoint:'fs',targets:[{format}]},
-    }));
-    const pipeline=pipelines.get(format),encoder=device.createCommandEncoder();
-    let src=texture.createView({baseMipLevel:0,mipLevelCount:1});
-    for(let i=1;i<texture.mipLevelCount;i++){
-      const view=texture.createView({baseMipLevel:i,mipLevelCount:1});
-      const pass=encoder.beginRenderPass({colorAttachments:[{view,loadOp:'clear',storeOp:'store'}]});
+  function program(textures,profile) {
+    const key=profile || textures[0].format;
+    if(!pipelines.has(key)) {
+      const module=device.createShaderModule({code:triangle+(profile?finishFilter:downsample)});
+      const targets=textures.map(({format})=>({format}));
+      const constants=profile?{slopeGain:slopeGain[profile]}:{};
+      pipelines.set(key,device.createRenderPipeline({
+        layout:'auto',vertex:{module,entryPoint:'vs'},fragment:{module,entryPoint:'fs',targets,constants},
+      }));
+    }
+    return pipelines.get(key);
+  }
+  return (textures,profile)=>{
+    const pipeline=program(textures,profile),encoder=device.createCommandEncoder();
+    const level=i=>textures.map(t=>t.createView({baseMipLevel:i,mipLevelCount:1}));
+    let src=level(0);
+    for(let i=1;i<textures[0].mipLevelCount;i++){
+      const dest=level(i);
+      const colorAttachments=dest.map(view=>({view,loadOp:'clear',storeOp:'store'}));
+      const pass=encoder.beginRenderPass({colorAttachments});
       pass.setPipeline(pipeline);
-      pass.setBindGroup(0,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
-        entries:[{binding:0,resource:src},{binding:1,resource:sampler}]}));
+      const entries=[{binding:0,resource:src[0]},{binding:1,resource:src[1]??sampler}];
+      pass.setBindGroup(0,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries}));
       pass.draw(3);
       pass.end();
-      src=view;
+      src=dest;
     }
     device.queue.submit([encoder.finish()]);
   };
@@ -83,10 +95,11 @@ export function nativeTextures(device,layout) {
       cache.delete(tex);
       tex.removeEventListener('dispose',dispose);
     }
+    entry.dispose=dispose;
     tex.addEventListener('dispose',dispose);
     return entry;
   }
-  function view(tex) {
+  function view(tex,paired=false) {
     const img=tex?.image;
     if(!img?.width || !img.height || tex.isRenderTargetTexture || tex.isFramebufferTexture) return fallback;
     const slot=cache.get(tex) ?? record(tex);
@@ -100,15 +113,27 @@ export function nativeTextures(device,layout) {
       slot.view=slot.texture.createView();
     }
     upload(device,slot.texture,tex);
-    if(mipLevelCount>1) gen(slot.texture);
+    slot.filtered=null;
+    if(mipLevelCount>1 && !paired) gen([slot.texture]);
     slot.version=tex.version;
     slot.image=img;
     return slot.view;
   }
+  function views(maps,slots=[],count=maps.length) {
+    const profile=finishPair(maps[1],maps[2]);
+    for(let i=0;i<count;i++) slots.push(view(maps[i],profile && (i===1 || i===2)));
+    if(profile) {
+      const normal=cache.get(maps[1]),rough=cache.get(maps[2]);
+      if(!normal.filtered || normal.filtered!==rough.filtered){
+        gen([normal.texture,rough.texture],profile);
+        normal.filtered=rough.filtered={};
+      }
+    }
+    return slots;
+  }
   function bindMaps(material,maps){
     const old=groups.get(material);
-    const slots=[clamp,repeat];
-    for(let i=0;i<7;i++) slots.push(view(maps[i]));
+    const slots=views(maps,[clamp,repeat],7);
     if(old && slots.every((s,i)=>old.slots[i]===s)) return old.group;
     const entries=slots.map((resource,binding)=>({resource,binding}));
     const group=device.createBindGroup({layout,entries});
@@ -116,5 +141,7 @@ export function nativeTextures(device,layout) {
     return group;
   }
   bindMaps.view=view;
+  bindMaps.views=views;
+  bindMaps.release=maps=>{for(const tex of maps) cache.get(tex)?.dispose();};
   return bindMaps;
 }

@@ -1,7 +1,7 @@
 // The stem and primary boughs have one cut surface. Lay out the openings
 // in developed cylindrical coordinates before drawing any of the bark.
 import * as THREE from 'three';
-import { unit, leader, tiers, boleSection, plate, rind } from './domotoStudy.js';
+import { unit, leader, tiers, boleSection, plate, rind, stemSpan } from './domotoStudy.js';
 
 const { sin, cos, exp, PI, max, min } = Math;
 const TAU = PI * 2,
@@ -255,12 +255,35 @@ function layout(get) {
   return joints;
 }
 
+// At the foot equally spaced angles can span very different lengths of
+// bark. Develop each cross section by distance around its fluted surface,
+// then ease back to the growth chart below the first lifted plate.
+function rootChart(section, height) {
+  if (height >= 0.45) return (i) => section(i * step);
+  const ring = Array.from({ length: sides }, (_, i) => section(i * step));
+  const arc = [0];
+  for (let i = 0; i < sides; i++) {
+    const a = ring[i],
+      b = ring[wrap(i + 1)];
+    arc.push(arc[i] + Math.hypot(b.x - a.x, b.z - a.z));
+  }
+  const blend = 0.88 * (1 - THREE.MathUtils.smoothstep(height, 0.381, 0.45));
+  // Preserve the mean fibre direction instead of pinning the seam. A
+  // steep ridge passing the seam must not twist the entire ring.
+  const scale = stemSpan / arc[sides];
+  const offset = ring.reduce((sum, p, i) => sum + p.uv[0] - scale * arc[i], 0) / sides;
+  for (const [i, p] of ring.entries()) {
+    p.uv[0] = THREE.MathUtils.lerp(p.uv[0], offset + scale * arc[i], blend);
+  }
+  return (i) => ring[i];
+}
+
 function trunkRow(bark, grid, j, section, holes) {
   const row = new Int32Array(sides).fill(-1);
   grid.push(row);
   for (let i = 0; i < sides; i++) {
     if (holes.some((b) => Math.abs(b.j - j) < b.h && min(wrap(i - b.i), wrap(b.i - i)) < b.w)) continue;
-    const p = section(i * step);
+    const p = section(i);
     row[i] = bark.point(p.x, p.y, p.z, p.rgb, ...p.uv);
   }
   if (j === 0) return;
@@ -309,8 +332,8 @@ function liftedBark(bark, grid) {
           p.y,
           p.z,
           [value, value * (0.73 + t * 0.31), value * (0.5 + t * 0.54)],
-          base[0] + reach / sides,
-          base[1] + m * heightStep * 4.4
+          base[0] + reach * stemSpan / sides,
+          base[1] + m * heightStep * 7.25
         );
       });
       bridge(bark, prev, strip);
@@ -329,7 +352,7 @@ export async function buildLeader(bark, pause) {
       bark,
       grid,
       j,
-      boleSection(origin, radius, joints),
+      rootChart(boleSection(origin, radius, joints), origin.y),
       joints.filter((b) => Math.abs(b.j - j) <= b.h)
     );
     if (j % 30 === 0) await pause();

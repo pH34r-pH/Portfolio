@@ -3,12 +3,14 @@ import { rootWGSL } from './domotoRoots.js';
 import { GRID_SAMPLES } from './fieldTiles.js';
 import { yaw } from './domotoStudy.js';
 import { WINDOW } from './roomGeometrySpec.js';
+import { mappedNormalWGSL, filteredRoughnessWGSL } from './surfaceNormals.js';
 
 export const inspectionFrame = /* wgsl */ `
 struct Frame {
   clip:mat4x4f, sunMap:mat4x4f, lampMap:mat4x4f,
   eye:vec4f, sun:vec4f, lamp:vec4f, axis:vec4f,
   weather:vec4f, raster:vec4f, air:vec4f,
+  barkUv:vec4f, barkFinish:vec4f,
 }
 // Let side views retain grit along the rim. The shared cut still
 // excludes the far corners, where the coarser bed takes over.
@@ -35,6 +37,10 @@ struct Grain { place:vec4f, look:vec4f }
 @group(2) @binding(5) var<storage, read> grains:array<Grain>;
 @group(2) @binding(6) var<storage, read> pages:array<u32>;
 @group(2) @binding(7) var bark:texture_2d<f32>;
+@group(2) @binding(8) var barkNormal:texture_2d<f32>;
+@group(2) @binding(9) var barkRoughness:texture_2d<f32>;
+${mappedNormalWGSL}
+${filteredRoughnessWGSL}
 
 fn hash(p:vec2f)->f32 {
   let a=fract(p.xyx*vec3f(.1031,.103,.0973));
@@ -77,7 +83,23 @@ fn aperture(p:vec3f,d:vec3f)->f32 {
 fn shadow(map:texture_depth_2d,m:mat4x4f,p:vec3f)->f32 {
   let c=m*vec4f(p,1.);
   let pos=c.xyz/c.w;
-  return textureSampleCompareLevel(map,compare,pos.xy*vec2f(.5,-.5)+.5,pos.z);
+  let uv=pos.xy*vec2f(.5,-.5)+.5;
+  if(kind!=6u){return textureSampleCompareLevel(map,compare,uv,pos.z);}
+  // The ceramic rim magnifies each shadow texel across several pixels.
+  // A separable tent follows the sub-texel position in four bilinear
+  // comparisons. Leave individual needles and tiny soil flecks alone.
+  let size=vec2f(textureDimensions(map));
+  let grid=uv*size-.5;
+  let f=fract(grid);
+  let center=floor(grid)+.5;
+  let lo=(center-(1.-f)/(3.-2.*f))/size;
+  let hi=(center+1.+f/(1.+2.*f))/size;
+  let w=.25+.5*f;
+  let a=textureSampleCompareLevel(map,compare,lo,pos.z);
+  let b=textureSampleCompareLevel(map,compare,vec2f(hi.x,lo.y),pos.z);
+  let c0=textureSampleCompareLevel(map,compare,vec2f(lo.x,hi.y),pos.z);
+  let d=textureSampleCompareLevel(map,compare,hi,pos.z);
+  return mix(mix(a,b,w.x),mix(c0,d,w.x),w.y);
 }
 fn response(s:Skin,v:vec3f,l:vec3f)->vec3f {
   let cosine=dot(s.normal,l);
@@ -183,16 +205,13 @@ fn material(a:Leaf,n:vec3f)->Skin {
     return Skin(col*value,bump(n,p,relief*.00021),.74+.16*clay.r,0.);
   }
   if(kind==5u){
-    let uv=vec2f(p.x*.67-p.z*.74,p.y);
-    let fissure=textureSample(fines,linearSampler,uv*vec2f(14.,3.7));
-    let plate=textureSample(fines,linearSampler,uv*vec2f(45.,22.)+.026*fissure.rb);
-    let st=(p-vec3f(-1.32,.366,-.78))*vec3f(36.,21.,36.);
-    let w=n*n;
-    let rind=w.x*textureSample(bark,linearSampler,st.zy).rgb+w.y*textureSample(bark,linearSampler,st.xz).rgb
-          +w.z*textureSample(bark,linearSampler,st.xy).rgb;
-    let h=.00016*fissure.r+.000056*plate.r+.0017*rind.r;
-    let tone=.52+fissure.r*.56+.34*plate.g+.18*plate.b;
-    return Skin(col*tone*rind,bump(n,p,h),.81,0.);
+    let uv=a.uv*frame.barkUv.xy+frame.barkUv.zw;
+    let albedo=textureSample(bark,linearSampler,uv).rgb;
+    let normal=textureSample(barkNormal,linearSampler,uv).xyz*2.-1.;
+    let tangent=vec3f(normal.xy*frame.barkFinish.xy,max(normal.z,.25));
+    let grain=mappedNormal(n,p,uv,tangent);
+    let width=textureSample(barkRoughness,linearSampler,uv).g*frame.barkFinish.z;
+    return Skin(col*albedo*frame.barkFinish.w,grain,filteredRoughness(grain,width),0.);
   }
   let st=vec2f(.67*p.x-.74*p.z,p.y+.41*p.x+.37*p.z);
   let kiln=textureSample(fines,linearSampler,st*vec2f(26.,48.));

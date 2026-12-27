@@ -50,11 +50,15 @@ function movement() {
   history.reset();
   assert.equal(history.shutter,0);
   assert(!frame(.003,0),'explicit reset');
+  info.now+=16;
+  assert(history.update(camera,light,info,0,true),'a sliding drawer on a tripod');
+  assert.equal(history.shutter,0,'no camera blur on subject motion');
+  assert(!frame(0,0),'stop replay when the room settles');
 }
 
 // Optional on GPU hosts. A 16px scene with a single contrast edge separates
 // real reprojection from a no-op, unconditional blur, or stale history.
-async function gpuSamples(samples) {
+async function setupTarget(samples) {
   const {nativeCamera}=await import('/experimental/src/v2/nativeCamera.js');
   const T=await import('three');
   const adapter=await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
@@ -62,9 +66,9 @@ async function gpuSamples(samples) {
   const options={plan:{mobile:false},feed:{mode:1},post:{temporal:{},uniforms:{}}};
   const resolve=await nativeCamera(device,'bgra8unorm',options,samples);
   const history=options.post.temporal.native;
-  const camera=new T.PerspectiveCamera(55,1,.05,500);
+  const camera=new T.PerspectiveCamera(90,1,.05,500);
   const size=[16,16],bind=GPUTextureUsage.TEXTURE_BINDING;
-  const light=device.createTexture({size,format:'rgba8unorm',usage:bind|GPUTextureUsage.COPY_DST});
+  const light=device.createTexture({size,format:'rgba16float',usage:bind|GPUTextureUsage.COPY_DST});
   const depth=device.createTexture({size,format:'depth32float',sampleCount:samples,usage:bind|GPUTextureUsage.RENDER_ATTACHMENT});
   const data=device.createBuffer({size:16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
   const cpu=device.createBuffer({size:16,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
@@ -74,18 +78,25 @@ async function gpuSamples(samples) {
     @compute @workgroup_size(1) fn readCentre(){value=textureLoad(image,vec2i(8),0);}`});
   const pipe=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'readCentre'}});
   const info={now:0,sky:1};
-  async function frame(red,alpha=255,z=.95) {
-    const bytes=new Uint8Array(16*16*4).fill(255);
-    for(let i=0;i<bytes.length;i+=4) bytes[i]=red;
-    bytes.set([51,255,255,255,red,255,255,alpha,204,255,255,255],(16*8+7)*4);
-    device.queue.writeTexture({texture:light},bytes,{bytesPerRow:64},size);
-    camera.rotation.y+=.0002;
+  async function frame(red,alpha=255,z=.95,subjects=[]) {
+    const pixels=new Float32Array(16*16*4).fill(1);
+    for(let i=0;i<pixels.length;i+=4){
+      pixels[i]=subjects.length && i%64<32 ? .4 : red/255;
+      pixels[i+3]=subjects.length?-1:1;
+    }
+    if(!subjects.length) {
+      pixels[(16*8+7)*4]=.2;
+      camera.rotation.y+=.0002;
+    }
+    pixels.set([red/255,1,1,alpha/255,.8],(16*8+8)*4);
+    const bytes=Uint16Array.from(pixels,T.DataUtils.toHalfFloat);
+    device.queue.writeTexture({texture:light},bytes,{bytesPerRow:128},size);
     camera.updateMatrixWorld();
     info.now+=16;
     const encoder=device.createCommandEncoder();
     encoder.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),
       depthLoadOp:'clear',depthStoreOp:'store',depthClearValue:z}}).end();
-    const out=history.resolve(encoder,camera,info,light,depth);
+    const out=history.resolve(encoder,camera,info,light,depth,subjects);
     const group=device.createBindGroup({layout:pipe.getBindGroupLayout(0),entries:[
       {binding:0,resource:out.createView()},{binding:1,resource:{buffer:data}}]});
     const pass=encoder.beginComputePass();
@@ -100,10 +111,38 @@ async function gpuSamples(samples) {
     cpu.unmap();
     return value;
   }
+  window.exposureFixture={frame,info,camera,device,T,history,resolve};
+}
+
+async function gpuSamples() {
+  const {frame,info,camera,device,T,history,resolve}=window.exposureFixture;
+  delete window.exposureFixture;
   const values=[await frame(102),await frame(102),await frame(128),await frame(102,0),
     await frame(128),await frame(102,255,.89)];
   info.flash=1;
   values.push(await frame(128,255,.89));
+  info.flash=0;
+  camera.rotation.y=0;
+  // One pixel to the right per exposure. History directly under the
+  // centre is 0.5. The actual corresponding material point was 0.4.
+  const obj=new T.Mesh(new T.PlaneGeometry(2,2).toNonIndexed());
+  obj.position.z=-1;
+  const vertex=device.createBuffer({size:6*80,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});
+  const item={mesh:{vertex},start:0,count:6,instances:1};
+  const source=obj.geometry.attributes.position;
+  async function advance(drawer,z=.950095,alpha=-255) {
+    if(drawer) obj.position.x+=.125;
+    else obj.geometry.translate(.125,0,0);
+    obj.updateMatrixWorld();
+    const words=new Float32Array(6*20);
+    for(let i=0;i<6;i++) words.set(source.array.subarray(i*3,i*3+3),i*20);
+    device.queue.writeBuffer(vertex,0,words);
+    return frame(128,alpha,z,[{drawer,item,obj}]);
+  }
+  history.reset();
+  for(const drawer of [1,1,1,2,0,0,0]) values.push(await advance(drawer));
+  obj.material.ink={uPrinted:{value:true},uHandPrint:{value:{version:1}}};
+  values.push(await advance(0),await advance(0,.94),await advance(0),await advance(0,undefined,-100));
   resolve.release();
   device.destroy();
   return values;
@@ -199,8 +238,9 @@ async function gpu() {
     await page.goto('https://test.invalid/index.html');
     checkLens(await page.evaluate(lensProfiles));
     for (const samples of [1,4]) {
-      const actual=await page.evaluate(gpuSamples,samples);
-      const expected=[.4,.4,.45,.4,.5,.4,.5];
+      await page.evaluate(setupTarget,samples);
+      const actual=await page.evaluate(gpuSamples);
+      const expected=[.4,.4,.45,.4,.5,.4,.5, .5,.5,.453,.5,.5,.5,.453, .5,.5,.5,.5];
       assert(actual.every((v,i)=>Math.abs(v-expected[i])<.006),samples+'x coverage: '+actual);
       console.log(samples+'x WebGPU',actual.map(n=>n.toFixed(3)).join(' '));
     }

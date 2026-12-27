@@ -21,6 +21,17 @@ const elbow = vec(-1.625, 0.871, -0.022);
 const wrist = offset(light, axis, 0.156);
 const pivot = elbow.clone().sub(shoulder).cross(wrist.clone().sub(shoulder)).normalize();
 
+// Fit the aged NVIDIA table lamp's metallic pixels (see sanctuary-materials.md)
+// to our turned fittings. Keep the architect lamp's own anisotropy and UVs.
+function lampBrass() {
+  const brass = brushedFinish('brass');
+  brass.color.setHex(0xffe79f);
+  brass.roughness = .272;
+  brass.metalness = 1;
+  brass.userData.turningOxide = .66;
+  return brass;
+}
+
 function finishes({ wood }) {
   return {
     walnut: new THREE.MeshPhysicalMaterial({
@@ -44,7 +55,7 @@ function finishes({ wood }) {
       clearcoatRoughness: 0.205,
       clearcoatRoughnessMap: coating,
     }),
-    brass: brushedFinish('brass'),
+    brass: lampBrass(),
     rubber: grip(),
     diffuser: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
   };

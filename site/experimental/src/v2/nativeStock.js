@@ -1,9 +1,10 @@
 import { stockSharedWGSL } from './stockSurface.js';
+import { coverWGSL } from './bookCover.js';
 
 // Match bookshelf.js. The atlas alpha records foil coverage only on a
 // printed spine or jacket. Bare boards and paper reuse the coordinates
 // but must never reflect the neighbouring title.
-export const stockWGSL = stockSharedWGSL + /* wgsl */ `
+export const stockWGSL = stockSharedWGSL + coverWGSL + /* wgsl */ `
 struct Stock {
   color:vec3f, normal:vec3f, rough:f32, metal:f32,
 }
@@ -20,7 +21,7 @@ fn printStock(v:Varying,atlas:vec4f,n:vec3f)->Stock {
   let cloth=step(2.,v.trim.z);
   let soft=1.-step(1.,v.trim.z);
   let panel=select(pt.xy+pt.z*vec2f(.41,-.63),pt.zy,kind>4.5);
-  let p=select(panel,pt.xy,kind<.5)+v.trim.w;
+  let p=select(panel,pt.xy,kind<.5)+floor(v.trim.w);
   let fibre=stockTooth(p*3.7);
   let fleck=stockTooth(p*.81);
   var pigment=vec3f(1.);
@@ -58,15 +59,26 @@ fn printStock(v:Varying,atlas:vec4f,n:vec3f)->Stock {
     pigment*=.72+.25*thread;
     relief=.024*thread;
   }
+  var boardNormal=n;
   if(kind<1.5 || kind>4.5){
     // Cloth compresses under a die. A raised seal on laminate catches
     // highlights on the opposite edge. Both use the registered foil mask.
     let weave=stockWeave(p)*cloth;
     foil*=1.-.34*smoothstep(.52,.97,-weave);
-    pigment*=1.+(.12*fibre+.11*weave)*(1.-.72*foil);
+    var scanWeight=0.;
+    if(soft<.5 && textureDimensions(tex5).x>1u){
+      let uv=editionUV(pt,v.trim,kind);
+      let board=textureSample(tex5,clampSampler,uv);
+      scanWeight=mix(.82,1.,cloth)*(1.-foil);
+      pigment*=1.+scanWeight*(board.b*(255./128.)-1.);
+      varnish+=scanWeight*(board.a-150./255.);
+      let slope=(board.rg*(255./128.)-1.)*scanWeight;
+      boardNormal=mappedNormal(n,v.world,uv,vec3f(slope,1.));
+    }
+    pigment*=1.+(.12*fibre*(1.-.65*scanWeight)+.11*weave)*(1.-.72*foil);
     relief+=(.014*weave+(.003+.008*cloth)*fibre)*(1.-.74*foil)+mix(.094,-.062,cloth)*foil;
     varnish=mix(varnish,.215+.064*cloth+.028*weave,foil);
   }
-  return Stock(pigment,stockNormal(n,v.world,relief),varnish,.94*foil);
+  return Stock(pigment,stockNormal(boardNormal,v.world,relief),varnish,.94*foil);
 }
 `;

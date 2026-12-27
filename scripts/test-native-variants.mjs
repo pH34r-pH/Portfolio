@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { opaqueVariant, variantPipelines, variantWGSL } from '../site/experimental/src/v2/nativeVariants.js';
+import { opaqueVariant, variantPipelines, variantWGSL, ORM, TEA_CONTACT, FINISH_MASK } from '../site/experimental/src/v2/nativeVariants.js';
 
 const source = name => readFileSync(new URL(`../site/experimental/src/v2/${name}.js`, import.meta.url), 'utf8');
 
@@ -26,6 +26,8 @@ const shaderBody = (file, name) => {
   assert.ok(start >= 0, name + ' entry is missing');
   return code.slice(start, code.indexOf('\n}', start));
 };
+const finish = shaderBody('nativeFinish', 'solidFinish');
+assert.match(finish, /loop_pile\([^;]+;\s*n\s*=\s*wool\.normal;/, 'Retain the filtered carpet normal for lighting');
 const capture = shaderBody('nativeGlazing', 'mirrorCapture');
 assert.match(capture, /solidFinish\(/, 'Reflected materials must use the room finish');
 assert.match(shaderBody('nativeOptics', 'optics_ring'), /ringHit\(/);
@@ -35,7 +37,9 @@ assert.match(emitter, /frame\.ring\.xyz/);
 assert.match(emitter, /frame\.studio\.xyz/);
 assert.doesNotMatch(emitter, /frame\.(?:eye|view|vp)\b/, 'The emitter must not follow a reflected camera');
 
-const flags = 1 + 2 + 4 + 131072 + (1 << 20) + (1 << 21);
+const flags = 1 + 2 + 4 + 131072 + (1 << 20) + (1 << 21) + ORM + TEA_CONTACT;
+assert.equal(Math.fround(flags), flags, 'The generic material buffer must preserve low bits');
+assert.ok(variantWGSL.includes(`VARIANT&${FINISH_MASK}u`));
 const describe = (kind = 0, stone = 0) => ({ kind, params: [flags], stone });
 const material = (options, userData = {}) => Object.assign(new THREE.MeshStandardMaterial(options), { userData });
 const plain = opaqueVariant(describe(), material());
@@ -60,10 +64,10 @@ const words = new Set([
 ]);
 assert.equal(words.size, 7, 'every finish selects a distinct variant');
 for (const bits of words) {
-  assert.equal(bits & 0x3fffff, flags, 'flags survive in the low bits');
+  assert.equal(bits & FINISH_MASK, flags, 'flags survive in the low bits');
   assert.ok(bits > 0 && bits < 0xffffffff, 'never mistaken for the generic word');
-  const feature = bits >> 22;
-  if (feature) assert.ok(variantWGSL.includes(`${bits & ~0x3fffff}u)`), 'the shader tests the same bit');
+  const feature = bits & ~FINISH_MASK;
+  if (feature) assert.ok(variantWGSL.includes(`${feature}u)`), 'the shader tests the same bit');
 }
 
 // The generic pipeline covers a variant until it compiles, and for good

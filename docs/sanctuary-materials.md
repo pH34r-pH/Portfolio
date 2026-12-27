@@ -49,6 +49,22 @@ Parcels emerge across the burning disc and exchange heat and momentum with their
 
 This is a particle-in-cell approximation with a prescribed curl field. It does not solve pressure throughout the room. The active pool is capped at 8,192 parcels. The simulation allocates its transfer grid on first use and updates only occupied nodes.
 
+## NVIDIA SimReady sources
+
+These three [NVIDIA SimReady assets](https://huggingface.co/datasets/nvidia/simready-assets) use [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The in-room credits link each source. The site serves only local files. The sources below use revision `c87614185fef57102b9c9dc1d44b5fa7a2a5d844`.
+
+- [Hardcover C01](https://huggingface.co/datasets/nvidia/simready-assets/tree/c87614185fef57102b9c9dc1d44b5fa7a2a5d844/decor_book_taiwanese_c01/simready_usd/Textures). Run `node scripts/prepare-simready-binding.mjs <Textures directory>` with the original albedo, normal and roughness maps. The bake replaces the source title with an unprinted patch and packs the worn spine and boards into a shared 512 px atlas. The library still supplies its own paper, titles and foil.
+- [Taiwanese ceramic teapot](https://huggingface.co/datasets/nvidia/simready-assets/tree/c87614185fef57102b9c9dc1d44b5fa7a2a5d844/dishware_teaPot_taiwaneseCeramic_a01/simready_usd). Run `uv run scripts/bake-sanctuary-teapot.py` to verify the source files, simplify each USD part and repack geometry and textures. The model keeps the original physical scale. Ambient occlusion, roughness and metalness occupy the red, green and blue channels of one map. The 33.4 mm foot radius controls the loss of indirect light where the porcelain meets the walnut.
+- [Vintage lamp](https://huggingface.co/datasets/nvidia/simready-assets/tree/c87614185fef57102b9c9dc1d44b5fa7a2a5d844/lighting_tableLamp_old_a01/simready_usd/Textures). The architect lamp keeps its geometry, light distribution and shared turning map. Its brass uses the vintage lamp as a colour and finish reference. For the opaque atlas, sample pixels with occlusion and metalness above 200/255 and red at least 20 levels above blue. The two dominant brass groups average roughly 244/217/149 and 254/226/155 in sRGB, with roughness 0.24 and 0.20. The fitted colour, roughness and oxide strength apply only to the lamp hardware.
+
+Use `node scripts/qa-sanctuary-room-gpu.mjs --default --furnishings` to frame the three finishes in Walk. Add `--phone` for portrait emulation or `--fallback` for WebGL. Check that the ceramic foot meets the slab, night and day differ, and the book texture has loaded in the visible rows.
+
+## Surface detail at a distance
+
+WebGPU builds the slate and redwood normal and roughness mip levels together when both scans are available. Each coarser level retains the mean direction of the fine slopes and broadens the highlight by their variance. The calibration differs for a polished worktop and dry bark. Both materials keep their original full-resolution scans. The carpet instead uses the normal returned by the pile shader, which gradually flattens the individual loops below pixel size.
+
+Run `node scripts/test-native-finish-mips.mjs --gpu` to compare the filtered highlights with full-resolution patches under a sweep of light directions. This measures the material response in isolation. The [photographic benchmark](sanctuary-photo-benchmark.md) covers the actual scene and camera.
+
 ## Reproduce the checks
 
 From the repository root with the Sanctuary QA dependencies installed, run the following commands. The browser harness serves the working files through request interception. It writes local captures under the supplied output directories.

@@ -377,12 +377,12 @@ export async function nativeCamera(device,format,options,samples) {
   // The full-resolution unfiltered view goes directly to the swapchain.
   // A capped sensor or Live transmission needs one intermediate target.
   const resolve=(encoder,camera,info,light,depth,view,...output)=>{
-    const [w,h]=output;
+    const [w,h,subjects]=output;
     const raster=options.post.uniforms.uRaster.value;
     const clean=options.feed.mode===2;
     const size=clean?[w,h,w,h]:[Math.min(w,raster.x),Math.min(h,raster.y),w,h];
     const offscreen=options.feed.mode===0 || w!==size[0] || h!==size[1];
-    const image=history.resolve(encoder,camera,info,light,depth);
+    const image=history.resolve(encoder,camera,info,light,depth,subjects);
     const groups=bind(light,depth,size,offscreen,image);
     const dt=meter(encoder,groups.meter,info);
     const strength=toneStrength(info.dayFactor);

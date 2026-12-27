@@ -6,6 +6,7 @@
 // --instruments checks clock and barometer controls, then photographs their cases.
 // --shadows meters the covered and exposed clock plinth and revisits the shelf contacts.
 // --patterns checks rendered fabric after each handkerchief swatch selection.
+// --furnishings visits the teapot, hardcovers and brass in daylight and at night.
 // --wet tests splash registration and wiping and saves the reference camera.
 // --study adds camera paths, a rainy night, and the oil light response.
 // --interactions checks direct inspection taps, drags and lens transitions.
@@ -16,6 +17,7 @@ import { launchBrowser, reportGPU } from './sanctuary-gpu-browser.mjs';
 import sharp from 'sharp';
 import { installRoutes, parseQaFlags } from './qa_sanctuary.mjs';
 import { checkPatterns } from './sanctuary-patterns.mjs';
+import { checkFurnishings } from './sanctuary-furnishings.mjs';
 import { checkWetFilm } from './sanctuary-wet-check.mjs';
 import { lightStudy } from './sanctuary-light-study.mjs';
 import { photographDials, inspectContacts } from './sanctuary-dials.mjs';
@@ -28,7 +30,7 @@ const target = [120, 144].find(hz => args.has('--target=' + hz));
 const wantsGPU = !baseline && !fallback;
 const shading=Number(process.argv.find(x=>x.startsWith('--shading='))?.split('=')[1] ?? 1);
 assert.ok(shading>=.5 && shading<=1);
-const modes = ['baseline','fallback','instruments','shadows','interactions','patterns','wet','study','spout','hotei','single'];
+const modes = ['baseline','fallback','instruments','shadows','interactions','patterns','wet','study','spout','hotei','single','furnishings'];
 const tag = [phone ? 'phone' : 'desktop', uhd && 'uhd', target, shading<1 && 's'+shading, ...modes.filter(id=>args.has('--'+id))];
 const out = 'target/room-native-' + tag.filter(Boolean).join('-');
 const [width, height] = phone ? (uhd ? [432,768] : [412,892]) : uhd ? [3840,2160] : [1440,900];
@@ -482,7 +484,8 @@ try {
   await reportGPU(browser, out);
   const page = await openRoom(browser,errors);
   const shot=recorder(page,errors);
-  if(args.has('--study')) await lightStudy(page,out);
+  if(args.has('--furnishings')) await checkFurnishings(page,shot);
+  else if(args.has('--study')) await lightStudy(page,out);
   else if(args.has('--wet')) await checkWetFilm(page,out);
   else if(args.has('--patterns')) {
     await button(page,'focus');

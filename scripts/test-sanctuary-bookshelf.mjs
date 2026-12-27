@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import sharp from 'sharp';
+import { fileURLToPath } from 'node:url';
 import * as THREE from '../site/assets/vendor/three@0.186.1/three.module.js';
 import { shelfLayout, atlasSize } from '../site/experimental/src/v2/bookLayout.js';
 import { fillBooks } from '../site/experimental/src/v2/bookshelf.js';
@@ -100,6 +102,33 @@ const clip = new THREE.Matrix4().multiplyMatrices(pan.projectionMatrix,pan.matri
 assert.ok(new THREE.Frustum().setFromProjectionMatrix(clip).intersectsObject(row));
 row.onBeforeRender(null,caseGroup,pan);
 assert.equal(row.material.map.version,0);
+const shared = row.material.bookCover;
+assert.equal(shared.image, null, 'Culled shelves must leave the board texture unloaded');
+assert.equal(shared.flipY, false, 'Positive V follows the unfolded scan');
+const jacket = fileURLToPath(new URL('../site/experimental/assets/v4/simready-binding.webp', import.meta.url));
+const {data: board,info} = await sharp(jacket).raw().toBuffer({resolveWithObject:true});
+assert.deepEqual([info.width,info.height,info.channels],[512,512,4]);
+let mean = 0, min = 255, max = 0;
+for(let i=0;i<board.length;i+=4) {
+  mean += board[i+2];
+  min = Math.min(min, board[i+3]);
+  max = Math.max(max, board[i+3]);
+}
+assert.ok(Math.abs(mean * 4 / board.length - 128)<1, 'Undyed finish must preserve mean ink reflectance');
+assert.ok(min>=120 && max>180, 'Retain worn board roughness and remove the original metallic type');
+
+function checkJackets(mesh, books) {
+  const { material,geometry } = mesh;
+  assert.equal(material.bookCover, shared, 'A single atlas must serve every shelf');
+  const shader = {...THREE.ShaderLib.standard, uniforms:{}};
+  material.onBeforeCompile(shader);
+  assert.equal(shader.uniforms.bookCover.value, shared);
+  const {trim} = geometry.attributes;
+  const present = new Set();
+  for(let i=0;i<trim.count;i++) present.add(trim.getW(i));
+  assert.deepEqual(present, new Set(books.map(b=>b.seed + b.d/512)), 'Preserve every board depth and seed');
+}
+caseGroup.children.forEach((mesh,i)=>checkJackets(mesh,rows[i]));
 
 let triangles = 0;
 for (const { geometry, material } of caseGroup.children) {
