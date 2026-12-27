@@ -7,6 +7,9 @@ import { visibilityPipelines, visibilityQueue } from './inspectionOcclusion.js';
 import { GRID_SAMPLES } from './fieldTiles.js';
 import { tileStorage, inspectionTiles, patchIndices } from './inspectionTiles.js';
 import { skylineVisibility } from './skylineLight.js';
+import { nativeTextures } from './nativeTextures.js';
+
+const FRAME_WORDS=84;
 
 function layouts(device) {
   const {VERTEX,FRAGMENT}=GPUShaderStage;
@@ -17,9 +20,9 @@ function layouts(device) {
   const uniform=layout([{buffer:{type:'uniform'}}]);
   const shadow={texture:{sampleType:'depth'}};
   const storage={visibility:VERTEX,buffer:{type:'read-only-storage'}};
+  const image={visibility:FRAGMENT,texture:{}};
   const maps=layout([shadow,shadow,{sampler:{type:'comparison'}},
-    {visibility:FRAGMENT,texture:{}},{visibility:FRAGMENT,sampler:{}},storage,storage,
-    {visibility:FRAGMENT,texture:{}}]);
+    image,{visibility:FRAGMENT,sampler:{}},storage,storage,image,image,image]);
   const pipeline=(bindGroupLayouts)=>device.createPipelineLayout({bindGroupLayouts});
   return {uniform,maps,depth:pipeline([uniform,uniform]),color:pipeline([uniform,uniform,maps])};
 }
@@ -73,25 +76,29 @@ function mineralTexture(device) {
   return texture.createView();
 }
 
-// Use the existing bark albedo (including on the basal flutes). The
-// small mip chain comes from the same decoded photo as the room view.
-function barkMap(device,group) {
-  const bark=group.getObjectByName('Redwood | trunks, roots and boughs');
-  const photo=bark.material.map?.image;
-  const available=photo?.width>1 && photo?.height>1;
-  let width=available ? Math.min(photo.width,1024) : 1;
-  const usage=GPUTextureUsage;
-  const texture=device.createTexture({size:[width,width],format:'rgba8unorm-srgb',
-    mipLevelCount:1+Math.floor(Math.log2(width)),usage:usage.TEXTURE_BINDING|usage.COPY_DST|usage.RENDER_ATTACHMENT});
-  const canvas=document.createElement('canvas');
-  const ctx=canvas.getContext('2d',{alpha:false});
-  for(let mipLevel=0; width>=1; mipLevel++,width>>=1) {
-    canvas.width=canvas.height=width;
-    if(available) ctx.drawImage(photo,0,0,width,width);
-    else {ctx.fillStyle='#453327';ctx.fillRect(0,0,1,1);}
-    device.queue.copyExternalImageToTexture({source:canvas,flipY:true},{texture,mipLevel},[width,width]);
+// Inspection has its own device. Use the room's colour conversion, row
+// orientation and finish mip chain. Lazy loading may replace the 1px
+// stand-ins after the first close-up, invalidating their original views.
+export function inspectionBark(device,layout,material,fixed) {
+  const textures=nativeTextures(device);
+  const {map,normalMap,roughnessMap,normalScale,roughness}=material;
+  const maps=[map,normalMap,roughnessMap];
+  // All three scans share the same UV charts.
+  const gain=material.userData.gain ?? map?.userData.gain ?? 1;
+  const transform=map?[...map.repeat,...map.offset]:[1,1,0,0];
+  // Untextured geometry uses white fallback views. Zero their XY slope.
+  const slope=normalMap?normalScale:[0,0];
+  const finish=[...transform,...slope,roughness,gain];
+  let cached,binding;
+  function bind() {
+    const views=textures.views(maps);
+    if(cached && views.every((view,i)=>view===cached[i])) return binding;
+    const entries=[...fixed,...views].map((resource,binding)=>({resource,binding}));
+    binding=device.createBindGroup({layout,entries});
+    cached=views;
+    return binding;
   }
-  return texture.createView();
+  return {finish,bind,dispose(){textures.release(maps);}};
 }
 
 function resources(device,layout,size,tiles,group) {
@@ -100,9 +107,10 @@ function resources(device,layout,size,tiles,group) {
   const sampler=device.createSampler({compare:'less-equal',magFilter:'linear',minFilter:'linear'});
   const linear=device.createSampler({addressModeU:'repeat',addressModeV:'repeat',
     magFilter:'linear',minFilter:'linear',mipmapFilter:'linear',maxAnisotropy:4});
-  const textures=[sun,lamp,sampler,mineralTexture(device),linear,{buffer:tiles.grains},{buffer:tiles.pages},barkMap(device,group)];
-  const maps=device.createBindGroup({layout:layout.maps,entries:textures.map((resource,binding)=>({binding,resource}))});
-  const buffer=device.createBuffer({size:76*4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.UNIFORM});
+  const bark=group.getObjectByName('Redwood | trunks, roots and boughs').material;
+  const maps=inspectionBark(device,layout.maps,bark,[sun,lamp,sampler,mineralTexture(device),linear,
+    {buffer:tiles.grains},{buffer:tiles.pages}]);
+  const buffer=device.createBuffer({size:FRAME_WORDS*4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.UNIFORM});
   const frame=device.createBindGroup({layout:layout.uniform,entries:[{binding:0,resource:{buffer}}]});
   return {sun,lamp,buffer,frame,maps};
 }
@@ -137,7 +145,8 @@ function projector(target,pipeline,frame,draw) {
 function lighting(device,resources,pipeline,uniforms,draw) {
   const sun=projector(resources.sun,pipeline.sun,resources.frame,draw);
   const lamp=projector(resources.lamp,pipeline.lamp,resources.frame,draw);
-  const data=new Float32Array(76);
+  const data=new Float32Array(FRAME_WORDS);
+  data.set(resources.maps.finish,76);
   const projection=new THREE.Matrix4();
   const previous=new Float32Array(16);
   const depth=new THREE.Matrix4().set(1,0,0,0,0,1,0,0,0,0,.5,.5,0,0,0,1);
@@ -193,12 +202,13 @@ export async function createInspectionPass(device,base,options) {
       disabled=null;
     }
     const encoder=device.createCommandEncoder();
+    const maps=bindings.maps.bind();
     const lens=refine(encoder,camera,height);
     const projection=prepare(encoder,camera,width,height,stats);
     const color={view:context.getCurrentTexture().createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]};
     let pass=encoder.beginRenderPass({colorAttachments:[color],depthStencilAttachment:attachment(view)});
     pass.setBindGroup(0,bindings.frame);
-    pass.setBindGroup(2,bindings.maps);
+    pass.setBindGroup(2,maps);
     pass.setPipeline(pipeline.solid);
     const geometry=draw(pass,camera);
     const grains=!!stats.samples && !stats.hideGrains;
@@ -210,7 +220,7 @@ export async function createInspectionPass(device,base,options) {
         depthStencilAttachment:{...attachment(view),depthLoadOp:'load'}});
       pass.setBindGroup(0,bindings.frame);
       pass.setBindGroup(1,bindings.frame); // Material selector, replaced by the next solid batch.
-      pass.setBindGroup(2,bindings.maps);
+      pass.setBindGroup(2,maps);
       pass.setPipeline(pipeline.solid);
     }
     disabled=grains?!!stats.disableOcclusion:null;
@@ -223,7 +233,7 @@ export async function createInspectionPass(device,base,options) {
     pass.end();
     device.queue.submit([encoder.finish()]);
   }
-  return {render,drain:visibility.drain,release(){
+  return {render,drain:visibility.drain,dispose:bindings.maps.dispose,release(){
     visibility.release();
     depth?.destroy();
     depth=view=null;

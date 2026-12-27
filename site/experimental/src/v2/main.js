@@ -1784,6 +1784,7 @@ async function bootstrap() {
     feed.setResidualAo?.(lights.residualAoStrength);
     feed.configure(camProf.lens,ringVal);
 
+    if (away) office.room.userData.prepareTea?.();
     constrainCamera(lastSafePosition,camera.position,walkMode,cabinet.drawers,cameraCandidate);
     camera.position.copy(cameraCandidate);
     if(walkMode) {

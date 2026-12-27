@@ -34,7 +34,12 @@ function compile(material) {
 assert.equal(plain.material.userData.walnutWear, undefined);
 assert.doesNotMatch(compile(plain.material).fragmentShader, /incenseWear|vTimber/);
 assert.equal(top.material.userData.walnutWear, 1);
-assert.match(compile(top.material).fragmentShader, /float coffee/);
+const slab = compile(top.material);
+assert.match(slab.fragmentShader, /float coffee/);
+assert.match(slab.fragmentShader, /teaAccess\(vTimber\)/);
+assert.equal(slab.uniforms.teaLoaded.value, false, 'No detached foot shadow while loading');
+top.material.userData.teaLoaded = true;
+assert.equal(slab.uniforms.teaLoaded.value, true, 'The existing shader sees the loaded pot');
 assert.equal(tray.material.userData.walnutWear, 2);
 const wear = tray.material.trayWear();
 assert.equal(compile(tray.material).uniforms.incenseWear.value, wear);

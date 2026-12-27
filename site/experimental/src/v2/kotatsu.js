@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { teaContact } from './teaSetting.js';
+import { prepareTeapot } from './teapot.js';
 
 // Same 680 × 36 × 680 mm slab and 8 mm round-over as the Cycles model.
 // Scale the flat part independently so the arcs on the narrow edges
@@ -35,12 +37,28 @@ function walnutSlab() {
 // Dried coffee concentrates along the receding edge. A little residue
 // soaked into the grain and two drops followed the cup when lifted.
 function satinFinish(shader) {
+  const data = this.userData;
+  shader.uniforms.teaLoaded = { get value() { return !!data.teaLoaded; } };
   shader.vertexShader =
     'varying vec3 vTimber;\n' +
     shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vTimber = position;');
   shader.fragmentShader =
-    'varying vec3 vTimber;\n' +
+    'varying vec3 vTimber;\nuniform bool teaLoaded;\n' + teaContact(false) +
     shader.fragmentShader
+      .replace(
+        '#include <aomap_fragment>',
+        `
+      #include <aomap_fragment>
+      if (teaLoaded) {
+        float access = teaAccess(vTimber);
+        reflectedLight.indirectDiffuse *= access;
+        reflectedLight.indirectSpecular *= access * access;
+        #ifdef USE_CLEARCOAT
+          clearcoatSpecularIndirect *= access * access;
+        #endif
+      }
+    `
+      )
       .replace(
         '#include <color_fragment>',
         `
@@ -95,5 +113,8 @@ export function addKotatsuTop(room, textures) {
   top.name = 'Kotatsu / satin walnut';
   top.castShadow = top.receiveShadow = true;
   room.add(top);
+  if (textures.enqueue && typeof DecompressionStream === 'function') {
+    room.userData.prepareTea = prepareTeapot(room, top, textures);
+  }
   return top;
 }

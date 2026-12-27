@@ -1,4 +1,5 @@
 import { instrumentHull } from './instrumentLayout.js';
+import { teaSetting } from './teaSetting.js';
 import { nativeGroveView } from './nativeGrove.js';
 import * as THREE from 'three';
 import { createTreeRoomShadow } from './treeRoomShadow.js';
@@ -30,7 +31,12 @@ export const tripodHulls = [
   [-0.626, -0.15, 1.233, 1.327, 0.867, 0.773, true],
 ];
 
-const fixed = furniture.concat(tripodHulls);
+// Walking is already stopped by the whole kotatsu. For elevated orbits
+// also protect the lid, high arch of the handle and projecting spout.
+const cx = .72 + teaSetting.x, cz = 1.12 + teaSetting.z;
+const foot = .355 + teaSetting.y;
+const teaHull = [cx-.058, cx+.084, cz-.058, cz+.058, foot+teaSetting.height, foot, true];
+const fixed = furniture.concat(tripodHulls, [teaHull]);
 const empty = new THREE.Vector3();
 
 function drawerHull({ group }) {

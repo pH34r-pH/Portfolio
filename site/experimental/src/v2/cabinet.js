@@ -79,6 +79,7 @@ function buildDrawers(desk) {
   for (let i = 0; i < 4; i++) {
     const group = tray.clone();
     group.name = names[i] + ' drawer';
+    group.userData.drawerNumber = i + 1;
     group.position.set(i < 2 ? -0.53 : 0.53, i % 2 ? 0.118 : 0.268, DESK_Z + 0.37);
     const proxy = part(
       group,

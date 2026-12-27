@@ -47,7 +47,9 @@ fn softShadow(uv:vec2f,z:f32,i:i32)->f32 {
     }
   }
   if(blocked<.5){return 1.;}
-  if(blocked>${search}.5){return 0.;}
+  // A fully occupied search disk can include both the receiver's own
+  // slope and a distant blocker. The comparison filter still has to
+  // determine coverage, especially on the vertical lamp stand slats.
   let blocker=sum/blocked;
   let gap=max(0.,own-blocker);
   let width=select(${(LAMP_RADIUS / LAMP_SPREAD).toFixed(5)}*gap/max(.05,blocker)/own,${(WINDOW.solarHalfAngle / SUN_SHADOW.width).toFixed(6)}*gap,sun);

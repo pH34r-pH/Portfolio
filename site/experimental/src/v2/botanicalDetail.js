@@ -1,7 +1,7 @@
 import { weatherBark } from './redwoodBark.js';
 import { createCanopyView, cropWood } from './canopyView.js';
 import { canopyMaterial, loadGroveVisibility } from './canopyLight.js';
-import { unit, yaw, tiers, pendantForks } from './domotoStudy.js';
+import { unit, yaw, tiers, pendantForks, stemSpan } from './domotoStudy.js';
 import { potDisplay, mossCover, soilHeight } from './domotoPot.js';
 import * as THREE from 'three';
 import { grow, buildLeader } from './redwoodWood.js';
@@ -19,7 +19,7 @@ function rootShade(x, z) {
   return 1 - 0.79 * exp(-(x * x + z * z) / 0.0028);
 }
 // One indexed batch per material. No new texture downloads.
-function batch() {
+function batch(wrap = 1) {
   const welds = [];
   const shifted = new Map();
   function unwrap(index) {
@@ -27,7 +27,7 @@ function batch() {
       const next = p.length / 3;
       p.push(...p.slice(3 * index, 3 * index + 3));
       c.push(...c.slice(3 * index, 3 * index + 3));
-      uv.push(uv[2 * index] + 1, uv[2 * index + 1]);
+      uv.push(uv[2 * index] + wrap, uv[2 * index + 1]);
       welds.push([index, next]);
       shifted.set(index, next);
     }
@@ -47,8 +47,8 @@ function batch() {
     tri(a, b, d) {
       // Across the back seam, interpolate within one chart of the scan.
       const hi = max(uv[2 * a], uv[2 * b], uv[2 * d]);
-      if (hi - min(uv[2 * a], uv[2 * b], uv[2 * d]) > 0.5) {
-        for (const i of [a, b, d]) indices.push(hi - uv[2 * i] > 0.5 ? unwrap(i) : i);
+      if (hi - min(uv[2 * a], uv[2 * b], uv[2 * d]) > wrap / 2) {
+        for (const i of [a, b, d]) indices.push(hi - uv[2 * i] > wrap / 2 ? unwrap(i) : i);
       } else indices.push(a, b, d);
     },
     vertex(i) {
@@ -193,7 +193,7 @@ function bough(tube, attach, data, tier, rnd, index) {
 }
 
 async function wood(textures, rnd) {
-  const bark = batch(),
+  const bark = batch(stemSpan),
     data = [];
   const tube = grow.bind(null, bark);
   const attach = await buildLeader(bark, yieldFrame);
