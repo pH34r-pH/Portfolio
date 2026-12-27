@@ -9,6 +9,7 @@
  *   <html data-register="hardware" data-theme="light">
  */
 
+@layer tokens {
 :root {
   /* === 1. Spacing Ladder (Carbon 2/4/8px + Atlassian space.* + Ant 8+8n) === */
   --sp-0: 0px;
@@ -222,3 +223,4 @@
 .tabular {
   font-variant-numeric: tabular-nums;
 }
+} /* layer tokens */

@@ -15,7 +15,7 @@ import {homepageMediaInputs} from './homepage-media-inputs.mjs';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..'),site=join(root,'site'),assets=join(site,'assets');
 const work=join(tmpdir(),'portfolio-homepage-recording'),width=1920,height=1920,fps=30,duration=8.4,loopStart=1.8;
 const {run,manifest,emitted,prompt}=await recordHomepageRun(assets);
-const html=`<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/site.css"><style>
+const html=`<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/tokens.css"><link rel="stylesheet" href="/assets/material-system.css"><link rel="stylesheet" href="/assets/site.css"><style>
 html,body{margin:0;padding:0;width:100%;height:100%;background:#00070d;--bg:#00070d;--ink:#f4fbff;--accent:#31a8ff}
 .article-model-machine,.machine-spatial-host{position:absolute!important;inset:0;display:block!important;margin:0!important;padding:0!important;border:0!important}
 .model-machine .machine-stage{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;min-height:0!important;margin:0!important;border:0!important;background:transparent!important}

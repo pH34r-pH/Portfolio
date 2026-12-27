@@ -11,14 +11,17 @@ import hashlib
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urljoin
 from unittest.mock import patch
 from bs4 import BeautifulSoup
 from jsonschema import Draft202012Validator, ValidationError
 from publication_contract import check_publication
+from prepare_github_pages import rewrite_urls
 from build_portfolio_bundle import (prepare_reader, publish_notebook, copy_lab_contents, apply_output_descriptions, write_research_catalog,
                                     add_article_contents, article_reading_navigation,
                                     _myst_asset_path, _prepare_article_execution, copy_thebe_assets,
-                                    _source_file_index, _rewrite_myst_article_routes, main as build_bundle)
+                                    _source_file_index, _rewrite_myst_article_routes,
+                                    main as build_bundle)
 from digest_bundle import digest_tree
 from finish_portfolio_lab import finish_lab
 import nbformat
@@ -426,6 +429,10 @@ class ReaderPublicationTest(unittest.TestCase):
                      research/'reference', research/'articles', research/'_build/html', theorem):
             path.mkdir(parents=True)
         (portfolio/'site/index.html').write_text('<!doctype html><h1>Portfolio</h1>')
+        assets = portfolio / 'site/assets'
+        assets.mkdir()
+        for name in ('site.css', 'tokens.css', 'material-system.css'):
+            shutil.copyfile(Path(__file__).parents[1] / 'site/assets' / name, assets / name)
         shutil.copytree(Path(__file__).parents[1]/'site/projects', portfolio/'site/projects')
         for name in ('favicon.svg', 'favicon.ico'):
             (portfolio/'site'/name).write_bytes((Path(__file__).parent.parent/'site'/name).read_bytes())
@@ -589,10 +596,50 @@ class ReaderPublicationTest(unittest.TestCase):
 
     def test_shared_tokens_stay_layered_beneath_portfolio_styles(self):
         assets = Path(__file__).parents[1] / 'site/assets'
-        css = (assets / 'site.css').read_text(encoding='utf-8')
-        tokens = css.index("@import url('./tokens.css') layer(tokens);")
-        self.assertLess(tokens, css.index("@import url('./material-system.css');"))
-        self.assertIn('--sp-13: 160px;', (assets / 'tokens.css').read_text(encoding='utf-8'))
+        tokens = (assets / 'tokens.css').read_text(encoding='utf-8')
+        self.assertIn('--sp-13: 160px;', tokens)
+        self.assertLess(tokens.index('@layer tokens {'), tokens.index(':root {'))
+        self.assertTrue(tokens.rstrip().endswith('} /* layer tokens */'))
+        for name in ('tokens.css', 'material-system.css', 'site.css'):
+            self.assertNotIn('@import', (assets / name).read_text(encoding='utf-8'))
+
+    def _check_shared_stylesheets(self, html, route):
+        names = ['tokens.css', 'material-system.css', 'site.css']
+        for prefix, document in (('', html), ('/Portfolio', rewrite_urls(html, '/Portfolio'))):
+            page = BeautifulSoup(document, 'html.parser')
+            links = [node['href'] for node in page.select('link[rel="stylesheet"][href]')
+                     if node['href'].split('/')[-1] in names]
+            with self.subTest(route=route, prefix=prefix):
+                self.assertEqual([urljoin(prefix + '/' + route, link) for link in links],
+                                 [prefix + '/assets/' + name for name in names])
+
+    def test_shared_stylesheets_resolve_in_preview_and_on_both_hosts(self):
+        root = Path(__file__).parents[1]
+        site = root / 'site'
+        homepage = site / 'index.html'
+        for page in site.rglob('*.html'):
+            html = page.read_text(encoding='utf-8')
+            if page == homepage or 'assets/site.css' in html:
+                self._check_shared_stylesheets(html, page.relative_to(site).as_posix())
+        document = BeautifulSoup(homepage.read_text(encoding='utf-8'), 'html.parser')
+        links = [link['href'] for link in document.select('link[rel="stylesheet"][href]')]
+        for name in ('tokens.css', 'material-system.css', 'site.css'):
+            self.assertIn((site / 'assets' / name).as_uri(),
+                          [urljoin(homepage.as_uri(), link) for link in links])
+        fixture = (root / 'scripts/fixtures/article-model.html').read_text(encoding='utf-8')
+        self._check_shared_stylesheets(fixture, 'fixtures/article-model.html')
+
+    def test_shared_stylesheets_survive_publication_byte_for_byte(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args, _, _, bundle, _ = self._article_bundle_fixture(root)
+            self._build_fixture_bundle(args)
+            for name in ('tokens.css', 'material-system.css', 'site.css'):
+                self.assertEqual((bundle / 'assets' / name).read_bytes(),
+                                 (root / 'Portfolio/site/assets' / name).read_bytes())
+            for route in ('articles/sample-article', 'notebooks/001_reader'):
+                html = (bundle / route / 'index.html').read_text(encoding='utf-8')
+                self._check_shared_stylesheets(html, route + '/')
 
     def test_public_project_boundaries(self):
         site = Path(__file__).parents[1] / "site"
@@ -608,7 +655,12 @@ class ReaderPublicationTest(unittest.TestCase):
         site = Path(__file__).parent.parent/'site'
         for page in site.rglob('*.html'):
             with self.subTest(page=page):
-                self.assertEqual(BeautifulSoup(page.read_text(), 'html.parser').select_one('link[rel="icon"]')['href'], '/favicon.svg')
+                icon = BeautifulSoup(page.read_text(encoding="utf-8"), 'html.parser').select_one('link[rel="icon"]')['href']
+                if page == site / "index.html":
+                    self.assertEqual(urljoin(page.resolve().as_uri(), icon), (site / 'favicon.svg').resolve().as_uri())
+                    self.assertEqual(urljoin('/Portfolio/', icon), '/Portfolio/favicon.svg')
+                else:
+                    self.assertEqual(icon, '/favicon.svg')
         self.assertEqual((site/'favicon.ico').read_bytes()[:4], b'\x00\x00\x01\x00')
         with tempfile.TemporaryDirectory() as directory:
             args, _, _, bundle, _ = self._article_bundle_fixture(Path(directory))
@@ -616,7 +668,7 @@ class ReaderPublicationTest(unittest.TestCase):
             for name in ('favicon.svg', 'favicon.ico'):
                 self.assertEqual((bundle/name).read_bytes(), (site/name).read_bytes())
             for route in ('articles/sample-article', 'notebooks/001_reader'):
-                document = BeautifulSoup((bundle/route/'index.html').read_text(), 'html.parser')
+                document = BeautifulSoup((bundle/route/'index.html').read_text(encoding="utf-8"), 'html.parser')
                 self.assertEqual(document.select_one('link[rel="icon"]')['href'], '/favicon.svg')
 
     def test_article_routes_preserve_accessible_tables_sources_and_assets(self):
