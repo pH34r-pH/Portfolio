@@ -63,6 +63,20 @@ const lamp = addArchitectLamp(new THREE.Group(), {
   wood: { map: texture, normalMap: texture, roughnessMap: texture },
 });
 assert.equal(verifyBatches(lamp), 5);
+// Sweep both faces of the lower pivot. The washer stops 27 mm from
+// the centre, leaving the fastening nut and spindle clear of the flex.
+const rubber = lamp.getObjectByName('Architect lamp / rubber').geometry.attributes.position;
+const axis = vec(-.557896, .118985, -.821337).normalize();
+const local = vec();
+let rearLead = false;
+for (let i = 0; i < rubber.count; i++) {
+  local.fromBufferAttribute(rubber, i).sub(vec(-1.46, .554, -.18));
+  const along = local.dot(axis);
+  if (local.addScaledVector(axis, -along).length() > .014) continue;
+  assert.ok(Math.abs(along) <= .0271 || Math.abs(along) >= .036, 'flex crosses pivot fastener');
+  if (along > .036 && along < .05) rearLead = true;
+}
+assert.ok(rearLead, 'flex should pass behind the hinge');
 const wood = lamp.getObjectByName('Architect lamp / walnut');
 near(new THREE.Box3().setFromObject(wood).max.y, 0.42);
 const fromFront = (x) => firstHit(wood, vec(-1.46 + x, 0.2, 0.1), vec(0, 0, -1)).z;

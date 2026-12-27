@@ -1,6 +1,6 @@
 import { activeLighting, microRelief } from './microRelief.js';
 import { PHOTOMETRY } from './sourceBalance.js';
-import { HALL, LAMP, OIL, majorShadowGLSL, hallAreaGLSL } from './roomGeometrySpec.js';
+import { HALL, KOTATSU, LAMP, OIL, majorShadowGLSL, hallAreaGLSL } from './roomGeometrySpec.js';
 import { sunAperture } from './skylineLight.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
@@ -51,6 +51,7 @@ const glsl = (v) => {
 };
 const vec3 = (p) => `vec3(${p.map(glsl).join(',')})`;
 const HALL_AREA = HALL.width * (HALL.top - HALL.bottom);
+const heater = vec3([KOTATSU.x, KOTATSU.heaterY, KOTATSU.z]);
 
 // Shared by every room material: emitter identification, the major-blocker
 // solar penumbra and the extended hallway emitter.
@@ -60,6 +61,13 @@ const common =
   /* glsl */ `
   bool roomSource(vec3 source, vec3 position) {
     return distance(source,(viewMatrix * vec4(position,1.)).xyz) < .002;
+  }
+  // Intersect the ray from the heater with the slab underside. Cross
+  // multiplication keeps receivers below the table free of divisions.
+  bool behindWalnut(vec3 P) {
+    vec3 q = P - ${heater};
+    float rise = ${glsl(KOTATSU.height - KOTATSU.thickness - KOTATSU.heaterY)};
+    return q.y > rise && max(abs(q.x),abs(q.z))*rise <= ${glsl(KOTATSU.halfWidth)}*q.y;
   }
 `;
 
@@ -139,7 +147,8 @@ day = replaceOnce(
 // The extended pane already includes the hallway spill. Suppress that
 // point source before even computing attenuation on room receivers.
 day = replaceOnce(activeLighting(day), 'if (pointLight.color != vec3(0.))',
-  `if (pointLight.color != vec3(0.) && !roomSource(pointLight.position,${vec3(HALL.spill)}))`);
+  `if (pointLight.color != vec3(0.) && !roomSource(pointLight.position,${vec3(HALL.spill)}) &&
+    !(roomSource(pointLight.position,${heater}) && behindWalnut(cameraPosition - vViewPosition * mat3(viewMatrix))))`);
 
 // A single atlas holds three masks per plane and one RGB row for projected
 // sky irradiance. Sample by the contact UVs, clamped inside each island.

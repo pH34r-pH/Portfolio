@@ -86,6 +86,15 @@ function finish(obj,mat) {
 // their own pigment into the slate scan.
 const scanGain=({map,userData})=>userData.gain??map?.userData.gain??1;
 
+// Slate wear and sand lighting are mutually exclusive. Reserve negative
+// values for the live sand intensity so both fit the existing material block.
+function packFinish(dst,offset,data,stone) {
+  dst[offset+44]=data.turningOxide??data.walnutWear??0;
+  dst[offset+45]=stone??0;
+  dst[offset+46]=data.mahogany?2:Number(!!data.rosewood);
+  dst[offset+47]=data.rakeLight ? -data.rakeLight.value : Number(!!data.slabWear);
+}
+
 const normal=new THREE.Matrix3();
 const white=new THREE.Color(0xffffff),black=new THREE.Color(0);
 function pack(dst,offset,obj,mat,{kind,params,stone}) {
@@ -98,10 +107,7 @@ function pack(dst,offset,obj,mat,{kind,params,stone}) {
   dst.set([mat.roughness??.7,mat.metalness??0,mat.clearcoat??0,kind],offset+32);
   dst.set([e.r,e.g,e.b,mat.emissiveIntensity??1],offset+36);
   dst.set([mat.alphaTest??0,mat.side,Number(mat.transparent),Number(!!obj.isPoints)],offset+40);
-  dst[offset+44]=mat.userData.turningOxide??mat.userData.walnutWear??0;
-  dst[offset+45]=stone??0;
-  dst[offset+46]=mat.userData.mahogany?2:Number(!!mat.userData.rosewood);
-  dst[offset+47]=Number(!!mat.userData.slabWear);
+  packFinish(dst,offset,mat.userData,stone);
   if(params) dst.set(params,offset+48);
 }
 

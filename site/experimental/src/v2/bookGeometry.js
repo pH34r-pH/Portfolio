@@ -4,7 +4,10 @@ import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 // toward -Z. A bound volume, including its endpapers, fits inside its
 // measured trim box even when tipped against the previous volume.
 const cube = new THREE.BoxGeometry();
-const leaves = [0xeee3ca, 0xe3c99f, 0xd9c7a3, 0xece6d6, 0xffebbe].map((c) => new THREE.Color(c));
+const sections = new THREE.BoxGeometry(1, 1, 1, 4, 1, 1);
+const coated = new THREE.Color(0xf4f0e5);
+const uncoated = new THREE.Color(0xf3e8d1);
+const oxidised = new THREE.Color(0xc4a77c);
 const flags = [0xbc543f, 0xc9ab60, 0x4b8981].map((c) => new THREE.Color(c));
 const white = new THREE.Color();
 
@@ -55,25 +58,32 @@ function compositor(b, data, size) {
   };
 }
 
-function solid(add, origin, dimensions, surface, tint) {
+function solid(add, origin, dimensions, surface, tint, hollow = 0) {
   const [x, y, z] = origin;
   const [width, height, depth] = dimensions;
-  const { position: p, normal: n } = cube.attributes;
+  const block = hollow ? sections : cube;
+  const { position: p, normal: n } = block.attributes;
   let first;
   for (let i = 0; i < p.count; i++) {
     const v = [x + p.getX(i) * width, y + p.getY(i) * height, z + p.getZ(i) * depth];
-    const index = add.vertex(v, [n.getX(i), n.getY(i), n.getZ(i)], surface, tint);
+    // Rounding a sewn block draws the inner signatures back from the fore-edge.
+    const u = 2 * p.getX(i);
+    if (p.getZ(i) < 0) v[2] += hollow * (1 - u * u);
+    const slope = n.getZ(i) < 0 ? (-4 * u * hollow) / width : 0;
+    const nz = n.getZ(i) / Math.hypot(1, slope);
+    const index = add.vertex(v, [n.getX(i) - nz * slope, n.getY(i), nz], surface, tint);
     first ??= index;
   }
-  for (const i of cube.index.array) add.indices.push(first + i);
+  for (const i of block.index.array) add.indices.push(first + i);
 }
 
 // A hollow-backed case has rounded shoulders. A glued paperback has a
 // nearly flat back with a tight fold at each side and a shallower lip.
 function spine(add, b, shoulder) {
   const { w, h, soft } = b;
-  const bend = soft ? 0.22 : 0.86;
-  const arc = soft ? 0.22 : shoulder - 1.45;
+  const bend = soft ? 0.22 : 0.61 + (b.seed % 7) * 0.08;
+  const round = b.cloth ? 0.68 : 0.39;
+  const arc = soft ? 0.22 : shoulder * (round + (b.seed % 6) * 0.035);
   const row = [0, bend, h - bend, h];
   const points = [-1, -0.977, -0.93, -0.83, -0.65, -0.4, -0.2, 0, 0.2, 0.4, 0.65, 0.83, 0.93, 0.977, 1];
   const curve = (u) => [(u * w) / 2, -arc * u * u - (shoulder - arc) * Math.abs(u) ** 20];
@@ -106,12 +116,43 @@ function spine(add, b, shoulder) {
   }
 }
 
+// Both ends of a sewn book have a rolled thread band tucked between
+// boards. Its open seam faces the paper. Its ends meet the boards.
+function endbands(add, width, height, inset, shoulder, tint) {
+  const radius = Math.min(1.24, inset * 0.45);
+  for (const sign of [-1, 1]) {
+    const y = sign > 0 ? height - inset : inset;
+    for (let j = 0; j <= 4; j++) {
+      const a = (Math.PI * j) / 4;
+      const dy = sign * Math.sin(a);
+      const dz = Math.cos(a);
+      const z = -shoulder - radius * (1 - dz);
+      for (const x of [-width / 2, width / 2]) {
+        const id = add.vertex([x * sign, y + radius * dy, z], [0, dy, dz], 3, tint);
+        if (j && x > 0) add.indices.push(id - 3, id - 2, id, id - 3, id, id - 1);
+      }
+    }
+  }
+}
+
+function bindingStock(book) {
+  const { seed, cloth, soft } = book;
+  const variation = ((seed * 17) % 23) / 22;
+  const board = cloth ? 2.26 : 1.52;
+  const thickness = soft ? 0.39 + 0.12 * variation : board + 0.52 * variation;
+  const inset = soft ? 0.24 + 0.19 * variation : 1.86 + 1.52 * variation;
+  const shoulder = soft ? 1.1 : 3.2 + book.w * 0.062;
+  const hollow = soft ? 0 : Math.min(4.2, book.w * (cloth ? 0.09 : 0.045));
+  const stock = cloth || book.style === 'paper' ? uncoated : coated;
+  const age = ((seed * 97 + 29) % 251) / 251;
+  const tint = stock.clone().lerp(oxidised, age * age * 0.72);
+  return { thickness, inset, shoulder, hollow, tint };
+}
+
 function bind(b, data, size) {
   const add = { vertex: compositor(b, data, size), indices: data.indices, dye: new THREE.Color(b.dye) };
   const { w, h, d, seed, soft } = b;
-  const thickness = soft ? 0.48 : b.cloth ? 2.5 : 1.85;
-  const shoulder = soft ? 1.1 : 3.2 + w * 0.062;
-  const inset = soft ? 0.36 : 2.75;
+  const { thickness, inset, shoulder, hollow, tint } = bindingStock(b);
   const paperDepth = d - shoulder - inset * 1.3;
   for (const face of [-1, 1]) {
     solid(
@@ -122,19 +163,16 @@ function bind(b, data, size) {
       add.dye
     );
   }
-  const stock = leaves[soft ? seed % leaves.length : b.cloth ? 2 : 3];
   solid(
     add,
     [0, h / 2, -shoulder - paperDepth / 2],
     [w - 2 * thickness, h - 2 * inset, paperDepth],
     2,
-    stock
+    tint,
+    hollow
   );
   spine(add, b, shoulder);
-  if (!soft) {
-    const head = new THREE.Color(b.trim);
-    solid(add, [0, h - inset + 0.56, -shoulder - 1.12], [w - 2 * thickness, 1.12, 2.24], 3, head);
-  }
+  if (!soft) endbands(add, w - 2 * thickness, h, inset, shoulder, new THREE.Color(b.trim));
   if (seed % 11 === 5 && b.angle === 0) {
     const z = -d * (0.28 + (seed % 5) * 0.105);
     solid(add, [w * 0.1, h - inset + 4, z], [0.32, 8, 16], 4, flags[seed % 3]);

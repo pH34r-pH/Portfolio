@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { addKotatsuTop } from '../site/experimental/src/v2/kotatsu.js';
 import { teapotGeometry } from '../site/experimental/src/v2/teapot.js';
 import { teaSetting } from '../site/experimental/src/v2/teaSetting.js';
+import { KOTATSU, majorSunShadow, solarDirection } from '../site/experimental/src/v2/roomGeometrySpec.js';
 
 const room = new THREE.Group();
 let top;
@@ -68,7 +69,14 @@ for (let i = 0; i < position.count; i++) {
 assert(foot >= 12);
 room.updateMatrixWorld(true);
 const bounds = new THREE.Box3().setFromObject(pot, true);
-assert(Math.abs(bounds.min.y - (top.position.y + .018)) < .00001);
+top.geometry.computeBoundingBox();
+const surface = top.position.y + top.geometry.boundingBox.max.y;
+assert(Math.abs(surface - KOTATSU.height) < .00001);
+assert(Math.abs(bounds.min.y - surface) < .00001);
+for (const hour of [9, 10, 11, 12]) {
+  const point = [top.position.x + pot.position.x, surface, top.position.z + pot.position.z];
+  assert.deepEqual(majorSunShadow(point, solarDirection(hour)), [1, 0], 'slab must not shade its own top');
+}
 assert(Math.abs(bounds.max.y - bounds.min.y - teaSetting.height) < .0001);
 assert(bounds.min.x > top.position.x - .33 && bounds.max.x < top.position.x + .33);
 assert(bounds.min.z > top.position.z - .33 && bounds.max.z < top.position.z + .33);

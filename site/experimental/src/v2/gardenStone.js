@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createBeveledBox } from './geoUtils.js';
 import { dielectric } from './surfaceOptics.js';
+import { sandLighting } from './zenLight.js';
 
 // Follow arc length up the shaft and across the eaves. Undercuts and
 // the short fillets get the same mineral grain size as the broad faces.
@@ -56,7 +57,14 @@ export function sandFinish(shader) {
     diffuseColor.a = opacity;
     roughnessFactor -= .44*facetArea;
   `);
-  shader.fragmentShader = dielectric(source, 'mix(.018,.041,facetArea)');
+  shader.uniforms.rakePower = this.userData.rakeLight;
+  const lit = dielectric(source, 'mix(.018,.041,facetArea)');
+  shader.fragmentShader = 'uniform float rakePower;\n' + sandLighting(false) + lit.replace(
+    '#include <opaque_fragment>',
+    `vec3 rakePoint = cameraPosition - vViewPosition * mat3(viewMatrix);
+    outgoingLight += diffuseColor.rgb * rakePower * rakeLight(rakePoint,normal*mat3(viewMatrix));
+    #include <opaque_fragment>`
+  );
 }
 
 export function stoneFinish(shader) {

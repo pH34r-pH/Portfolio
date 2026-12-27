@@ -1,5 +1,6 @@
 import { instrumentWGSL } from './instrumentOptics.js';
 import { mappedNormalWGSL } from './surfaceNormals.js';
+import { sandLighting } from './zenLight.js';
 import { glazingWGSL } from './nativeGlazing.js';
 import { filmWGSL } from './nativeFilm.js';
 import { cradleFootprint } from './instrumentLayout.js';
@@ -18,6 +19,7 @@ import { architectureWGSL, CONCRETE, PILE } from './nativeArchitecture.js';
 export const finishWGSL = variantWGSL + rosewoodWGSL + stoneWGSL + instrumentWGSL + architectureWGSL + /* wgsl */ `
 ${standContact(true)}
 ${teaContact(true)}
+${sandLighting(true)}
 ${mahoganyWGSL}
 ${linenWGSL}
 ${upholsteryWGSL}
@@ -195,6 +197,9 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
   r=filteredRoughness(n,r);
   polish+=.44*materials[m].finish.z;
   var emission=materials[m].emission.rgb*materials[m].emission.w;
+  if(materials[m].extra.w<0.){
+    emission+=base.rgb*rakeLight(v.world,n)*(-materials[m].extra.w);
+  }
   if((flags&16u)!=0u){emission*=textureSample(tex4,repeatSampler,mapped(v.uv,materials[m].p[5])).rgb;}
   // Needles and moss are finer than any penumbra they receive.
   crispShadow=(flags&512u)!=0u;

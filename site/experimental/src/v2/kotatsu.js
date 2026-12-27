@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { KOTATSU } from './roomGeometrySpec.js';
 import { teaContact } from './teaSetting.js';
 import { prepareTeapot } from './teapot.js';
 
@@ -8,7 +9,8 @@ import { prepareTeapot } from './teapot.js';
 function walnutSlab() {
   const geometry = new THREE.BoxGeometry(2, 2, 2, 9, 9, 9);
   const { position, normal, uv } = geometry.attributes;
-  const inner = new THREE.Vector3(0.332, 0.01, 0.332);
+  const edge = KOTATSU.halfWidth - 0.008;
+  const inner = new THREE.Vector3(edge, KOTATSU.thickness / 2 - 0.008, edge);
   const base = new THREE.Vector3();
   const direction = new THREE.Vector3();
   const p = new THREE.Vector3();
@@ -109,7 +111,7 @@ export function addKotatsuTop(room, textures) {
   material.userData.walnutWear = 1;
   material.onBeforeCompile = satinFinish;
   const top = new THREE.Mesh(walnutSlab(), material);
-  top.position.set(0.72, 0.355, 1.12);
+  top.position.set(KOTATSU.x, KOTATSU.height - KOTATSU.thickness / 2, KOTATSU.z);
   top.name = 'Kotatsu / satin walnut';
   top.castShadow = top.receiveShadow = true;
   room.add(top);

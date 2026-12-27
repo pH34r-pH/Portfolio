@@ -118,6 +118,7 @@ export class GlassPaneController {
   }
 
   presentDemo(demo, param) {
+    this.showStone(null);
     this.currentDemo = demo;
     if (!this.isMobile) {
       this.slide.value = 0.25;
@@ -178,10 +179,24 @@ export class GlassPaneController {
     this.incenseTimerEl.textContent = `BURN ${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}${stokeTag}`;
   }
 
-  updateContextual(param) {
+  showStone(stone) {
+    if (this.stone === stone) return;
+    this.stone = stone;
+    const demo = this.currentDemo;
+    if (!demo) return;
+    this.sheetToggleBtn.hidden = !!stone;
+    this.paneEl.classList.toggle('is-weir', !!stone);
+    this.codeEl.textContent = stone ? 'Water channel' : `${demo.code}   /   Sanctuary`;
+    this.titleEl.textContent = stone || demo.title;
+    this.weirLabelEl.textContent = stone ? 'Position' : demo.weirLabel;
+  }
+
+  updateContextual(param, stone = null) {
     if (!this.currentDemo) return;
     const pct = Math.round(param * 100);
-    if(this.currentDemo.id!=='prism') this.weirReadoutEl.textContent = `${pct}%`;
+    this.showStone(stone);
+    if (stone || this.currentDemo.id!=='prism') this.weirReadoutEl.textContent = `${pct}%`;
+    if (stone) return;
 
     const note = this.currentDemo.contextualNote(param);
     if (note !== this.lastContextText) {

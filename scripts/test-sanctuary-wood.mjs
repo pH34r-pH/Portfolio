@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict';
 import { grove } from './grove_geometry.mjs';
 import { soilHeight } from '../site/experimental/src/v2/domotoPot.js';
-import { tiers, yaw } from '../site/experimental/src/v2/domotoStudy.js';
+import { rind, tiers, yaw } from '../site/experimental/src/v2/domotoStudy.js';
+import { barkSlope } from '../site/experimental/src/v2/finishMips.js';
 
 const { trunks, group } = await grove();
 const { position: p, uv, normal } = trunks.geometry.attributes;
 const indices = trunks.geometry.index.array;
+
+assert.deepEqual(trunks.material.normalScale.toArray(), [barkSlope, barkSlope]);
+// A narrow rent crossing an already exposed split must not bake a
+// second shadow into its pigment. The rind should still show warm fibre.
+const intact = { crack: 0, fleck: 0.5, lip: 0 };
+const fissure = { ...intact, crack: 1 };
+const colour = (long, fine) => rind(long, fine, 1, 0, 1);
+const deep = colour(fissure, intact);
+assert.deepEqual(deep, colour(fissure, fissure));
+assert(deep[0] > deep[1] && deep[1] > deep[2]);
+assert(deep[0] < colour(intact, intact)[0]);
 
 // A texture chart can duplicate an index along the back or at a lip.
 // Weld only exact matching vertices, then follow each oriented edge.

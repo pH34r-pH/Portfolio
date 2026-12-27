@@ -301,6 +301,7 @@ function buildZenSandGarden(textures) {
     roughness: 0.94,
     metalness: 0.0,
   });
+  sandMat.userData.rakeLight = { value: 0 };
   sandMat.onBeforeCompile = sandFinish;
   const sandBed = new THREE.Mesh(new THREE.PlaneGeometry(gw - 0.10, gd - 0.10), sandMat);
   sandBed.rotation.x = -Math.PI / 2;

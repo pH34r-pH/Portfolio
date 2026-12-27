@@ -1,11 +1,11 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { KOTATSU } from './roomGeometrySpec.js';
 import { withFibres } from './textileFinish.js';
 import { createZabutonMesh } from './zabuton.js';
 
 const { sin, cos, abs, exp, PI } = Math;
 const { smoothstep, smootherstep } = THREE.MathUtils;
-const centerX = 0.72,
-  centerZ = 1.12;
+const { x: centerX, z: centerZ } = KOTATSU;
 const rimSamples = 256;
 const rows = 42;
 const cushionHeight = 0.062;
@@ -241,9 +241,10 @@ export function addKotatsuQuilt(room, textures, cushionMat) {
     cushion.rotation.y = yaw;
     lounge.add(cushion);
   }
-  // The light casts no shadow. End it at the hem, short of the walls and door.
+  // The slab masks this emitter analytically in WebGL and via the baked
+  // depth mask in WebGPU. Keep its reach just inside the hem.
   const heater = new THREE.PointLight(0xff7d3a, 0.3, 0.7, 2);
-  heater.position.y = 0.14;
+  heater.position.y = KOTATSU.heaterY;
   lounge.add(heater);
   room.add(lounge);
   return lounge;

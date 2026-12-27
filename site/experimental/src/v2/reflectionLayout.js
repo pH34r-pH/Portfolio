@@ -5,7 +5,7 @@ import { DESK, KOTATSU, OIL } from './roomGeometrySpec.js';
 export const STATIONS = [
   [0, .64, DESK.z], [-.43, .503, -.295], [0, 1.12, .22],
 ];
-export const FIXED_LIGHTS = [OIL.position, [KOTATSU.x, .14, KOTATSU.z]];
+export const FIXED_LIGHTS = [OIL.position, [KOTATSU.x, KOTATSU.heaterY, KOTATSU.z]];
 export const PROBE_W = 256, PROBE_H = 128;
 export const SHADOW_LAYER = STATIONS.length * 3;
 export const PROBE_BYTES = PROBE_W * PROBE_H * 4 * (SHADOW_LAYER + 1);
