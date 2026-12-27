@@ -3,11 +3,13 @@
 import hashlib
 import json
 import struct
+import subprocess
 import unittest
 import zlib
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from digest_bundle import digest_tree
 from verify_browser_evidence import verify_browser_evidence
@@ -206,6 +208,76 @@ class BrowserEvidenceTests(unittest.TestCase):
         self.assertEqual(result["auditDiagnosticFailures"], 0)
         self.assertIs(result["publicationAuthorized"], False)
 
+    def test_qualification_checks_producer_pins_before_opening_a_page(self):
+        from qualify_browser_candidate import qualify
+
+        with patch("qualify_browser_candidate.capture") as browser:
+            for tree, commit in (("f" * 64, "a" * 40), (self.tree, "b" * 40)):
+                with self.subTest(tree=tree, commit=commit), self.assertRaises(ValueError):
+                    qualify(self.bundle, self.evidence, tree, commit)
+            browser.assert_not_called()
+
+    def test_qualification_pins_capture_output_and_rechecks_sidecars(self):
+        from qualify_browser_candidate import qualify
+
+        result = self.check()
+        receipt = result["receiptSha256"]
+        with patch("qualify_browser_candidate.capture", return_value=receipt) as browser:
+            self.assertEqual(qualify(self.bundle, self.evidence, self.tree, "a" * 40), result)
+            browser.assert_called_once_with(self.bundle, self.evidence, self.tree)
+            browser.return_value = "0" * 64
+            with self.assertRaises(ValueError):
+                qualify(self.bundle, self.evidence, self.tree, "a" * 40)
+            browser.return_value = receipt
+            next(self.evidence.glob("*.png")).write_bytes(b"corrupted")
+            with self.assertRaises(ValueError):
+                qualify(self.bundle, self.evidence, self.tree, "a" * 40)
+
+    def test_qualification_checks_source_repository_even_with_matching_commit(self):
+        from qualify_browser_candidate import qualify
+
+        manifest = self.bundle / "publication.json"
+        document = json.loads(manifest.read_bytes())
+        document["sources"]["portfolio"]["repository"] = "different/Portfolio"
+        manifest.write_bytes(encoded(document))
+        with patch("qualify_browser_candidate.capture") as browser:
+            with self.assertRaisesRegex(ValueError, "repository"):
+                qualify(self.bundle, self.evidence, digest_tree(self.bundle), "a" * 40)
+            browser.assert_not_called()
+
+    def test_qualification_refuses_failed_or_ambiguous_capture_outputs(self):
+        from qualify_browser_candidate import capture
+
+        ok = {"outcome": "passed", "receiptSha256": "a" * 64, "captures": 4}
+        with patch("qualify_browser_candidate.subprocess.run") as process:
+            for output in (
+                encoded({**ok, "outcome": "failed"}),
+                encoded({**ok, "receiptSha256": ""}),
+                b'{"outcome":"failed","outcome":"passed","receiptSha256":"' + b"a" * 64 + b'"}',
+            ):
+                process.return_value.stdout = output
+                with self.subTest(output=output), self.assertRaises(ValueError):
+                    capture(self.bundle, self.evidence, self.tree)
+            process.return_value.stdout = encoded(ok)
+            self.assertEqual(capture(self.bundle, self.evidence, self.tree), ok["receiptSha256"])
+            self.assertIs(process.call_args.kwargs["check"], True)
+
+    def test_nonzero_capture_preserves_the_failure_pin_without_logging_page_data(self):
+        from qualify_browser_candidate import capture
+
+        raw = encoded({"outcome": "failed", "receiptSha256": "f" * 64, "captures": 4})
+        with patch("qualify_browser_candidate.subprocess.run") as process:
+            process.side_effect = subprocess.CalledProcessError(1, "node", output=raw)
+            with self.assertRaisesRegex(ValueError, "failed.*" + "f" * 64):
+                capture(self.bundle, self.evidence, self.tree)
+            process.side_effect = subprocess.CalledProcessError(
+                1, "node", output=b"invalid", stderr=b"browserType.launch: private-path\n::error::private-text"
+            )
+            with self.assertRaisesRegex(ValueError, "browserType.launch") as caught:
+                capture(self.bundle, self.evidence, self.tree)
+            self.assertNotIn("private", str(caught.exception))
+            self.assertNotIn("::", str(caught.exception))
+
     def test_scanner_request_failure_is_kept_separate_from_page_failure(self):
         capture = self.receipt["captures"][0]
         filename = next(
@@ -219,13 +291,47 @@ class BrowserEvidenceTests(unittest.TestCase):
         capture["accessibilityAuditCounts"] = phase["counts"]
         path.write_bytes(encoded(data))
         capture["files"][filename] = sha(path.read_bytes())
-        self.assertEqual(self.check()["auditDiagnosticFailures"], 1)
+        report = self.check()
+        self.assertEqual(report["auditDiagnosticFailures"], 1)
+        self.assert_scanner_blocked(report["receiptSha256"])
         data["page"] = phase
         capture["diagnosticCounts"] = phase["counts"]
         path.write_bytes(encoded(data))
         capture["files"][filename] = sha(path.read_bytes())
         with self.assertRaises(ValueError):
             self.check()
+
+    def assert_scanner_blocked(self, receipt):
+        from qualify_browser_candidate import qualify
+
+        with (
+            patch("qualify_browser_candidate.capture", return_value=receipt),
+            self.assertRaisesRegex(ValueError, "scanner.*" + receipt) as caught,
+        ):
+            qualify(self.bundle, self.evidence, self.tree, "a" * 40)
+        self.assertNotIn("private", str(caught.exception))
+
+    def test_scanner_errors_stop_qualification_but_leave_the_receipt_readable(self):
+        capture = self.receipt["captures"][-1]
+        filename = next(name for name in capture["files"] if name.endswith(".events.json"))
+        path = self.evidence / filename
+        original = path.read_bytes()
+        for kind, detail, counter in (
+            ("page-error", "private page data", "pageErrors"),
+            ("blocked", "private origin", "blockedRequests"),
+            ("request-failed", "/private.js failed", "localRequestFailures"),
+        ):
+            with self.subTest(kind=kind):
+                data = json.loads(original)
+                phase = data["accessibilityAudit"]
+                phase["events"].append({"kind": kind, "detail": detail})
+                phase["counts"][counter] += 1
+                capture["accessibilityAuditCounts"] = phase["counts"]
+                path.write_bytes(encoded(data))
+                capture["files"][filename] = sha(path.read_bytes())
+                report = self.check()
+                self.assertEqual(report["auditDiagnosticFailures"], 1)
+                self.assert_scanner_blocked(report["receiptSha256"])
 
     def test_repinning_both_counts_does_not_hide_a_missing_event(self):
         capture = self.receipt["captures"][0]

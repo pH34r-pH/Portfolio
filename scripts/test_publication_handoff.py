@@ -66,14 +66,47 @@ class PublicationHandoffTests(unittest.TestCase):
 
         upload = named_step(build, "Upload public publication candidate")
         self.assertEqual(upload["with"]["name"], "${{ steps.names.outputs.bundle }}")
-        for name in (
-            "Hash exact upload bytes",
-            "Summarize public candidate for private verification",
-        ):
-            self.assertEqual(
-                named_step(build, name)["if"],
-                "github.event_name == 'push' && github.ref == 'refs/heads/main'",
-            )
+        digest = named_step(build, "Hash exact upload bytes")
+        self.assertNotIn("if", digest)
+        self.assertNotIn("continue-on-error", digest)
+        self.assertIn("scripts/digest_bundle.py bundle", digest["run"])
+        self.assertLess(build["steps"].index(digest), build["steps"].index(upload))
+        self.assertEqual(build["outputs"]["bundle_sha256"], "${{ steps.digest.outputs.sha256 }}")
+        self.assertEqual(
+            named_step(build, "Summarize public candidate for private verification")["if"],
+            "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+        )
+
+    def test_browser_receipt_qualifies_exact_bundle_and_retains_only_on_opt_in(self):
+        job = self.jobs["browser-receipt"]
+        self.assertEqual(set(job["needs"]), {"build"})
+        self.assertEqual(job["if"], "${{ needs.build.result == 'success' }}")
+        self.assertNotIn("continue-on-error", job)
+        steps = job["steps"]
+        checkout, = [s for s in steps if s.get("uses", "").startswith("actions/checkout@")]
+        self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.head.sha || github.sha }}")
+        self.assertEqual(checkout["with"]["persist-credentials"], "false")
+        download, = [s for s in steps if s.get("uses") == "actions/download-artifact@v4"]
+        self.assertEqual(download["with"]["name"], "${{ needs.build.outputs.bundle_artifact }}")
+        self.assertEqual(download["with"]["path"], "bundle")
+        node, = [s for s in steps if s.get("uses") == "./Portfolio/.github/actions/node-ux"]
+        capture = named_step(job, "Capture and verify the exact candidate")
+        self.assertEqual(capture["env"]["BUNDLE_SHA256"], "${{ needs.build.outputs.bundle_sha256 }}")
+        self.assertEqual(capture["env"]["PORTFOLIO_SHA"], "${{ github.event.pull_request.head.sha || github.sha }}")
+        self.assertIn("python3 Portfolio/scripts/qualify_browser_candidate.py", capture["run"])
+        self.assertIn("set -euo pipefail", capture["run"])
+        self.assertIn('--expected-sha256 "$BUNDLE_SHA256"', capture["run"])
+        self.assertIn('--source-commit "$PORTFOLIO_SHA"', capture["run"])
+        self.assertNotIn("if", capture)
+        self.assertNotIn("continue-on-error", capture)
+        self.assertLess(steps.index(checkout), steps.index(node))
+        self.assertLess(steps.index(download), steps.index(capture))
+        self.assertLess(steps.index(node), steps.index(capture))
+        upload, = [s for s in steps if s.get("uses") == "actions/upload-artifact@v4"]
+        self.assertEqual(upload["if"], "${{ always() && github.event_name == 'workflow_dispatch' && inputs.retain_detailed_evidence }}")
+        self.assertLess(steps.index(capture), steps.index(upload))
+        self.assertEqual(upload["with"]["path"], "browser-evidence/")
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
 
     def test_scope_checks_out_the_exact_head_and_passes_event_pins(self):
         scope = self.jobs["scope"]
@@ -133,7 +166,7 @@ class PublicationHandoffTests(unittest.TestCase):
         gate = self.jobs[self.promotion["gate"]]
         self.assertEqual(
             set(gate["needs"]),
-            {"scope", "checks", "record", "lighthouse", "build", "audit", "pages-copy"},
+            {"scope", "checks", "record", "lighthouse", "build", "browser-receipt", "audit", "pages-copy"},
         )
         verifier = named_step(gate, "Require every qualification job")
         self.assertEqual(verifier["run"].strip(), "python3 scripts/require_ux_jobs.py")
