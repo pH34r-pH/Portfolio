@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Camera study</title>
+<style>
+:root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; background: #161819; color: #f4f4f0 }
+body { max-width: 1480px; padding: 4vw; margin: auto }
+h1 { font-size: clamp(1.3rem,3vw,2.15rem); font-weight: 550; line-height: 1.2 }
+header, footer, form { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin: 1rem 0 }
+header { justify-content: space-between }
+main { display: grid; gap: 1rem; grid-template-columns: 1fr 1fr }
+section { display: grid; gap: .75rem; min-width: 0 }
+video, img { width: 100%; aspect-ratio: 16/9; border-radius: 6px; background: #090a0b }
+button, select { font: inherit; padding: .65rem 1rem; border: 1px solid #747776; border-radius: .45rem;
+  background: #272a2b; color: inherit; cursor: pointer }
+button:enabled:hover, button[aria-pressed=true] { background: #c6e9d6; color: #15251a }
+button:disabled { cursor: default; opacity: .6 }
+p, small { color: #bec4c3; overflow-wrap: anywhere }
+[hidden] { display: none }
+@media(max-width: 660px) { main { grid-template-columns: 1fr } }
+</style>
+<header><h1>Which view was filmed with a real camera?</h1><button id="toggle" hidden>Pause</button></header>
+<p id="status" role="status">Loading the study…</p>
+<main hidden>
+<section><div></div><button data-choice="0" disabled>Choose A</button></section>
+<section><div></div><button data-choice="1" disabled>Choose B</button></section>
+</main>
+<form hidden>
+<label>Confidence
+<select required name="confidence"><option value="">Select…</option>
+<option value="1">Guess</option><option value="2">Slightly confident</option>
+<option value="3">Confident</option><option value="4">Very confident</option></select></label>
+<label>Strongest cue
+<select name="reason"><option value="">Optional</option>
+<option>Lighting</option><option>Texture</option><option>Edges</option><option>Motion</option>
+<option>Noise</option><option>Reflections</option><option>Other</option></select></label>
+<button>Continue</button>
+</form>
+<footer hidden><button id="json">Save JSON</button><button id="csv">Save CSV</button></footer>
+<p>Your first choice is final. Responses stay on this device.</p>
+<small id="credits"></small>
+<script>
+const study = /* study */null;
+const $ = selector => document.querySelector(selector);
+const buttons = [...document.querySelectorAll('[data-choice]')];
+const panels = [...document.querySelectorAll('section div')];
+const statusLine = $('#status'), form = $('form'), toggle = $('#toggle');
+const storageKey = 'camera-study/' + study.trials.map(t => t.id).join('/');
+function restore() {
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (saved) return JSON.parse(saved);
+  } catch {}
+  const bytes = crypto.getRandomValues(new Uint32Array(4));
+  return { viewer: Array.from(bytes, v => v.toString(16).padStart(8, '0')).join(''), responses: [] };
+}
+const state = restore();
+function save() {
+  try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch {}
+}
+// Each anonymous viewer has a reproducible permutation and independent sides.
+let seed = parseInt(state.viewer.slice(0, 8), 16);
+function shuffle(items) {
+  for (let i = items.length - 1; i > 0; i--) {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    const j = Math.floor(seed / 4294967296 * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
+}
+const trials = shuffle(study.trials);
+for (const trial of trials) shuffle(trial.clips);
+let index = state.responses.filter(row => row.confidence).length;
+let start = null, views = [], paused = false;
+function load(id, i, still) {
+  const el = document.createElement(still ? 'img' : 'video');
+  el.setAttribute('aria-label', 'View ' + 'AB'[i]);
+  if (!still) el.muted = el.loop = el.playsInline = true;
+  panels[i].replaceChildren(el);
+  return new Promise((resolve, reject) => {
+    el[still ? 'onload' : 'onloadeddata'] = () => resolve(el);
+    el.onerror = reject;
+    el.src = study.media[id];
+  });
+}
+async function playback(play) {
+  paused = !play;
+  toggle.textContent = play ? 'Pause' : 'Play';
+  if (!play) return views.forEach(el => el.pause());
+  try { await Promise.all(views.map(el => el.play())); }
+  catch { await playback(false); }
+}
+function lock(row) {
+  start = null;
+  for (const [i, button] of buttons.entries()) {
+    button.disabled = true;
+    button.setAttribute('aria-pressed', String(row.side === 'AB'[i]));
+  }
+  statusLine.textContent = 'Choice ' + row.side + ' saved. How confident were you?';
+  form.hidden = false;
+}
+async function show() {
+  const trial = trials[index];
+  $('main').hidden = form.hidden = toggle.hidden = true;
+  if (!trial) {
+    statusLine.textContent = 'Study complete. Save your responses below.';
+    $('footer').hidden = false;
+    $('#credits').textContent = study.credits.join(' · ');
+    return;
+  }
+  const still = trial.mode === 'still';
+  statusLine.textContent = 'Loading pair…';
+  try { views = await Promise.all(trial.clips.map((id, i) => load(id, i, still))); }
+  catch { statusLine.textContent = 'Unable to load both views. Video requires H.264 playback.'; return; }
+  $('main').hidden = false;
+  toggle.hidden = still;
+  if (!still) await playback(!matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if (state.responses[index]) return lock(state.responses[index]);
+  statusLine.textContent = 'Pair ' + (index + 1) + ' of ' + trials.length;
+  requestAnimationFrame(() => {
+    start = performance.now();
+    for (const button of buttons) { button.disabled = false; button.removeAttribute('aria-pressed'); }
+  });
+}
+function choose(i) {
+  if (start === null || state.responses[index]) return;
+  const trial = trials[index];
+  const row = { trial: trial.id, choice: trial.clips[i], side: 'AB'[i], mode: trial.mode,
+    rtMs: Math.round(performance.now() - start), confidence: null, reason: '' };
+  state.responses.push(row);
+  lock(row);
+  save();
+}
+form.onsubmit = event => {
+  event.preventDefault();
+  const row = state.responses[index];
+  if (!row || row.confidence || !form.reportValidity()) return;
+  row.confidence = Number(form.elements.confidence.value);
+  row.reason = form.elements.reason.value;
+  save();
+  form.reset();
+  index++;
+  show();
+};
+function download(format) {
+  const rows = state.responses.map(row => ({ viewer: state.viewer, ...row }));
+  const csv = [Object.keys(rows[0]), ...rows.map(row => Object.values(row))]
+    .map(fields => fields.map(value => '"' + String(value).replaceAll('"', '""') + '"').join(',')).join('\r\n');
+  const data = format === 'csv' ? csv : JSON.stringify(state, null, 2);
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([data], { type: format === 'csv' ? 'text/csv' : 'application/json' }));
+  link.download = 'responses-' + state.viewer + '.' + format;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+buttons.forEach((button, i) => button.onclick = () => choose(i));
+toggle.onclick = () => playback(paused);
+$('#json').onclick = () => download('json');
+$('#csv').onclick = () => download('csv');
+show();
+</script>
+</html>

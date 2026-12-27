@@ -1,6 +1,30 @@
 # Publication input
 
+Start with the [generated publication and review guide](review.md). The
+[publication schema](../publication.schema.json) owns the source identities
+and the shared reader, model, browser and promotion requirements. Its
+`x-publicationPolicy` annotation configures validation and guidance without
+adding policy declarations to a candidate's own manifest.
+
 The candidate job generates this directory from exact public source revisions. Its `publication.json` v2 records Portfolio, research-notes and theorem-library source SHAs and each notebook hash. The whole built site, including the generated JupyterLite application, is uploaded as one content-addressed artifact. Private Fleet validates and promotes that same artifact under its own release receipt; the public job cannot deploy it.
+
+## Locked builds and recovery
+
+The main-push candidate resolves Research Notes and Theorem Library from
+`public-sources.lock.json`. It builds the Compiler revision from
+`compiler-projection.lock.json` and checks the projection digest before article
+assembly. The builder checks the source pins again and retains the original
+projection at `publication/compiler-projection.json` inside the bundle.
+The `compilerProjection` receipt in `publication.json` identifies those bytes.
+Pages keeps this file byte-for-byte even when it rewrites local site routes.
+Every experiment reference requires an unambiguous reciprocal link for the
+exact Research Notes revision.
+
+Recover an already qualified deployment from its archived bytes. If a new
+candidate is needed, rerun the exact main-push workflow or submit a reviewed
+change to the input locks. Rebuilding a candidate can change generated media,
+timestamps and export bytes, so it needs a new qualification receipt. A manual
+Pages or pull request staging build has no Fleet candidate identity.
 
 ## MyST article rendering
 

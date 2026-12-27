@@ -120,15 +120,29 @@ async function auditSearchPaging(browser) {
 }
 
 async function auditSearchDialog(page, hasPagefind, manifest) {
+  await expect(page.locator('.primary-nav a[href="/resume/"]')).toBeVisible();
+  await page.locator('.menu-toggle').click();
+  await expect(page.locator('#site-menu a').first()).toBeFocused();
   await page.keyboard.press("Control+K");
   const dialog = page.locator("dialog.search-dialog");
   await expect(dialog).toBeVisible();
+  await expect(page.locator('#site-menu')).toBeHidden();
   const input = page.locator("#portfolio-search");
   await expect(input).toBeFocused();
+  for (const [term, destination] of [['resume', '/resume/'], ['MIDI', 'https://midi.tyharbin.com/'], ['ARCC', '/projects/#arcc']]) {
+    await input.fill(term);
+    await page.keyboard.press('ArrowDown');
+    await expect(dialog.locator('.quick-links a:focus')).toHaveAttribute('href', new URL(destination, base).href);
+    await page.keyboard.press('ArrowUp');
+    await expect(input).toBeFocused();
+  }
+  await input.fill('');
   if (hasPagefind) {
     const results = page.locator(".search-results");
     await expect(page.locator(".search-status")).toHaveText("Type at least two characters.");
-    for (const query of ["portfolio-no-match-48271", "qzxvkjwbnm48271"]) {
+    // Pagefind can match any segment of a hyphenated query. Use no dictionary
+    // words here, including "portfolio", which now occurs in the About copy.
+    for (const query of ["xzqkv-fzqv-nqvbx-48271", "qzxvkjwbnm48271"]) {
       await input.fill("");
       await expect(page.locator(".search-status")).toHaveText("Type at least two characters.");
       await input.fill(query);
@@ -138,43 +152,51 @@ async function auditSearchDialog(page, hasPagefind, manifest) {
     await input.fill("");
     await expect(page.locator(".search-status")).toHaveText("Type at least two characters.");
     await expect(results.locator("li")).toHaveCount(0);
-    await input.fill("hypersphere");
+    // npm start indexes only the source pages. The publication includes the readers.
+    const fullCatalog = Boolean(manifest?.articles?.length);
+    await input.fill(fullCatalog ? "hypersphere" : "Pulse");
     await expect(page.locator(".search-status")).toContainText(/result/i, { timeout: 10000 });
     const target = manifest?.articles?.find(article => article.slug === "005-unit-hypersphere-anomaly");
-    const result = target
+    const result = !fullCatalog
+      ? results.locator('a[href="/projects/?highlight=pulse" i]').first()
+      : target
       ? results.locator(`a[href="${target.url}?highlight=hypersphere"]`).first()
       : results.getByRole("link").first();
     await expect(result).toBeVisible();
     const destination = await result.getAttribute("href");
-    assert.ok(destination, "search result has an article destination");
+    assert.ok(destination, "search result has a destination");
+    const heading = fullCatalog ? "article.myst-reader h1" : ".project-intro h1";
     await result.click();
     await expect(page).toHaveURL(new URL(destination, base).href);
-    await expect(page.locator("article.myst-reader h1")).toBeVisible();
+    await expect(page.locator(heading)).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(base + "/");
     await expect(page.locator("[data-digital-home], .machine-landing").first()).toBeVisible();
     await page.goForward();
     await expect(page).toHaveURL(new URL(destination, base).href);
-    await expect(page.locator("article.myst-reader h1")).toBeVisible();
+    await expect(page.locator(heading)).toBeVisible();
   }
 
   if (!hasPagefind) console.log("Pagefind result states not exercised: this exact site surface has no bundled /pagefind/pagefind.js index.");
+  await auditSearchDismissal(page, dialog, input);
+}
+
+async function auditSearchDismissal(page, dialog, input) {
   await page.goto(base + "/", { waitUntil: "domcontentloaded" });
   const close = page.getByRole("button", { name: "Close search" });
   const trigger = page.getByRole("button", { name: /Search/ });
-  if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) await trigger.tap();
-  else await trigger.click();
+  const coarse = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+  const activate = locator => coarse ? locator.tap() : locator.click();
+  await activate(trigger);
   await expect(dialog).toBeVisible();
   await expect(input).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
-  if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) await trigger.tap();
-  else await trigger.click();
+  await activate(trigger);
   await expect(dialog).toBeVisible();
   await expect(input).toBeFocused();
-  if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) await close.tap();
-  else await close.click();
+  await activate(close);
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
 }
@@ -367,7 +389,7 @@ try {
   const hasPagefind = await pagefindAvailable(context);
   await page.goto(base + "/", { waitUntil: "networkidle" });
   await page.evaluate(()=>document.fonts.ready);
-  await auditPaintedText(page,['.person-intro .lede','.proof-line','.actions a','.program-grid article p','.menu-toggle']);
+  await auditPaintedText(page,['.intro-copy .lede','.proof-line','.intro-links a','.scene-link','.actions a','.work-link p','.menu-toggle']);
   await auditSearchDialog(page, hasPagefind, manifest);
   await auditTopology(page, manifest);
   if(manifest?.articles?.length)await auditPaintedText(page,['.topology-node strong','.topology-node small']);

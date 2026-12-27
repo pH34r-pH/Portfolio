@@ -1,0 +1,26 @@
+{
+  "width": 64,
+  "height": 64,
+  "videoWidth": 192,
+  "videoHeight": 64,
+  "frames": 90,
+  "fps": 30,
+  "vertices": 4096,
+  "triangles": 7938,
+  "packing": "luma_3WxH_XYZ",
+  "boundsMin": [
+    -1.53341,
+    0.12142,
+    -2.21649
+  ],
+  "boundsMax": [
+    2.28034,
+    2.12739,
+    1.46812
+  ],
+  "rawFp32Bytes": 4423680,
+  "compressedBytes": 81687,
+  "compressionRatio": 54.2,
+  "rmseMm": 11.73,
+  "maxErrMm": 51.05
+}

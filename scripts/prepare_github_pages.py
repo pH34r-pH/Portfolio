@@ -11,6 +11,8 @@ import subprocess
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from compiler_projection_input import PROJECTION_PATH
+
 
 TEXT_SUFFIXES = {".css", ".html", ".js", ".json", ".mjs", ".svg", ".txt", ".webmanifest", ".xml"}
 MAX_PUBLISHED_BYTES = 1_000_000_000
@@ -246,6 +248,9 @@ def rewrite_text_files(destination: Path, base_path: str) -> int:
             continue
         suffix = path.suffix.lower()
         relative_path = path.relative_to(destination)
+        # This evidence belongs to the Compiler origin and must retain its byte digest.
+        if relative_path == PROJECTION_PATH:
+            continue
         jupyter_base_path = base_path + "/lab" if relative_path.parts[0] == "lab" else None
         if suffix in {".js", ".mjs"}:
             javascript.setdefault(jupyter_base_path, []).append(path)

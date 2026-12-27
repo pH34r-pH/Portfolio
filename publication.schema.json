@@ -2,6 +2,74 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/pH34r-pH/Portfolio/blob/main/publication.schema.json",
   "title": "Portfolio immutable publication manifest",
+  "x-publicationPolicy": {
+    "version": 1,
+    "origin": "https://tyharbin.com",
+    "author": {
+      "article": "Tyler James Harbin-Giuntoli",
+      "orcid": "https://orcid.org/0009-0006-9153-2759",
+      "project": "Tyler Harbin-Giuntoli"
+    },
+    "projectSources": {
+      "/projects/": "pH34r-pH/Portfolio",
+      "/projects/experiment-compiler/": "pH34r-pH/experiment-compiler",
+      "/projects/long-haul/": "pH34r-pH/long-haul"
+    },
+    "modelDisclosure": "This common baseline does not reproduce this article's experimental intervention.",
+    "exports": {
+      "pdf": ".pdf",
+      "docx": ".docx",
+      "latex": "-latex.zip",
+      "jats": ".xml"
+    },
+    "performance": {
+      "warningBytes": 20000000,
+      "routes": [
+        "/",
+        "/about/",
+        "/atlas/",
+        "/research/"
+      ],
+      "profiles": [
+        "mobile",
+        "desktop"
+      ],
+      "runsPerRoute": 3,
+      "accessibilityMinimum": 1
+    },
+    "browser": {
+      "route": "/research/",
+      "locale": "en-US",
+      "timezone": "UTC",
+      "reducedMotion": "reduce",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "views": [
+        {
+          "name": "phone",
+          "width": 360,
+          "height": 780,
+          "mobile": true
+        },
+        {
+          "name": "desktop",
+          "width": 1366,
+          "height": 768,
+          "mobile": false
+        }
+      ]
+    },
+    "promotion": {
+      "workflow": "Portfolio UX quality",
+      "branch": "main",
+      "gate": "ux",
+      "candidate": "Public publication candidate",
+      "owner": "pH34r-pH/long-haul-fleet",
+      "pagesInput": "deploy_pages"
+    }
+  },
   "type": "object",
   "required": [
     "schemaVersion",
@@ -327,6 +395,17 @@
   "allOf": [
     {
       "if": {
+        "required": ["articles"],
+        "properties": {
+          "articles": {
+            "contains": {"type": "object", "required": ["compiled_experiment"]}
+          }
+        }
+      },
+      "then": {"required": ["compilerProjection"]}
+    },
+    {
+      "if": {
         "properties": {
           "schemaVersion": {
             "const": 1
@@ -354,6 +433,7 @@
       "then": {
         "properties": {
           "sources": {
+            "$ref": "#/$defs/publicSources",
             "not": {
               "required": [
                 "fleet"
@@ -365,6 +445,32 @@
     }
   ],
   "$defs": {
+    "publicSources": {
+      "type": "object",
+      "properties": {
+        "portfolio": {
+          "properties": {
+            "repository": {
+              "const": "pH34r-pH/Portfolio"
+            }
+          }
+        },
+        "researchNotes": {
+          "properties": {
+            "repository": {
+              "const": "pH34r-pH/research-notes"
+            }
+          }
+        },
+        "theoremLibrary": {
+          "properties": {
+            "repository": {
+              "const": "pH34r-pH/theorem-library"
+            }
+          }
+        }
+      }
+    },
     "source": {
       "type": "object",
       "required": [

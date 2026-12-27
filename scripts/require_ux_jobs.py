@@ -12,7 +12,10 @@ import os
 import sys
 
 # needs-job id -> scope output that says the job was expected to run.
-EXPECTED = {'checks': 'checks', 'record': 'media', 'lighthouse': 'lighthouse', 'build': 'bundle', 'pages-copy': 'pages'}
+EXPECTED = {
+    'checks': 'checks', 'record': 'media', 'lighthouse': 'bundle',
+    'build': 'bundle', 'browser-receipt': 'bundle', 'pages-copy': 'pages',
+}
 
 
 def evaluate(needs: dict, selection: dict) -> tuple[list[tuple[str, str, bool]], list[str]]:
@@ -20,7 +23,13 @@ def evaluate(needs: dict, selection: dict) -> tuple[list[tuple[str, str, bool]],
     if needs.get('scope', {}).get('result') != 'success':
         failures.append('scope: change classification did not succeed')
     expected = {job: selection.get(key) == 'true' for job, key in EXPECTED.items()}
+    if needs.get('build', {}).get('result') == 'success':
+        expected['browser-receipt'] = True
+        expected['lighthouse'] = True
     expected['audit'] = selection.get('audits', '[]') != '[]'
+    for job, required in expected.items():
+        if required and job not in needs:
+            failures.append(f'{job}: required job missing from gate')
     for job, info in sorted(needs.items()):
         result = info.get('result')
         want = job == 'scope' or expected.get(job, False)

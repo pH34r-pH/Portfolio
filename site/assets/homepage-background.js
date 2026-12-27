@@ -5,8 +5,10 @@ const reduced=matchMedia('(prefers-reduced-motion: reduce)'),forced=matchMedia('
 const audit=new URLSearchParams(location.search).get('model-audit')==='1';
 const loopStart=Number(video?.dataset.loopStart||1.8),loopEnd=Number(video?.dataset.loopEnd||8.4);
 const toggle=journey?.querySelector('[data-background-toggle]');
-let native,nativePromise,videoFallback=false,visible=true,paused=false,retired=false;
+let native,nativePromise,videoFallback=false,visible=false,paused=false,retired=false;
 try{paused=sessionStorage.getItem('portfolio.background-paused')==='true';}catch{}
+// Keep the standalone model inspection entry point above the editorial sections.
+if (audit && journey) journey.parentElement.prepend(journey);
 if(journey)journey.toggleAttribute('data-model-audit',audit);
 const quiet=()=>audit||reduced.matches||forced.matches;
 

@@ -89,13 +89,13 @@
 .article-model-machine .machine-legend {
   inset: 8px 10px auto;
   gap: 6px;
-  font-size: 8px;
+  font-size: .625rem;
   line-height: 1.25;
 }
-.article-model-machine .machine-legend span { font-size: 8px; }
+.article-model-machine .machine-legend span { font-size: .625rem; }
 .article-model-machine .machine-axis-labels {
   inset: auto 10px 7px;
-  font-size: 8px;
+  font-size: .625rem;
 }
 .article-model-machine .machine-fallback {
   flex-direction: row;

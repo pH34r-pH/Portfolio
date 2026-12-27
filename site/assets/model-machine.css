@@ -38,7 +38,7 @@
  .model-machine-replay.article-model-machine .machine-stage { min-height: 0; }
  .model-machine-replay .machine-legend { inset: 22px 16px auto; font-size: 10px; }
  .model-machine-replay .machine-canvas { inset: 128px 0 82px; height: calc(100% - 210px); }
- .model-machine-replay .machine-axis-labels { inset: auto 12px 52px; justify-content: space-between; flex-direction: row; font-size: 9px; }
+ .model-machine-replay .machine-axis-labels { inset: auto 12px 52px; justify-content: space-between; flex-direction: row; font-size: .625rem; }
  .model-machine-replay .machine-io { grid-template-columns: minmax(0,1fr); gap: 20px; }
  .model-machine-replay .machine-timeline { flex-basis: 100%; }
  .model-machine-replay .machine-inspection { grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 12px; }

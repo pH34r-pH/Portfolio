@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: Classify UX qualification scope
         id: scope
@@ -55,6 +55,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           if [ "$EVENT_NAME" = pull_request ]; then
             base="$PR_BASE_SHA"
           else
@@ -65,8 +66,15 @@ jobs:
           review_scope=full
           reason="full UX qualification required"
           if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && [[ ! "$base" =~ ^0+$ ]] && [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            mapfile -t changed < <(git diff --name-only "$base" "$HEAD_SHA")
-            mapfile -t deleted < <(git diff --diff-filter=D --name-only "$base" "$HEAD_SHA")
+            # Only these two trees determine scope, even for a many-commit PR.
+            if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              git fetch --no-tags --no-recurse-submodules --depth=1 origin "$base"
+            fi
+            git cat-file -e "$base^{commit}"
+            git diff --name-only --no-renames -z "$base" "$HEAD_SHA" > "$RUNNER_TEMP/ux-changed"
+            git diff --diff-filter=D --name-only --no-renames -z "$base" "$HEAD_SHA" > "$RUNNER_TEMP/ux-deleted"
+            mapfile -d '' -t changed < "$RUNNER_TEMP/ux-changed"
+            mapfile -d '' -t deleted < "$RUNNER_TEMP/ux-deleted"
             allowed=true
             saw_route_change=false
 
@@ -105,10 +113,10 @@ jobs:
             {
               echo "### UX scope classification"
               echo
-              echo "- Base: `$base`"
-              echo "- Head: `$HEAD_SHA`"
-              echo "- Fast path: `$fast_path`"
-              echo "- Review scope: `$review_scope`"
+              printf -- '- Base: `%s`\n' "$base"
+              printf -- '- Head: `%s`\n' "$HEAD_SHA"
+              printf -- '- Fast path: `%s`\n' "$fast_path"
+              printf -- '- Review scope: `%s`\n' "$review_scope"
               echo "- Reason: $reason"
               echo "- Changed paths:"
               printf '  - `%s`\n' "${changed[@]}"
@@ -129,6 +137,7 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s scripts -p test_select_ux_audits.py -v
           python3 -m unittest discover -s scripts -p test_require_ux_jobs.py -v
+          python3 -m unittest discover -s scripts -p test_check_candidate_identity.py -v
           python3 scripts/select_ux_audits.py --event "$GITHUB_EVENT_NAME" --fast-path "$FAST_PATH" --scope "$REVIEW_SCOPE" | tee -a "$GITHUB_OUTPUT"
       - name: Validate scoped ARCC routing contract
         if: ${{ steps.scope.outputs.fast_path == 'true' && steps.scope.outputs.review_scope != 'documentation' }}
@@ -169,7 +178,10 @@ jobs:
         run: |
           set -euo pipefail
           node --check scripts/build-homepage-loop.mjs
+          node scripts/sync-navigation.mjs --check
+          node --check site/assets/resume.js
           python3 -m unittest discover -s scripts -p test_verify_homepage_recording.py -v
+          python3 -m unittest discover -s scripts -p test_verify_retained_candidate.py -v
           for asset in site appearance article-runtime article-model-loader article-model-context article-model-presentation article-lm-session model-context model-inference model-inference-backend model-presentation-sampling model-linear-webnn model-linear-webgpu model-lm-worker model-machine model-scene model-encased-materials model-encased-housing model-encased-routes model-renderer model-background-glass model-topology model-light model-gestures material-light energy-architecture energy-optics homepage-background homepage-motion homepage-native-model physical-stage physical-studio homepage-model-loader homepage-digital research-topology search; do
             node --check "site/assets/$asset.js"
           done
@@ -268,11 +280,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Lighthouse budgets for the source site. Independent of the bundle, so it runs beside it.
+  # Qualify the exact candidate, including bundles built on reduced audit paths.
   lighthouse:
     name: lighthouse
-    needs: [scope, record]
-    if: ${{ needs.scope.outputs.lighthouse == 'true' && needs.record.result == 'success' }}
+    needs: [scope, build]
+    if: ${{ needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -280,29 +292,31 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: ./.github/actions/node-ux
         with:
           browser: 'false'
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ needs.record.outputs.media_artifact }}
-          path: site/assets
-      - name: Verify transferred homepage media and source identity
+          name: ${{ needs.build.outputs.bundle_artifact }}
+          path: bundle
+      - name: Verify candidate before Lighthouse
         shell: bash
         env:
-          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BUNDLE_SHA256: ${{ needs.build.outputs.bundle_sha256 }}
+          PORTFOLIO_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          test "$(cat site/assets/homepage-model-loop.source)" = "$SOURCE_SHA"
-          sha256sum --check site/assets/homepage-model-loop.sha256
-          rm -- site/assets/homepage-model-loop.source site/assets/homepage-model-loop.sha256
-          node scripts/verify-homepage-recording.mjs
+          python3 scripts/check_candidate_identity.py bundle "$BUNDLE_SHA256" "$PORTFOLIO_SHA"
       - name: Enforce Lighthouse budgets (mobile and desktop)
+        id: measurement
         shell: bash
         run: |
           set -uo pipefail
           rm -f lhci-server.log
-          node scripts/serve-lhci.mjs site > lhci-server.log 2>&1 &
+          node scripts/serve-lhci.mjs bundle > lhci-server.log 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
           port=''
@@ -326,6 +340,7 @@ jobs:
             exit 1
           fi
           export PORTFOLIO_LHCI_BASE_URL="http://127.0.0.1:$port"
+          echo "origin=$PORTFOLIO_LHCI_BASE_URL" >> "$GITHUB_OUTPUT" || exit 1
           run_lhci() {
             local config="$1" profile="$2" result=0
             local log="$RUNNER_TEMP/portfolio-lhci-$profile.log"
@@ -361,7 +376,24 @@ jobs:
             exit 1
           fi
       - name: Check initial-page transfer policy
-        run: node scripts/lighthouse-transfer-budget.mjs --dir ./lighthouse-results --dir ./lighthouse-results-desktop
+        env:
+          CANDIDATE_ORIGIN: ${{ steps.measurement.outputs.origin }}
+        run: node scripts/lighthouse-transfer-budget.mjs --origin "$CANDIDATE_ORIGIN" --dir ./lighthouse-results --dir ./lighthouse-results-desktop
+      - name: Verify candidate after Lighthouse
+        shell: bash
+        env:
+          BUNDLE_SHA256: ${{ needs.build.outputs.bundle_sha256 }}
+          PORTFOLIO_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BUNDLE_ARTIFACT: ${{ needs.build.outputs.bundle_artifact }}
+        run: |
+          set -euo pipefail
+          python3 scripts/check_candidate_identity.py bundle "$BUNDLE_SHA256" "$PORTFOLIO_SHA" --lighthouse "$BUNDLE_ARTIFACT" > lighthouse-candidate.json
+          {
+            echo '### Lighthouse candidate identity'
+            echo "- Artifact: $BUNDLE_ARTIFACT"
+            echo "- Run and attempt: $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
+            sed 's/^/    /' lighthouse-candidate.json
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Retain raw Lighthouse reports
         if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.retain_detailed_evidence }}
         uses: actions/upload-artifact@v4
@@ -370,6 +402,7 @@ jobs:
           path: |
             lighthouse-results/
             lighthouse-results-desktop/
+            lighthouse-candidate.json
             lhci-server.log
             ${{ runner.temp }}/portfolio-lhci-*.log
             ${{ runner.temp }}/portfolio-lhci-*-first-state/
@@ -388,6 +421,7 @@ jobs:
       contents: read
     outputs:
       bundle_artifact: ${{ steps.names.outputs.bundle }}
+      bundle_sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -401,28 +435,10 @@ jobs:
           PORTFOLIO_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          portfolio="$PORTFOLIO_SOURCE_SHA"
-          python3 - <<'PY' > "$RUNNER_TEMP/portfolio-public-source-pins"
-          import json, re
-          from pathlib import Path
-          pins = json.loads(Path('Portfolio/publication/public-sources.lock.json').read_text())
-          assert set(pins) == {'schemaVersion', 'researchNotes', 'theoremLibrary'}
-          assert type(pins['schemaVersion']) is int and pins['schemaVersion'] == 1
-          for field in ('researchNotes', 'theoremLibrary'):
-              assert isinstance(pins[field], str) and re.fullmatch(r'[0-9a-f]{40}', pins[field])
-              print(pins[field])
-          PY
-          mapfile -t source_pins < "$RUNNER_TEMP/portfolio-public-source-pins"
-          research_notes="${source_pins[0]}"
-          theorem_library="${source_pins[1]}"
-          for revision in "$portfolio" "$research_notes" "$theorem_library"; do
-            [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected full source commit SHAs'; exit 1; }
-          done
-          {
-            echo "portfolio=$portfolio"
-            echo "research_notes=$research_notes"
-            echo "theorem_library=$theorem_library"
-          } >> "$GITHUB_OUTPUT"
+          [[ "$PORTFOLIO_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          echo "portfolio=$PORTFOLIO_SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          python3 Portfolio/scripts/compiler_projection_input.py \
+            --sources Portfolio/publication/public-sources.lock.json >> "$GITHUB_OUTPUT"
       - name: Read immutable public Compiler input pin
         id: compiler
         run: python3 Portfolio/scripts/compiler_projection_input.py --pin Portfolio/publication/compiler-projection.lock.json >> "$GITHUB_OUTPUT"
@@ -535,6 +551,7 @@ jobs:
             --portfolio-sha "$PORTFOLIO_SHA" \
             --research-notes-sha "$RESEARCH_NOTES_SHA" \
             --theorem-library-sha "$THEOREM_LIBRARY_SHA" \
+            --public-sources-pin Portfolio/publication/public-sources.lock.json \
             --compiler-projection compiler-public/data/experiments.json \
             --compiler-projection-pin Portfolio/publication/compiler-projection.lock.json
       - name: Attach static article export artifacts
@@ -616,6 +633,9 @@ jobs:
           from pathlib import Path
           root = Path('bundle')
           manifest = json.loads((root / 'publication.json').read_text())
+          projection = (root / 'publication/compiler-projection.json').read_bytes()
+          if hashlib.sha256(projection).hexdigest() != manifest['compilerProjection']['sha256']:
+              raise SystemExit('Retained Compiler projection differs from the checked input')
           articles = manifest.get('articles')
           assert isinstance(articles, list) and articles, 'No canonical articles in the exact bundle'
           for article in articles:
@@ -663,7 +683,6 @@ jobs:
           fi
           echo "bundle=$name" >> "$GITHUB_OUTPUT"
       - name: Hash exact upload bytes
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         id: digest
         shell: bash
         run: echo "sha256=$(uv run --project Portfolio --no-sync python Portfolio/scripts/digest_bundle.py bundle)" >> "$GITHUB_OUTPUT"
@@ -704,6 +723,53 @@ jobs:
             echo '- Private Fleet must recheck all source gates and the downloaded bundle digest before publication.'
           } >> "$GITHUB_STEP_SUMMARY"
 
+
+  # Qualify every original bundle, including a main push with a reduced audit matrix.
+  browser-receipt:
+    name: browser-receipt
+    needs: [build]
+    if: ${{ needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: Portfolio
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ./Portfolio/.github/actions/node-ux
+        with:
+          directory: Portfolio
+      - name: Retrieve the exact bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.bundle_artifact }}
+          path: bundle
+      - name: Capture and verify the exact candidate
+        env:
+          BUNDLE_SHA256: ${{ needs.build.outputs.bundle_sha256 }}
+          PORTFOLIO_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 Portfolio/scripts/qualify_browser_candidate.py \
+            --bundle bundle --output browser-evidence \
+            --expected-sha256 "$BUNDLE_SHA256" --source-commit "$PORTFOLIO_SHA" \
+            | tee "$RUNNER_TEMP/browser-verification.json"
+          echo "### Browser evidence for the original bundle" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/    /' "$RUNNER_TEMP/browser-verification.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain detailed browser evidence on manual review
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.retain_detailed_evidence }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: browser-evidence/
+          retention-days: 3
+          if-no-files-found: error
 
   # One job per audit, all against the finished bundle, in parallel. The matrix comes from scripts/select_ux_audits.py.
   audit:
@@ -894,7 +960,7 @@ jobs:
   # needed succeeded (see scripts/require_ux_jobs.py), so one required check covers the run.
   ux:
     name: ux
-    needs: [scope, checks, record, lighthouse, build, audit, pages-copy]
+    needs: [scope, checks, record, lighthouse, build, browser-receipt, audit, pages-copy]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

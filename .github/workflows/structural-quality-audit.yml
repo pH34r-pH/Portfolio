@@ -114,7 +114,7 @@ jobs:
             echo "### Largest source files (physical lines; audit only)"
             echo '~~~'
             find site scripts -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0 \
-              | xargs -0 -r wc -l | sort -nr | head -41
+              | xargs -0 -r wc -l | sort -nr | sed -n '1,41p'
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
 

@@ -115,7 +115,16 @@ function showCatalogUnavailable(list, articleList, target) {
   // The bundle contains the full readable catalog. Keep it if refresh fails.
   if (list && !list.querySelector('.card')) list.innerHTML = '<p>Notebook catalog unavailable. <a href="https://github.com/pH34r-pH/research-notes/tree/main/notebooks">Read the source archive</a>.</p>';
   if (articleList && !articleList.querySelector('.card')) articleList.innerHTML = '<p>Article catalog unavailable. <a href="/articles/001-text-as-signal/">Start with the first article</a> or <a href="/articles/accessible-does-not-imply-used/">read the current result</a>.</p>';
-  if (target) target.textContent = "Build metadata unavailable.";
+  const map = document.querySelector('[data-research-topology]');
+  if (map && !map.querySelector('.topology-node')) {
+    const link = document.createElement('a');
+    link.href = 'https://tyharbin.com/research/#topology-heading';
+    link.textContent = 'Open the published dependency map ↗';
+    map.closest('.topology-instrument')?.replaceWith(link);
+    document.querySelector('.topology-accessible')?.setAttribute('hidden', '');
+  }
+  if (target) target.textContent = location.hostname === '127.0.0.1' || location.hostname === 'localhost'
+    ? "Local preview" : "Build metadata unavailable.";
 }
 
 async function loadPublication() {
@@ -151,6 +160,7 @@ function setupFieldResponse() {
   const writeField = () => {
     frame = 0;
     if (reduced.matches) {
+      root.style.removeProperty("--read-progress");
       root.style.setProperty("--field-shift-x", "0px");
       root.style.setProperty("--field-shift-y", "0px");
       root.style.setProperty("--glass-scroll-y", "0px");
@@ -159,6 +169,7 @@ function setupFieldResponse() {
 
     const range = Math.max(1, document.documentElement.scrollHeight - innerHeight);
     const progress = Math.min(1, Math.max(0, scrollY / range));
+    root.style.setProperty("--read-progress", progress);
     const shift = progress * 34 - 10;
     const lateral = Math.sin(progress * Math.PI) * 12;
     root.style.setProperty("--field-shift-x", `${lateral.toFixed(1)}px`);

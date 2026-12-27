@@ -1,0 +1,40 @@
+#zen-tools:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  position: fixed;
+  z-index: 12;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(632px, calc(100% - 16px));
+  background: rgba(15, 20, 26, .86);
+  border: 1px solid #d8c59a55;
+  border-radius: 26px;
+  padding: 4px;
+  backdrop-filter: blur(12px);
+  touch-action: manipulation;
+}
+#zen-tools button {
+  border: 0;
+  border-radius: 21px;
+  font: 500 13px system-ui, sans-serif;
+  background: transparent;
+  color: #efdfbc;
+  min-height: 42px;
+  cursor: pointer;
+}
+#zen-tools button:not([aria-pressed]) { color: #e0eaf4; }
+#zen-tools button:disabled { opacity: .5; cursor: default; }
+#zen-tools button:hover:not(:disabled) { background: #efdfbc1c; }
+#zen-tools button[aria-pressed=true],
+#zen-tools button[aria-pressed=true]:hover { color: #181710; background: #e8cd98; }
+#zen-tools button:focus-visible { outline: 2px solid white; outline-offset: 1px; }
+@media (max-width: 620px) {
+  #zen-tools:not([hidden]) {
+    width: min(406px, calc(100% - 12px));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  #zen-tools button { font-size: clamp(11px, 3.2vw, 13px); }
+  #zen-tools button:not([aria-pressed]) { grid-column: span 2; }
+}

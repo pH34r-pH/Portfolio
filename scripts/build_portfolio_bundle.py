@@ -8,10 +8,13 @@ import json
 import nbformat
 import yaml
 from compiled_experiment_reference import resolve_reference, render_handoff
-from compiler_projection_input import verified_projection
+from compiler_projection_input import PROJECTION_PATH, load_sources, projection_input
+from publication_contract import check_publication
+from publication_policy import POLICY, article_downloads, source_repository
 import re
 import shutil
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from nbconvert import HTMLExporter
 from traitlets.config import Config
@@ -21,16 +24,15 @@ from urllib.parse import quote, unquote, urlsplit
 from bs4 import BeautifulSoup
 
 
-AUTHOR_NAME = "Tyler James Harbin-Giuntoli"
-AUTHOR_ORCID = "https://orcid.org/0009-0006-9153-2759"
-SITE_ORIGIN = "https://tyharbin.com"
+AUTHOR_NAME = POLICY["author"]["article"]
+AUTHOR_ORCID = POLICY["author"]["orcid"]
+SITE_ORIGIN = POLICY["origin"]
 SOCIAL_IMAGE_URL = f"{SITE_ORIGIN}/assets/images/tyler-harbin-giuntoli.jpg"
 STATIC_SITEMAP_ROUTES = (
     "/",
     "/about/",
-    "/projects/",
-    "/projects/experiment-compiler/",
-    "/projects/long-haul/",
+    "/experimental/",
+    *POLICY["projectSources"],
     "/research/",
     "/resume/",
     "/atlas/",
@@ -569,7 +571,7 @@ def render_article_model_machine(metadata: dict, slug: str) -> str:
       aria-labelledby="model-machine-{html.escape(slug, quote=True)}">
       <header class="machine-heading"><div><p class="eyebrow">MODEL VIEW / {html.escape(label)}</p>
       <h2 id="model-machine-{html.escape(slug, quote=True)}">Inspect the model behind this question.</h2></div>
-      <p>Generate with the shared trained research byte LM and inspect its recorded activations. Article context highlights the relevant subsystem. This common baseline does not reproduce this article's experimental intervention.</p></header>
+      <p>Generate with the shared trained research byte LM and inspect its recorded activations. Article context highlights the relevant subsystem. {html.escape(POLICY['modelDisclosure'], quote=False)}</p></header>
       <div class="machine-stage" data-machine-stage>
         <canvas class="machine-canvas" data-machine-canvas aria-hidden="true"></canvas>
         <div class="machine-fallback" data-machine-fallback aria-hidden="true"><span>text</span><b>→</b><span>tokens</span><b>→</b><span>model</span><b>→</b><span>output</span></div>
@@ -586,16 +588,6 @@ def render_article_model_machine(metadata: dict, slug: str) -> str:
         <p id="{startup_status_id}" data-model-boot role="status" aria-live="polite">Static architecture display</p>
       </div>
     </section>'''
-
-def article_downloads(slug: str) -> dict[str, str]:
-    root = f"/article-exports/{slug}"
-    return {
-        "pdf": root + ".pdf",
-        "docx": root + ".docx",
-        "latex": root + "-latex.zip",
-        "jats": root + ".xml",
-    }
-
 
 def render_article_source_links(slug: str, source_url: str) -> str:
     downloads = article_downloads(slug)
@@ -702,7 +694,7 @@ def publish_article(src: Path, navigation, args: argparse.Namespace,
     add_article_contents(article, metadata)
     annotate_article_model_context(article, metadata)
     slug = src.stem
-    canonical_url = f"https://tyharbin.com/articles/{quote(slug)}/"
+    canonical_url = f"{SITE_ORIGIN}/articles/{quote(slug)}/"
     machine = BeautifulSoup(render_article_model_machine(metadata, slug), "html.parser")
     insert_article_model(article, machine.section)
     copied_assets = _copy_myst_assets(article, args.myst_html, args.output, source_digests,
@@ -715,7 +707,7 @@ def publish_article(src: Path, navigation, args: argparse.Namespace,
     reader = args.output / "articles" / slug
     reader.mkdir(parents=True)
     article_source_url = (
-        f"https://github.com/pH34r-pH/research-notes/blob/{args.research_notes_sha}/"
+        f"https://github.com/{source_repository('researchNotes')}/blob/{args.research_notes_sha}/"
         f"{quote(src.relative_to(args.research_notes.resolve()).as_posix())}"
     )
     source_links = render_article_source_links(slug, article_source_url) + article_reading_navigation(src, metadata, ordered_sources)
@@ -729,7 +721,7 @@ def publish_article(src: Path, navigation, args: argparse.Namespace,
         handoff = render_handoff(record)
     page_title = f"{metadata['title']} — Tyler J.H.G."
     social_tags = _social_meta_tags(page_title, metadata["description"], canonical_url, "article")
-    page = f'''<!doctype html><html lang="en"><head><link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="{html.escape(metadata['description'], quote=True)}"><meta name="author" content="{html.escape(AUTHOR_NAME, quote=True)}"><meta name="citation_author" content="{html.escape(AUTHOR_NAME, quote=True)}"><meta name="citation_author_orcid" content="{html.escape(AUTHOR_ORCID, quote=True)}"><link rel="author" href="{html.escape(AUTHOR_ORCID, quote=True)}"><title>{html.escape(page_title)}</title><link rel="canonical" href="{html.escape(canonical_url, quote=True)}">{social_tags}{math_style}<link rel="stylesheet" href="/assets/site.css"><link rel="stylesheet" href="/assets/model-machine.css" data-machine-style><link rel="stylesheet" href="/assets/model-glass.css"><link rel="stylesheet" href="/assets/article-model-sticky.css"></head><body><a class="skip-link" href="#article-main">Skip to article</a>{navigation}<main id="article-main" data-pagefind-body data-pagefind-weight="3" tabindex="-1" class="notebook-reader"><p class="eyebrow">RESEARCH ARTICLE · PUBLISHED {html.escape(metadata['date'])}</p><article class="notebook-content myst-reader article-sticky-reader">{str(article)}</article>{handoff}{source_links}</main><script src="/assets/search.js"></script><script src="/assets/site.js"></script><script type="module" src="/assets/article-model-loader.js"></script><script type="module" src="/assets/article-model-context.js"></script>{'<script src="/assets/article-runtime.js"></script>' if has_executable else ''}</body></html>'''
+    page = f'''<!doctype html><html lang="en"><head><link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="{html.escape(metadata['description'], quote=True)}"><meta name="author" content="{html.escape(AUTHOR_NAME, quote=True)}"><meta name="citation_author" content="{html.escape(AUTHOR_NAME, quote=True)}"><meta name="citation_author_orcid" content="{html.escape(AUTHOR_ORCID, quote=True)}"><link rel="author" href="{html.escape(AUTHOR_ORCID, quote=True)}"><title>{html.escape(page_title)}</title><link rel="canonical" href="{html.escape(canonical_url, quote=True)}">{social_tags}{math_style}<link rel="stylesheet" href="/assets/tokens.css"><link rel="stylesheet" href="/assets/material-system.css"><link rel="stylesheet" href="/assets/site.css"><link rel="stylesheet" href="/assets/model-machine.css" data-machine-style><link rel="stylesheet" href="/assets/model-glass.css"><link rel="stylesheet" href="/assets/article-model-sticky.css"></head><body><a class="skip-link" href="#article-main">Skip to article</a>{navigation}<main id="article-main" data-pagefind-body data-pagefind-weight="3" tabindex="-1" class="notebook-reader"><p class="eyebrow">RESEARCH ARTICLE · PUBLISHED {html.escape(metadata['date'])}</p><article class="notebook-content myst-reader article-sticky-reader">{str(article)}</article>{handoff}{source_links}</main><script src="/assets/search.js"></script><script src="/assets/site.js"></script><script type="module" src="/assets/article-model-loader.js"></script><script type="module" src="/assets/article-model-context.js"></script>{'<script src="/assets/article-runtime.js"></script>' if has_executable else ''}</body></html>'''
     (reader / "index.html").write_text(page, encoding="utf-8")
     rendered_article = reader / "index.html"
     entry = {
@@ -819,12 +811,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--theorem-library-sha", required=True)
     parser.add_argument("--compiler-projection", type=Path, help="Offline versioned public Compiler experiments.json; required only for referenced articles")
     parser.add_argument("--compiler-projection-pin", type=Path, help="Exact public Compiler source commit and projection byte digest")
+    parser.add_argument("--public-sources-pin", type=Path, help="Exact Research Notes and Theorem Library input lock")
     parser.add_argument("--fleet-sha", help="Legacy v1 manifest only; public candidate builds omit this private source")
     return parser.parse_args()
 
 
 def validate_sources(args: argparse.Namespace) -> None:
     parser = argparse.ArgumentParser(add_help=False)
+    if args.public_sources_pin is not None:
+        pins = load_sources(args.public_sources_pin)
+        if (pins['researchNotes'], pins['theoremLibrary']) != (args.research_notes_sha, args.theorem_library_sha):
+            raise ValueError('Source revisions differ from the public source lock')
+        if args.compiler_projection is None:
+            raise ValueError('Locked publication requires a Compiler projection')
     for revision in (
         args.portfolio_sha, args.research_notes_sha, args.theorem_library_sha, args.fleet_sha
     ):
@@ -858,7 +857,9 @@ def validate_sources(args: argparse.Namespace) -> None:
 def prepare_output(args: argparse.Namespace) -> tuple[Path, Path]:
     if args.output.exists():
         shutil.rmtree(args.output)
-    shutil.copytree(args.portfolio / "site", args.output)
+    # npm start builds a search index over just the local pages. Publication
+    # builds its own after the complete articles and notebooks are available.
+    shutil.copytree(args.portfolio / "site", args.output, ignore=shutil.ignore_patterns("pagefind"))
     publication = args.output / "publication" / "notebooks"
     publication.mkdir(parents=True)
     reader_root = args.output / "notebooks"
@@ -906,7 +907,8 @@ def _render_notebook(notebook, fallback: list[str]) -> str:
 
 
 def publish_notebook(src: Path, publication: Path, reader_root: Path, navigation,
-                     notebook_paths: set[Path], args: argparse.Namespace) -> dict:
+                     notebook_paths: set[Path], args: argparse.Namespace,
+                     *, articles: Sequence[dict] = ()) -> dict:
     dst = publication / src.name
     shutil.copy2(src, dst)
     notebook = nbformat.read(src, as_version=4)
@@ -943,11 +945,17 @@ def publish_notebook(src: Path, publication: Path, reader_root: Path, navigation
     )
     role_note = ("Preserved historical account with an illustrative browser example. The example is not a reproduction of the research experiment."
                  if metadata.get("exampleKind") == "illustrative" else "Preserved historical notebook. Saved outputs belong to this source snapshot; running it is not independent reproduction.")
+    # Use the declared source relationship. Article and notebook slugs differ.
+    related = ''.join(
+        f'<a href="{html.escape(article["url"], quote=True)}">Read article · '
+        f'{html.escape(article.get("shortTitle") or article["title"])}</a>'
+        for article in articles if article.get('notebookSlug') == slug
+    )
     canonical_url = f"{SITE_ORIGIN}/notebooks/{quote(slug)}/"
     page_title = f"{title} — Tyler J.H.G."
     description = metadata.get("question") or f"{title}. {role_note}"
     social_tags = _social_meta_tags(page_title, description, canonical_url, "article")
-    page = f'''<!doctype html><html lang="en"><head><link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="{html.escape(description, quote=True)}"><title>{html.escape(page_title)}</title><link rel="canonical" href="{html.escape(canonical_url, quote=True)}">{social_tags}<link rel="stylesheet" href="/assets/site.css"></head><body><a class="skip-link" href="#notebook-main">Skip to notebook</a>{navigation}<main id="notebook-main" data-pagefind-body data-pagefind-weight="1" tabindex="-1" class="notebook-reader"><a class="back" href="/research/">← Research index</a><header><p class="eyebrow">RESEARCH NOTEBOOK</p><h1>{html.escape(title)}</h1><p>{role_note}</p><div class="actions"><a href="/lab/lab/?path=notebooks%2F{quote(src.name)}">{lab_label}</a><a href="/publication/notebooks/{quote(src.name)}" download>Download preserved notebook</a></div>
+    page = f'''<!doctype html><html lang="en"><head><link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="{html.escape(description, quote=True)}"><title>{html.escape(page_title)}</title><link rel="canonical" href="{html.escape(canonical_url, quote=True)}">{social_tags}<link rel="stylesheet" href="/assets/tokens.css"><link rel="stylesheet" href="/assets/material-system.css"><link rel="stylesheet" href="/assets/site.css"></head><body><a class="skip-link" href="#notebook-main">Skip to notebook</a>{navigation}<main id="notebook-main" data-pagefind-body data-pagefind-weight="1" tabindex="-1" class="notebook-reader"><nav class="reader-contents" aria-label="Notebook navigation"><a href="/research/">← Research index</a>{related}</nav><header><p class="eyebrow">RESEARCH NOTEBOOK</p><h1>{html.escape(title)}</h1><p>{role_note}</p><div class="actions"><a href="/lab/lab/?path=notebooks%2F{quote(src.name)}">{lab_label}</a><a href="/publication/notebooks/{quote(src.name)}" download>Download preserved notebook</a></div>
 <details class="notebook-run-guide"><summary>First time running a notebook?</summary><ol><li>Open Lab. If asked for a kernel, choose <strong>Python (Pyodide)</strong>, then wait for it to finish starting.</li><li>Find the illustrative example’s code cell, select it, and press <strong>Shift+Enter</strong> to run it. A busy indicator means it is still working.</li><li>Edit the example and run it again. Your session output is separate from the historical result and saved source output.</li><li>Use <strong>Return to notebook</strong> in Lab’s top bar to resume reading.</li></ol><p>Python runs in your browser after the runtime loads. Saved edits use this browser’s site storage (usually IndexedDB), not this repository, and may replace the local copy on your next visit. Clearing site data, private browsing, or storage limits can remove that copy. Download any work you want to keep. See <a href="https://jupyterlite.readthedocs.io/en/stable/quickstart/using.html">JupyterLite’s storage guide</a>.</p><p>If the kernel cannot start or a package is unavailable, return here for the readable notebook and preserved download. Execution is optional.</p></details>
 <aside aria-label="Notebook evidence and reproduction"><details><summary>Evidence boundaries and exact provenance</summary><p>{html.escape(evidence_note)}</p><p><a href="{html.escape(source_url, quote=True)}">Exact source revision</a> · <a href="https://experiments.tyharbin.com/">Authoritative experiment catalog</a></p><p>Notebook SHA-256: <code style="overflow-wrap:anywhere">{sha256(dst)}</code></p></details></aside></header><article class="notebook-content">{rendered}</article><p><a class="back" href="/research/">← Research index</a></p></main><script src="/assets/search.js"></script><script src="/assets/site.js"></script></body></html>'''
 
@@ -1037,9 +1045,9 @@ def write_publication_metadata(args: argparse.Namespace, notebooks: list[dict], 
     atlas_target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(atlas_source, atlas_target)
     sources = {
-        "portfolio": {"repository": "pH34r-pH/Portfolio", "commit": args.portfolio_sha},
-        "researchNotes": {"repository": "pH34r-pH/research-notes", "commit": args.research_notes_sha},
-        "theoremLibrary": {"repository": "pH34r-pH/theorem-library", "commit": args.theorem_library_sha},
+        "portfolio": {"repository": source_repository("portfolio"), "commit": args.portfolio_sha},
+        "researchNotes": {"repository": source_repository("researchNotes"), "commit": args.research_notes_sha},
+        "theoremLibrary": {"repository": source_repository("theoremLibrary"), "commit": args.theorem_library_sha},
     }
     if args.fleet_sha:
         sources["fleet"] = {"repository": "pH34r-pH/long-haul-fleet", "commit": args.fleet_sha}
@@ -1052,8 +1060,10 @@ def write_publication_metadata(args: argparse.Namespace, notebooks: list[dict], 
     }
     if args.compiler_projection_receipt is not None:
         manifest["compilerProjection"] = args.compiler_projection_receipt
+        (args.output / PROJECTION_PATH).write_bytes(args.compiler_projection_bytes)
     write_research_catalog(args.output, notebooks, articles)
     write_sitemap(args.output, articles, notebooks)
+    check_publication(args.output, manifest)
     (args.output / "publication.json").write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
     )
@@ -1069,8 +1079,8 @@ def main() -> None:
     if (args.compiler_projection is None) != (args.compiler_projection_pin is None):
         raise ValueError('Compiler projection and pin must be provided together')
     if args.compiler_projection is not None:
-        args.compiler_projection_data, args.compiler_projection_receipt = verified_projection(
-            args.compiler_projection, args.compiler_projection_pin)
+        (args.compiler_projection_data, args.compiler_projection_receipt,
+         args.compiler_projection_bytes) = projection_input(args.compiler_projection, args.compiler_projection_pin)
     publication, reader_root = prepare_output(args)
     notebook_paths = {
         path.resolve()
@@ -1078,16 +1088,16 @@ def main() -> None:
     }
     navigation = publication_navigation(args.portfolio)
     source_digests = _source_file_index(args.research_notes)
-    notebooks = [
-        publish_notebook(src, publication, reader_root, navigation, notebook_paths, args)
-        for src in (args.research_notes / "notebooks").glob("*.ipynb")
-    ]
-    notebooks.sort(key=lambda item: (item.get("sequence", 0), item["path"]), reverse=True)
     article_sources = _myst_article_sources(args.research_notes)
     articles = [publish_article(src, navigation, args, source_digests, sequence, article_sources)
                 for sequence, src in enumerate(article_sources, start=1)]
     if not articles:
         raise ValueError("The exact Research Notes source has no canonical articles")
+    notebooks = [
+        publish_notebook(src, publication, reader_root, navigation, notebook_paths, args, articles=articles)
+        for src in (args.research_notes / "notebooks").glob("*.ipynb")
+    ]
+    notebooks.sort(key=lambda item: (item.get("sequence", 0), item["path"]), reverse=True)
     if any(article["browserExecution"] for article in articles):
         copy_thebe_assets(args)
     write_publication_metadata(args, notebooks, articles)

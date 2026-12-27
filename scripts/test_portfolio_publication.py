@@ -1,8 +1,9 @@
 """Regression coverage for links and landmarks in generated notebook readers."""
 import tempfile
 import copy
+import shutil
 from compiled_experiment_reference import resolve_reference, render_handoff
-from compiler_projection_input import load_pin, verified_projection
+from compiler_projection_input import load_pin, load_sources, verified_projection
 import unittest
 import json
 import sys
@@ -10,13 +11,17 @@ import hashlib
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urljoin
 from unittest.mock import patch
 from bs4 import BeautifulSoup
 from jsonschema import Draft202012Validator, ValidationError
+from publication_contract import check_publication
+from prepare_github_pages import rewrite_urls
 from build_portfolio_bundle import (prepare_reader, publish_notebook, copy_lab_contents, apply_output_descriptions, write_research_catalog,
                                     add_article_contents, article_reading_navigation,
                                     _myst_asset_path, _prepare_article_execution, copy_thebe_assets,
-                                    _source_file_index, _rewrite_myst_article_routes, main as build_bundle)
+                                    _source_file_index, _rewrite_myst_article_routes,
+                                    main as build_bundle)
 from digest_bundle import digest_tree
 from finish_portfolio_lab import finish_lab
 import nbformat
@@ -45,6 +50,20 @@ class ReaderPublicationTest(unittest.TestCase):
             self.assertEqual(nav.select_one('.reading-prerequisites a')['href'], '/articles/foundation/')
             self.assertIn('Prerequisite: foundation & <topic>', nav.get_text())
             self.assertIsNone(nav.find('topic'))
+
+    def test_research_readout_chart_matches_public_evidence(self):
+        site = Path(__file__).parent.parent / 'site'
+        page = BeautifulSoup((site / 'research/index.html').read_text(encoding='utf-8'), 'html.parser')
+        evidence = json.loads((site / 'data/atlas-evidence.json').read_text(encoding='utf-8'))
+        series = next(s for s in evidence['series'] if s['id'] == 'revision-branch-utilization')
+        rows = {r['data-metric']: r for r in page.select('#probe-result [data-metric]')}
+        self.assertEqual(set(rows), {'affine-probe-gain', 'native-consumer-gain'})
+        for key, row in rows.items():
+            metric = next(m for m in series['metrics'] if m['id'] == key)
+            self.assertEqual(row.span.get_text(), f"{metric['value']:.6f} {metric['unit']}")
+            self.assertEqual(row.svg['viewbox'], '0 0 0.8 1')
+            self.assertEqual(float(row.rect['width']), metric['value'])
+            self.assertLessEqual(metric['value'], 0.8)
 
     def test_research_catalog_is_readable_without_javascript(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -106,7 +125,8 @@ class ReaderPublicationTest(unittest.TestCase):
                              ('package', {'sha256':'invalid'}),
                              ('package', {'sha256':'a'*64,'size':True}),
                              ('package', {'sha256':'a'*64,'size':0}), ('source', {'repository':'other/repo','commit':'main'}),
-                             ('backlinks', []), ('backlinks', [{**article,'sourceCommit':'d'*40}]),
+                             ('backlinks', []), ('backlinks', [article, article]),
+                             ('backlinks', [{**article,'sourceCommit':'d'*40}]),
                              ('backlinks', [{**article,'url':'https://other.example/articles/other/'}]),
                              ('backlinks', [{**article,'url':'https://user:secret@tyharbin.com/articles/contract-fixture/'}])):
             changed = copy.deepcopy(projection); changed['experiments'][0][field] = value
@@ -135,6 +155,10 @@ class ReaderPublicationTest(unittest.TestCase):
                                               '--compiler-projection-pin',str(pin)])
             manifest = json.loads((bundle/'publication.json').read_text())
             Draft202012Validator(schema).validate(manifest)
+            self.assertEqual((bundle/'publication/compiler-projection.json').read_bytes(), path.read_bytes())
+            without_projection = {key: value for key, value in manifest.items() if key != 'compilerProjection'}
+            with self.assertRaises(ValidationError):
+                Draft202012Validator(schema).validate(without_projection)
             self.assertEqual(manifest['articles'][0]['compiled_experiment'],reference)
             page = BeautifulSoup((bundle/'articles/sample-article/index.html').read_text(),'html.parser')
             handoff = page.select_one('aside[aria-label="Compiled experiment reference"]')
@@ -262,6 +286,26 @@ class ReaderPublicationTest(unittest.TestCase):
             link = root/'pin-link.json'; link.symlink_to(pin_path)
             with self.assertRaises(ValueError): load_pin(link)
 
+    def test_source_lock_is_strict_and_checked_before_rendering(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args, _, revisions, bundle, _ = self._article_bundle_fixture(Path(directory))
+            source_lock = Path(directory)/'public-sources.lock.json'
+            pins = {'schemaVersion': 1, 'researchNotes': revisions[1], 'theoremLibrary': revisions[2]}
+            source_lock.write_text(json.dumps(pins))
+            self.assertEqual(load_sources(source_lock), pins)
+            with self.assertRaisesRegex(ValueError, 'requires a Compiler projection'):
+                self._build_fixture_bundle(args + ['--public-sources-pin', str(source_lock)])
+            source_lock.write_text(json.dumps({**pins, 'researchNotes': '9'*40}))
+            with self.assertRaisesRegex(ValueError, 'differ from the public source lock'):
+                self._build_fixture_bundle(args + ['--public-sources-pin', str(source_lock)])
+            self.assertFalse(bundle.exists())
+            for invalid in (json.dumps({**pins, 'schemaVersion': True}), json.dumps({**pins, 'other': True}),
+                            json.dumps({**pins, 'researchNotes': 'main'}),
+                            '{"schemaVersion":1,' + json.dumps(pins)[1:]):
+                source_lock.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    load_sources(source_lock)
+
     def test_projection_receipt_preserves_unreferenced_articles(self):
         with tempfile.TemporaryDirectory() as directory:
             args, schema, _, bundle, _ = self._article_bundle_fixture(Path(directory))
@@ -282,6 +326,7 @@ class ReaderPublicationTest(unittest.TestCase):
             manifest = json.loads((bundle/'publication.json').read_text())
             Draft202012Validator(schema).validate(manifest)
             self.assertEqual(manifest['compilerProjection']['sha256'],digest)
+            self.assertEqual((bundle/'publication/compiler-projection.json').read_bytes(), path.read_bytes())
             self.assertEqual(set(manifest['sources']),{'portfolio','researchNotes','theoremLibrary'})
             self.assertEqual(original,[(bundle/article['url'].strip('/')/'index.html').read_bytes()
                                      for article in manifest['articles']])
@@ -384,6 +429,11 @@ class ReaderPublicationTest(unittest.TestCase):
                      research/'reference', research/'articles', research/'_build/html', theorem):
             path.mkdir(parents=True)
         (portfolio/'site/index.html').write_text('<!doctype html><h1>Portfolio</h1>')
+        assets = portfolio / 'site/assets'
+        assets.mkdir()
+        for name in ('site.css', 'tokens.css', 'material-system.css'):
+            shutil.copyfile(Path(__file__).parents[1] / 'site/assets' / name, assets / name)
+        shutil.copytree(Path(__file__).parents[1]/'site/projects', portfolio/'site/projects')
         for name in ('favicon.svg', 'favicon.ico'):
             (portfolio/'site'/name).write_bytes((Path(__file__).parent.parent/'site'/name).read_bytes())
         (portfolio/'site/research/index.html').write_text('<header class="topbar"><nav>Research</nav></header>')
@@ -447,6 +497,20 @@ class ReaderPublicationTest(unittest.TestCase):
         with patch.object(sys, 'argv', args):
             build_bundle()
 
+    def test_notebook_reader_links_only_to_declared_articles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args, _, _, bundle, _ = self._article_bundle_fixture(root)
+            source = root / 'research-notes/articles/sample-article.md'
+            source.write_text(source.read_text().replace(
+                'title: Sample article', 'title: Sample article\nsource_notebook: 001_reader'))
+            self._build_fixture_bundle(args)
+            reader = bundle / 'notebooks/001_reader/index.html'
+            page = BeautifulSoup(reader.read_text(encoding='utf-8'), 'html.parser')
+            links = page.select('nav[aria-label="Notebook navigation"] a')
+            self.assertEqual([a['href'] for a in links], ['/research/', '/articles/sample-article/'])
+            self.assertIn('Sample article', links[1].get_text())
+
     def test_public_candidate_v2_carries_articles_and_exact_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             args, schema, revisions, bundle, _ = self._article_bundle_fixture(Path(directory))
@@ -466,11 +530,137 @@ class ReaderPublicationTest(unittest.TestCase):
                 'jats': '/article-exports/sample-article.xml',
             })
 
+    def test_candidate_source_identity_and_reader_inventory_are_bound(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args, schema, _, bundle, _ = self._article_bundle_fixture(Path(directory))
+            self._build_fixture_bundle(args)
+            manifest = json.loads((bundle/'publication.json').read_bytes())
+            Draft202012Validator.check_schema(schema)
+            check_publication(bundle, manifest)
+            for name in ('portfolio', 'theoremLibrary', 'researchNotes'):
+                with self.subTest(source=name):
+                    altered = copy.deepcopy(manifest)
+                    altered['sources'][name]['repository'] = 'other/valid-looking'
+                    with self.assertRaises(ValidationError):
+                        check_publication(bundle, altered)
+            for field in ('path', 'url', 'sha256', 'renderedSha256', 'sequence', 'downloads'):
+                with self.subTest(field=field):
+                    altered = copy.deepcopy(manifest)
+                    altered['articles'][0][field] = altered['articles'][1][field]
+                    with self.assertRaises(ValueError):
+                        check_publication(bundle, altered)
+            for articles in ([], manifest['articles'][:1], manifest['articles'][:1] * 2):
+                with self.assertRaisesRegex(ValueError, 'article route inventory'):
+                    check_publication(bundle, {**manifest, 'articles': articles})
+
+    def test_project_publication_requires_an_indexed_page_and_exact_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args, _, _, bundle, _ = self._article_bundle_fixture(Path(directory))
+            projects = Path(directory)/'Portfolio/site/projects'
+            page = projects/'long-haul/index.html'
+            original = page.read_text(encoding='utf-8')
+            for before, after in [
+                ('/long-haul/blob/', '/other-project/blob/'),
+                ('Tyler Harbin-Giuntoli', 'Someone else'),
+                ('href="#main-content"', 'href="#unavailable"'),
+                ('id="provenance-data"', 'id="missing"'),
+                ('https://tyharbin.com/projects/long-haul/', 'https://example.org/'),
+            ]:
+                with self.subTest(before=before):
+                    self.assertIn(before, original)
+                    page.write_text(original.replace(before, after), encoding='utf-8')
+                    with self.assertRaises(ValueError):
+                        self._build_fixture_bundle(args)
+                    self.assertFalse((bundle/'publication.json').exists())
+            page.write_text(original, encoding='utf-8')
+            extra = projects/'unreviewed.html'
+            extra.write_text(original, encoding='utf-8')
+            with self.assertRaises(ValueError):
+                self._build_fixture_bundle(args)
+            extra.unlink()
+            page.unlink()
+            with self.assertRaises(ValueError):
+                self._build_fixture_bundle(args)
+
+    def test_article_disclosure_and_source_link_are_required_before_manifest_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args, _, _, bundle, _ = self._article_bundle_fixture(Path(directory))
+            for method, replacement in [
+                ('render_article_source_links', '<nav id="article-resources"></nav>'),
+                ('render_article_model_machine', '<section class="article-model-machine"></section>'),
+            ]:
+                with self.subTest(method=method), patch('build_portfolio_bundle.' + method, return_value=replacement):
+                    with self.assertRaises(ValueError):
+                        self._build_fixture_bundle(args)
+                    self.assertFalse((bundle/'publication.json').exists())
+
+    def test_shared_tokens_stay_layered_beneath_portfolio_styles(self):
+        assets = Path(__file__).parents[1] / 'site/assets'
+        tokens = (assets / 'tokens.css').read_text(encoding='utf-8')
+        self.assertIn('--sp-13: 160px;', tokens)
+        self.assertLess(tokens.index('@layer tokens {'), tokens.index(':root {'))
+        self.assertTrue(tokens.rstrip().endswith('} /* layer tokens */'))
+        for name in ('tokens.css', 'material-system.css', 'site.css'):
+            self.assertNotIn('@import', (assets / name).read_text(encoding='utf-8'))
+
+    def _check_shared_stylesheets(self, html, route):
+        names = ['tokens.css', 'material-system.css', 'site.css']
+        for prefix, document in (('', html), ('/Portfolio', rewrite_urls(html, '/Portfolio'))):
+            page = BeautifulSoup(document, 'html.parser')
+            links = [node['href'] for node in page.select('link[rel="stylesheet"][href]')
+                     if node['href'].split('/')[-1] in names]
+            with self.subTest(route=route, prefix=prefix):
+                self.assertEqual([urljoin(prefix + '/' + route, link) for link in links],
+                                 [prefix + '/assets/' + name for name in names])
+
+    def test_shared_stylesheets_resolve_in_preview_and_on_both_hosts(self):
+        root = Path(__file__).parents[1]
+        site = root / 'site'
+        homepage = site / 'index.html'
+        for page in site.rglob('*.html'):
+            html = page.read_text(encoding='utf-8')
+            if page == homepage or 'assets/site.css' in html:
+                self._check_shared_stylesheets(html, page.relative_to(site).as_posix())
+        document = BeautifulSoup(homepage.read_text(encoding='utf-8'), 'html.parser')
+        links = [link['href'] for link in document.select('link[rel="stylesheet"][href]')]
+        for name in ('tokens.css', 'material-system.css', 'site.css'):
+            self.assertIn((site / 'assets' / name).as_uri(),
+                          [urljoin(homepage.as_uri(), link) for link in links])
+        fixture = (root / 'scripts/fixtures/article-model.html').read_text(encoding='utf-8')
+        self._check_shared_stylesheets(fixture, 'fixtures/article-model.html')
+
+    def test_shared_stylesheets_survive_publication_byte_for_byte(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args, _, _, bundle, _ = self._article_bundle_fixture(root)
+            self._build_fixture_bundle(args)
+            for name in ('tokens.css', 'material-system.css', 'site.css'):
+                self.assertEqual((bundle / 'assets' / name).read_bytes(),
+                                 (root / 'Portfolio/site/assets' / name).read_bytes())
+            for route in ('articles/sample-article', 'notebooks/001_reader'):
+                html = (bundle / route / 'index.html').read_text(encoding='utf-8')
+                self._check_shared_stylesheets(html, route + '/')
+
+    def test_public_project_boundaries(self):
+        site = Path(__file__).parents[1] / "site"
+        for page in [*site.rglob("*.html"), site / "llms.txt", site / "card.md"]:
+            with self.subTest(page=page):
+                text = page.read_text(encoding="utf-8").lower()
+                self.assertNotIn("ph34r.dev", text)
+                if page in (site / "index.html", site / "projects/index.html"):
+                    self.assertIn('href="https://midi.tyharbin.com/"', text)
+                    self.assertIn('href="/experimental/"', text)
+
     def test_brand_favicon_assets_and_generated_reader_links(self):
         site = Path(__file__).parent.parent/'site'
         for page in site.rglob('*.html'):
             with self.subTest(page=page):
-                self.assertEqual(BeautifulSoup(page.read_text(), 'html.parser').select_one('link[rel="icon"]')['href'], '/favicon.svg')
+                icon = BeautifulSoup(page.read_text(encoding="utf-8"), 'html.parser').select_one('link[rel="icon"]')['href']
+                if page == site / "index.html":
+                    self.assertEqual(urljoin(page.resolve().as_uri(), icon), (site / 'favicon.svg').resolve().as_uri())
+                    self.assertEqual(urljoin('/Portfolio/', icon), '/Portfolio/favicon.svg')
+                else:
+                    self.assertEqual(icon, '/favicon.svg')
         self.assertEqual((site/'favicon.ico').read_bytes()[:4], b'\x00\x00\x01\x00')
         with tempfile.TemporaryDirectory() as directory:
             args, _, _, bundle, _ = self._article_bundle_fixture(Path(directory))
@@ -478,7 +668,7 @@ class ReaderPublicationTest(unittest.TestCase):
             for name in ('favicon.svg', 'favicon.ico'):
                 self.assertEqual((bundle/name).read_bytes(), (site/name).read_bytes())
             for route in ('articles/sample-article', 'notebooks/001_reader'):
-                document = BeautifulSoup((bundle/route/'index.html').read_text(), 'html.parser')
+                document = BeautifulSoup((bundle/route/'index.html').read_text(encoding="utf-8"), 'html.parser')
                 self.assertEqual(document.select_one('link[rel="icon"]')['href'], '/favicon.svg')
 
     def test_article_routes_preserve_accessible_tables_sources_and_assets(self):
@@ -511,6 +701,7 @@ class ReaderPublicationTest(unittest.TestCase):
             self.assertIn('https://tyharbin.com/articles/sample-article/', sitemap)
             self.assertIn('https://tyharbin.com/notebooks/001_reader/', sitemap)
             self.assertIn('https://tyharbin.com/resume/', sitemap)
+            self.assertIn('https://tyharbin.com/experimental/', sitemap)
             self.assertIn('<h1 id="sample-article">Sample article</h1>', article_page)
             self.assertIn('href="/notebooks/001_reader/"', article_page)
             self.assertIn('href="/articles/sample-article-second/"', article_page)
@@ -546,6 +737,9 @@ class ReaderPublicationTest(unittest.TestCase):
             Draft202012Validator(schema).validate(legacy)
             self.assertEqual(legacy['schemaVersion'], 1)
             self.assertEqual(legacy['sources']['fleet']['commit'], 'd'*40)
+            archived = copy.deepcopy(legacy)
+            archived['sources']['portfolio']['repository'] = 'previous/portfolio'
+            check_publication(bundle, archived)
             with self.assertRaises(ValidationError):
                 Draft202012Validator(schema).validate({**legacy, 'sources': manifest['sources']})
 

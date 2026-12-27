@@ -12,7 +12,7 @@ for (const file of inputs) await access(join(root, file));
 
 // Observed by tracing the recording page's requests (render-homepage-recording.mjs
 // re-checks this on every real render).
-const observed = ['site.css', 'material-system.css', 'model-glass.css', 'model-machine.css', 'model-machine.js', 'model-scene.js', 'model-renderer.js',
+const observed = ['site.css', 'tokens.css', 'material-system.css', 'model-glass.css', 'model-machine.css', 'model-machine.js', 'model-scene.js', 'model-renderer.js',
   'model-topology.js', 'model-inference.js', 'model-glass.js', 'model-background-glass.js', 'homepage-screens.js', 'homepage-instruments.js',
   'vendor/three@0.186.1/three.module.js', 'vendor/three@0.186.1/three.core.js', 'lm/manifest.json', 'lm/unit-hypersphere.f32'];
 for (const name of observed) assert.ok(inputs.includes(`site/assets/${name}`), `Media inputs must include site/assets/${name}`);

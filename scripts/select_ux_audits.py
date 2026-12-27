@@ -46,7 +46,7 @@ def select(event: str, fast_path: bool, scope: str) -> dict:
         'checks': not fast_path,
         # The bundle embeds the recording, so every bundle needs media.
         'media': (not fast_path) or bundle,
-        'lighthouse': (not fast_path) and scope != 'article-audit',
+        'lighthouse': bundle,
         'bundle': bundle,
         'pages': bundle and (event == 'workflow_dispatch' or (event == 'pull_request' and scope != 'article-audit')),
         'audits': [{'name': name, 'run': AUDITS[name]} for name in names],
