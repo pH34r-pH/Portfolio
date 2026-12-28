@@ -398,7 +398,7 @@ jobs:
         if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.retain_detailed_evidence }}
         uses: actions/upload-artifact@v4
         with:
-          name: lighthouse-reports-${{ github.event.pull_request.head.sha || github.sha }}
+          name: lighthouse-reports-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             lighthouse-results/
             lighthouse-results-desktop/
@@ -406,7 +406,9 @@ jobs:
             lhci-server.log
             ${{ runner.temp }}/portfolio-lhci-*.log
             ${{ runner.temp }}/portfolio-lhci-*-first-state/
-          if-no-files-found: warn
+          # A manual request is an evidence-retention contract: fail visibly if the
+          # raw reports and run metadata were not produced for the artifact.
+          if-no-files-found: error
           retention-days: 30
 
   # Builds the exact public bundle once. On main it is the candidate Fleet consumes;
