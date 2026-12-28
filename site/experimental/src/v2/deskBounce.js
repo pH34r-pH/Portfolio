@@ -7,6 +7,7 @@ export const deskBounceWGSL = /* wgsl */ `
 struct DeskField {
   grid:vec4u,
   minimum:vec4f,
+  accumulation:vec4u,
   cells:array<vec4u>,
 }
 @group(2) @binding(11) var<storage,read> deskField:DeskField;
@@ -47,11 +48,14 @@ fn deskIrradiance(p:vec3f,n:vec3f,fill:vec3f)->vec3f {
 
 // Both grids contain a layer exactly on the worktop. The apron falls
 // off outside the drawers before the volume can affect the rest of the room.
-export function deskGrid(mobile) {
-  const side=mobile?24:30, pitch=1.8/side;
+export function deskGrid(mobile,sparse=false) {
+  // The reference field is retained for visual A/B comparisons. Halving the
+  // grid width cuts the integrated cell count by about eight times while the
+  // tetrahedral reconstruction below keeps interpolation continuous.
+  const side=(mobile?24:30)/(sparse?2:1), pitch=1.8/side;
   const grid=[side+1,Math.ceil(1.26/pitch)+1,Math.ceil(1.5/pitch)+1];
   const cells=grid[0]*grid[1]*grid[2];
-  const header=new Uint32Array(8);
+  const header=new Uint32Array(12);
   header.set(grid);
   const y=.42-pitch*Math.ceil(.42/pitch);
   new Float32Array(header.buffer,16).set([-.9,y,-1.11,1/pitch]);
@@ -115,23 +119,47 @@ export function deskChanges() {
   };
 }
 
+// Test a fixed set of patches for motion. Only accumulate extra quadrants
+// after the field settles, and stop dispatching after four samples.
+export function deskSequence(options,sparse) {
+  const full=createDeskSources(options);
+  const reduced=sparse?createDeskSources(options,true):null;
+  const changed=deskChanges();
+  let phase=4;
+  return frame=>{
+    const ring=frame[95]>.0001;
+    const pose=full(ring);
+    const moving=changed(pose,frame);
+    const cloth=options.cloth.group.visible && options.cloth.mesh.visible;
+    if(moving) phase=sparse && cloth?0:4;
+    if(!moving && phase===4) return null;
+    const index=phase<4?phase++:0;
+    const data=reduced && cloth?reduced(ring,index):pose;
+    return {data,index};
+  };
+}
+
 export async function deskBounce(device,options,uniform,view) {
   const mobile=options.plan.mobile;
-  const {cells,header}=deskGrid(mobile);
+  const sparse=new URLSearchParams(location.search).get('deskGI')==='sparse';
+  const {cells,header}=deskGrid(mobile,sparse);
+  header[9]=Number(sparse);
   const usage=GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST;
-  const buffer=device.createBuffer({size:32+16*cells,usage});
+  const buffer=device.createBuffer({size:header.byteLength+16*cells,usage});
   const input=device.createBuffer({size:MAX_PATCHES*PATCH_WORDS*4,usage});
   const emitters=device.createBuffer({size:MAX_PATCHES*64,usage:GPUBufferUsage.STORAGE});
   const {layout,illuminate,integrate}=await programs(device);
-  const sample=createDeskSources(options),changed=deskChanges();
+  const sample=deskSequence(options,sparse);
   const bind=bindSources(device,layout,uniform,input,emitters,buffer);
   let due=0;
   function update(encoder,shadow,frame) {
     const now=performance.now();
     if(now<due)return 0;
     due=now+(mobile?31:15);
-    const data=sample(frame[95]>.0001);
-    if(!changed(data,frame))return 0;
+    const next=sample(frame);
+    if(!next)return 0;
+    const {data,index}=next;
+    header[8]=index;
     header[3]=data.count;
     device.queue.writeBuffer(buffer,0,header);
     if(!data.count)return 0;

@@ -261,6 +261,7 @@ export async function nativeRoom(device,format,options,stats) {
       const [w,h]=roomOutput(source,native,device.limits.maxTextureDimension2D);
       const {width,height}=source;
       frame(camera,info,width,height);
+      resolve.prepare(words,info,width,height,w,h,stats);
       device.queue.writeBuffer(uniform,0,words);
       const rt=target.fit(width,height);
       const pane=mirror.prepare(camera,info);

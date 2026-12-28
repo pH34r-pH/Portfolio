@@ -11,6 +11,8 @@
 // --study adds camera paths, a rainy night, and the oil light response.
 // --interactions checks direct inspection taps, drags and lens transitions.
 // --quick skips the drawers and walk. Use --target=120 or --target=144 for a budget.
+// --reconstruction=temporal --shading=0.666667 tests Professional. Also
+// supports spatial, learned and auto. Add --sparse-gi for the probe comparison.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { launchBrowser, reportGPU } from './sanctuary-gpu-browser.mjs';
@@ -28,16 +30,28 @@ const baseline = args.has('--baseline'), fallback = args.has('--fallback');
 assert.ok(!(baseline && fallback), 'Choose one of --fallback and --baseline');
 const target = [120, 144].find(hz => args.has('--target=' + hz));
 const wantsGPU = !baseline && !fallback;
+const reconstruction=process.argv.find(a=>a.startsWith('--reconstruction='))?.split('=')[1];
+if(reconstruction) assert.ok(wantsGPU && ['spatial','temporal','learned','auto'].includes(reconstruction));
 const shading=Number(process.argv.find(x=>x.startsWith('--shading='))?.split('=')[1] ?? 1);
 assert.ok(shading>=.5 && shading<=1);
 const modes = ['baseline','fallback','instruments','shadows','interactions','patterns','wet','study','spout','hotei','single','furnishings'];
 const tag = [phone ? 'phone' : 'desktop', uhd && 'uhd', target, shading<1 && 's'+shading, ...modes.filter(id=>args.has('--'+id))];
-const out = 'target/room-native-' + tag.filter(Boolean).join('-');
+const out = 'target/room-native-' + [...tag,reconstruction,args.has('--sparse-gi') && 'sparse'].filter(Boolean).join('-');
 const [width, height] = phone ? (uhd ? [432,768] : [412,892]) : uhd ? [3840,2160] : [1440,900];
 const phoneOptions = {
   isMobile: true, hasTouch: true, deviceScaleFactor: uhd ? 5 : 2.625,
   userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36',
 };
+
+function applyReconstruction(url) {
+  if(reconstruction) url.searchParams.set('reconstruction',reconstruction);
+  if(args.has('--sparse-gi')) url.searchParams.set('deskGI','sparse');
+}
+
+function roomFlags() {
+  if(phone)return parseQaFlags([]);
+  return parseQaFlags(reconstruction==='auto'?['--desktop']:['--desktop','--fixed']);
+}
 
 async function openRoom(browser, errors) {
   const page = await browser.newPage({ viewport:{width,height}, ...(phone && phoneOptions) });
@@ -49,11 +63,11 @@ async function openRoom(browser, errors) {
     } else if (message.type() === 'warning' && /WebGPU|room GPU/i.test(line)) console.warn(line);
   });
   if (fallback) await page.addInitScript(() => Object.defineProperty(navigator,'gpu',{value:undefined}));
-  const flags = parseQaFlags(phone ? [] : ['--desktop','--fixed']);
-  await installRoutes(page,flags,new Map());
+  await installRoutes(page,roomFlags(),new Map());
   const url = new URL('https://test.invalid/experimental/');
   if(!args.has('--default') || baseline) url.searchParams.set('renderer',baseline ? 'webgl' : 'webgpu');
   if (args.has('--single')) url.searchParams.set('msaa','1');
+  applyReconstruction(url);
   if (target) url.searchParams.set('target',String(target));
   if (uhd) url.searchParams.set('render','4k');
   if (shading<1) url.searchParams.set('shading',String(shading));
@@ -66,9 +80,12 @@ async function openRoom(browser, errors) {
   ]);
   page.setDefaultTimeout(45000);
   await page.evaluate(() => qa.setSky(13,0));
-  const mode = await page.evaluate(() => qa.feed.mode);
-  for (let i=mode; i<2; ++i) await page.keyboard.press('f');
-  await page.waitForFunction(() => qa.feed.mode === 2);
+  if(reconstruction) await page.evaluate(()=>qa.feed.select(1));
+  else {
+    const mode = await page.evaluate(() => qa.feed.mode);
+    for (let i=mode; i<2; ++i) await page.keyboard.press('f');
+    await page.waitForFunction(() => qa.feed.mode === 2);
+  }
   if (wantsGPU) {
     await page.waitForFunction(() => qa.roomGPU?.stats.active || qa.roomGPU?.stats.backend==='webgl');
     assert.ok(await page.evaluate(()=>qa.roomGPU?.stats.active),'WebGPU room failed to start');
@@ -436,6 +453,25 @@ async function inspectInstruments(page,shot) {
   await inspectMetal(page,shot,'clock');
 }
 
+async function testReconstruction(page,shot) {
+  const desk=await shot('desk');
+  const choice=desk.room.reconstruction;
+  assert.equal(desk.feed,1);
+  if(reconstruction!=='auto') assert.equal(choice.mode,reconstruction,JSON.stringify(choice));
+  assert.ok(choice.bytes<=await page.evaluate(()=>qa.plan.temporalBytes));
+  if(quick) await inspectWeir(page,shot);
+  else await toys(page,shot);
+  await page.keyboard.press('5');
+  await page.waitForFunction(()=>qa.cabinet.parked);
+  await shot('bonsai');
+  await page.evaluate(()=>qa.setSky(21,3));
+  await shot('night');
+  await page.evaluate(()=>qa.feed.select(2));
+  const clean=await shot('unfiltered');
+  assert.equal(clean.room.reconstruction.bytes,0);
+  assert.equal(clean.room.reconstruction.active,false);
+}
+
 async function replay(page,shot) {
   if(args.has('--spout')) {
     await page.keyboard.press('4');
@@ -487,7 +523,8 @@ try {
   await reportGPU(browser, out);
   const page = await openRoom(browser,errors);
   const shot=recorder(page,errors);
-  if(args.has('--furnishings')) await checkFurnishings(page,shot);
+  if(reconstruction) await testReconstruction(page,shot);
+  else if(args.has('--furnishings')) await checkFurnishings(page,shot);
   else if(args.has('--study')) await lightStudy(page,out);
   else if(args.has('--wet')) await checkWetFilm(page,out);
   else if(args.has('--patterns')) {

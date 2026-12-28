@@ -50,7 +50,7 @@ export function createRenderBudget(width, height, nativeRatio, plan = allocation
     shed:.90*plan.target, recover:.975*plan.target, resize:.80*plan.target, grow:.99*plan.target,
   } : {shed:38,recover:49,resize:28,grow:54};
   let ratio = nativeRatio, slow = 0, spare = 0, pressure = 0, recovery = 0;
-  function sample(fps, eligible, gpuMs = 0) {
+  function sample(fps, eligible, gpuMs = 0, reconstruct = false) {
     if (plan.locked) return null;
     const rate = gpuMs > 0 ? Math.min(fps, 1000 / gpuMs) : fps;
     pressure = eligible && rate < limits.shed ? pressure + 1 : 0;
@@ -64,13 +64,17 @@ export function createRenderBudget(width, height, nativeRatio, plan = allocation
       recovery = 0;
     }
     if (plan.fixed) return null;
-    return resize(eligible ? rate : null);
+    return resize(eligible ? rate : null,reconstruct);
   }
-  function resize(rate) {
-    slow = rate !== null && rate < limits.resize ? slow + 1 : 0;
+  function resize(rate,reconstruct) {
+    // Reuse the resolution controller for reconstruction. Two independent
+    // scale controllers would compound reductions and chatter on recovery.
+    const low=reconstruct?limits.shed:limits.resize;
+    const minimum=reconstruct?Math.min(floor,Math.max(nativeRatio*.5,Math.sqrt(360000/(width*height)))):floor;
+    slow = rate !== null && rate < low ? slow + 1 : 0;
     spare = rate > limits.grow ? spare + 1 : 0;
     let next = ratio;
-    if (slow >= 4) next = Math.max(floor, ratio * 0.78);
+    if (slow >= 4) next = Math.max(minimum, ratio * 0.78);
     if (spare >= 24) next = Math.min(nativeRatio, ratio / 0.78);
     if (Math.abs(next - ratio) < 0.025) return null;
     slow = spare = 0;

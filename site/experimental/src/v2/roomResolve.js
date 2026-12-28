@@ -1,7 +1,7 @@
 // The colour sample lattice and the full-size geometric visibility buffer are
 // independent. Reconstruct at the display pixel, with visibility at that ray.
 // Screen coordinates use a top-left origin. Depth is the WebGPU [0,1] value.
-export function cameraResolve(fields = '', hdr = false, samples = 1) {
+export function cameraResolve(fields = '', hdr = false, samples = 1, depthShift = 'vec2f(0.)') {
   return /* wgsl */ `
 struct Frame {
   output:vec4f, // width, height, inverse width and inverse height
@@ -23,7 +23,7 @@ struct Frame {
 }
 fn metres(p:vec2f)->f32 {
   let size=vec2f(textureDimensions(depth));
-  let pos=vec2i(clamp(p*size*f.output.zw,vec2f(0.),size-1.));
+  let pos=vec2i(clamp(p*size*f.output.zw+${depthShift},vec2f(0.),size-1.));
   let d=textureLoad(depth,pos,0);
   return 1./mix(1./f.source.z,1./f.source.w,d);
 }

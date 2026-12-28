@@ -1,7 +1,7 @@
 // node scripts/test-native-desk-bounce.mjs [--gpu]
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { deskChanges, deskGrid } from '../site/experimental/src/v2/deskBounce.js';
+import { deskChanges, deskGrid, deskSequence } from '../site/experimental/src/v2/deskBounce.js';
 import { createDeskSources, MAX_PATCHES, PATCH_WORDS } from '../site/experimental/src/v2/deskSurfaces.js';
 
 function setup(T) {
@@ -76,13 +76,40 @@ function checkPatches(mobile) {
   lights[94]=.8;
   assert.ok(moved(active,lights),'Moving ring light');
 }
-for(const mobile of [false,true])checkPatches(mobile);
+function checkSparse(mobile) {
+  const options=setup(THREE);
+  options.plan.mobile=mobile;
+  const update=deskSequence(options,true),frame=new Float32Array(184);
+  const positions=new Set();
+  for(let i=0;i<4;i++){
+    const {index,data}=update(frame);
+    assert.equal(index,i);
+    assert.equal(data.count,mobile?9:16);
+    assert.ok(Math.abs(data.words[3]*data.count-.46**2)<1e-6);
+    positions.add([data.words[0],data.words[2]].join());
+  }
+  assert.equal(positions.size,4);
+  assert.equal(update(frame),null,'stop computing once the field settles');
+  frame[87]=1;
+  assert.equal(update(frame).index,0,'light switch');
+  options.cloth.mesh.position.y+=.1;
+  options.cloth.group.updateMatrixWorld();
+  assert.equal(update(frame).index,0,'discard stale illumination');
+  options.cloth.group.visible=false;
+  assert.equal(update(frame).data.count,0,'clear field when stowed');
+  assert.equal(update(frame),null);
+  const sparse=deskGrid(mobile,true);
+  assert.ok(sparse.cells<deskGrid(mobile).cells/6);
+  assert.equal(sparse.header[0]*sparse.header[1]*sparse.header[2],sparse.cells);
+}
+for(const mobile of [false,true]){checkPatches(mobile);checkSparse(mobile);}
 assert.ok(deskGrid(true).cells<deskGrid(false).cells);
 assert.ok(deskGrid(false).cells*16<300000);
 
 // Invoke the actual two compute passes and the room's tetrahedral lookup.
 // Use a 1-texel print so a change of ink at the same pose is measurable.
-async function measure() {
+async function measure(sparse) {
+  history.replaceState(null,'',sparse?'?deskGI=sparse':'?deskGI=reference');
   const {deskBounce,deskBounceWGSL}=await import('/experimental/src/v2/deskBounce.js');
   const d=await(await navigator.gpu.requestAdapter()).requestDevice();
   d.pushErrorScope('validation');
@@ -128,6 +155,7 @@ async function measure() {
     return values;
   }
   const red=await sample();
+  if(sparse)for(let phase=1;phase<4;phase++)await sample();
   test.cloth.mesh.material.ink.uPrinted.value=true;
   test.cloth.mesh.material.ink.uHandPrint.value={version:1};
   const blue=await sample();
@@ -147,7 +175,6 @@ async function deskFixture(page) {
   await page.route(address,route=>route.fulfill({contentType:'text/html',body}));
   await page.goto(address);
   await page.evaluate(async()=>{window.T=await import('three');});
-  await page.evaluate(setup);
 }
 
 async function gpu() {
@@ -156,12 +183,16 @@ async function gpu() {
   try{
     const page=await browser.newPage();
     await deskFixture(page);
-    const {red,blue,stowed,error}=await page.evaluate(measure);
-    assert.equal(error,undefined);
-    assert.ok(red[0]>.001 && red[0]>10*red[2] && red[0]>red[4],String(red));
-    assert.ok(blue[2]>.001 && blue[2]>10*blue[0] && blue[2]>blue[6],String(blue));
-    assert.deepEqual(stowed.slice(0,3),[0,0,0]);
-    assert.deepEqual(red.slice(8,11),[.5,.5,.5]);
+    for(const sparse of [false,true]){
+      await page.evaluate(setup);
+      const {red,blue,stowed,error}=await page.evaluate(measure,sparse);
+      assert.equal(error,undefined);
+      assert.ok(red[0]>.001 && red[0]>10*red[2] && red[0]>red[4],String(red));
+      assert.ok(blue[2]>.001 && blue[2]>10*blue[0] && blue[2]>blue[6],String(blue));
+      assert.deepEqual(stowed.slice(0,3),[0,0,0]);
+      assert.deepEqual(red.slice(8,11),[.5,.5,.5]);
+      console.log(sparse?'Sparse':'Reference','red and blue probe',red[0],blue[2]);
+    }
   }finally{await browser.close();}
 }
 if(process.argv.includes('--gpu'))await gpu();
