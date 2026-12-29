@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
       retain_detailed_evidence:
-        description: Keep full audit diagnostics for a deliberate manual review
+        description: Retain full audit diagnostics as public workflow artifacts
         required: false
         type: boolean
         default: false
@@ -138,6 +138,7 @@ jobs:
           python3 -m unittest discover -s scripts -p test_select_ux_audits.py -v
           python3 -m unittest discover -s scripts -p test_require_ux_jobs.py -v
           python3 -m unittest discover -s scripts -p test_check_candidate_identity.py -v
+          python3 -m unittest discover -s scripts -p test_workflow_evidence_retention.py -v
           python3 scripts/select_ux_audits.py --event "$GITHUB_EVENT_NAME" --fast-path "$FAST_PATH" --scope "$REVIEW_SCOPE" | tee -a "$GITHUB_OUTPUT"
       - name: Validate scoped ARCC routing contract
         if: ${{ steps.scope.outputs.fast_path == 'true' && steps.scope.outputs.review_scope != 'documentation' }}
@@ -398,7 +399,7 @@ jobs:
         if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.retain_detailed_evidence }}
         uses: actions/upload-artifact@v4
         with:
-          name: lighthouse-reports-${{ github.event.pull_request.head.sha || github.sha }}
+          name: lighthouse-reports-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             lighthouse-results/
             lighthouse-results-desktop/
@@ -406,7 +407,9 @@ jobs:
             lhci-server.log
             ${{ runner.temp }}/portfolio-lhci-*.log
             ${{ runner.temp }}/portfolio-lhci-*-first-state/
-          if-no-files-found: warn
+          # Preserve partial diagnostics on failure. The transfer check above
+          # independently requires a complete mobile and desktop report matrix.
+          if-no-files-found: error
           retention-days: 30
 
   # Builds the exact public bundle once. On main it is the candidate Fleet consumes;
