@@ -46,6 +46,26 @@ export function temporalBudget(mobile,memory) {
   return memory<=4?1048576:2097152;
 }
 
+const historyBlend=/* wgsl */ `
+fn brightest(rgb:vec3f)->f32 {return max(rgb.r,max(rgb.g,rgb.b));}
+fn integrate(pixel:vec2i,c:vec3f,h:vec3f,weight:f32)->vec3f {
+  let x=vec2i(1,0);
+  let y=x.yx;
+  let a=textureLoad(now,pixel+x,0).rgb;
+  let b=textureLoad(now,pixel-x,0).rgb;
+  let d=textureLoad(now,pixel+y,0).rgb;
+  let e=textureLoad(now,pixel-y,0).rgb;
+  let lo=min(c,min(min(a,b),min(d,e)));
+  let hi=max(c,max(max(a,b),max(d,e)));
+  // Do not feed moving glints or changes in illumination back into the
+  // next frame. A clamp alone cannot reject a specular spike at an edge.
+  let peak=max(brightest(h),brightest(c));
+  let delta=brightest(abs(c-h))/(.008+peak);
+  let agree=1.-smoothstep(.22,.78,delta);
+  return mix(c,clamp(h,lo,hi),weight*agree);
+}
+`;
+
 export function temporalShader(samples) {
   return /* wgsl */ `
 struct History {
@@ -64,23 +84,7 @@ ${officeResolve}
   let xy=vec2f(f32(index & 1u),f32(index >> 1u));
   return vec4f(xy*4.-1.,0.,1.);
 }
-fn brightest(rgb:vec3f)->f32 {return max(rgb.r,max(rgb.g,rgb.b));}
-fn integrate(pixel:vec2i,c:vec3f,h:vec3f,weight:f32)->vec3f {
-  let x=vec2i(1,0);
-  let y=x.yx;
-  let a=textureLoad(now,pixel+x,0).rgb;
-  let b=textureLoad(now,pixel-x,0).rgb;
-  let d=textureLoad(now,pixel+y,0).rgb;
-  let e=textureLoad(now,pixel-y,0).rgb;
-  let lo=min(c,min(min(a,b),min(d,e)));
-  let hi=max(c,max(max(a,b),max(d,e)));
-  // Do not feed moving glints or changes in illumination back into the
-  // next frame. A clamp alone cannot reject a specular spike at an edge.
-  let peak=max(brightest(h),brightest(c));
-  let delta=brightest(abs(c-h))/(.008+peak);
-  let agree=1.-smoothstep(.22,.78,delta);
-  return mix(c,clamp(h,lo,hi),weight*agree);
-}
+${historyBlend}
 @fragment fn recover(@builtin(position) screen:vec4f)->@location(0) vec4f {
   let point=sourcePoint(screen.xy);
   let pixel=vec2i(point);
@@ -113,7 +117,15 @@ fn integrate(pixel:vec2i,c:vec3f,h:vec3f,weight:f32)->vec3f {
   }
   let error=abs(history.a-expected)/(.003+.009*expected);
   if(error>=1.){return current;}
-  let weight=camera.range.z*(1.-smoothstep(.32,1.,error));
+  // Near the centre of a source texel this exposure resolves detail
+  // directly. Between texels prefer a validated earlier phase. Preserve
+  // the depth fade and the original native and moving-subject weights.
+  let offset=point-vec2f(pixel)-.5;
+  let travel=length(uv*vec2f(textureDimensions(prior))-screen.xy);
+  let still=camera.flags.y*(1.-smoothstep(.08,.6,travel));
+  let bias=.85+.21*still;
+  let phase=select(1.,min(1.34+.06*still,bias+3.*dot(offset,offset)),camera.flags.x>0.);
+  let weight=min(.82+.04*still,camera.range.z*phase)*(1.-smoothstep(.32,1.,error));
   return vec4f(integrate(pixel,sample.rgb,history.rgb,weight),metres);
 }
 const sampleOffset=vec2f(${samples>1?'-.125,-.375':'0.'});

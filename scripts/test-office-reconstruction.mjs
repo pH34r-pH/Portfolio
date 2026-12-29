@@ -54,6 +54,18 @@ const unshifted=matrix.slice();
 const off=createReconstruction(pro,{mode:1},'?temporal=0&reconstruction=learned');
 assert.equal(off(matrix,source,desktop,{}).active,false);
 assert.deepEqual(unshifted,matrix);
+for(const value of ['auto','learned','temporal']) {
+  const planFrame=createReconstruction(pro,{mode:1},'?reconstruction='+value);
+  const render=(now,backdrop)=>planFrame(unshifted.slice(),source,desktop,{now,backdrop});
+  const first=render(0,false);
+  assert(first.active);
+  const background=planFrame(matrix,source,desktop,{now:16,backdrop:true});
+  assert.equal(background.reason,'composite');
+  assert(!background.active && background.bytes===0);
+  assert.deepEqual(background.shift,[0,0]);
+  assert.deepEqual(matrix,unshifted);
+  assert.deepEqual(render(32,false).shift,first.shift);
+}
 
 const budget=createRenderBudget(...desktop,1,pro);
 const sample=(fps,idle=true)=>budget(fps,idle,0,true);

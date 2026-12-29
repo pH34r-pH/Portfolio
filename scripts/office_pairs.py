@@ -11,6 +11,7 @@ from PIL import Image
 TRAIN = ('desk', 'dry', 'wet', 'lantern', 'extinguished', 'shelf')
 TEST = ('roots', 'rain')
 DEFAULT_DATA = Path('target/office-pairs')
+PHASES = ((-.125, -.375), (.125, .375), (.375, -.125), (-.375, .125))
 
 
 def luminance(path):
@@ -35,6 +36,20 @@ def area(image, factor):
     return image.reshape(h//factor, factor, w//factor, factor).mean(axis=(1, 3))
 
 
+def offset_area(image, factor, dx, dy):
+    """Integrate a displaced pixel footprint without shifting the reference."""
+    # Shift on the finest grid, extending the border rather than wrapping
+    # the frame. A fractional shift splits coverage between adjacent cells.
+    for axis, delta in enumerate((dy, dx)):
+        amount = factor * delta
+        whole = int(np.floor(amount))
+        indices = np.arange(image.shape[axis]) - whole
+        near = np.take(image, indices, axis=axis, mode='clip')
+        far = np.take(image, indices-1, axis=axis, mode='clip')
+        image = near + np.float32(amount-whole)*(far-near)
+    return area(image, factor)
+
+
 def build(source, dest):
     camera = json.loads((source / 'study.json').read_text())
     adapter = json.loads((source / 'adapters.json').read_text())
@@ -55,12 +70,15 @@ def build(source, dest):
             low = area(image, factor)
             assert np.array_equal(np.array(low.shape) * factor, np.array(reference.shape) * 2)
             name = f'{view}-{factor}.npz'
-            np.savez(dest / name, low=low, reference=reference)
+            test = {}
+            if view in TEST:
+                test['shifted'] = [offset_area(image, factor, *phase) for phase in PHASES]
+            np.savez(dest / name, low=low, reference=reference, **test)
             frames.append(dict(file=name, source=digest, view=view, camera=meta,
                                split='train' if view in TRAIN else 'test',
                                scale=factor/2, target=list(reference.shape), input=list(low.shape)))
     manifest = dict(encoding='linear Rec.709 luminance, aligned area averages, 2x reference',
-                    adapter=adapter['webgpu'], frames=frames)
+                    adapter=adapter['webgpu'], frames=frames, phases=PHASES)
     (dest / 'manifest.json').write_text(json.dumps(manifest, indent=2))
     print(f'Wrote {len(frames)} pairs from {len(hashes)} separate frames to {dest}')
 

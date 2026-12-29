@@ -66,7 +66,10 @@ export function createReconstruction(plan,feed,search) {
   return (words,source,output,info)=>{
     const eligible=feed.mode===1 && source[0]<output[0] && !info.backdrop;
     const tier=choose(info.now,eligible);
-    const choice=reconstructionPolicy(request,plan,feed.mode,source,output,tier);
+    // The botanical foreground uses the original projection. Its backdrop
+    // must share that lattice even when a filter has been explicitly set.
+    const choice=info.backdrop?{mode:'spatial',reason:'composite',bytes:0}:
+      reconstructionPolicy(request,plan,feed.mode,source,output,tier);
     const active=choice.mode!=='spatial';
     if(!active) index=0;
     const shift=active?shiftLattice(words,source[0],source[1],index++):[0,0];
