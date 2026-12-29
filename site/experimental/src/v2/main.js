@@ -733,6 +733,8 @@ async function bootstrap() {
   let sampleBudget;
   let renderDetail = 1;
   let materialScale=1,requestedRatio=1;
+  const forcedShading=Number(new URLSearchParams(location.search).get('shading'));
+  const overrideScale=forcedShading>=.5 && forcedShading<=1;
   function resizeTargets(dpr) {
     requestedRatio=dpr;
     materialScale=soilLens()?1:roomGPU.scale;
@@ -1583,6 +1585,14 @@ async function bootstrap() {
     return inspection?.active || (gpu.active && feed.mode!==0) ? fps : fpsFrames / fpsAccum;
   }
 
+  function updateRenderBudget(rate, idle) {
+    const professional = roomGPU.native && feed.mode === 1;
+    const canReconstruct = professional && !plan.constrained && !closeUp && !soilLens();
+    const eligible = idle && usingSplatRoom && fpsAccum < .75 && !(overrideScale && roomGPU.native);
+    const ratio = sampleBudget(rate, eligible, instrumentation.gpuPressure(), canReconstruct);
+    if (ratio !== null) resizeTargets(ratio);
+  }
+
   function animate(now) {
     requestAnimationFrame(animate);
     if (contextLost && !roomGPU.native) return;
@@ -1599,10 +1609,7 @@ async function bootstrap() {
       lastExposure = feed.samples;
       fpsEl.textContent = `${fps} FPS \u00b7 ${sceneRT.width}\u00d7${sceneRT.height}`;
       const idle = !document.hidden && dragMode === 'none' && (!cabinet.busy || cabinet.parked);
-      const rate=reportRate(fps);
-      const ratio = sampleBudget(rate, idle && usingSplatRoom && fpsAccum < .75,
-        instrumentation.gpuPressure());
-      if (ratio !== null) resizeTargets(ratio);
+      updateRenderBudget(reportRate(fps), idle);
       fpsAccum = 0;
       fpsFrames = 0;
     }

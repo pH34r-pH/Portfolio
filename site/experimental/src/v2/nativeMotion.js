@@ -30,22 +30,25 @@ struct Motion {
   return Motion(vec4f(p.xy,.5*(p.z+p.w),p.w),pose.previous*vec4f(before,1.),pose.params.xyz);
 }
 @fragment fn recoverSurface(v:Motion)->@location(0) vec4f {
-  let pixel=vec2i(v.screen.xy);
-  let sample=textureLoad(now,pixel,0);
+  let point=sourcePoint(v.screen.xy);
+  let pixel=vec2i(point);
+  let tap=textureLoad(now,pixel,0);
+  let sample=vec4f(reconstruct(point,pixel,tap.rgb),tap.a);
   let z=textureLoad(zBuffer,pixel,0);
   let metres=1./v.screen.w;
   let size=vec2f(textureDimensions(now));
   // Match the front fold in the room depth buffer. At 4x MSAA
   // sample zero is offset from the pixel centre by (-1/8,-3/8).
   let slope=vec2f(dpdx(v.screen.z),dpdy(v.screen.z));
-  let expected=v.screen.z+dot(slope,sampleOffset);
+  let sampleDelta=(vec2f(pixel)+.5+sampleOffset-point)/camera.lattice.xy;
+  let expected=v.screen.z+dot(slope,sampleDelta);
   if(sample.a>-.999 || abs(z-expected)>.000002 || metres<.1 || metres>6. ||
-     any(min(v.screen.xy,size-v.screen.xy)<vec2f(1.))){discard;}
+     any(min(point,size-point)<vec2f(1.))){discard;}
   let tag=-metres*v.params.x;
   let current=vec4f(sample.rgb,tag);
   if(camera.range.w==0. || v.params.z==0. || v.old.w<.1 || v.old.w>6.){return current;}
   let uv=.5+vec2f(.5,-.5)*v.old.xy/v.old.w;
-  let travel=length(uv*size-v.screen.xy);
+  let travel=length(uv*vec2f(textureDimensions(prior))-v.screen.xy);
   if(any(min(uv,1.-uv)*size<vec2f(1.)) || travel>96.){return current;}
   // Check all four contributors before interpolating. A mean depth can
   // hide a different drawer, a newly exposed fold or the background.

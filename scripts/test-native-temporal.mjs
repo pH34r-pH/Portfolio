@@ -63,7 +63,7 @@ async function setupTarget(samples) {
   const T=await import('three');
   const adapter=await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
   const device=await adapter.requestDevice();
-  const options={plan:{mobile:false},feed:{mode:1},post:{temporal:{},uniforms:{}}};
+  const options={plan:{mobile:false,temporalBytes:65536},feed:{mode:1},post:{temporal:{},uniforms:{}}};
   const resolve=await nativeCamera(device,'bgra8unorm',options,samples);
   const history=options.post.temporal.native;
   const camera=new T.PerspectiveCamera(90,1,.05,500);
@@ -78,7 +78,7 @@ async function setupTarget(samples) {
     @compute @workgroup_size(1) fn readCentre(){value=textureLoad(image,vec2i(8),0);}`});
   const pipe=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'readCentre'}});
   const info={now:0,sky:1};
-  async function frame(red,alpha=255,z=.95,subjects=[]) {
+  async function frame(red,alpha=255,z=.95,subjects=[],outputSize=0) {
     const pixels=new Float32Array(16*16*4).fill(1);
     for(let i=0;i<pixels.length;i+=4){
       pixels[i]=subjects.length && i%64<32 ? .4 : red/255;
@@ -96,7 +96,15 @@ async function setupTarget(samples) {
     const encoder=device.createCommandEncoder();
     encoder.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),
       depthLoadOp:'clear',depthStoreOp:'store',depthClearValue:z}}).end();
-    const out=history.resolve(encoder,camera,info,light,depth,subjects);
+    const stats={};
+    if(outputSize){
+      const words=new Float32Array(184);
+      words[11]=-1;
+      resolve.prepare(words,info,16,16,outputSize,outputSize,stats);
+      if(!stats.reconstruction.active)throw new Error('Expected output-sized history');
+    }
+    const out=history.resolve(encoder,camera,info,light,depth,subjects,stats.reconstruction);
+    if(out.width!==(outputSize||16))throw new Error('Unexpected history width');
     const group=device.createBindGroup({layout:pipe.getBindGroupLayout(0),entries:[
       {binding:0,resource:out.createView()},{binding:1,resource:{buffer:data}}]});
     const pass=encoder.beginComputePass();
@@ -143,6 +151,10 @@ async function gpuSamples() {
   for(const drawer of [1,1,1,2,0,0,0]) values.push(await advance(drawer));
   obj.material.ink={uPrinted:{value:true},uHandPrint:{value:{version:1}}};
   values.push(await advance(0),await advance(0,.94),await advance(0),await advance(0,undefined,-100));
+  for(const size of [24,24,32,32]){
+    const value=await frame(102,255,.95,[],size);
+    if(Math.abs(value-.4)>.001)throw new Error('Constant patch changed during reconstruction');
+  }
   resolve.release();
   device.destroy();
   return values;

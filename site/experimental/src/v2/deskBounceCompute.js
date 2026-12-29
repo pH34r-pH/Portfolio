@@ -13,6 +13,7 @@ struct Emitter { point:vec4f, surface:vec4f, top:vec4f, under:vec4f }
 struct Field {
   grid:vec4u,
   minimum:vec4f,
+  accumulation:vec4u,
   cells:array<vec4u>,
 }
 @group(0) @binding(0) var<uniform> room:Lighting;
@@ -91,7 +92,10 @@ fn illuminate(@builtin(global_invocation_id) id:vec3u) {
   let top=rgb*((1.-transmission)*a+transmission*b);
   let under=select(vec3f(0.),rgb*((1.-transmission)*b+transmission*a),cloth);
   let absorption=select(part.surface.w,0.,kind==3.);
-  emitters[i]=Emitter(part.point,vec4f(n,absorption),vec4f(top,0.),vec4f(under,0.));
+  // One rotating cloth sample carries the flux of four fine patches.
+  // Its geometric radius still belongs to just one of those patches.
+  let diskScale=select(1.,.25,cloth && field.accumulation.y!=0u);
+  emitters[i]=Emitter(part.point,vec4f(n,absorption),vec4f(top,diskScale),vec4f(under,0.));
 }
 
 @compute @workgroup_size(64)
@@ -116,7 +120,7 @@ fn integrate(@builtin(global_invocation_id) id:vec3u) {
     let ray=delta*inverseSqrt(max(.000001,r2));
     let cosine=-dot(e.surface.xyz,ray);
     let disk=e.point.w*.3183099;
-    let angular=disk*abs(cosine)*(1.-smoothstep(.04,.25,r2))/(disk+r2+.0004);
+    let angular=disk*abs(cosine)*(1.-smoothstep(.04,.25,r2))/(disk*e.top.w+r2+.0004);
     let energy=angular*select(e.under.rgb,e.top.rgb,cosine>0.);
     let brightness=dot(energy,vec3f(.2126,.7152,.0722));
     flux+=energy;
@@ -130,7 +134,19 @@ fn integrate(@builtin(global_invocation_id) id:vec3u) {
   let light=vec4f(moment/max(.00001,weight),0.);
   let mask=vec4f(blocked.xyz/max(.00001,blocked.w),0.);
   let radiance=flux/max(1.,blocked.w*.64);
-  field.cells[i]=vec4u(pack2x16float(radiance.xy),pack2x16float(vec2f(radiance.z,loss)),
-    pack4x8snorm(light),pack4x8snorm(mask));
+  // One invocation owns this cell. History is valid only while geometry,
+  // dye and lighting agree, so a moving object never leaves a light trail.
+  var value=vec4f(radiance,loss);
+  var direction=light;
+  var occlusion=mask;
+  if(field.accumulation.x>0u){
+    let prior=field.cells[i];
+    let fraction=1./f32(field.accumulation.x+1u);
+    value=mix(vec4f(unpack2x16float(prior.x),unpack2x16float(prior.y)),value,fraction);
+    direction=mix(unpack4x8snorm(prior.z),light,fraction);
+    occlusion=mix(unpack4x8snorm(prior.w),mask,fraction);
+  }
+  field.cells[i]=vec4u(pack2x16float(value.xy),pack2x16float(value.zw),
+    pack4x8snorm(direction),pack4x8snorm(occlusion));
 }
 `;

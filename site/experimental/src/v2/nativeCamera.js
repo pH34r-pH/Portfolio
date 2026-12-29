@@ -7,6 +7,8 @@ import { isoShot, isoRead } from './cameraSensor.js';
 import { localTone, toneStrength, toneWGSL } from './nativeTone.js';
 import { nativeTemporal } from './nativeTemporal.js';
 import { lensWGSL } from './nativeLens.js';
+import { profiles, rasterSize } from './cameraFeed.js';
+import { createReconstruction } from './reconstructionPolicy.js';
 
 const fields = `
   stops:vec4f,   // automatic gain, profile gain, full well and its display white
@@ -15,7 +17,7 @@ const fields = `
   focus:vec4f,   // diopters, aperture, defocus, scatter
   noise:vec4f,   // shot, read, seed, Live
   display:vec4f, // swapchain dimensions, anamorphic streak and motion
-  tone:vec4f,    // strength of the local exposure, shutter fraction
+  tone:vec4f,    // local exposure, shutter fraction, depth lattice offset
   previousClip:mat4x4f,
 `;
 const sensorShader = /* wgsl */ `
@@ -276,7 +278,7 @@ function cameraState({post,feed,sun,lamp,plan}) {
   const point=new THREE.Vector3();
   const u=post.uniforms;
   let frame=0;
-  return (camera,light,dt,size,strength,history)=>{
+  return (camera,light,dt,size,strength,history,latticeShift)=>{
     const motion=history.speed;
     u.uPreviousClip.value=history.transform;
     u.uShutter.value=history.shutter;
@@ -302,6 +304,7 @@ function cameraState({post,feed,sun,lamp,plan}) {
     const iso=u.uIsoNoise.value;
     words.set([u.uShotScale.value*isoShot(iso),u.uReadVar.value*isoRead(iso),(++frame%1024)*.7311,u.uLiveFeed.value],40);
     words.set([outputW,outputH,u.uAnamorphic.value,motion,strength,history.shutter],44);
+    words.set(latticeShift,50);
     history.transform.toArray(words,52);
     return words;
   };
@@ -352,7 +355,9 @@ function cameraBindings(device,buffer,pipelines,format) {
 }
 
 export async function nativeCamera(device,format,options,samples) {
-  const shader=cameraResolve(fields,true,samples)+sensorShader;
+  const shader=cameraResolve(fields,true,samples,'f.tone.zw')+sensorShader;
+  const planFrame=createReconstruction(options.plan,options.feed,location.search);
+  let frame;
   const module=device.createShaderModule({label:'Office camera',code:shader});
   const pipeline=entryPoint=>device.createRenderPipelineAsync({
     layout:'auto',vertex:{module,entryPoint:'cover'},fragment:{module,entryPoint,targets:[{format}]},
@@ -378,17 +383,20 @@ export async function nativeCamera(device,format,options,samples) {
   // A capped sensor or Live transmission needs one intermediate target.
   const resolve=(encoder,camera,info,light,depth,view,...output)=>{
     const [w,h,subjects]=output;
-    const raster=options.post.uniforms.uRaster.value;
-    const clean=options.feed.mode===2;
-    const size=clean?[w,h,w,h]:[Math.min(w,raster.x),Math.min(h,raster.y),w,h];
+    const size=[...frame.output,w,h];
     const offscreen=options.feed.mode===0 || w!==size[0] || h!==size[1];
-    const image=history.resolve(encoder,camera,info,light,depth,subjects);
+    const image=history.resolve(encoder,camera,info,light,depth,subjects,frame);
     const groups=bind(light,depth,size,offscreen,image);
     const dt=meter(encoder,groups.meter,info);
     const strength=toneStrength(info.dayFactor);
-    device.queue.writeBuffer(buffer,0,state(camera,light,dt,size,strength,history));
+    device.queue.writeBuffer(buffer,0,state(camera,image,dt,size,strength,history,frame.shift));
     draw(encoder,expose,groups.input,offscreen?groups.sensor:view,regionsOf(encoder,light,strength));
     if(offscreen) draw(encoder,present,groups.receiver,view);
+  };
+  resolve.prepare=(words,info,width,height,w,h,stats)=>{
+    const output=rasterSize(w,h,profiles[options.feed.mode]);
+    frame=planFrame(words,[width,height],output,info);
+    stats.reconstruction=frame;
   };
   resolve.release=history.release;
   return resolve;

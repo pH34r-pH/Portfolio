@@ -13,7 +13,7 @@ const walnut=[.18,.078,.029], slate=[.064,.071,.079], indigo=[.023,.034,.063];
 const up=[0,1,0], front=[0,0,1];
 const directions=[[1,0,0],[-1,0,0],up,[0,-1,0],front,[0,0,-1]];
 
-function sampleCloth(list,mesh,divisions) {
+function sampleCloth(list,mesh,divisions,phase) {
   const {position,normal,moistureFold,uv}=mesh.geometry.attributes;
   const width=Math.round(Math.sqrt(position.count));
   const mat=mesh.material;
@@ -21,10 +21,12 @@ function sampleCloth(list,mesh,divisions) {
   const area=(SIDE/divisions)**2;
   const dye=mat.color.toArray(list.dye);
   const step=(width-1)/divisions;
+  const shiftY=phase<0?0:((phase&1)-.5)*.5;
+  const shiftX=phase<0?0:((phase>>1)-.5)*.5;
   for(let y=0;y<divisions;y++){
-    const row=Math.round((y+.5)*step)*width;
+    const row=Math.round((y+.5+shiftY)*step)*width;
     for(let x=0;x<divisions;x++){
-      const k=row+Math.round((x+.5)*step);
+      const k=row+Math.round((x+.5+shiftX)*step);
       const wet=Math.min(1,moistureFold.getX(k)*2.3);
       const gain=(1.-.43*wet)*(1.-.74*mat.metalness);
       const p=list.point.fromBufferAttribute(position,k);
@@ -128,15 +130,16 @@ function patchList() {
   return {point,normal,dye,words,append,patch,reset(){count=0;},get count(){return count;}};
 }
 
-export function createDeskSources({desk,hero,cloth,plan}) {
+export function createDeskSources({desk,hero,cloth,plan},sparse=false) {
   const list=patchList();
   let trays;
-  return ring=>{
+  return (ring,phase=-1)=>{
     list.reset();
     if(!trays?.length){
       trays=desk.group.children.filter(group=>group.children.some(o=>o.userData.kind==='drawer'));
     }
-    list.ink=cloth.group.visible && cloth.mesh.visible?sampleCloth(list,cloth.mesh,plan.mobile?6:8):null;
+    const divisions=sparse?(plan.mobile?3:4):(plan.mobile?6:8);
+    list.ink=cloth.group.visible && cloth.mesh.visible?sampleCloth(list,cloth.mesh,divisions,phase):null;
     if(ring)sampleSlate(list,plan.mobile);
     sampleDrawers(list,trays,ring);
     sampleToys(list,hero,desk);
