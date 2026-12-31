@@ -182,8 +182,11 @@ function drawable(obj,camera) {
     obj.layers.test(camera.layers) && obj.count!==0 && obj.geometry.drawRange.count;
 }
 
-function surfaceMaps(mat,def,mirror,maps) {
-  return def.kind===7?mirror.group:maps(mat,def.textures??[]);
+function surfaceMaps(mat,def,mirror,maps,sky) {
+  if(def.kind===7) return mirror.group;
+  if(def.kind===2) sky?.prepare(def,maps);
+  const outside=def.kind===2 || def.kind===16;
+  return maps(mat,def.textures??[],outside?sky?.view:undefined);
 }
 function prepareBinding(obj,mat,device,scene,camera) {
   if(obj.geometry.attributes.binding && obj.geometry.attributes.trim && !mat.map?.image) {
@@ -213,7 +216,7 @@ function trackSurfaces() {
   };
 }
 
-export function materialList(device,layout,stats,reflections) {
+export function materialList(device,layout,stats,reflections,sky) {
   const materials=pool(device,words*2048),instances=pool(device,20*131072),optics=pool(device,4096);
   const maps=nativeTextures(device,layout),geometry=geometryCache(device),cache=shadowCache();
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4(),point=new THREE.Vector3();
@@ -262,7 +265,7 @@ export function materialList(device,layout,stats,reflections) {
         }
         if(!visible && !reflected) return;
         prepareBinding(obj,mat,device,scene,camera);
-        item.group=surfaceMaps(mat,def,mirror,maps);
+        item.group=surfaceMaps(mat,def,mirror,maps,sky);
         item.order=obj.renderOrder;
         item.pass=passFor(kind,mat);
         item.variant=opaqueVariant(def,mat);

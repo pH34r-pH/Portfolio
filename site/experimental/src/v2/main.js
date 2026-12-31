@@ -305,7 +305,7 @@ async function bootstrap() {
   Object.assign(splatRoom.film, projectDesk.uniforms);
   Object.assign(hero.waterUniforms, projectDesk.uniforms);
 
-  // 8. Track A Physically Coupled Airborne Dust Motes & Sun-Beam Scattering
+  // Window light, drifting aerosols and the WebGL volume fallback.
   const air = createRoomAir({
     mobile: isMobileGPU,
     pixelRatio: Math.min(window.devicePixelRatio || 1, 2.0),
@@ -1850,8 +1850,7 @@ async function bootstrap() {
     ringFillLight.position.copy(camera.position);
     ringFillLight.intensity = ringVal * ringPower * .096;
 
-    // Update Track A physically coupled airborne dust motes & sun-beam scattering
-    air.update({ time, camera, toSun: wx.sunDir, lights, cloud: overcast, twilight, ring: ringVal });
+    air.update({ time, camera, toSun: wx.sunDir, lights, twilight, aperture });
 
     tripod.setCameraShape(camProf.shapeId);
     tripod.update(time, camera.position);

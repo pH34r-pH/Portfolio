@@ -1,7 +1,8 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { CITY } from './cityProjection.js';
+import { AIR_RANGE } from './shinjukuVolume.js';
 import { districtGeometry } from './shinjukuGeometry.js';
-import { atmosphere, extinction, cloudPixels, DRY_AIR } from './shinjukuAir.js';
+import { atmosphere, cityAir, extinction, cloudPixels, DRY_AIR } from './shinjukuAir.js';
 import { surfaces } from './shinjukuSurfaces.js';
 import { ground, roofHeights } from './shinjukuGround.js';
 import { distanceEffects } from './shinjukuDistance.js';
@@ -38,6 +39,7 @@ const vec3 EYE = vec3(0.,${CITY.eye},${CITY.pane});
 const vec2 CENTER = vec2(SIZE.x*.5,${CITY.horizon}.);
 ${atmosphere}
 ${ground}
+${cityAir}
 ${surfaces}
 ${distanceEffects}
 ${details}
@@ -66,14 +68,14 @@ vec2 reveal(vec2 p) {
   return p;
 }
 
-vec3 district(vec3 ray, float rangeM) {
+vec3 district(vec3 ray, float rangeM, float tau) {
   if (vSurface.x==7.) return crown(vWorld);
   vec3 n = normalize(cross(dFdx(vWorld),dFdy(vWorld)));
   float sun = streetSun(vWorld,cloudSun(vWorld));
   if (vSurface.x>=8.) return fitting(vWorld,n,sun);
   vec2 base = project(ray);
   vec2 px = project(vWorld-EYE+(heatRay(ray,rangeM)-ray)*rangeM);
-  float angleWidth = airAngle(rangeM,uExtinction);
+  float angleWidth = airAngle(1.,tau);
   float plateWidth = ${CITY.focal}*angleWidth;
   // Use continuous gradients before reveal() moves an occluded strip.
   vec2 dx = dFdx(px), dy = dFdy(px);
@@ -127,9 +129,13 @@ void main() {
   float rangeM = length(delta);
   vec3 ray = delta/rangeM;
   float sky = vSurface.x==0. ? 1. : 0.;
-  vec3 wall = sky==1. ? vec3(0.) : district(ray,rangeM);
+  float surfaceM = rangeM;
+  vec3 wall = vec3(0.);
   distantBlocks(ray,rangeM,sky,wall);
-  vec3 color = outdoorAir(wall,cameraPosition,ray,rangeM,sky,max(vSurface.z,0.));
+  float d = mix(rangeM,${AIR_RANGE}.,sky);
+  vec4 path = outdoorPath(cameraPosition,ray,d);
+  if (sky==0. && rangeM==surfaceM) wall = district(ray,rangeM,path.x);
+  vec3 color = outdoorAir(wall,cameraPosition,ray,d,sky,max(vSurface.z,0.),path);
   // Reuse the reflection target's spare channel for reprojection depth.
   // The sky is at infinity. Keep the main camera opaque.
   float alpha = uWindowProbe ? (1. - sky) / max(.1, -delta.z) : 1.;

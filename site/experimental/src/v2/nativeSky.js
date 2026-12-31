@@ -2,6 +2,8 @@ import { facades, architecture } from './nativeFacades.js';
 import { CITY } from './cityProjection.js';
 import { airSpread } from './shinjukuAir.js';
 import { sourceBalance } from './sourceBalance.js';
+import { skyPathWGSL } from './nativeSkyVolume.js';
+import { AIR_RANGE } from './shinjukuVolume.js';
 
 // These are live references from createSkyline. Repack on updates so that
 // weather, cloud advection and the room lights share one clock and meter.
@@ -94,11 +96,12 @@ fn sky_clouds(ray:vec3f,air:vec3f,mu:f32,w:SkyWeather) -> vec3f {
   return mix(sky,air,.94*smoothstep(.50,.92,w.fog)*(1.-smoothstep(.027,.54,h)));
 }
 
+${skyPathWGSL}
 fn sky_rain(ray:vec3f,d:f32,z:f32,width:f32,seed:f32,w:SkyWeather) -> f32 {
   let forward=max(.08,-ray.z+.21*ray.x);
   let t=(z+frame.eye.z-.21*frame.eye.x+.37*width*sin(.004*w.drift.x+seed))/forward;
   let span=width/forward;
-  let path=clamp(d-t,0.,span)-clamp(-t,0.,span);
+  let path=sky_sheet(d-t,span)-sky_sheet(-t,span);
   if (path<=0.) { return 0.; }
   let p=frame.eye.xyz+ray*(t+.46*span);
   let x=(p.x-w.drift.x*.55-.34*p.y)*.006;
@@ -107,29 +110,24 @@ fn sky_rain(ray:vec3f,d:f32,z:f32,width:f32,seed:f32,w:SkyWeather) -> f32 {
   return path*smoothstep(.38,.74,.74*broad+.26*veil)*(.68+.32*veil);
 }
 
-fn sky_air(wall:vec3f,ray:vec3f,d:f32,dome:bool,roof:f32,w:SkyWeather) -> vec3f {
-  let mu=clamp(dot(ray,w.sun),-1.,1.);
-  let mist=max(w.cover,w.fog);
-  let sunward=exp(-3.7*(1.-mu));
-  let belt=exp(-6.7*abs(ray.y+.063));
-  let night=vec3f(.009,.018,.040)+vec3f(.118,.073,.045)*belt*(.32+.74*mist);
-  var day=mix(vec3f(.61,.88,1.25),vec3f(.57,.72,.84),mist);
-  day+=vec3f(.29,.29,.25)*w.snow+vec3f(.63,.44,.24)*sunward*(1.-mist);
-  let dusk=vec3f(.15,.158,.248)+vec3f(.87,.268,.092)*sunward*belt;
-  let air=mix(mix(night,day*(1.-.32*w.rain),w.day),dusk,w.dusk);
-  var tau=d*w.extinction;
-  let density=smoothstep(.23,.88,w.fog)+.33*w.rain;
-  if (density>.001) {
-    let r=min(d,1250.);
-    let p=frame.eye.xyz+ray*r;
-    let base=166.-137.*w.fog-25.*w.rain+120.*(sky_deck((p.xz-.76*w.drift)*.007)-.5);
-    tau+=.009*density*r*(.35*smoothstep(base-38.,base+44.,p.y)+.65*smoothstep(base-45.,base+58.,.5*(p.y+frame.eye.y)));
-  }
+fn sky_integral(ray:vec3f,d:f32,w:SkyWeather) -> vec4f {
+  let pane=max(0.,(frame.eye.z-sky_origin.z)/max(.001,-ray.z));
+  let distanceM=max(0.,d-pane);
+  let volume=sky_path(ray,distanceM);
+  let light=volume.yzw/max(.000001,1.-exp(-volume.x));
+  var tau=volume.x+max(0.,distanceM-${AIR_RANGE}.)*w.extinction;
   let falling=max(w.rain,w.distantRain)+.44*w.snow;
   if (falling>.01) {
     let bands=sky_rain(ray,d,79.+w.front*857.,91.,16.,w)+sky_rain(ray,d,351.,172.,37.,w)+sky_rain(ray,d,760.,266.,92.,w);
     tau+=.0046*falling*bands+.0021*max(0.,w.distantRain-w.rain)*max(0.,d-850.*w.front);
   }
+  return vec4f(tau,light);
+}
+
+fn sky_air(wall:vec3f,ray:vec3f,d:f32,dome:bool,roof:f32,w:SkyWeather,path:vec4f) -> vec3f {
+  let mu=clamp(dot(ray,w.sun),-1.,1.);
+  let air=sky_light(ray,mu,path.yzw,w);
+  let tau=path.x;
   let trans=exp(-tau*mix(vec3f(1),vec3f(.83,.99,1.21),w.day*(1.-w.cover)));
   var radiance=mix(air,wall,trans);
   if (dome) {
@@ -138,10 +136,9 @@ fn sky_air(wall:vec3f,ray:vec3f,d:f32,dome:bool,roof:f32,w:SkyWeather) -> vec3f 
   }
   if (w.flash>.0001) {
     let bolt=w.strike-frame.eye.xyz;
-    let offset=bolt-clamp(dot(bolt,ray),0.,d)*ray;
-    let scatter=1./(1.+dot(offset,offset)*.000017);
+    let scatter=sky_lightning(bolt,ray,d,tau);
     let reflected=(.23+.16*roof)/(1.+dot(bolt,bolt)*.00000089);
-    radiance+=vec3f(.67,.82,1.16)*w.flash*(reflected+scatter*(.2+1.87*(1.-trans.g)));
+    radiance+=vec3f(.67,.82,1.16)*w.flash*(reflected+scatter);
   }
   return radiance;
 }
@@ -359,7 +356,7 @@ fn sky_exhaust(ray:vec3f,d:f32,w:SkyWeather) -> f32 {
     let churn=sky_noise(vec2f(vent.w,q.y*.14-.43*w.time));
     let x=(q.x+drift)/(1.+q.y*.27)+1.25*(churn-.5);
     let gas=sky_noise(vec2f(x+vent.w,(q.y-.24*q.x)*.29-w.time*.61));
-    steam+=exp(-x*x*1.68-t*w.extinction)*(.21+.79*gas)*smoothstep(0.,1.,q.y)*(1.-smoothstep(3.,28.,q.y));
+    steam+=exp(-x*x*1.68-sky_path(ray,t).x)*(.21+.79*gas)*smoothstep(0.,1.,q.y)*(1.-smoothstep(3.,28.,q.y));
   }
   return steam*(.16+.19*w.snow+.075*w.cover);
 }
@@ -374,7 +371,7 @@ fn sky_heat(ray:vec3f,w:SkyWeather,rangeM:f32) -> vec3f {
   return normalize(ray+vec3f(jitter*vec2f(.00038,.00125)*pathHeat,0))-ray;
 }
 
-fn sky_surface(v:Varying,ray:vec3f,rangeM:f32,w:SkyWeather) -> vec3f {
+fn sky_surface(v:Varying,ray:vec3f,rangeM:f32,w:SkyWeather,tau:f32) -> vec3f {
   let s=v.flatExtra.xyz;
   let p=v.world;
   let dx=dpdx(p); let dy=dpdy(p);
@@ -390,7 +387,7 @@ fn sky_surface(v:Varying,ray:vec3f,rangeM:f32,w:SkyWeather) -> vec3f {
   if (s.x>=8.) { return sky_fitting(p,n,s,foot,sun,w); }
   let depth=sky_origin.z-p.z;
   let px=sky_project(p-sky_origin+sky_heat(ray,w,rangeM)*rangeM);
-  let angleWidth=airAngle(rangeM,w.extinction);
+  let angleWidth=airAngle(1.,tau);
   let plateWidth=angleWidth*${CITY.focal};
   // Derive the mip from the continuous pinhole projection before revealing
   // a background sliver or shifting the upper floors by whole window runs.
@@ -429,17 +426,15 @@ fn district(v:Varying,m:u32) -> vec4f {
   let ray=delta/max(.0001,rangeM);
   var dome=v.flatExtra.x==0.;
   let row=sky_row(ray,rangeM,fwidth(ray.y),dome,w);
-  var wall=vec3f(0);
-  var d=rangeM;
-  if (row.w>0.) {
-    wall=row.xyz;
-    d=row.w;
-    dome=false;
-  } else if (!dome) {
-    wall=sky_surface(v,ray,rangeM,w);
+  var wall=row.xyz;
+  dome=dome && row.w<=0.;
+  let d=select(select(rangeM,${AIR_RANGE}.,dome),row.w,row.w>0.);
+  let path=sky_integral(ray,d,w);
+  if (!dome && row.w<=0.) {
+    wall=sky_surface(v,ray,rangeM,w,path.x);
   }
   let roof=select(max(v.flatExtra.z,0.),0.,v.flatExtra.x==7.);
-  let color=sky_air(wall,ray,select(d,1800.,dome),dome,roof,w);
+  let color=sky_air(wall,ray,d,dome,roof,w,path);
   let steam=mix(vec3f(.10,.092,.083),vec3f(.88,.96,1.03),w.day);
   let alpha=select(1.,select(1.,0.,dome)/max(.1,-delta.z),materials[m].p[5].y>.5);
   return vec4f(mix(color,steam,sky_exhaust(ray,d,w)),alpha);

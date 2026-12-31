@@ -1,11 +1,12 @@
 // The thermal solver has a compact live prefix. Stream one parcel per
 // instance. The vertex index supplies the four corners without an index
 // buffer or a second copy of the particle positions.
-const stride=5;
+const stride=6;
 export const smokeLayout={
   arrayStride:stride*Float32Array.BYTES_PER_ELEMENT,stepMode:'instance',
   attributes:[{shaderLocation:0,offset:0,format:'float32x3'},
-    {shaderLocation:1,offset:12,format:'float32'},{shaderLocation:2,offset:16,format:'float32'}],
+    {shaderLocation:1,offset:12,format:'float32'},{shaderLocation:2,offset:16,format:'float32'},
+    {shaderLocation:3,offset:20,format:'float32'}],
 };
 
 function stream(device,g,remove) {
@@ -21,8 +22,8 @@ function stream(device,g,remove) {
   g.addEventListener('dispose',release);
   let version;
   function update(start,end){
-    const {position,radius,density}=g.attributes;
-    const next=[start,end,position.version,radius.version,density.version].join('/');
+    const {position,radius,density,secondary}=g.attributes;
+    const next=[start,end,position.version,radius.version,density.version,secondary.version].join('/');
     if(version===next || start>=end) return;
     const p=position.array;
     for(let i=start,j=start*stride;i<end;i++,j+=stride) {
@@ -31,6 +32,7 @@ function stream(device,g,remove) {
       data[j+2]=p[i*3+2];
       data[j+3]=radius.array[i];
       data[j+4]=density.array[i];
+      data[j+5]=secondary.array[i];
     }
     device.queue.writeBuffer(vertex,4*start*stride,data,start*stride,(end-start)*stride);
     version=next;
@@ -59,6 +61,7 @@ struct Smoke {
   @builtin(position) clip:vec4f,
   @location(0) corner:vec2f,
   @location(1) @interpolate(flat) light:vec4f,
+  @location(2) @interpolate(flat) falloff:f32,
 }
 // Normalized Henyey-Greenstein scattering. The sunlight travels *from*
 // the window, so the plume brightens as the eye turns into the beam.
@@ -85,25 +88,29 @@ fn smokeLight(p:vec3f,m:u32)->vec3f {
 }
 
 @vertex fn smokeVertex(@location(0) pos:vec3f,@location(1) radius:f32,
-    @location(2) density:f32,@builtin(vertex_index) id:u32)->Smoke {
+    @location(2) density:f32,@location(3) secondary:f32,@builtin(vertex_index) id:u32)->Smoke {
   // issue() puts the placement index in the upper bits of firstVertex.
   let m=u32(placements[id>>2u].color.w);
   let corner=2.*vec2f(f32(id&1u),f32((id>>1u)&1u))-1.;
   let p=(materials[m].model*vec4f(pos,1.)).xyz;
-  if(behindPane(p)){return Smoke(vec4f(2.,2.,2.,1.),corner,vec4f(0.));}
+  if(behindPane(p)){return Smoke(vec4f(2.,2.,2.,1.),corner,vec4f(0.),0.);}
   let clip=gpuClip(frame.vp*vec4f(p,1.));
   let scale=length(materials[m].model[0].xyz);
   let pixels=radius*scale*particle_lens()/max(.05,clip.w);
-  let extent=clamp(pixels,.6,46.);
-  let coverage=min(1.,pixels/extent);
+  // Closed-form line integral through a spherical Gaussian, convolved
+  // with the pixel variance. Projected mass remains pi*r^2*density/3.
+  let variance=.19*pixels*pixels+1./12.;
+  let extent=min(60.,3.5*sqrt(variance));
+  let depth=density*pixels*pixels/(6.*variance);
+  let rgb=smokeLight(p,m)*(1.+secondary*vec3f(.78,.84,.91));
   let offset=corner*2.*extent*clip.w/frame.size.xy;
-  return Smoke(clip+vec4f(offset,0.,0.),corner,vec4f(smokeLight(p,m),density*coverage*coverage));
+  return Smoke(clip+vec4f(offset,0.,0.),corner,vec4f(rgb,depth),.5*extent*extent/variance);
 }
 @fragment fn smokeFragment(v:Smoke)->@location(0) vec4f {
   // Optical depths add across overlapping parcels. Resolve the plume
   // with a smooth radial kernel even when one parcel is subpixel.
-  let k=max(0.,1.-dot(v.corner,v.corner));
-  let alpha=1.-exp(-k*k*v.light.w);
+  let depth=exp(-v.falloff*dot(v.corner,v.corner))*v.light.w;
+  let alpha=1.-exp(-depth);
   return vec4f(v.light.rgb,alpha);
 }
 `;
