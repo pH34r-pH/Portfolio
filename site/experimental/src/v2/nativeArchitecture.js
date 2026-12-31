@@ -1,4 +1,5 @@
 import { walnutWGSL } from './walnutGrain.js';
+import { trayStockWGSL } from './incenseStock.js';
 
 // Large finishes of the room in WGSL. Match concrete.js, textileFinish.js
 // and timber.js. Each works from the mean of its scan, so the grain keeps
@@ -152,29 +153,36 @@ fn coffeeFinish(p:vec3f,uv:vec2f,wood:Finish)->Finish {
   return Finish(stain,rough,wood.normal,wood.polish);
 }
 
+${trayStockWGSL}
 // The same packed deposit map as incenseWear.js. Surface gradients have
 // millimetre units so small changes in camera distance do not alter relief.
 fn trayFinish(v:Varying,wood:Finish)->Finish {
   let wear=textureSample(tex6,clampSampler,.5+v.local.xz/vec2f(.32,.08));
   let face=normalize(v.normal);
-  let upperFace=smoothstep(.05,.52,face.y);
+  let localFace=normalize(transpose(materials[v.id].normal)*face);
+  let cut=trayCut(v.local,abs(localFace.x));
+  let stock=materials[v.id].base.rgb*v.color.rgb*vec3f(.274,.183,.107);
+  let color=mix(wood.color,stock,.17+.83*cut.w)*cut.x;
+  let rough=mix(wood.rough,.46,cut.w)+cut.y;
+  let normal=normalize(mix(wood.normal,face,cut.w));
+  let upperFace=smoothstep(.05,.52,localFace.y);
   let heat=upperFace*wear.r;
   let powder=upperFace*wear.g;
-  let handling=smoothstep(-.32,.16,face.y)*wear.b;
+  let handling=smoothstep(-.32,.16,localFace.y)*wear.b;
   let score=upperFace*wear.a;
-  let scorch=wood.color*mix(vec3f(1.),vec3f(.22,.115,.08),heat);
+  let scorch=color*mix(vec3f(1.),vec3f(.22,.115,.08),heat);
   let tone=mix(scorch*(1.+.48*score-.09*handling),vec3f(.29,.268,.236),powder);
   let matte=max(heat*.75,max(score*.6,powder));
-  let oil=mix(wood.rough,max(.21,.55*wood.rough),handling);
+  let oil=mix(rough,max(.21,.55*rough),handling);
   let polish=mix(mix(wood.polish,1.075,handling),.35,matte);
   let dx=dpdx(v.world)*1000.;
   let dy=dpdy(v.world)*1000.;
-  let u=cross(dy,wood.normal);
-  let t=cross(wood.normal,dx);
+  let u=cross(dy,normal);
+  let t=cross(normal,dx);
   let area=dot(dx,u);
-  let raised=.09*powder-.12*score-.055*heat;
+  let raised=cut.z+.09*powder-.12*score-.055*heat;
   let scrape=u*dpdx(raised)+t*dpdy(raised);
-  let n=normalize(mix(wood.normal,face,.47*handling)-sign(area)*scrape/max(.001,abs(area)));
+  let n=normalize(mix(normal,face,.47*handling)-sign(area)*scrape/max(.001,abs(area)));
   return Finish(tone,mix(oil,.92,matte),n,polish);
 }
 
@@ -196,6 +204,17 @@ fn oiled_walnut(v:Varying,uv:vec2f,fibre:vec3f,dye:vec3f,rough:f32,scanned:f32,n
   let satin=clamp(.15+.78*rough+.1*(.5-oil)+.098*cuts.x-.024*cuts.y,.255,.68);
   let boardFinish=Finish(dye*fibre*tint*tone,satin,slope,polish*mix(.72,1.02,oil));
   let wear=materials[v.id].extra.x;
+  if(wear<-.5){
+    // A bead stands just 1–2 mm proud of a much wider front. Its rear
+    // hemisphere terminates in walnut even with the drawer pulled out.
+    let eye=normalize(frame.eye.xyz-v.world);
+    let ray=reflect(-eye,slope);
+    let forward=normalize(materials[v.id].normal[2]);
+    let aperture=smoothstep(-.06,.32,dot(ray,forward));
+    let groove=1.-smoothstep(.52,.96,dot(slope,forward));
+    probeVisibility=mix(.018,1.-.55*groove,aperture);
+    return Finish(boardFinish.color,max(satin,.38+.1*groove),slope,boardFinish.polish);
+  }
   if(wear>1.5){return trayFinish(v,boardFinish);}
   if(wear>.5){return coffeeFinish(v.local,uv,boardFinish);}
   return boardFinish;

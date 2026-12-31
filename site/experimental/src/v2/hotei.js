@@ -25,6 +25,43 @@ export function standContact(wgsl) {
   `;
 }
 
+// At a distance a pixel can cover many triangles. Derivatives of just
+// one of them miss the spread of the neighbouring reflected directions.
+// Keep the scan's silhouette and store local slope variance and mean
+// squared edge length (mm²) in the unused UV pair, shared by both paths.
+function polishNormals(geometry) {
+  const { position, normal } = geometry.attributes;
+  const moments = new Float32Array(position.count * 2);
+  const sums = new Float32Array(position.count * 4);
+  const index = geometry.index.array;
+  const a = new THREE.Vector3(), b = a.clone(), delta = a.clone();
+  for (let k = 0; k < index.length; k++) {
+    const i = index[k], j = index[k % 3 === 2 ? k - 2 : k + 1];
+    a.fromBufferAttribute(normal, i);
+    b.fromBufferAttribute(normal, j);
+    const cosine = THREE.MathUtils.clamp(a.dot(b), 0, 1);
+    // Filter chatter along the polish, never across a deeply incised fold.
+    const weight = THREE.MathUtils.smoothstep(cosine, .52, .95);
+    sums[4*i] += weight * b.x;
+    sums[4*i+1] += weight * b.y;
+    sums[4*i+2] += weight * b.z;
+    sums[4*i+3] += weight;
+    moments[2*i] += 2 * (1 - cosine) * weight;
+    delta.fromBufferAttribute(position, i).sub(b.fromBufferAttribute(position, j));
+    moments[2*i+1] += 1e6 * delta.lengthSq() * weight;
+  }
+  for (let i = 0; i < position.count; i++) {
+    const total = Math.max(1, sums[4*i+3]);
+    a.fromBufferAttribute(normal, i);
+    b.fromArray(sums, 4*i).multiplyScalar(1 / total);
+    a.lerp(b, .54).normalize();
+    normal.setXYZ(i, a.x, a.y, a.z);
+    moments[2*i] /= total;
+    moments[2*i+1] = Math.max(.01, moments[2*i+1] / total);
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(moments, 2));
+}
+
 export function carving(buffer) {
   const view=new DataView(buffer);
   const count=view.getUint32(4,true), length=view.getUint32(8,true);
@@ -42,6 +79,7 @@ export function carving(buffer) {
   geometry.setAttribute('color',new THREE.BufferAttribute(tint,3,true));
   geometry.setIndex(new THREE.BufferAttribute(indices,1));
   geometry.computeVertexNormals();
+  polishNormals(geometry);
   return geometry;
 }
 
@@ -84,7 +122,7 @@ export function hoteiDisplay(geometry,deskY) {
   anchors.forEach(([x,z],i)=>feet.setMatrixAt(i,new THREE.Matrix4().makeTranslation(x,.01,z)));
   group.add(feet);
   const wood=new THREE.MeshPhysicalMaterial({
-    vertexColors:true,roughness:.24,clearcoat:.83,clearcoatRoughness:.132,ior:1.50,
+    vertexColors:true,roughness:.265,clearcoat:.67,clearcoatRoughness:.228,ior:1.50,
   });
   wood.name='French-polished rosewood';
   wood.userData.rosewood=true;

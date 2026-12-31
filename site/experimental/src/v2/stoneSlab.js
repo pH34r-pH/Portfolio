@@ -4,100 +4,177 @@ import { FEED_X } from './weirJoinery.js';
 import { dielectric } from './surfaceOptics.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 
-// All cuts use the same coordinate system, including the separate sliding
-// lid. The scan covers 1.68 x 1.68 m, leaving no full repeats on the table.
-const scanSize = SLATE_SPAN;
-const halfThickness = 0.024;
+// The top and the lid share a metre-scale scan. Keep the face cuts fixed
+// while rolling a quarter-circle cutter around each boundary.
+const chips = [
+  [-0.582, 0.0048, 0.0012],
+  [0.349, 0.007, 0.00175],
+  [0.3567, 0.0006, 0.00042],
+];
 
-export function mapStone(geometry, height, offsetZ = 0) {
-  const { position, normal, uv } = geometry.attributes;
-  for (let i = 0; i < position.count; i++) {
-    // Unfold vertical edges into the continuation of the top face instead
-    // of pinching the whole map into the height of a 48 mm slab.
-    const drop = height - position.getY(i);
-    const u = position.getX(i) + drop * normal.getX(i);
-    const v = position.getZ(i) + drop * normal.getZ(i) + offsetZ;
-    uv.setXY(i, 0.5 + u / scanSize, 0.5 - v / scanSize);
+function perimeter(width, depth, z, radius, segments, flecks = []) {
+  const x = width - radius,
+    y = depth - radius;
+  const ring = [];
+  for (let i = 0; i < 4; i++) {
+    const cx = i < 2 ? x : -x,
+      cz = z + (i === 0 || i === 3 ? y : -y);
+    for (let j = 0; j <= segments; j++) {
+      const theta = ((i + j / segments) * Math.PI) / 2;
+      const nx = Math.sin(theta),
+        nz = Math.cos(theta);
+      ring.push({ x: cx + radius * nx, z: cz + radius * nz, nx, nz });
+    }
+    // A short transition spreads the scan's turn over the adjacent flats.
+    const end = ring.at(-1);
+    const run = 2 * (i % 2 ? x : y);
+    const along = (s, chip) =>
+      ring.push({
+        x: end.x + end.nz * s,
+        z: end.z - end.nx * s,
+        nx: end.nx,
+        nz: end.nz,
+        chip,
+      });
+    along(0.048);
+    if (i === 3) {
+      for (const [at, span, loss] of flecks) {
+        for (const t of [-1, -0.68, -0.35, 0, 0.35, 0.68, 1]) {
+          const fade = 1 - t * t;
+          along(at + span * t - end.x, { depth: loss * fade * fade, slope: (-4 * loss * t * fade) / span });
+        }
+      }
+    }
+    along(run - 0.048);
   }
-  uv.needsUpdate = true;
+  return ring;
+}
+
+function tapBore() {
+  return Array.from({ length: 48 }, (_, i) => {
+    const theta = (i * Math.PI) / 24;
+    const nx = Math.sin(theta),
+      nz = Math.cos(theta);
+    return { x: FEED_X + 0.02 * nx, z: 0.285 + 0.02 * nz, nx, nz };
+  });
+}
+
+function addCaps(mesh, cuts) {
+  // Use the GPU's precision before triangulation. Otherwise minute
+  // sin(π) residuals on long straight edges create zero-area ears.
+  const rings = cuts.map(({ ring }) => ring.map((p) => new THREE.Vector2(Math.fround(p.x), Math.fround(p.z))));
+  const faces = THREE.ShapeUtils.triangulateShape(rings[0], rings.slice(1));
+  const points = rings.flat();
+  for (const side of [1, -1]) {
+    const first = mesh.positions.length / 3;
+    for (const { x, y: z } of points) {
+      mesh.positions.push(x, side * mesh.h, z);
+      mesh.normals.push(0, side, 0);
+      mesh.uv.push(0.5 + x / SLATE_SPAN, 0.5 - (z + mesh.centre) / SLATE_SPAN);
+    }
+    for (const [a, b, c] of faces) {
+      if (side > 0) mesh.index.push(first + a, first + c, first + b);
+      else mesh.index.push(first + a, first + b, first + c);
+    }
+  }
+}
+
+// On the rolled edge, distance follows the arc, not the projected height.
+// A 48 mm guide radius distributes distortion over the shoulder instead
+// of squeezing the entire vertical scan around a 6 mm corner.
+function addPoint(mesh, p, row, cut) {
+  const { nx, nz, x, z, chip } = p;
+  const { out, up, y, distance, damage } = row;
+  const loss = chip ? chip.depth * damage : 0;
+  const slope = chip ? chip.slope * damage * (0.65 * out + up) : 0;
+  const scale = 1 / Math.sqrt(1 + slope * slope);
+  mesh.positions.push(x + mesh.b * out * nx, y - loss, z + mesh.b * out * nz - 0.65 * loss);
+  mesh.normals.push((out * nx + slope) * scale, up * scale, out * nz * scale);
+  let dx = nx,
+    dz = nz;
+  if (cut.guide) {
+    const [w, d, c] = cut.guide;
+    dx = x - THREE.MathUtils.clamp(x, -w, w);
+    dz = z - THREE.MathUtils.clamp(z - c, -d, d);
+    const inv = 1 / Math.hypot(dx, dz);
+    dx *= inv;
+    dz *= inv;
+  }
+  const u = x + distance * dx,
+    v = z + mesh.centre + distance * dz;
+  mesh.uv.push(0.5 + u / SLATE_SPAN, 0.5 - v / SLATE_SPAN);
+}
+
+function addRim(mesh, cut, hole) {
+  const { ring, steps } = cut;
+  const sign = hole ? -1 : 1;
+  const { h, b, index } = mesh;
+  const count = ring.length;
+  const rows = [];
+  for (const side of [1, -1]) {
+    for (let i = 0; i <= steps; i++) {
+      const angle = ((side > 0 ? i : steps - i) * Math.PI) / (2 * steps);
+      const up = side * Math.cos(angle),
+        out = sign * Math.sin(angle);
+      const y = side * (h - b) + b * up;
+      const roll = side > 0 ? b * angle : 2 * (h - b) + b * (Math.PI - angle);
+      // Unfold the internal cuts onto their waste side too. A negative
+      // radius would collapse the UVs below the corners of the opening.
+      rows.push({ up, out, y, distance: roll, damage: side > 0 ? out * out : 0 });
+    }
+    if (side > 0 && cut.chipped) {
+      rows.push({ up: 0, out: 1, y: h - b - 0.003, distance: (b * Math.PI) / 2 + 0.003, damage: 0 });
+    }
+  }
+  for (const [r, row] of rows.entries()) {
+    const first = mesh.positions.length / 3;
+    for (const p of ring) addPoint(mesh, p, row, cut);
+    if (r === 0) continue;
+    for (let i = 0; i < count; i++) {
+      const a = first + i,
+        b = first + ((i + 1) % count);
+      if (hole) index.push(a - count, b - count, a, a, b - count, b);
+      else index.push(a - count, a, b - count, a, b, b - count);
+    }
+  }
+}
+
+function cutStone(h, b, centre, cuts) {
+  const mesh = { h, b, centre, positions: [], normals: [], uv: [], index: [] };
+  addCaps(mesh, cuts);
+  cuts.forEach((cut, i) => addRim(mesh, cut, i !== 0));
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(mesh.normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(mesh.uv, 2));
+  geometry.setIndex(mesh.index);
   return geometry;
 }
 
-function roundedPath(shape, left, right, bottom, top, radius, flecks = []) {
-  const r = radius;
-  shape.moveTo(left + r, bottom);
-  for (const [x, width] of flecks) {
-    for (const t of [-1, -0.46, 0, 0.35, 1]) shape.lineTo(x + width * t, bottom);
-  }
-  shape.lineTo(right - r, bottom);
-  shape.absarc(right - r, bottom + r, r, -Math.PI / 2, 0);
-  shape.lineTo(right, top - r);
-  shape.absarc(right - r, top - r, r, 0, Math.PI / 2);
-  shape.lineTo(left + r, top);
-  shape.absarc(left + r, top - r, r, Math.PI / 2, Math.PI);
-  shape.lineTo(left, bottom + r);
-  shape.absarc(left + r, bottom + r, r, Math.PI, Math.PI * 1.5);
-  shape.closePath();
-  return shape;
-}
-
 export function createSlab() {
-  // One continuous solid around the weir. ExtrudeGeometry grows the outside
-  // by the bevel radius and contracts the cutout by the same amount.
-  const bevel = 0.003;
-  const flecks = [
-    [-0.582, 0.0048, 0.0012],
-    [0.349, 0.007, 0.00175],
-    [0.3567, 0.0006, 0.00042],
-  ];
-  const shape = roundedPath(new THREE.Shape(), -0.777, 0.777, -0.413, 0.407, 0.006, flecks);
-  shape.holes.push(roundedPath(new THREE.Path(), -0.523, 0.523, -0.368, -0.202, 0.007));
-  // 34 mm through the stone (30–43 mm rough-in range). The 3 mm
-  // eased edge stays inside the 45 mm underside seal.
-  const feed = new THREE.EllipseCurve(FEED_X, -.285, .020, .020);
-  shape.holes.push(new THREE.Path(feed.getPoints(24)));
-  const stone = cutStone(shape, halfThickness, bevel, 0);
-  // Two small conchoidal chips catch light on the sitter's edge. Only
-  // deform the bevel, leaving the work surface completely planar.
-  const p = stone.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    if (p.getZ(i) < 0.4131 || p.getY(i) < 0.02099) continue;
-    for (const [x, width, depth] of flecks) {
-      const t = (p.getX(i) - x) / width;
-      if (Math.abs(t) >= 1) continue;
-      const flake = depth * (1 - t * t) * (t < 0 ? 0.66 : 1);
-      p.setZ(i, p.getZ(i) - flake * 0.65);
-      p.setY(i, p.getY(i) - flake);
-    }
-  }
-  stone.computeVertexNormals();
-  return stone;
+  // Preserve the 34 mm through bore and the 1.04 x .16 m weir opening.
+  // Spend the tighter chord tolerance on the sitter-facing silhouette.
+  return cutStone(0.024, 0.003, 0, [
+    {
+      ring: perimeter(0.777, 0.41, 0.003, 0.006, 16, chips),
+      steps: 12,
+      guide: [0.729, 0.362, 0.003],
+      chipped: true,
+    },
+    { ring: perimeter(0.523, 0.083, 0.285, 0.007, 8), steps: 5, guide: [0.475, 0.035, 0.285] },
+    { ring: tapBore(), steps: 4 },
+  ]);
 }
 
-// The removable lid sits on the 5 mm titanium rim. Its eased corners
-// leave the adjacent brass graduations uncovered.
 export function createWeirLid() {
-  const shape = roundedPath(new THREE.Shape(), -0.5335, 0.5335, -0.086, 0.086, 0.006);
-  return cutStone(shape, 0.004, 0.0015, 0.285);
-}
-
-function cutStone(shape, halfHeight, bevel, centre) {
-  const depth = 2 * (halfHeight - bevel);
-  const geometry = new THREE.ExtrudeGeometry(shape, {
-    depth,
-    bevelSegments: 3,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    curveSegments: 4,
-  });
-  geometry.translate(0, 0, -depth / 2);
-  geometry.rotateX(-Math.PI / 2);
-  return mapStone(geometry, halfHeight, centre);
+  return cutStone(0.004, 0.0015, 0.285, [
+    { ring: perimeter(0.5335, 0.086, 0, 0.006, 12), steps: 8, guide: [0.4855, 0.038, 0] },
+  ]);
 }
 
 // A few compressed crevices decode below the tangent plane. A honed
 // surface cannot have inverted pits, which would sparkle in motion.
-export function softenStoneNormals(shader, detail='') {
+export function softenStoneNormals(shader, detail = '') {
   shader.fragmentShader = shader.fragmentShader.replace(
     '#include <normal_fragment_maps>',
     `#include <normal_fragment_maps>
@@ -121,10 +198,13 @@ const hone = /* glsl */ `
   float flats = smoothstep(.53,1.59,micaReturn);
   float honed = clamp(.51 + (.95-texelRoughness.g)*3.4 + .29*(flats-.5) - wear,0.,1.);
   vec4 grit = slateGrain(vMapUv,flats);
-  roughnessFactor = clamp(roughnessFactor + .105*(.5-honed) + wear*.31 - grit.w,.215,.59);
+  float inclusion = slateSplit(vMapUv);
+  grit.zw += inclusion*vec2(.48,.082);
+  vec4 bed = slateBedding(vSlateLocal,vMapUv);
+  roughnessFactor = clamp(roughnessFactor + .105*(.5-honed) + wear*.31 - grit.w - .19*bed.w,.215,.59);
   float wearTint = 1. + min(0., wear)*.26;
   const vec3 ground = vec3(.020,.023,.027);
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuse*ground, .28)*wearTint*(1.+grit.z);
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuse*ground, .28)*wearTint*(1.+grit.z+bed.w);
   vec3 broadPigment = diffuse * mix(averageSlate,ground,.28)*wearTint;
 `;
 
@@ -139,16 +219,37 @@ export function polishedStone(slate, wear) {
   });
   material.userData.slabWear = wear;
   material.onBeforeCompile = (shader) => {
-    softenStoneNormals(shader, 'normal = normalize(normal + tbn * vec3(grit.xy,0.));');
+    const varying = 'varying vec3 vSlateLocal;\n';
+    shader.vertexShader =
+      varying +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvSlateLocal = position;'
+      );
+    softenStoneNormals(
+      shader,
+      `
+      normal = normalize(normal + tbn * vec3(grit.xy,0.) - mat3(viewMatrix)*bed.xyz);
+    `
+    );
     shader.uniforms.uSlabWear = { value: wear };
-    const source = mineralGLSL + slateGLSL + 'uniform sampler2D uSlabWear;\n' +
-      shader.fragmentShader.replace('#include <roughnessmap_fragment>', hone);
-    shader.fragmentShader = dielectric(pigmentResponse(source), 'mix(.029,.041,honed)*(1.+grit.w)', `
+    const source =
+      varying +
+      mineralGLSL +
+      'uniform sampler2D uSlabWear;\n' +
+      shader.fragmentShader
+        .replace('#include <map_pars_fragment>', '#include <map_pars_fragment>\n' + slateGLSL)
+        .replace('#include <roughnessmap_fragment>', hone);
+    shader.fragmentShader = dielectric(
+      pigmentResponse(source),
+      'mix(.029,.041,honed)*(1.+grit.w)',
+      `
       #ifdef USE_CLEARCOAT
         material.clearcoat *= .24 + 1.22*honed;
         material.clearcoatRoughness = clamp(material.clearcoatRoughness+.12*(.5-honed),.18,1.);
       #endif
-    `);
+    `
+    );
   };
   material.customProgramCacheKey = () => 'honed-slate-minerals';
   return material;

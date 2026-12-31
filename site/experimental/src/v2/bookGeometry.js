@@ -1,4 +1,5 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
+import { caseSpine } from './bookBinding.js';
 
 // Local positions in millimetres. +Z is the spine and the pages run
 // toward -Z. A bound volume, including its endpapers, fits inside its
@@ -77,44 +78,7 @@ function solid(add, origin, dimensions, surface, tint, hollow = 0) {
   for (const i of block.index.array) add.indices.push(first + i);
 }
 
-// A hollow-backed case has rounded shoulders. A glued paperback has a
-// nearly flat back with a tight fold at each side and a shallower lip.
-function spine(add, b, shoulder) {
-  const { w, h, soft } = b;
-  const bend = soft ? 0.22 : 0.61 + (b.seed % 7) * 0.08;
-  const round = b.cloth ? 0.68 : 0.39;
-  const arc = soft ? 0.22 : shoulder * (round + (b.seed % 6) * 0.035);
-  const row = [0, bend, h - bend, h];
-  const points = [-1, -0.977, -0.93, -0.83, -0.65, -0.4, -0.2, 0, 0.2, 0.4, 0.65, 0.83, 0.93, 0.977, 1];
-  const curve = (u) => [(u * w) / 2, -arc * u * u - (shoulder - arc) * Math.abs(u) ** 20];
-  const front = [];
-  for (const u of points) {
-    const [x, z] = curve(u);
-    const angle = Math.atan((4 * arc * u + 40 * (shoulder - arc) * u ** 19) / w);
-    for (const [j, y] of row.entries()) {
-      const a = j === 0 ? -0.82 : j === 3 ? 0.82 : 0;
-      const n = [Math.sin(angle) * Math.cos(a), Math.sin(a), Math.cos(angle) * Math.cos(a)];
-      const id = add.vertex([x, y, z - Math.abs(a) * bend * (1 - Math.abs(u))], n, 0, white);
-      front.push(id);
-      if (j && front.length > 4) add.indices.push(id - 5, id - 1, id, id - 5, id, id - 4);
-    }
-  }
-  for (const sign of [-1, 1]) {
-    const y = sign === 1 ? h : 0;
-    const flat = (x, z) => add.vertex([x, y, z], [0, sign, 0], 1, add.dye);
-    const center = flat(0, -shoulder);
-    let last;
-    for (const u of points) {
-      const [x, z] = curve(u);
-      const id = flat(x, z - 0.82 * bend * (1 - Math.abs(u)));
-      if (last !== undefined) {
-        if (sign === 1) add.indices.push(center, last, id);
-        else add.indices.push(center, id, last);
-      }
-      last = id;
-    }
-  }
-}
+
 
 // Both ends of a sewn book have a rolled thread band tucked between
 // boards. Its open seam faces the paper. Its ends meet the boards.
@@ -141,7 +105,7 @@ function bindingStock(book) {
   const board = cloth ? 2.26 : 1.52;
   const thickness = soft ? 0.39 + 0.12 * variation : board + 0.52 * variation;
   const inset = soft ? 0.24 + 0.19 * variation : 1.86 + 1.52 * variation;
-  const shoulder = soft ? 1.1 : 3.2 + book.w * 0.062;
+  const shoulder = soft ? 0.8 : Math.min(3.4, 1.32 + book.w * 0.046);
   const hollow = soft ? 0 : Math.min(4.2, book.w * (cloth ? 0.09 : 0.045));
   const stock = cloth || book.style === 'paper' ? uncoated : coated;
   const age = ((seed * 97 + 29) % 251) / 251;
@@ -171,7 +135,7 @@ function bind(b, data, size) {
     tint,
     hollow
   );
-  spine(add, b, shoulder);
+  caseSpine(add, b, shoulder, inset, white);
   if (!soft) endbands(add, w - 2 * thickness, h, inset, shoulder, new THREE.Color(b.trim));
   if (seed % 11 === 5 && b.angle === 0) {
     const z = -d * (0.28 + (seed % 5) * 0.105);

@@ -124,11 +124,11 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
   }
   if(stoneFeature(materials[m].extra.y)){return stone_finish(v,materials[m].extra.y,n,base.rgb,uv);}
   if(rosewoodFeature(materials[m].extra.z)){
-    let timber=rosewood(v.local);
+    let timber=rosewood(v.local,v.uv);
     ao=base.r;
     base*=vec4f(timber.rgb,1.);
     r=timber.w;
-    polish=.79+.29*ao;
+    polish=.73+.22*ao;
   }
   if((flags&4u)!=0u){
     let metalUV=select(mapped(v.uv,materials[m].p[3]),uv,(flags&64u)!=0u);
@@ -152,10 +152,12 @@ fn solidFinish(v:Varying,m:u32,n0:vec3f)->vec4f {
     r=clamp(r+.105*(.5-hone)+wear*.31,.225,.57);
     base=vec4f(mix(base.rgb,materials[m].base.rgb*vec3f(.020,.023,.027),.28)*(1.+min(0.,wear)*.26),base.a);
     polish=mix(.725,1.025,hone);
-    let grit=slateGrain(uv,flats);
-    base*=vec4f(vec3f(1.+grit.z),1.);
-    n=mappedNormal(n,v.world,uv,vec3f(grit.xy,1.));
-    r=clamp(r-grit.w,.215,.59);
+    let inclusion=slateSplit(uv);
+    let grit=slateGrain(uv,flats)+vec4f(0.,0.,.48,.082)*inclusion;
+    let bed=slateBedding(v.local,uv);
+    base*=vec4f(vec3f(1.+grit.z+bed.w),1.);
+    n=normalize(mappedNormal(n,v.world,uv,vec3f(grit.xy,1.))-bed.xyz);
+    r=clamp(r-grit.w-.19*bed.w,.215,.59);
     polish*=1.+grit.w;
     if(v.world.y>.416){ao*=worktopAccess(v.world.xz,materials[m].p[5],materials[m].p[6]);}
   }

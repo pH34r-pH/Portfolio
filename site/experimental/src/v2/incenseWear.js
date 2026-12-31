@@ -1,6 +1,7 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { dielectric } from './surfaceOptics.js';
 import { brushedFinish } from './surfaceWear.js';
+import { trayStockGLSL } from './incenseStock.js';
 
 // One 320 x 80 mm projection for this particular carving. R is oxidised
 // wood, G is powder, B is burnish and A is the depth of small scored lines.
@@ -122,13 +123,19 @@ function trayMap(socketX) {
 }
 
 const wood = /* glsl */ `
-  // Retain the walnut scan and its local oil response under the deposits.
   #include <roughnessmap_fragment>
-  vec4 wear = texture2D(incenseWear,vTray.xy);
-  float upperFace = smoothstep(.05,.52,vTray.z);
+  vec3 trayFace = normalize(vTrayFace);
+  vec4 cut = trayCut(vTray,abs(trayFace.x));
+  // The scan captures long fibres. As the tool turns across them,
+  // replace the streaks with the cross-section of the same log.
+  vec3 stock = diffuse*vColor.rgb*vec3(.274,.183,.107);
+  diffuseColor.rgb = mix(diffuseColor.rgb,stock,.17+.83*cut.w)*cut.x;
+  roughnessFactor = mix(roughnessFactor,.46,cut.w)+cut.y;
+  vec4 wear = texture2D(incenseWear,.5+vTray.xz/vec2(.32,.08));
+  float upperFace = smoothstep(.05,.52,trayFace.y);
   float heat = upperFace*wear.r;
   float powder = upperFace*wear.g;
-  float handling = smoothstep(-.32,.16,vTray.z)*wear.b;
+  float handling = smoothstep(-.32,.16,trayFace.y)*wear.b;
   float score = upperFace*wear.a;
   diffuseColor.rgb *= mix(vec3(1.),vec3(.22,.115,.08),heat);
   diffuseColor.rgb *= 1. + .48*score - .09*handling;
@@ -140,10 +147,11 @@ const wood = /* glsl */ `
 
 const relief = /* glsl */ `
   #include <normal_fragment_maps>
+  normal = normalize(mix(normal,nonPerturbedNormal,cut.w));
   vec3 trayDx = dFdx(-vViewPosition)*1000., trayDy = dFdy(-vViewPosition)*1000.;
   vec3 trayU = cross(trayDy,normal), trayV = cross(normal,trayDx);
   float trayArea = dot(trayDx,trayU);
-  float raised = .09*powder-.12*score-.055*heat;
+  float raised = cut.z+.09*powder-.12*score-.055*heat;
   vec3 scrape = trayU*dFdx(raised)+trayV*dFdy(raised);
   normal = normalize(mix(normal,nonPerturbedNormal,.47*handling) -
     sign(trayArea)*scrape/max(.001,abs(trayArea)));
@@ -155,11 +163,12 @@ export function wearTray(material, socketX) {
   material.trayWear = () => (map ??= trayMap(socketX));
   material.onBeforeCompile = (shader) => {
     shader.uniforms.incenseWear = { value: material.trayWear() };
-    const vertex = 'vTray = vec3(.5 + position.xz/vec2(.320,.080),normal.y);';
-    const varying = 'varying vec3 vTray;\n';
+    const vertex = 'vTray = position; vTrayFace = normal;';
+    const varying = 'varying vec3 vTray, vTrayFace;\n';
     shader.vertexShader = varying + shader.vertexShader.replace('#include <begin_vertex>', '$&\n' + vertex);
     const source =
       varying +
+      trayStockGLSL +
       'uniform sampler2D incenseWear;\n' +
       shader.fragmentShader
         .replace('#include <roughnessmap_fragment>', wood)

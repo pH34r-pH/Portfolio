@@ -17,7 +17,7 @@ const illuminate = frameWGSL + bounds + airFlowWGSL + lightVisibilityWGSL + /* w
 @group(0) @binding(2) var compare:sampler_comparison;
 @group(0) @binding(3) var field:texture_storage_3d<rgba16float,write>;
 
-fn tapShadow(p:vec3f,i:i32)->f32 {
+fn tapShadow(p:vec3f,i:i32,n:vec3f)->f32 {
   let clip=frame.lightVP[i]*vec4f(p,1.);
   if(clip.w<=0. || any(abs(clip.xyz)>vec3f(clip.w))){return 1.;}
   let uvz=clip.xyz/clip.w*vec3f(.5,-.5,.5)+.5;

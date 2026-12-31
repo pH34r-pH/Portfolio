@@ -1,76 +1,79 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { wearTray, wornSocket } from './incenseWear.js';
 const HALF_LENGTH = 0.155;
+const HALF_WIDTH = 0.037;
+const LIP = 0.002;
+const SECTIONS = 144;
 const SOCKET_X = -0.104;
 export const STICK_TILT = -Math.PI * 0.32;
 export const STICK_X = SOCKET_X + 0.003 * Math.tan(STICK_TILT);
 
-function endCurve(x, s) {
-  return x - 0.008 * (x / HALF_LENGTH) ** 5 * s * s;
-}
-
 // The same carved channel supports the resting ash and the moving flakes.
 export function trayHeight(x, z) {
   const t = x / HALF_LENGTH;
-  const s = z / (0.036 * (1 - 0.64 * t * t));
-  return 0.01 + 0.022 * t ** 4 + 0.012 * s ** 2;
+  return 0.01 + 0.022 * t ** 4 + 0.012 * (z / 0.036) ** 2 * (1 + 0.95 * t * t);
+}
+
+function sole(x) {
+  // Leave a flat bearing surface at the centre of the blank.
+  return 0.012 * Math.max(0, (Math.abs(x) - 0.034) / 0.121) ** 3;
+}
+
+// Inset and drop in mm. The rolled lip, inlay land and recessed bead
+// continue right around both ends instead of terminating at a cut plane.
+const moulding = [
+  [1.56, -0.23], [1.19, -0.32], [0.85, -0.3], [0.53, -0.18],
+  [0.26, 0.04], [0.07, 0.37], [0, 0.8], [0, 5.8],
+  [0.1, 6.04], [0.29, 6.22], [0.77, 6.42, 0.64], [0.95, 6.64, 0.52],
+  [0.96, 6.82, 0.52], [0.83, 7.04, 0.64], [0.5, 7.33], [0.42, 7.63],
+];
+
+function section(angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const points = [];
+  const length = HALF_LENGTH - LIP, width = HALF_WIDTH - LIP;
+  for (let i = 1; i <= 28; i++) {
+    const x = length * c * i / 28, z = width * s * i / 28;
+    points.push([x, trayHeight(x, z), z]);
+  }
+  const crest = trayHeight(length * c, width * s);
+  for (const [inset, drop, stain] of moulding) {
+    points.push([(HALF_LENGTH - inset / 1000) * c, crest - drop / 1000, (HALF_WIDTH - inset / 1000) * s, stain]);
+  }
+  // Quarter-round down to the sole. A closing loop keeps the end grain
+  // smooth even when seen along the length of the boat.
+  for (let i = 1; i <= 10; i++) {
+    const a = i * Math.PI / 20;
+    const inset = 0.00042 + 0.010 * (1 - Math.cos(a));
+    const x = (HALF_LENGTH - inset) * c, z = (HALF_WIDTH - inset) * s;
+    points.push([x, THREE.MathUtils.lerp(crest - 0.00763, sole(x), Math.sin(a)), z]);
+  }
+  for (let i = 11; i > 0; i--) {
+    const x = (HALF_LENGTH - 0.01042) * c * i / 12;
+    points.push([x, sole(x), (HALF_WIDTH - 0.01042) * s * i / 12]);
+  }
+  return points;
 }
 
 function makeTrayGeometry() {
-  // Cross-section runs from the channel over a rolled edge to the underside.
-  const section = [];
-  for (let i = -16; i <= 16; i++) section.push([i / 16, 1, 0]);
-  section.push(
-    [1.04, 1, -0.002],
-    [1.02, 0.74, 0],
-    [0.89, 0.74, 0],
-    [0.86, 0.67, 0],
-    [0.96, 0.58, 0],
-    [0.68, 0, 0],
-    [-0.68, 0, 0],
-    [-0.96, 0.58, 0],
-    [-0.86, 0.67, 0],
-    [-0.89, 0.74, 0],
-    [-1.02, 0.74, 0],
-    [-1.04, 1, -0.002]
-  );
-  const n = section.length,
-    count = 80;
-  const pos = [],
-    uv = [],
-    indices = [],
-    colors = [];
-  for (let i = 0; i <= count; i++) {
-    const t = (i / count) * 2 - 1;
-    const x = HALF_LENGTH * t;
-    const width = 0.036 * (1 - 0.64 * t * t);
-    for (let j = 0; j < n; j++) {
-      const [s, v, offset] = section[j];
-      const z = s * width;
-      const y = THREE.MathUtils.lerp(0.012 * t ** 4, trayHeight(x, z), v) + offset;
-      // Stain settles into the recessed bead. Heat and handling are
-      // resolved independently at the surface, below the vertex spacing.
-      const patina = v === 0.67 ? 0.46 : 0.84;
-      pos.push(endCurve(x, s), y, z);
-      uv.push((t + 1) * 0.42, 0.45 + z * 2.48 + y * 0.73);
-      colors.push(patina, patina * 0.87, patina * 0.74);
-      if (i === 0) continue;
-      const a = (i - 1) * n + j,
-        b = (i - 1) * n + ((j + 1) % n);
-      indices.push(a, b, a + n, b, b + n, a + n);
-    }
+  const pos = [], uv = [], indices = [], colors = [];
+  function point(x, y, z, stain = 0.84) {
+    pos.push(x, y, z);
+    // Project the scanned fine fibres in the blank's frame. The shader
+    // resolves the growth rings and cross-cut vessels at the actual cut.
+    uv.push(0.42 + 2.65 * x, 0.45 + 2.25 * y + 1.18 * z);
+    colors.push(stain, stain * 0.87, stain * 0.74);
   }
-  // Fan from just inside each floor, below the concave upper profile.
-  for (const end of [0, count]) {
-    const center = pos.length / 3;
-    pos.push(end === 0 ? -HALF_LENGTH : HALF_LENGTH, 0.025, 0);
-    colors.push(0.6, 0.5, 0.45);
-    uv.push(end === 0 ? 0 : 0.84, 0.5);
-    for (let j = 0; j < n; j++) {
-      const a = end * n + j,
-        b = end * n + ((j + 1) % n);
-      if (end) indices.push(center, a, b);
-      else indices.push(center, b, a);
+  point(0, trayHeight(0, 0), 0);
+  point(0, 0, 0);
+  for (let i = 0; i < SECTIONS; i++) {
+    const path = section(i * 2 * Math.PI / SECTIONS);
+    const n = path.length;
+    const a = 2 + i * n, b = 2 + ((i + 1) % SECTIONS) * n;
+    path.forEach(p => point(...p));
+    indices.push(0, b, a, 1, a + n - 1, b + n - 1);
+    for (let j = 0; j < n - 1; j++) {
+      indices.push(a + j, b + j, a + j + 1, b + j, b + j + 1, a + j + 1);
     }
   }
   const geometry = new THREE.BufferGeometry();
@@ -102,14 +105,16 @@ export function makeBoat(textures) {
   const bronze = new THREE.MeshStandardMaterial({ color: 0xb89052, metalness: 0.83, roughness: 0.29 });
   for (const sign of [-1, 1]) {
     const curve = [];
-    for (let i = -16; i <= 16; i++) {
-      const t = (0.94 * i) / 16;
-      const x = t * HALF_LENGTH,
-        z = sign * 0.034 * (1 - 0.64 * t * t);
-      curve.push(new THREE.Vector3(endCurve(x, 0.034 / 0.036), trayHeight(x, z), z));
+    const length = HALF_LENGTH - 0.0034;
+    for (let i = -32; i <= 32; i++) {
+      const a = i * 1.32 / 32;
+      const x = length * Math.sin(a), z = sign * (HALF_WIDTH - 0.0034) * Math.cos(a);
+      // Bury each open wire end in the last few millimetres of its groove.
+      const depth = 0.00014 + 0.00082 * THREE.MathUtils.smoothstep(Math.abs(a), 1.21, 1.32);
+      curve.push(new THREE.Vector3(x, trayHeight(x, z) - depth, z));
     }
     boat.add(
-      new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curve), 48, 0.00068, 6), bronze)
+      new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curve), 96, 0.00064, 8), bronze)
     );
   }
   // Inlaid leaf pairs follow both cheeks. Keep the relief below a millimetre
@@ -122,9 +127,12 @@ export function makeBoat(textures) {
       for (const hand of [-1, 1]) {
         const x = (j - 5.5) * 0.02 + hand * 0.0041;
         const t = x / HALF_LENGTH;
-        leaf.position.set(endCurve(x, 1.03), 0.0187 + 0.0205 * t ** 4, side * 0.037 * (1 - 0.64 * t * t));
-        leaf.scale.set(0.00435, 0.00081, 0.00062);
-        leaf.rotation.set(0, side * 0.3 * t, hand * 0.35, 'YXZ');
+        const cross = Math.sqrt(1 - t * t);
+        const height = trayHeight(t * (HALF_LENGTH - LIP), cross * (HALF_WIDTH - LIP));
+        leaf.position.set(x, height - 0.00345, side * HALF_WIDTH * cross);
+        leaf.scale.set(0.00435, 0.00081, 0.00058);
+        const yaw = Math.atan2(HALF_WIDTH * t, HALF_LENGTH * cross);
+        leaf.rotation.set(0, side * yaw, hand * 0.35 + 0.28 * t ** 3, 'YXZ');
         leaf.updateMatrix();
         leaves.setMatrixAt(index++, leaf.matrix);
       }

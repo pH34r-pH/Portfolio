@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { roomOutput, shadingScale } from '../site/experimental/src/v2/roomGPU.js';
+import { cameraResolve } from '../site/experimental/src/v2/roomResolve.js';
 import { newLight, roomRadiance } from '../site/experimental/src/v2/roomRadiance.js';
 import { createFeedClock } from '../site/experimental/src/v2/cameraFeed.js';
 
@@ -12,6 +13,24 @@ for(const value of ['', '?shading=1.5','?shading=0','?shading=NaN','?shading=0.4
   assert.equal(shadingScale(value),1);
 }
 assert.equal(shadingScale('?shading=.65'),.65);
+
+// A clock seen at an angle has linear inverse depth. Each output ray
+// should recover the same local plane, including at jittered 2/3 scale.
+const receiver = cameraResolve('', true, 4, 'f.tone.zw');
+assert.match(receiver, /pitch=f.output.xy\/vec2f\(textureDimensions\(depth\)\)/);
+assert.match(receiver, /slope\(c,vec2f\(pitch.x,0.\),z\)/);
+for (const scale of [1, 2/3, .625, .5]) {
+  const pitch = 1 / scale;
+  for (const shift of [-.375, .125, 0]) {
+    const sample = x => 1 / (1.6 + .002 * Math.floor(x * scale + shift));
+    for (let x = 100.5; x < 162; x++) {
+      const z = sample(x);
+      const gradient = z * (1 - z / sample(x + pitch)) / pitch;
+      const offset = Math.round(23 / pitch) * pitch;
+      assert.ok(Math.abs(z / (1 - gradient * offset / z) - sample(x + offset)) < 1e-10);
+    }
+  }
+}
 
 const clock=createFeedClock();
 assert.ok(clock(0,30));

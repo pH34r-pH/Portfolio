@@ -3,7 +3,7 @@ import { cameraResolve } from './roomResolve.js';
 import { createExposureAdapter, createWhiteBalanceAdapter, EXPOSURE } from './cameraExposure.js';
 import { METER_LAW, meterReadings } from './cameraMeter.js';
 import { scatterFraction } from './cameraOptics.js';
-import { isoShot, isoRead } from './cameraSensor.js';
+import { isoShot, isoRead, pixelStreamWGSL } from './cameraSensor.js';
 import { localTone, toneStrength, toneWGSL } from './nativeTone.js';
 import { nativeTemporal } from './nativeTemporal.js';
 import { lensWGSL } from './nativeLens.js';
@@ -59,16 +59,12 @@ fn response(charge:vec3f)->vec3f {
   let color=mix(vec3f(y),tone,mix(1.12,1.05,f.noise.w));
   return pow(max(color*gain,vec3f(0.)),vec3f(mix(1.08,1.05,f.noise.w)));
 }
-fn hash(p:vec4f)->vec4f {
-  var seed=fract(p*vec4f(.1031,.1030,.0973,.1099));
-  seed+=dot(seed,seed.wzxy+33.33);
-  return fract((seed.xxyz+seed.yzzw)*seed.zywx);
-}
+${pixelStreamWGSL}
 fn sense(raw:vec3f,p:vec2f)->vec3f {
-  let gain=1.+.006*(hash(vec4f(p*.731,3.7,9.1)).x-.5);
-  let col=hash(vec4f(p.x,11.3,5.9,1.7)).x-.5;
+  let gain=1.+.006*(hash44(vec4f(p*.731,3.7,9.1)).x-.5);
+  let col=hash44(vec4f(p.x,11.3,5.9,1.7)).x-.5;
   let charge=raw*gain+col*.45*sqrt(f.noise.y);
-  let u=hash(vec4f(p,f.noise.z,.37));
+  let u=hash44(vec4f(p,f.noise.z,.37));
   let radius=sqrt(-2.*log(max(u.xz,vec2f(.00001))));
   let theta=u.yw*6.283185;
   let g=radius.xxyy*vec4f(cos(theta.x),sin(theta.x),cos(theta.y),sin(theta.y));
@@ -149,7 +145,7 @@ fn photograph(p:vec2f,xy:vec2f,z:f32,base:vec3f,visibility:f32)->vec3f {
   let edge=max(a.r,max(a.g,a.b))/max(.02,dot(shown,luma));
   let soften=(1.-smoothstep(.1,.45,edge))*(1.-acuity);
   let sharp=shown+clamp(band,-.32*shown,.32*shown)*(f.lensPSF.w*.45*acuity-.66*soften);
-  let h=hash(vec4f(xy,f.noise.z+.5,2.1));
+  let h=hash44(vec4f(xy,f.noise.z+.5,2.1));
   return saturate(sharp+(h.x+h.y-1.)/255.);
 }
 

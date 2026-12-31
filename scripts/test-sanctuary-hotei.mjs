@@ -16,6 +16,18 @@ assert.ok(geometry.index.array.every(i=>i<position.count));
 assert.ok(position.count<65536 && normal.count===position.count && color.count===position.count);
 assert.ok(color.normalized && color.array.some(x=>x<130) && color.array.some(x=>x>200));
 assert.ok(normal.array.every(Number.isFinite));
+// The slope distribution stays in object space as the camera orbits.
+const slopes=geometry.attributes.uv;
+assert.equal(slopes.count,position.count);
+assert.ok(slopes.array.every(Number.isFinite));
+let polished=0,folds=0;
+for(let i=0;i<slopes.count;i++){
+  assert.ok(slopes.getY(i)>.0099);
+  assert.ok(slopes.getX(i)>=0 && slopes.getX(i)<=1);
+  if(slopes.getX(i)<.01)polished++;
+  if(slopes.getX(i)>.08)folds++;
+}
+assert.ok(polished>500 && folds>500,'smooth cheeks and carved folds are distinct');
 const stand=hoteiDisplay(geometry,DESK_Y);
 stand.updateMatrixWorld();
 const figure=stand.getObjectByName('Laughing Buddha');
@@ -27,6 +39,10 @@ near(bounds(figure).min.y,bounds(slab).max.y);
 near(bounds(figure).max.y-bounds(figure).min.y,.198);
 assert.equal(feet.count,3);
 assert.equal(figure.material.userData.rosewood,true);
+const finish={...THREE.ShaderLib.physical,uniforms:{}};
+figure.material.onBeforeCompile(finish);
+assert.match(finish.vertexShader,/vCarvingSlopes=uv/);
+assert.match(finish.fragmentShader,/material.clearcoatRoughness=max/);
 const triangle=[];
 for(let i=0;i<feet.count;i++){
   const m=new THREE.Matrix4();
