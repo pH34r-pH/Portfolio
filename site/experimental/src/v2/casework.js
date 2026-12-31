@@ -1,6 +1,7 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createBeveledBox } from './geoUtils.js';
 import { fixedParts } from './fixedParts.js';
+import { DRAWER } from './drawerLayout.js';
 
 // Cut boards at a common scale. The scan runs along U, so turn the figure
 // up each leg and across each rail. Cut ends expose the short grain.
@@ -59,36 +60,53 @@ function cabinetStock(material) {
 // strips represent recessed grooves and the wood behind the panel gap.
 function frameSide(board, px, side) {
   const at = (x, y, z) => [px + side * x, y, z];
-  board(at(0.199, 0.194, 0.01), [0.022, 0.316, 0.72], 'upright', 0.38, 0.0013, true);
-  for (const z of [-0.329, 0.01, 0.349]) {
+  // Stop the case at z=.360, 1.5 mm behind the closed overlay.
+  board(at(DRAWER.opening / 2 + .011, .194, .005), [.022, .316, .71], 'upright', .38, .0013, true);
+  for (const z of [-.329, .005, .339]) {
     board(at(0.215, 0.194, z), [0.01, 0.316, 0.042], 'upright', 0.86, 0.0019, true);
   }
-  for (const z of [-0.1595, 0.1795]) {
+  for (const z of [-.162, .172]) {
     for (const y of [0.0535, 0.3345])
-      board(at(0.215, y, z), [0.01, 0.035, 0.297], 'depth', 0.96, 0.0019, true);
-    board(at(0.2118, 0.194, z), [0.0036, 0.238, 0.289], 'depth', 0.66, 0.0007, true);
-    board(at(0.2157, 0.194, z), [0.0042, 0.224, 0.275], 'depth', 0.94, 0.0008, true);
+      board(at(0.215, y, z), [0.01, 0.035, 0.292], 'depth', 0.96, 0.0019, true);
+    board(at(0.2118, 0.194, z), [0.0036, 0.238, 0.284], 'depth', 0.66, 0.0007, true);
+    board(at(0.2157, 0.194, z), [0.0042, 0.224, 0.270], 'depth', 0.94, 0.0008, true);
     // Narrow beads run along the grain on each side of the mitre.
     for (const sign of [-1, 1]) {
-      board(at(0.2158, 0.194 + 0.118 * sign, z), [0.0044, 0.004, 0.288], 'depth', 1.09, 0.0008, true);
-      board(at(0.2158, 0.194, z + 0.142 * sign), [0.0044, 0.232, 0.004], 'upright', 1.09, 0.0008, true);
+      board(at(0.2158, 0.194 + 0.118 * sign, z), [0.0044, 0.004, 0.283], 'depth', 1.09, 0.0008, true);
+      board(at(0.2158, 0.194, z + 0.1395 * sign), [0.0044, 0.232, 0.004], 'upright', 1.09, 0.0008, true);
     }
   }
+}
+
+function drawerBays(board, x) {
+  // Two 132 mm clear openings. Leave room for the water fitting above.
+  for (const [y, h] of [[.044,.016], [.193,.018], [.341,.014]]) {
+    board([x, y, .005], [DRAWER.opening, h, .71], 'width', .78);
+  }
+  // Waxed hardwood runners carry the box along its side walls. The
+  // shoulders behind them stop the drawer just shy of the case face.
+  const stop = DRAWER.closedZ + DRAWER.rear;
+  const length = .355 - stop;
+  for (const y of DRAWER.levels) {
+    const bottom = y + DRAWER.base - DRAWER.runner;
+    for (const side of [-1, 1]) {
+      const at = x + side * (DRAWER.opening / 2 - .011);
+      board([at, bottom + DRAWER.runner/2, stop + length/2], [.022,DRAWER.runner,length], 'depth', 1.1, .0007, true);
+      board([at, bottom + .013, stop - .008], [.022,.026,.016], 'width', .67, .001);
+    }
+  }
+  // Small lips on cap and plinth leave the same 3 mm reveal as the sides.
+  board([x, .03875, .369], [.44,.0055,.018], 'width', .71, .0008);
+  board([x, .34825, .369], [.44,.0075,.018], 'width', .71, .0008);
 }
 
 export function pedestalJoinery(material) {
   const { board, finishMesh } = cabinetStock(material);
   for (const side of [-1, 1]) {
-    const x = side * 0.53;
+    const x = side * DRAWER.pedestalX;
     for (const s of [-1, 1]) frameSide(board, x, s);
     board([x, 0.194, -0.36], [0.44, 0.316, 0.02], 'width', 0.8);
-    for (const [y, h] of [
-      [0.044, 0.016],
-      [0.192, 0.014],
-      [0.342, 0.016],
-    ]) {
-      board([x, y, 0.01], [0.376, h, 0.72], 'width', 0.78);
-    }
+    drawerBays(board, x);
     // A stepped plinth sits on a recessed, dark sole. The bearing area
     // and the top of the cap stay within the original collision envelope.
     board([x, 0.005, 0], [0.447, 0.01, 0.742], 'width', 0.29, 0.001);

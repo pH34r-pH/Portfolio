@@ -2,7 +2,7 @@
 // the face, the handles and the carved folds, even where the cut changes
 // from long grain to end grain. Attenuate veins smaller than the pixel.
 const growth = /* glsl */ `
-vec4 rosewood(vec3 point) {
+vec4 rosewood(vec3 point,vec2 slopes) {
   vec3 p=point*1000.;
   float y=p.y+.15*p.z-.09*p.x;
   vec2 cut=p.xz+vec2(39.-.13*y,57.+.11*y);
@@ -18,24 +18,35 @@ vec4 rosewood(vec3 point) {
   float vessels=smoothstep(.34,.87,streak)*(1.-smoothstep(.14,1.,width));
   float heart=clamp(.38+.61*band-.4*latewood-.38*vessels,0.,1.);
   vec3 grain=mix(vec3(.061,.008,.004),vec3(.388,.082,.022),heart*heart);
-  float rough=.213+.062*latewood+.16*vessels+.046*(1.-band);
+  // Integrate the polish over the projected footprint of the carving.
+  // A sharp fold accumulates width faster than a broad polished cheek.
+  vec3 pixel=fwidth(p);
+  float ratio=dot(pixel,pixel)/max(.01,slopes.y);
+  float spread=min(.054,slopes.x*(.028+.19*ratio/(1.+ratio)));
+  float finish=.259+.05*latewood+.12*vessels+.036*(1.-band);
+  float rough=sqrt(sqrt(finish*finish*finish*finish+spread));
   return vec4(grain,rough);
 }
 `;
 
 // The scalar expressions have identical types in the two shader languages.
 export const rosewoodWGSL = growth
-  .replace('vec4 rosewood(vec3 point)', 'fn rosewood(point:vec3f)->vec4f')
+  .replace('vec4 rosewood(vec3 point,vec2 slopes)', 'fn rosewood(point:vec3f,slopes:vec2f)->vec4f')
   .replace(/\b(?:float|vec[23]) (\w+)=/g,'let $1=')
   .replace(/\b(vec[234])\(/g,'$1f(');
 
 export function cutTimber(shader) {
-  const local='varying vec3 vTimber;\n';
+  const local='varying vec3 vTimber; varying vec2 vCarvingSlopes;\n';
   shader.vertexShader=local+shader.vertexShader.replace('#include <begin_vertex>',
-    '#include <begin_vertex>\n vTimber=position;');
+    '#include <begin_vertex>\n vTimber=position; vCarvingSlopes=uv;');
   shader.fragmentShader=local+growth+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
-    vec4 polish=rosewood(vTimber);
+    vec4 polish=rosewood(vTimber,vCarvingSlopes);
     diffuseColor.rgb*=polish.rgb;
     float roughnessFactor=polish.w;
+  `).replace('#include <lights_physical_fragment>',`
+    #include <lights_physical_fragment>
+    #ifdef USE_CLEARCOAT
+      material.clearcoatRoughness=max(material.clearcoatRoughness,.9*polish.w);
+    #endif
   `);
 }

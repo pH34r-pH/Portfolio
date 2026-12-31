@@ -95,7 +95,7 @@ for (let time = 480; time <= 720; time += 40) fade(1.35, time);
 assert.equal(fade(1.24, 760), 0, 'the distant view stays on the splat');
 
 const drawers = [{ group: { position: new Vector3(0.53, 0.268, 0.15) } }];
-const boxes = [...furniture, [0.346, 0.714, -0.33, 0.2, 0.331, 0.205]];
+const boxes = [...furniture, [0.313, 0.747, -0.5385, 0.203, 0.3415, 0.1945]];
 function move(start, desired, walk = true) {
   const eye = constrainCamera(start, desired, walk, drawers, new Vector3());
   assert.ok(Math.abs(eye.x) <= 1.65 && eye.z >= -1.54 && eye.z <= 1.63);
@@ -129,7 +129,7 @@ const center = new Vector3(0, 0.98, 1.445);
 const shelf = move(new Vector3(1, 1, -1.3), new Vector3(3, 1, -1.3));
 assert.ok(Math.abs(shelf.x - 1.365) < 1e-7);
 const drawer = move(new Vector3(0.53, 0.8, 0.55), new Vector3(0.53, 0.8, -1));
-assert.ok(Math.abs(drawer.z - 0.345) < 1e-7);
+assert.ok(Math.abs(drawer.z - 0.348) < 1e-7);
 let eye = center;
 for (const x of [1, -1])
   for (const z of [-1, 1]) {

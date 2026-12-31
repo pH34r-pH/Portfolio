@@ -42,8 +42,8 @@ for (let t = 0; t <= 100; t++) {
     const x = position.getX(i),
       y = position.getY(i),
       z = position.getZ(i);
-    assert(y > 0.337 || z < 0.137);
-    assert(y > 0.311 || Math.abs(x + 0.53) < 0.166);
+    assert(y > 0.3415 || z < 0.137);
+    assert(y > 0.3265 || Math.abs(x + 0.53) < 0.166);
     assert(y > 0.425 || z > -0.16);
   }
 }

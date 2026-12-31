@@ -3,6 +3,7 @@ import { filteredRoughnessWGSL } from './surfaceNormals.js';
 import { CITY } from './bounceVolume.js';
 import { reflectionWGSL } from './nativeReflections.js';
 import { deskBounceWGSL } from './deskBounce.js';
+import { deskOpeningWGSL } from './deskOpening.js';
 import { surfaceReturnWGSL } from './surfaceReturn.js';
 
 // Linear HDR. Distances are metres. Projection matrices retain Three's
@@ -146,7 +147,7 @@ override lightIndex:u32=0u;
 }
 `;
 
-export const lightVisibilityWGSL = /* wgsl */ `
+export const lightVisibilityWGSL = deskOpeningWGSL + /* wgsl */ `
 fn windowEdge(p:vec3f,d:vec3f)->f32{
   let t=(p.z+1.81)/max(.0001,-d.z);
   let at=p.xy+d.xy*t;
@@ -162,15 +163,20 @@ fn visibility(p:vec3f,n:vec3f)->vec3f {
   // of the room for the sun.
   if(frame.sun.w>.0001){
     let beam=windowEdge(p,frame.sun.xyz);
-    if(beam>0.){s.x=beam*tapShadow(q,0)*frame.solar.w;}
+    if(beam>0.){s.x=beam*tapShadow(q,0,n)*frame.solar.w;}
   }
   if(frame.lamp.w>.0001){
     let axis=dot(normalize(p-frame.lamp.xyz),frame.task.xyz);
-    if(axis>frame.task.w){s.y=smoothstep(frame.task.w,.973,axis)*tapShadow(q,1);}
+    if(axis>frame.task.w){s.y=smoothstep(frame.task.w,.973,axis)*tapShadow(q,1,n);}
   }
   if(frame.ring.w>.0001){
     let axis=dot(normalize(p-frame.ring.xyz),frame.studio.xyz);
-    if(axis>frame.studio.w){s.z=smoothstep(frame.studio.w,.965,axis)*tapShadow(q,2);}
+    if(axis>frame.studio.w){s.z=smoothstep(frame.studio.w,.965,axis)*tapShadow(q,2,n);}
+  }
+  if(inKneehole(p)){
+    if(s.x>0.){s.x*=deskAperture(p,frame.sun.xyz);}
+    if(s.y>0.){s.y*=deskAperture(p,normalize(frame.lamp.xyz-p));}
+    if(s.z>0.){s.z*=deskAperture(p,normalize(frame.ring.xyz-p));}
   }
   return s;
 }
@@ -319,6 +325,14 @@ fn lightSurface(p:vec3f,n:vec3f,base:vec3f,r:f32,metal:f32,ao:f32,s:vec3f,polish
   var env:vec3f;
   if(instrument){env=instrumentRoom(p,d,r);}
   else{env=roomView(soft,p,d,r)*openness(soft);}
+  if(inKneehole(p)){
+    // A ray into the walnut or floor sees local bounce, not the skyline.
+    // Diffuse irradiance follows the solid angle of the open front.
+    let depth=max(0.,-.19-p.z);
+    let access=1./(1.+depth*depth/.095);
+    fill*=sqrt(access);
+    env=mix(.28*fill,env*access,deskAperture(p,d));
+  }
   // A crease that hides half the room hides most of its reflections.
   return direct+ao*(diffuse*fill+ao*probeVisibility*(1.-.68*contact.a)*env*f*(1.-.64*r));
 }

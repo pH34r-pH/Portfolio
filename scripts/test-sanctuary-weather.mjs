@@ -66,10 +66,11 @@ for (const x of [0.13, 0.5, 0.92]) {
 
 const book = bookBinding(0.04, 0.28, 0.21, 23);
 book.computeBoundingBox();
-assert.equal(book.groups.length, 6);
-for (const axis of ['x', 'y', 'z']) {
+for (const axis of ['x', 'y']) {
   assert.ok(Math.abs(book.boundingBox.max[axis] + book.boundingBox.min[axis]) < 1e-6);
 }
+assert.ok(Math.abs(book.boundingBox.min.z - 0.105) < 1e-6, 'shoulders meet both boards');
+assert.ok(book.boundingBox.max.z - book.boundingBox.min.z <= 0.00241, 'close fitting spine');
 console.log(
   'Indirect atlas, weather transitions, drying, lightning, street projection and shelf geometry passed.'
 );

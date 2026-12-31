@@ -43,17 +43,32 @@ export function sensorModel(grain, live) {
   };
 }
 
+// Generate independent integer streams for the four Gaussian inputs. A
+// fractional xy dot product left correlated diagonal bands on even tones
+// (most visible on the ivory dial). Keep subpixel sites and exposure IDs.
+const pixelStream = /* glsl */ `
+vec4 hash44(vec4 p) {
+  uvec4 s = uvec4(p * 256.) * uvec4(1597334677u,3812015801u,2798796415u,1979697957u);
+  uvec4 q = uvec4(s.x ^ s.y ^ s.z ^ s.w) + uvec4(0u,1u,2u,3u);
+  q = (q ^ (q >> uvec4(16u))) * 0x7feb352du;
+  q = (q ^ (q >> uvec4(15u))) * 0x846ca68bu;
+  return vec4(q >> uvec4(8u)) * (1. / 16777216.);
+}
+`;
+export const pixelStreamWGSL = pixelStream
+  .replace('vec4 hash44(vec4 p)', 'fn hash44(p:vec4f)->vec4f')
+  .replace('uvec4 s =', 'let s =')
+  .replace('uvec4 q =', 'var q =')
+  .replaceAll('uvec4(', 'vec4u(')
+  .replace('vec4(', 'vec4f(');
+
 export const sensorGLSL = /* glsl */ `
 uniform float uShotScale;
 uniform float uReadVar;
 uniform float uNoiseSeed;
 uniform float uIsoNoise;
 
-vec4 hash44(vec4 p) {
-  p = fract(p * vec4(.1031, .1030, .0973, .1099));
-  p += dot(p, p.wzxy + 33.33);
-  return fract((p.xxyz + p.yzzw) * p.zywx);
-}
+${pixelStream}
 
 vec4 gaussian4(vec4 u) {
   vec2 radius = sqrt(-2. * log(max(u.xz, vec2(1e-5))));

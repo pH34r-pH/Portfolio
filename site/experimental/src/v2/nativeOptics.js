@@ -262,7 +262,7 @@ fn photon(in: Vertex, m: u32) -> Varying {
   let incoming = transpose(rotation)*ray;
   let cosine = -dot(incoming,normal);
   if (cosine <= 0. || dot(light,light) < .0001) { return v; }
-  light *= tapShadow(origin + (rotation*normal)*.00135,sourceId);
+  light *= tapShadow(origin + (rotation*normal)*.00135,sourceId,rotation*normal);
   if (dot(light,light) < .0001) { return v; }
   let spectral = materials[m].p[0].x > .65;
   let band = select(1u,u32(inst.transform[0].w),spectral);

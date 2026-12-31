@@ -69,19 +69,19 @@ const contactLighting = /* wgsl */ `
 // Subtract the local plane before looking for blockers on each side.
 // The nearer of the two slopes ignores depth discontinuities at an edge.
 fn slope(c:vec2f,v:vec2f,z:f32)->f32 {
-  let a=metres(c+v)-z;
-  let b=z-metres(c-v);
+  // Inverse depth, unlike distance, varies linearly across a flat dial.
+  let a=z*(1.-z/metres(c+v));
+  let b=z*(z/metres(c-v)-1.);
   return select(b,a,abs(a)<abs(b));
 }
-fn coverAt(c:vec2f,z:f32,offset:vec2f,gradient:vec2f)->f32 {
-  let v=round(offset);
-  let dz=z+dot(v,gradient)-metres(c+v);
+fn coverAt(c:vec2f,z:f32,v:vec2f,gradient:vec2f)->f32 {
+  let dz=z/max(.45,1.-dot(v,gradient)/z)-metres(c+v);
   return smoothstep(.002,.038,dz)*(1.-smoothstep(.062,.183,dz));
 }
 
 // Trace the final few centimetres toward the dominant source. Limit the
 // effect to plausible thicknesses and the area supported by the depth map.
-fn shadowRay(c:vec2f,z:f32,xy:vec2f,dir:vec3f,grad:vec2f)->f32 {
+fn shadowRay(c:vec2f,z:f32,xy:vec2f,dir:vec3f,grad:vec2f,pitch:vec2f)->f32 {
   let path=(dir.xy+dir.z*xy)*f.focal.xy;
   let toward=vec2f(path.x,-path.y);
   if(dot(toward,grad)/z + dir.z < .012){return 0.;}
@@ -90,8 +90,9 @@ fn shadowRay(c:vec2f,z:f32,xy:vec2f,dir:vec3f,grad:vec2f)->f32 {
     let t=.0034*f32(i*i);
     let expected=z-dir.z*t;
     let ray=toward*t/max(expected,.05);
-    let sample=c+ray;
-    let diff=expected-metres(sample);
+    let offset=round(ray/pitch)*pitch;
+    let sample=c+offset;
+    let diff=expected+dot(offset-ray,grad)-metres(sample);
     let margin=.0014+.7*length(grad);
     let blocker=smoothstep(margin,margin+.004,diff)*(1.-smoothstep(.012,.041,diff));
     let edge=min(sample,f.output.xy-sample);
@@ -101,12 +102,16 @@ fn shadowRay(c:vec2f,z:f32,xy:vec2f,dir:vec3f,grad:vec2f)->f32 {
 }
 fn shading(c:vec2f,z:f32)->f32 {
   if(z>5.2 || z<.09){return 1.;}
-  let g=vec2f(slope(c,vec2f(1.,0.),z),slope(c,vec2f(0.,1.),z));
+  // The colour image may already be reconstructed. A one-display-pixel
+  // step then revisits the same depth sample on a regular grid. Search
+  // whole depth texels and convert the plane slope back to output pixels.
+  let pitch=f.output.xy/vec2f(textureDimensions(depth));
+  let g=vec2f(slope(c,vec2f(pitch.x,0.),z),slope(c,vec2f(0.,pitch.y),z))/pitch;
   let grad=clamp(g,vec2f(-.005*z),vec2f(.005*z));
   let r=clamp(.022*f.focal.y/z,3.,f.output.y*.044);
-  let x=vec2f(.868,.496)*r;
-  let y=vec2f(-.496,.868)*r*.72;
-  let v=(x+y)*.32;
+  let x=round(vec2f(.868,.496)*r/pitch)*pitch;
+  let y=round(vec2f(-.496,.868)*r*.72/pitch)*pitch;
+  let v=round((x+y)*.32/pitch)*pitch;
   let ao=(coverAt(c,z,x,grad)+coverAt(c,z,-x,grad)+coverAt(c,z,y,grad)+
     coverAt(c,z,-y,grad)+coverAt(c,z,v,grad)+coverAt(c,z,-v,grad))/6.;
   let xy=(c-.5*f.output.xy)*vec2f(1.,-1.)/f.focal.xy;
@@ -116,7 +121,7 @@ fn shading(c:vec2f,z:f32)->f32 {
   var shadow=0.;
   if(intensity>.04 && f.focal.w<.5) {
     let direction=select(f.sun.xyz,normalize(lamp),lampEnergy>f.sun.w);
-    shadow=shadowRay(c,z,xy,direction,grad)*smoothstep(.04,.7,intensity);
+    shadow=shadowRay(c,z,xy,direction,grad,pitch)*smoothstep(.04,.7,intensity);
   }
   return (1.-.64*ao*f.focal.z)*(1.-.19*shadow);
 }

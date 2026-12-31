@@ -26,6 +26,7 @@ import { finishTimber } from './timber.js';
 import { createDeskMirror } from './deskMirror.js';
 import { createDeskSplatCache } from './deskSplatCache.js';
 import { createCabinet } from './cabinet.js';
+import { DRAWER } from './drawerLayout.js';
 import { addDeskProps } from './workspaceProps.js';
 import { constrainCamera, createBotanicalDetail } from './roomNavigation.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
@@ -2000,7 +2001,8 @@ async function bootstrap() {
       const covered = above && above.z > pos.z+.07;
       button.classList.toggle('covered',!!covered);
       if (covered) {
-        const front=projectToScreen(new THREE.Vector3(above.x,above.y-.067,above.z+.05),camera,vpWidth,vpHeight);
+        const corner=new THREE.Vector3(above.x,above.y-DRAWER.faceHeight/2,above.z+DRAWER.pullTip);
+        const front=projectToScreen(corner,camera,vpWidth,vpHeight);
         if (front) {
           p.y=Math.max(p.y,front.y+24);
           p.x=front.x;

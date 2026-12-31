@@ -1,4 +1,5 @@
 import { instrumentHull } from './instrumentLayout.js';
+import { DRAWER } from './drawerLayout.js';
 import { teaSetting } from './teaSetting.js';
 import { nativeGroveView } from './nativeGrove.js';
 import * as THREE from 'three';
@@ -41,7 +42,8 @@ const empty = new THREE.Vector3();
 
 function drawerHull({ group }) {
   const { x, y, z } = group.position;
-  return [x - 0.184, x + 0.184, z - 0.48, z + 0.05, y + 0.063, y - 0.063];
+  const w = DRAWER.faceWidth / 2, h = DRAWER.faceHeight / 2;
+  return [x - w, x + w, z + DRAWER.rear, z + DRAWER.pullTip, y + h, y - h];
 }
 
 // An overhead orbit can enter Walk inside overlapping objects. If sliding

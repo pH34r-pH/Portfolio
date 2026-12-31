@@ -1,5 +1,6 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { veneer } from './casework.js';
+import { DRAWER } from './drawerLayout.js';
 import { fixedParts } from './fixedParts.js';
 import { createBeveledBox } from './geoUtils.js';
 import { coating, grip } from './hardwareFinish.js';
@@ -149,18 +150,43 @@ function screw(parts, material, [x, y, z], angle, face) {
   }
 }
 
+function trayBoards({ add, rail }) {
+  const { boxWidth, faceWidth, faceHeight, base, backOfFace, rear, depth } = DRAWER;
+  const centre = backOfFace - depth/2;
+  const inner = boxWidth - .024;
+  const floor = base + .010;
+  const top = .057;
+  let seed = 70;
+  function board(size, origin, grain, tone, bevel, segments = 2) {
+    const g = createBeveledBox(...size, bevel, segments);
+    add('wood', veneer(g, grain, ++seed, tone).translate(...origin));
+  }
+  // The panel is proud of the case. Only the narrower box slides inside.
+  board([faceWidth, faceHeight, .013], [0, 0, backOfFace + .0065], 'width', 1.13, .0024, 5);
+  board([boxWidth, .010, depth], [0, base + .005, centre], 'width', .83, .001);
+  board([inner, top-floor, .012], [0, (top+floor)/2, rear + .006], 'width', .89, .001);
+  rail('lining', [inner-.002, DRAWER.lining-floor, depth-.014], [0, (floor+DRAWER.lining)/2, centre+.006], .0007);
+  for (const sign of [-1, 1]) {
+    const x = sign * (boxWidth/2 - .006);
+    board([.012, top-floor, depth], [x, (top+floor)/2, centre], 'depth', .97, .001);
+    rail('brass', [.004, .0015, depth-.012], [x, top+.00075, centre], .00025);
+  }
+}
+
 export function fitTray(tray, wood, brass, lining) {
   const steel = new THREE.MeshStandardMaterial({
     color: 0xa4a6a2, metalness: .86, roughnessMap: coating, roughness: .43,
   });
-  const parts = fittings({ wood, brass, steel, lining }, 'Drawer');
-  parts.rail('wood', [.364, .01, .4715], [0, -.05, -.24425], .002);
-  parts.rail('lining', [.338, .004, .45], [0, -.043, -.24], .001);
-  parts.rail('wood', [.338, .0815, .009], [0, -.00425, -.4755], .001);
-  parts.rail('wood', [.368, .123, .013], [0, 0, -.002], .002);
+  const walnut = wood.clone();
+  walnut.vertexColors = true;
+  // The frame is stained with the raised field. Keep it visibly lighter
+  // than the stationary case even in the shadow of the worktop.
+  walnut.color.setRGB(.58, .40, .28);
+  walnut.roughness = .66;
+  walnut.clearcoat = .055;
+  const parts = fittings({ wood: walnut, brass, steel, lining }, 'Drawer');
+  trayBoards(parts);
   for (const s of [-1, 1]) {
-    parts.rail('wood', [.012, .0815, .4715], [s * .175, -.00425, -.24425], .001);
-    parts.rail('brass', [.004, .002, .462], [s * .175, .0367, -.24425], .0004);
     // The 96 mm pattern spans the front and its 13 mm backer. The
     // supplied 25 mm screws would stop short, so use an M4 x 35.
     const x = s * .048;

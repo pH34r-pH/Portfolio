@@ -45,12 +45,16 @@ near(bounds.min.y, 0);
 near(bounds.max.y, 0.372);
 near(bounds.min.x, -0.77);
 near(bounds.max.x, 0.77);
-// Shoot through the entire drawer travel, just inside each corner of the
-// face, and confirm the first solid surface is the back of each cabinet.
+// At the box corners, sight along the runners, against their stops and
+// through the clear opening above. Both pedestals have the same section.
 for (const side of [-1, 1]) {
-  for (const y of [0.057, 0.179, 0.207, 0.329]) {
+  for (const seat of [.052, .202]) {
     for (const x of [0.346, 0.714]) {
-      near(firstHit(cases, vec(side * x, y, 0.8), vec(0, 0, -1)).z, -0.35);
+      const along = dy => firstHit(cases, vec(side * x, seat + dy, .8), vec(0, 0, -1)).z;
+      near(along(.005), .355);
+      near(along(.016), -.3185);
+      near(along(.027), -.35);
+      near(along(.127), -.35);
     }
   }
   const fromSide = (z) => Math.abs(firstHit(cases, vec(side, 0.2, z), vec(-side, 0, 0)).x);

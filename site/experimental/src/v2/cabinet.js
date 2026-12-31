@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SplatMesh } from '@sparkjsdev/spark';
 import { createWeirLid } from './stoneSlab.js';
 import { fitTray } from './fittedFurniture.js';
+import { DRAWER } from './drawerLayout.js';
 import { cuts as walnutCuts, finishDrawer } from './drawerFinish.js';
 import { drawerReliefs } from './drawerRelief.js';
 import { createBeveledBox } from './geoUtils.js';
@@ -15,6 +16,7 @@ const engravings = [
   'M13 64 H83 M35 58 Q57 48 37 34 Q20 22 42 10 M54 55 Q74 47 56 30 Q45 21 61 11',
 ];
 const clamp = (x) => Math.max(0, Math.min(1, x));
+const closed = DESK_Z + DRAWER.closedZ;
 // Minimum-jerk timing at the ends of each supported motion.
 function ease(x) {
   x = clamp(x);
@@ -80,14 +82,14 @@ function buildDrawers(desk) {
     const group = tray.clone();
     group.name = names[i] + ' drawer';
     group.userData.drawerNumber = i + 1;
-    group.position.set(i < 2 ? -0.53 : 0.53, i % 2 ? 0.118 : 0.268, DESK_Z + 0.37);
+    group.position.set(i < 2 ? -DRAWER.pedestalX : DRAWER.pedestalX, DRAWER.levels[i % 2], closed);
     const proxy = part(
       group,
-      new THREE.BoxGeometry(0.37, 0.125, 0.051),
+      new THREE.BoxGeometry(DRAWER.faceWidth, DRAWER.faceHeight, DRAWER.pullTip - DRAWER.backOfFace),
       new THREE.MeshBasicMaterial({ visible: false }),
       0,
       0,
-      0.024
+      (DRAWER.pullTip + DRAWER.backOfFace) / 2
     );
     proxy.castShadow = proxy.receiveShadow = false;
     proxy.userData = { kind: 'drawer', index: i, label: names[i] };
@@ -167,7 +169,7 @@ function cutSamples(drawers, hero) {
     const size = gem.geometry.boundingBox.getSize(new THREE.Vector3());
     gem.scale.setScalar(0.076 / Math.max(size.x, size.y, size.z));
     gem.rotation.x = -Math.PI / 2;
-    gem.position.y = -0.041 - gem.geometry.boundingBox.min.z * gem.scale.x;
+    gem.position.y = DRAWER.lining - gem.geometry.boundingBox.min.z * gem.scale.x;
     gem.userData = { kind: 'cut', index: i };
     cuts.push(gem);
   }
@@ -202,7 +204,7 @@ function createStowMotion(desk, hero, cloth, state) {
       close = ease((travel - 0.74) / 0.26);
     for (let i = 0; i < 4; i++) {
       const amount = THREE.MathUtils.lerp(openness[i], i === active ? 1 : 0, open) * (1 - close);
-      drawers[i].group.position.z = DESK_Z + 0.37 + 0.36 * ease(amount);
+      drawers[i].group.position.z = closed + DRAWER.travel * ease(amount);
       drawers[i].plate.material.emissiveIntensity = i === active ? .64 - .57 * open : .07;
     }
     const tray = drawers[active].group.position;
@@ -281,14 +283,14 @@ function moveTrays(state, cloth, dt, finish) {
     const open = active === i && (mode !== 'idle' || i === 2);
     openness[i] = clamp(openness[i] + dt * (open ? 2.5 : -2.0));
     drawer.pull.position.z = 0.044 + 0.003 * Math.sin(Math.PI * openness[i]);
-    drawer.group.position.z = DESK_Z + 0.37 + 0.36 * ease(openness[i]);
+    drawer.group.position.z = closed + DRAWER.travel * ease(openness[i]);
     drawer.plate.material.emissiveIntensity = active === i ? .64 : .07;
   }
   origin.copy(drawers[active].group.position);
   if (active === 2) origin.add(cuts[cut].position);
   else {
     origin.z -= 0.119;
-    origin.y -= 0.04;
+    origin.y += DRAWER.lining + .001;
   }
   cloth.group.visible = active === 0;
   if (active === 0) {
@@ -336,7 +338,7 @@ function createPlacement(hero, state, panels) {
     for (const {panel: skin, light} of skins) {
       light(camera, ring);
       const brightness =
-        0.108 + 0.502 * day + 0.205 * ring + 0.073 * ease((skin.parent.position.z + 0.21) / 0.36);
+        0.108 + 0.502 * day + 0.205 * ring + 0.073 * ease((skin.parent.position.z - closed) / DRAWER.travel);
       skin.recolor.setRGB(brightness, brightness * (0.9 + 0.1 * day), brightness * (0.82 + 0.18 * day));
     }
   };

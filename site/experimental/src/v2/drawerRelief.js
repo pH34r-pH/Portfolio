@@ -147,11 +147,14 @@ export function drawerReliefs(wood,cuts) {
   const template = carving();
   const walnut = wood.clone();
   walnut.name = 'Hand-rubbed walnut drawer fronts';
+  walnut.userData.walnutWear = -1; // carved beads above a solid backing board
   walnut.vertexColors = true;
   walnut.color.setRGB(.94,.69,.49);
-  walnut.normalScale.set(.36,.36);
-  walnut.roughness = .52;
-  walnut.clearcoat = .09;
+  // Eased beads catch a broader satin highlight than a lacquered surface.
+  walnut.normalScale.set(.29,.29);
+  walnut.roughness = .61;
+  walnut.clearcoat = .055;
+  walnut.clearcoatRoughness = .49;
   return cuts.map(cut => {
     const mesh = new THREE.Mesh(finish(template,cut,wood),walnut);
     mesh.name = 'Walnut relief';

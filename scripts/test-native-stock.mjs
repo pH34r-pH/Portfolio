@@ -36,6 +36,30 @@ stack.traverse((mesh) => {
 });
 assert.equal(kinds.filter((v) => v === DESK_STOCK.leaves).length, 2);
 assert.equal(kinds.filter((v) => v === DESK_STOCK.cloth).length, 7);
+// Verify the actual drawn triangles, including the return under both
+// end caps. The desk previously drew the +Z face of a hollow box.
+for (const book of stack.children) {
+  const [bottom, top, paper, spine] = book.children;
+  const bounds = mesh => {
+    mesh.geometry.computeBoundingBox();
+    return mesh.geometry.boundingBox.clone().translate(mesh.position);
+  };
+  const edge = bounds(bottom).max.z;
+  for (const z of [bounds(top).max.z, bounds(paper).max.z, bounds(spine).min.z]) {
+    assert.ok(Math.abs(z - edge) < 1e-6);
+  }
+  const { position } = spine.geometry.attributes;
+  const index = spine.geometry.index;
+  const area = [0, 0, 0];
+  for (let i = 0; i < index.count; i += 3) {
+    const [a, b, c] = [0, 1, 2].map(j => new THREE.Vector3().fromBufferAttribute(position, index.getX(i + j)));
+    const normal = b.sub(a).cross(c.sub(a));
+    if (Math.abs(normal.x) > .999 * normal.length()) area[Number(normal.x > 0)] += Math.abs(normal.x);
+    if (-normal.z > .999 * normal.length()) area[2] -= normal.z;
+  }
+  assert.ok(area.every(value => value > 1e-5), 'two cloth caps and folded returns');
+  assert.equal(spine.geometry.drawRange.count, Infinity);
+}
 assert.match(stockWGSL, /fn deskFinish\(bindingPoint:vec4f\)->vec3f/);
 assert.match(stockWGSL, /fn stockNormal\(n:vec3f, metres:vec3f, heightMM:f32\)->vec3f/);
 assert.doesNotMatch(stockWGSL, /\b(?:float|vec[234]|dFdx|dFdy)\b/);

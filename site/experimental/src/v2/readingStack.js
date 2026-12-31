@@ -28,18 +28,19 @@ function edition(textures, title, width, thickness, depth, color) {
   for (const y of [0.0012, thickness - 0.0012]) {
     add(createBeveledBox(width, 0.0024, depth, 0.00048), cover, y);
   }
+  // The boards overhang the fore-edge, head and tail only. The sewn
+  // edge is flush with both boards beneath the rolled spine.
+  const inset = 0.0025, foreEdge = 0.0038;
   add(
-    createBeveledBox(width - 0.005, thickness - 0.0048, depth - 0.007, 0.001),
+    createBeveledBox(width - 2 * inset, thickness - 0.0048, depth - foreEdge, 0.00032),
     leaves,
     thickness / 2,
-    -0.0003
+    foreEdge / 2
   );
-  const binding = bookBinding(thickness, width, depth, title);
-  const { start, count } = binding.groups[4];
-  binding.setDrawRange(start, count);
+  const binding = bookBinding(thickness, width, depth, title, inset);
   binding.rotateZ(Math.PI / 2);
   const spine = new THREE.MeshStandardMaterial({ ...textures.books, roughness: 0.68 });
-  add(binding, stockMaterial(spine), thickness / 2, 0.0036);
+  add(binding, stockMaterial(spine), thickness / 2);
   return book;
 }
 
