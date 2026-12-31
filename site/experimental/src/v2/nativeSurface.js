@@ -7,7 +7,7 @@ import { surfaceReturnWGSL } from './surfaceReturn.js';
 
 // Linear HDR. Distances are metres. Projection matrices retain Three's
 // clip convention until rasterization, including the three shadow views.
-export const declarations = /* wgsl */ `
+export const frameWGSL = /* wgsl */ `
 diagnostic(off, derivative_uniformity);
 struct Source { point:vec4f, radiance:vec4f }
 struct Frame {
@@ -15,6 +15,8 @@ struct Frame {
   eye:vec4f, sun:vec4f, lamp:vec4f, ring:vec4f, size:vec4f, time:vec4f,
   solar:vec4f, task:vec4f, studio:vec4f, local:array<Source,8>, pane:vec4f,
 }
+`;
+export const declarations = frameWGSL + /* wgsl */ `
 struct Material {
   model:mat4x4f, normal:mat3x3f, base:vec4f, finish:vec4f, emission:vec4f,
   flags:vec4f, extra:vec4f, p:array<vec4f,8>,
@@ -144,7 +146,7 @@ override lightIndex:u32=0u;
 }
 `;
 
-export const illumination = reflectionWGSL + deskBounceWGSL + surfaceReturnWGSL + /* wgsl */ `
+export const lightVisibilityWGSL = /* wgsl */ `
 fn windowEdge(p:vec3f,d:vec3f)->f32{
   let t=(p.z+1.81)/max(.0001,-d.z);
   let at=p.xy+d.xy*t;
@@ -172,6 +174,8 @@ fn visibility(p:vec3f,n:vec3f)->vec3f {
   }
   return s;
 }
+`;
+export const illumination = reflectionWGSL + deskBounceWGSL + surfaceReturnWGSL + lightVisibilityWGSL + /* wgsl */ `
 fn probeRGBM(t:texture_2d<f32>,uv:vec2f,lod:f32)->vec3f{
   if(textureDimensions(t).x<2u){return vec3f(0.);}
   let rgbm=textureSampleLevel(t,repeatSampler,uv,lod);

@@ -1,5 +1,7 @@
 import { opticsParams } from './nativeOptics.js';
 import { smokeWGSL } from './nativeSmoke.js';
+import { airFlowWGSL } from './airFlow.js';
+import { AIR_LIGHT } from './airVolume.js';
 
 // Match the attributes and units of the live simulations. Weather uses
 // instanced quads. The thermal column streams one instance per parcel.
@@ -12,9 +14,9 @@ export function particleMaterial(u, mat) {
     ...u.uColor.value.toArray(), u.uExtinction.value,
     ...u.uStrike.value.toArray(), 0, ...u.uSunDir.value.toArray(),
   ] };
-  if (u.uCloud) return { kind: 11, params: [
+  if (u.uAperture) return { kind: 11, params: [
     u.uTime.value, u.uPixelRatio.value, u.uSun.value, u.uLamp.value,
-    u.uRing.value, u.uTwilight.value,
+    0, u.uTwilight.value,
   ] };
   if (u.daylight) return { kind: 16, params: [
     ...u.daylight.value.toArray(), u.airLoss.value, u.rainfall.value,
@@ -31,6 +33,7 @@ export function particleMaterial(u, mat) {
 }
 
 export const particlesWGSL = /* wgsl */ `
+${airFlowWGSL}
 fn particle_lens() -> f32 {
   return .5 * frame.size.y * length(vec3f(frame.vp[0].y,frame.vp[1].y,frame.vp[2].y));
 }
@@ -101,7 +104,7 @@ fn footprint(in: Vertex, m: u32, kind: i32) -> vec2f {
   let depth = max(.05,-(frame.view*vec4f(p,1.)).z);
   let pixel = depth / max(1.,particle_lens());
   if (kind == 11) {
-    let size = clamp(2.6*in.extra.z*materials[m].p[0].y/max(.35,depth),1.2,6.5);
+    let size = clamp(2.1*in.extra.z*materials[m].p[0].y/max(.35,depth),1.1,3.2);
     return vec2f(.5*size*pixel);
   }
   return vec2f(clamp(.92*radius+.225*pixel,.5*pixel,7.5*pixel));
@@ -148,10 +151,7 @@ fn airborne(pos: vec3f, in: Vertex, m: u32, kind: i32) -> vec3f {
   if (kind == 10) {
     return particle_weather(in.pos.xy*2.,placements[in.index].transform[3],m);
   }
-  let seed = in.extra.xyz;
-  let t = materials[m].p[0].x * .14 * seed.y;
-  return pos + vec3f(sin(t+seed.x)*.14+cos(t*.6+seed.z*4.)*.06,
-                     sin(t*.75+seed.x*1.7)*.09,cos(t*.85+seed.x*.9)*.12);
+  return airForward(pos,materials[m].p[0].x);
 }
 
 fn particle_rain(v: Varying, m: u32) -> vec4f {
@@ -195,13 +195,19 @@ fn particle_dust(v: Varying, m: u32, sq: f32) -> vec4f {
   let sun = .12*materials[m].p[0].z*s.x*particle_phase(dot(-frame.sun.xyz,view));
   let ray = v.world-frame.lamp.xyz;
   let lamp = .045*materials[m].p[0].w*s.y*particle_phase(dot(normalize(ray),view))/max(.02,dot(ray,ray));
-  let ring = materials[m].p[1].x*s.z*1.15*exp(-dist*.85);
-  let flash = .55+.45*sin(materials[m].p[0].x*1.8*v.extra.y+v.extra.x*5.);
-  let lit = min(1.35,(sun+lamp)*exp(-.03*dist)+ring);
-  let alpha = lit*flash*.24*smoothstep(.22,.65,dist)*(1.-smoothstep(.12,1.,sqrt(sq)));
+  let transmit = exp(-${AIR_LIGHT.extinction}*dist);
+  let t = materials[m].p[0].x;
+  let tumble = t*(.22+.12*v.extra.y)+v.extra.x;
+  let micro = normalize(vec3f(cos(tumble),sin(tumble*.73),sin(tumble*.51+v.extra.z)));
+  let sunHalf = normalize(frame.sun.xyz+view+vec3f(1e-6));
+  let lampHalf = normalize(view-normalize(ray)+vec3f(1e-6));
+  let sunGain = 1.+4.*pow(abs(dot(micro,sunHalf)),32.);
+  let lampGain = 1.+.65*pow(abs(dot(micro,lampHalf)),20.);
+  let lit = min(2.65,(sun*sunGain+lamp*lampGain)*transmit);
+  let alpha = lit*.16*smoothstep(.22,.65,dist)*(1.-smoothstep(.12,1.,sqrt(sq)));
   let sky = mix(vec3f(1.,.97,.93),vec3f(1.,.74,.46),materials[m].p[1].y);
   let tint = mix(vec3f(1.,.82,.58),sky,saturate(sun/max(.0001,sun+lamp)));
-  return vec4f(mix(tint,vec3f(1.,.97,.93),saturate(ring*.75)),alpha);
+  return vec4f(tint,alpha);
 }
 
 fn particle_soil(v: Varying, m: u32, sq: f32) -> vec4f {
@@ -245,7 +251,8 @@ fn particle_street(v: Varying, m: u32) -> vec4f {
   let panel = i32(round(v.trim.w));
   let n = normalize(v.normal);
   let view = frame.eye.xyz - v.world;
-  let fade = v.extra.x * exp(-materials[m].p[1].x*length(view));
+  let dist = max(.001,length(view));
+  let fade = v.extra.x * exp(-sky_path(-view/dist,dist).x);
   if (panel == 0) {
     let p = v.local.xz;
     if (foot) { return vec4f(vec3f(.005),fade*.60*exp(-dot(p,p)*14.)); }

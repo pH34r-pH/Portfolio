@@ -1,3 +1,5 @@
+import { streetAirGLSL, AIR_RANGE } from './shinjukuVolume.js';
+
 // One channel shared by the sky, the room sun and the street. All use the
 // same wind displacement in metres and linear, repeating texture samples.
 const field = new Uint8Array(128 * 128);
@@ -162,21 +164,7 @@ vec3 skyRadiance(vec3 origin, vec3 ray, vec3 air, float alignment) {
 `;
 
 const moisture = /* glsl */ `
-// Integrate the shallow bank that brushes the crowns of high-rises.
-// The cloud base varies over roughly a block. Its underside casts a
-// gradient over the top floors instead of switching the whole tower.
-float groundCloud(vec3 origin, vec3 ray, float distanceM) {
-  float density = smoothstep(.23,.88,uFog) + .33*uRain;
-  if (density < .001) return 0.;
-  float end = min(distanceM,1250.);
-  vec3 p = origin + ray*end;
-  vec2 at = (p.xz - .76*advection())*.007;
-  float vapour = lowerDeck(at);
-  float base = 166. - 137.*uFog - uRain*25. + 120.*(vapour-.5);
-  float submerged = smoothstep(base-38.,base+44.,p.y);
-  float middle = smoothstep(base-45.,base+58.,.5*(p.y+origin.y));
-  return .009*density*end*(.35*submerged+.65*middle);
-}
+${streetAirGLSL}
 
 // Oblique swaths of heavier precipitation. Each ray intersects the same
 // moving sheets, including when the viewpoint walks sideways. Integrate
@@ -187,7 +175,8 @@ float rainSheet(vec3 origin, vec3 ray, float rangeM, float z, float width, float
   float plane = z + origin.z - .21*origin.x + .37*width*sin(.004*drift.x+seed);
   float t = plane / forward;
   float span = width / forward;
-  float lengthM = clamp(rangeM - t,0.,span) - clamp(-t,0.,span);
+  float lengthM = sheetPath(rangeM-t,span) - sheetPath(-t,span);
+  if (lengthM<=0.) return 0.;
   vec3 p = origin + ray*(t+.46*span);
   float x = (p.x - drift.x*.55 - .34*p.y)*.006;
   float broad = airNoise(vec2(x,seed + p.y*.0016));
@@ -196,8 +185,8 @@ float rainSheet(vec3 origin, vec3 ray, float rangeM, float z, float width, float
   return lengthM*stripe*(.68+.32*veil);
 }
 
-float opticalDepth(vec3 origin, vec3 ray, float rangeM) {
-  float tau = rangeM*uExtinction + groundCloud(origin,ray,rangeM);
+float precipitationDepth(vec3 origin, vec3 ray, float rangeM) {
+  float tau = 0.;
   float falling = max(uRain,uDistantRain)+.44*uSnow;
   if (falling > .01) {
     float bands = rainSheet(origin,ray,rangeM,79.+uFront*857.,91.,16.);
@@ -210,26 +199,21 @@ float opticalDepth(vec3 origin, vec3 ray, float rangeM) {
 `;
 
 const scattering = /* glsl */ `
-vec3 airLight(vec3 ray, float alignment) {
-  float mist = max(uCover,uFog);
-  float sunward = exp(-3.7*(1.-alignment));
-  float belt = exp(-6.7*abs(ray.y+.063));
-  vec3 glow = vec3(.118,.073,.045)*belt*(.32+.74*mist);
-  vec3 night = vec3(.009,.018,.040) + glow;
-  vec3 day = mix(vec3(.61,.88,1.25),vec3(.57,.72,.84),mist);
-  day += vec3(.29,.29,.25)*uSnow + vec3(.63,.44,.24)*sunward*(1.-mist);
-  vec3 air = mix(night,day*(1.-.32*uRain),uDay);
-  vec3 dusk = vec3(.15,.158,.248)+vec3(.87,.268,.092)*sunward*belt;
-  return mix(air,dusk,uTwilight);
+vec4 outdoorPath(vec3 origin, vec3 ray, float d) {
+  float pane = max(0.,(origin.z-EYE.z)/max(.001,-ray.z));
+  float distanceM = max(0.,d-pane);
+  vec4 volume = streetAir(origin+ray*pane,ray,distanceM);
+  vec3 light = volume.yzw/max(.000001,1.-exp(-volume.x));
+  float tau = volume.x + max(0.,distanceM-${AIR_RANGE}.)*uExtinction + precipitationDepth(origin,ray,d);
+  return vec4(tau,light);
 }
 
-vec3 outdoorAir(vec3 surface, vec3 origin, vec3 ray, float rangeM, float sky, float roof) {
+vec3 outdoorAir(vec3 surface, vec3 origin, vec3 ray, float d, float sky, float roof, vec4 path) {
   float alignment = clamp(dot(ray,uSunDir),-1.,1.);
-  vec3 air = airLight(ray,alignment);
+  vec3 air = atmosphericLight(ray,alignment,path.yzw);
   vec3 skyLight = vec3(0.);
   if (sky > .0) skyLight = skyRadiance(origin,ray,air,alignment);
-  float d = mix(rangeM,1800.,sky);
-  float tau = opticalDepth(origin,ray,d);
+  float tau = path.x;
   vec3 spectral = mix(vec3(1.),vec3(.83,.99,1.21),uDay*(1.-uCover));
   vec3 transmission = exp(-tau*spectral);
   vec3 radiance = mix(air,surface,transmission);
@@ -240,15 +224,14 @@ vec3 outdoorAir(vec3 surface, vec3 origin, vec3 ray, float rangeM, float sky, fl
   radiance = mix(radiance,mix(air,skyLight,exp(-skyDepth)),sky);
   if (uFlash > .0001) {
     vec3 bolt = uStrike-origin;
-    float path = clamp(dot(bolt,ray),0.,d);
-    vec3 offset = bolt - path*ray;
-    float scatter = 1. / (1.+dot(offset,offset)*.000017);
+    float scatter = lightningPath(bolt,ray,d,tau);
     float nearby = 1. / (1.+dot(bolt,bolt)*.00000089);
     float reflected = (.23+.16*roof)*nearby;
-    radiance += vec3(.67,.82,1.16)*uFlash*(reflected+scatter*(.2+1.87*(1.-transmission.g)));
+    radiance += vec3(.67,.82,1.16)*uFlash*(reflected+scatter);
   }
   return radiance;
 }
 `;
 
-export const atmosphere = deck + skylight + moisture + scattering;
+export const atmosphere = deck + skylight;
+export const cityAir = moisture + scattering;

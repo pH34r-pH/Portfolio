@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createLinenSurface } from '../site/experimental/src/v2/handkerchiefSurface.js';
 import { makeSmoke } from '../site/experimental/src/v2/incenseSmoke.js';
+import { createRoomAir } from '../site/experimental/src/v2/roomAir.js';
 import { issue } from '../site/experimental/src/v2/nativeGeometry.js';
 import { materialList } from '../site/experimental/src/v2/nativeMaterials.js';
 import { smokeLayout } from '../site/experimental/src/v2/nativeSmoke.js';
@@ -86,6 +87,21 @@ for (const [panel, size] of [[quilt, [0, 0]], [seat, [.42, .4]], [desk, [.56, .5
   }
 }
 
+// In the native room the field has its own compute and resolve passes.
+// Submit just the moving glints here, never the WebGL fallback layers.
+const air = createRoomAir({ random: () => .5 });
+for (const time of [2, 7]) {
+  air.update({ time, camera, lights: { sun: 5, lamp: .25 } });
+  const { glass, solid, casters } = list(air.group, camera);
+  assert.equal(glass.length, 1);
+  assert.equal(glass[0].pass, 'add');
+  assert.equal(solid.length + casters.length, 0);
+  const words = buffers[0].writes.at(-1).words;
+  assert.equal(words[35], 11);
+  assert.deepEqual([...words.slice(48, 52)], [time, 1, 5, .25]);
+}
+air.dispose();
+
 const smoke = makeSmoke();
 const ember = new THREE.Vector3(0.025, 0.17, -0.03);
 const direction = new THREE.Vector3(0, 0, -1);
@@ -94,28 +110,28 @@ room.add(smoke.points);
 const { geometry } = smoke.points;
 const live = geometry.drawRange.count;
 assert.ok(live > 50);
-const { position, radius, density } = geometry.attributes;
+const { position, radius, density, secondary } = geometry.attributes;
 const plume = () => list(room, camera).glass.find((item) => item.pass === 'smoke');
 const parcel = plume();
 assert.equal(smokeLayout.stepMode, 'instance');
-assert.equal(smokeLayout.arrayStride, 20);
+assert.equal(smokeLayout.arrayStride, 24);
 assert.ok(parcel.first > 0);
 assert.equal(parcel.count, live);
 assert.equal(parcel.mesh.index, undefined);
 const buffer = parcel.mesh.vertex;
-assert.equal(buffer.writes[0].words.byteLength, 20 * live);
-assert.equal(buffer.size, 20 * position.count);
+assert.equal(buffer.writes[0].words.byteLength, 24 * live);
+assert.equal(buffer.size, 24 * position.count);
 assert.equal(plume().mesh.vertex, buffer);
 assert.equal(buffer.writes.length, 1, 'Unchanged smoke uploaded twice');
 
 geometry.setDrawRange(2, 3);
 const subset = plume();
 const { offset, words } = buffer.writes.at(-1);
-assert.equal(offset, 40);
+assert.equal(offset, 48);
 for (let i = 2; i < 5; i++) {
-  const record = words.slice((i - 2) * 5, (i - 1) * 5);
+  const record = words.slice((i - 2) * 6, (i - 1) * 6);
   const xyz = position.array.slice(i * 3, i * 3 + 3);
-  assert.deepEqual([...record], [...xyz, radius.getX(i), density.getX(i)]);
+  assert.deepEqual([...record], [...xyz, radius.getX(i), density.getX(i), secondary.getX(i)]);
 }
 let draw;
 issue({ setVertexBuffer() {}, draw(...args) { draw = args; } }, subset);
@@ -129,4 +145,4 @@ assert.equal(plume(), undefined);
 assert.equal(buffer.writes.length, 3);
 geometry.dispose();
 assert.equal(buffer.disposed, true);
-console.log('Native two-sided cloth data and live smoke uploads verified at 20 bytes per parcel.');
+console.log('Native cloth data and live smoke uploads verified at 24 bytes per parcel.');

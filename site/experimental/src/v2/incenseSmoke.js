@@ -1,6 +1,7 @@
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { sunAperture } from './roomSources.js';
 import { ThermalColumn } from './thermalColumn.js';
+import { PlumeScatter } from './plumeScatter.js';
 const clamp = THREE.MathUtils.clamp;
 
 const lifetime = 24;
@@ -8,16 +9,8 @@ const initialRise = 0.082; // metres per second at the ember
 const slowRise = 0.017;
 const count = 8192;
 
-function makePoints(positions, sizes, opacity) {
-  const geometry = new THREE.BufferGeometry();
-  for (const [key, data, size] of [
-    ['position', positions, 3],
-    ['radius', sizes, 1],
-    ['density', opacity, 1],
-  ]) {
-    geometry.setAttribute(key, new THREE.BufferAttribute(data, size).setUsage(THREE.DynamicDrawUsage));
-  }
-  const mat = new THREE.ShaderMaterial({
+function smokeMaterial() {
+  return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     uniforms: {
@@ -32,11 +25,12 @@ function makePoints(positions, sizes, opacity) {
     },
     vertexShader: /* glsl */ `
       attribute float density;
+      attribute float secondary;
       attribute float radius;
       ${sunAperture}
       uniform float uHeight, uDay, uSunPower, uRing, uHeat;
       uniform vec3 uLamp, uSunDir, uEmber;
-      varying float vDensity;
+      varying float vDensity, vFalloff;
       varying vec3 vScatter;
       void main() {
         // Forward scattering makes fine smoke visible against the window.
@@ -52,26 +46,40 @@ function makePoints(positions, sizes, opacity) {
         vScatter += vec3(1.,.85,.65)*phase*uSunPower*windowSun(p,uSunDir);
         vScatter += vec3(.48,.36,.24)*lamp / (1.+dot(cone,cone));
         vScatter += vec3(.106,.117,.14)*uRing + vec3(.75,.27,.06)*ember;
+        vScatter *= 1. + secondary * vec3(.78,.84,.91);
         vec4 cameraPoint = modelViewMatrix * vec4(position, 1.0);
         gl_Position = projectionMatrix * cameraPoint;
-        float px = radius * uHeight * projectionMatrix[1][1] * length(modelMatrix[0].xyz)
+        float px = .5 * radius * uHeight * projectionMatrix[1][1] * length(modelMatrix[0].xyz)
           / max(0.05, -cameraPoint.z);
-        gl_PointSize = clamp(px, 2., 92.);
-        float coverage = min(1., px / gl_PointSize);
-        vDensity = density * coverage * coverage;
+        float variance = .19 * px * px + 1./12.;
+        gl_PointSize = min(120., 7. * sqrt(variance));
+        vFalloff = .125 * gl_PointSize * gl_PointSize / variance;
+        vDensity = density * px * px / (6. * variance);
       }
     `,
     fragmentShader: /* glsl */ `
       varying vec3 vScatter;
-      varying float vDensity;
+      varying float vDensity, vFalloff;
       void main() {
         vec2 p = gl_PointCoord * 2.0 - 1.0;
-        float falloff = max(0., 1. - dot(p,p));
-        float depth = falloff*falloff*vDensity;
+        float depth = exp(-vFalloff * dot(p,p)) * vDensity;
         gl_FragColor = vec4(vScatter, 1.-exp(-depth));
       }
     `,
   });
+}
+
+function makePoints(positions, sizes, opacity, secondary) {
+  const geometry = new THREE.BufferGeometry();
+  for (const [key, data, size] of [
+    ['position', positions, 3],
+    ['radius', sizes, 1],
+    ['density', opacity, 1],
+    ['secondary', secondary, 1],
+  ]) {
+    geometry.setAttribute(key, new THREE.BufferAttribute(data, size).setUsage(THREE.DynamicDrawUsage));
+  }
+  const mat = smokeMaterial();
   const points = new THREE.Points(geometry, mat);
   points.name = 'Sandalwood smoke';
   points.frustumCulled = false;
@@ -92,10 +100,12 @@ class Smoke {
     const velocity = new Float32Array(count * 3);
     const scatter = new Float32Array(count);
     const seed = Float32Array.from({ length: count }, () => Math.random());
-    this.points = makePoints(positions, sizes, opacity);
+    this.secondary = new Float32Array(count);
+    this.points = makePoints(positions, sizes, opacity, this.secondary);
     Object.assign(this, { positions, sizes, opacity, ages, velocity, scatter, seed });
     this.live = 0;
     this.emission = 260;
+    this.burning = 0;
     this.weight = new Float32Array(count);
     this.carry = 0;
     this.heat = new Float32Array(count);
@@ -108,6 +118,7 @@ class Smoke {
   }
 
   reset() {
+    this.burning = 0;
     if (!this.live) return;
     this.opacity.fill(0, 0, this.live);
     this.live = this.carry = 0;
@@ -183,6 +194,7 @@ class Smoke {
 
   emit(dt, emitter, emitting) {
     const { seed, positions, velocity, scatter, emission } = this;
+    this.burning = emitting ? this.burning + dt : 0;
     this.carry += emitting ? emission * dt : 0;
     while (this.carry >= 1 && this.live < count) {
       this.carry--;
@@ -190,7 +202,10 @@ class Smoke {
         j = i * 3;
       // Birth time is continuous even at 20 Hz. Weight follows the particle
       // so changing quality cannot flash the whole column brighter.
-      this.weight[i] = 240 / emission;
+      // Fade in at the time of birth, so the front of a fresh column
+      // stays diffuse as it climbs instead of forming a flat cap.
+      const birth = this.burning - this.carry / emission;
+      this.weight[i] = (240 / emission) * THREE.MathUtils.smoothstep(birth, 0, 0.48);
       this.ages[i] = this.carry / emission - dt;
       // Sample the full burning disc. There are no discrete filaments.
       const r = 0.00137 * Math.sqrt(seed[i]);
@@ -234,13 +249,13 @@ class Smoke {
       air * this.draft.x +
       breeze * camera.x +
       x * spread +
-      0.0011 * Math.sin(1.38 * t - 7 * h) +
+      0.0028 * Math.sin(1.38 * t - 7 * h) +
       eddy * (Math.sin(b) + 0.76 * Math.cos(c) + 0.41 * roll);
     const dz =
       air * this.draft.z +
       breeze * camera.z +
       z * spread +
-      0.0012 * Math.cos(1.61 * t - 9 * h) +
+      0.0024 * Math.cos(1.61 * t - 9 * h) +
       eddy * (Math.sin(a) - 0.84 * Math.cos(b));
     const lift = slowRise + (initialRise - slowRise) * heat[i];
     const curl = eddy * 0.39 * (Math.sin(c) - Math.cos(a) - 0.41 * roll);
@@ -258,10 +273,11 @@ class Smoke {
   // Overlapping kernels integrate optical depth. A cool parcel spreads
   // its mass over a wider area. Wind and turbulent mixing dilute it faster.
   density(i, age, t, churn) {
-    const radius = 0.0029 + 0.00155 * Math.sqrt(age);
+    const radius = 0.0034 + 0.0021 * Math.sqrt(age);
     const width = radius + 0.011 * churn + 0.009 * this.scatter[i];
     const flux = 0.83 + 0.12 * Math.sin((t - age) * 2.1) + 0.09 * Math.cos((t - age) * 3.73);
     const fade = 1 - THREE.MathUtils.smoothstep(age, 16, lifetime);
+    // Do not manufacture more smoke as the column widens aloft.
     const spread = radius / width;
     this.sizes[i] = width;
     this.opacity[i] =
@@ -269,7 +285,8 @@ class Smoke {
       flux *
       fade *
       Math.min(1, age * 30) *
-      (0.000086 / radius) *
+      (0.000132 / radius) *
+      Math.min(1, 0.0058 / radius) *
       spread *
       spread *
       (1 - 0.88 * this.scatter[i]) *
@@ -303,6 +320,8 @@ class Smoke {
     points.visible = this.live > 0;
     points.geometry.setDrawRange(0, this.live);
     if (!points.visible) return;
+    this.scattering ??= new PlumeScatter();
+    this.scattering.resolve(this, emitter);
     for (const attr of Object.values(points.geometry.attributes)) {
       attr.clearUpdateRanges();
       attr.addUpdateRange(0, this.live * attr.itemSize);

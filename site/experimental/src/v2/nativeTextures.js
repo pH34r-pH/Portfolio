@@ -131,9 +131,10 @@ export function nativeTextures(device,layout) {
     }
     return slots;
   }
-  function bindMaps(material,maps){
+  function bindMaps(material,maps,skyView){
     const old=groups.get(material);
     const slots=views(maps,[clamp,repeat],7);
+    if(skyView) slots[8]=skyView;
     if(old && slots.every((s,i)=>old.slots[i]===s)) return old.group;
     const entries=slots.map((resource,binding)=>({resource,binding}));
     const group=device.createBindGroup({layout,entries});

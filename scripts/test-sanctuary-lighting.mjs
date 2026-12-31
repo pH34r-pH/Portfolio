@@ -544,11 +544,14 @@ ok(Math.abs(sourceBalance(0, 0, 0).artificial - 1) < 1e-12, 'night emitters at t
   ok(Math.abs(integral - 1) < 1e-3, `phase function normalized (${integral.toFixed(5)})`);
   const desktop = createRoomAir({ random: () => 0.37 });
   const mobile = createRoomAir({ mobile: true, random: () => 0.37 });
-  ok(desktop.segments && !mobile.segments, 'beam segments on desktop only');
+  ok(desktop.volume.geometry.instanceCount === 16 && mobile.volume.geometry.instanceCount === 8,
+    'continuous air with a lighter phone budget');
   ok(desktop.points.geometry.attributes.position.count === AIR.motes, 'mote count');
   desktop.update({ time: 1, lights: sourceBalance(1, 0, 0), toSun: new THREE.Vector3(...spec.solarDirection(13)), camera: new THREE.PerspectiveCamera() });
-  ok(desktop.uniforms.uSun.value > 1 && desktop.segments.visible, 'air follows the pre-exposed sun');
-  for (const [label, material] of [['motes', desktop.points.material], ['segments', desktop.segments.material]]) {
+  ok(desktop.uniforms.uSun.value > 1 && desktop.volume.visible, 'air follows the pre-exposed sun');
+  desktop.update({lights:{sun:4,lamp:0},aperture:0});
+  ok(!desktop.volume.visible, 'a fully blocked window cannot light the volume');
+  for (const [label, material] of [['motes', desktop.points.material], ['layers', desktop.volume.material]]) {
     auditGLSL('roomAir ' + label + ' vertex', material.vertexShader);
     auditGLSL('roomAir ' + label + ' fragment', material.fragmentShader);
     auditProgram('roomAir ' + label, material.vertexShader);

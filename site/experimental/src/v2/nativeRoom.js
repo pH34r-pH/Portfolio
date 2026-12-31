@@ -9,6 +9,8 @@ import { waterWGSL } from './nativeWater.js';
 import { particlesWGSL } from './nativeParticles.js';
 import { materialList } from './nativeMaterials.js';
 import { nativeCamera } from './nativeCamera.js';
+import { createAirVolume } from './nativeAir.js';
+import { createSkyVolume } from './nativeSkyVolume.js';
 import { createMirror } from './nativeMirror.js';
 import { mirrorPrograms, mirrorOpticsWGSL } from './nativeMirrorOptics.js';
 import { roomOutput, outputSurface } from './roomGPU.js';
@@ -216,19 +218,32 @@ function drawSurfaces(encoder,programs,binding,rt,items,loadOp,lastPass) {
   pass.end();
 }
 
-export async function nativeRoom(device,format,options,stats) {
-  const groups=layouts(device);
+function sampleCount(plan) {
   // Full 4K would require another 348 MiB of MSAA attachments. Keep
   // edge reconstruction there and on low-memory handsets.
   const params=new URLSearchParams(location.search);
-  const lowMemory=options.plan.mobile && navigator.deviceMemory<=4;
-  const samples=stats.samples=options.plan.fixed || lowMemory || params.get('msaa')==='1' ? 1 : 4;
-  const [visibility,pipelines,resolve,bounce,data]=await Promise.all([
+  const lowMemory=plan.mobile && navigator.deviceMemory<=4;
+  return plan.fixed || lowMemory || params.get('msaa')==='1' ? 1 : 4;
+}
+
+async function roomResources(device,format,options,groups,samples) {
+  const mobile=options.plan.mobile;
+  const [visibility,pipelines,resolve,bounce,data,sky]=await Promise.all([
     localReflections(device),
-    programs(device,groups,samples,options.plan.mobile),nativeCamera(device,format,options,samples),bounceVolume(device,options),
+    programs(device,groups,samples,mobile),
+    nativeCamera(device,format,options,samples),
+    bounceVolume(device,options),
     visibilityData(),
+    createSkyVolume(device,mobile),
   ]);
-  const assets=materialList(device,groups.maps,stats,options.reflections);
+  return {visibility,pipelines,resolve,bounce,data,sky};
+}
+
+export async function nativeRoom(device,format,options,stats) {
+  const groups=layouts(device);
+  const samples=stats.samples=sampleCount(options.plan);
+  const {visibility,pipelines,resolve,bounce,data,sky}=await roomResources(device,format,options,groups,samples);
+  const assets=materialList(device,groups.maps,stats,options.reflections,sky);
   const {officeIBL:ibl,plan}=options;
   const probes=()=>[ibl?.iblDayTex,ibl?.iblNightTex,ibl?.iblGoldenTex].map(assets.view);
 
@@ -237,9 +252,12 @@ export async function nativeRoom(device,format,options,stats) {
   const mirror=createMirror(device,groups,options,assets.buffers,words,stats);
   const uniform=device.createBuffer({size:words.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const binding=bind(device,groups.scene,[uniform,...assets.buffers].map(buffer=>({buffer})));
-  const [field,deskGI]=await Promise.all([
+  const [field,deskGI,air]=await Promise.all([
     resolveVisibility(device,plan.mobile,bounce.views,data),deskBounce(device,options,uniform,assets.view),
+    createAirVolume(device,uniform,samples,plan.mobile),
   ]);
+  stats.air=air.size;
+  stats.skyAir=sky.size;
   stats.bakedBounce=bounce.baked;
   stats.probeScale=field.scale;
   const lighting=[...field.views,visibility,{buffer:field.buffer},{buffer:deskGI.buffer}];
@@ -254,7 +272,7 @@ export async function nativeRoom(device,format,options,stats) {
       surface.hide();
       // Don't continually reallocate the room's MSAA targets when
       // the camera rocks back and forth across the pot silhouette.
-      releaseTimer=setTimeout(()=>{target.release();mirror.release();resolve.release();releaseTimer=0;},750);
+      releaseTimer=setTimeout(()=>{target.release();mirror.release();resolve.release();air.release();releaseTimer=0;},750);
     }
     function present(camera,native,info) {
       if(releaseTimer) {clearTimeout(releaseTimer);releaseTimer=0;}
@@ -267,6 +285,7 @@ export async function nativeRoom(device,format,options,stats) {
       const pane=mirror.prepare(camera,info);
       const {solid,glass,casters,subjects}=assets.list(options.scene,camera,info.backdrop,pane);
       const encoder=device.createCommandEncoder();
+      sky.draw(encoder,words);
       if(bounce.update(encoder,info)) field.update(encoder);
       stats.shadowPasses=drawShadows(encoder,pipelines,binding,rt,casters,words,assets.cache);
       stats.deskBounce=deskGI.update(encoder,rt.shadow,words);
@@ -276,6 +295,7 @@ export async function nativeRoom(device,format,options,stats) {
         if(!rt.coverage) encoder.copyTextureToTexture({texture:rt.light},{texture:rt.snapshot},[width,height]);
         drawSurfaces(encoder,pipelines,binding,rt,glass,'load',true);
       }
+      air.draw(encoder,rt,words);
       resolve(encoder,camera,info,rt.light,rt.depth,surface.view(w,h),w,h,subjects);
       device.queue.submit([encoder.finish()]);
       pending++;
