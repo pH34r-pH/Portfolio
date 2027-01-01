@@ -185,7 +185,7 @@ export function softenStoneNormals(shader, detail = '') {
   );
 }
 
-// Most values in the slate roughness scan lie between .92 and .98.
+// Most values in the honed slate bake lie between .92 and .98.
 // Retain the mineral boundaries at the same mip as the colour. Honing
 // polishes exposed flakes, fine scratches interrupt the polish and oils
 // fill the shallowest pits. The wet overlay has its own air/water interface.

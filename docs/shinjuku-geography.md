@@ -54,6 +54,16 @@ The [builder](../scripts/build-shinjuku-plates.mjs) preserves the full photograp
 
 After installing the repository’s Node dependencies, run `node scripts/build-shinjuku-plates.mjs` to rebuild the WebP or append `--check` for a byte comparison. The script reads the original JPEG from `ux-screenshots/shinjuku/day.jpg` when available, otherwise it downloads the photo from Wikimedia Commons. It verifies both inputs by SHA-256 before processing them with Sharp. The runtime uses only local assets.
 
+## Landmark office interiors
+
+The Mitsui and Sumitomo towers use the photograph to locate their glazing. Behind it, [the offline builder](../scripts/build-shinjuku-offices.mjs) traces 64 rays per interior texel through original models of offices and meeting rooms. The furniture and occupancy are illustrative. Mitsui uses five curtain-wall panes per suite and two directions around the corner. Sumitomo uses pairs of recessed windows. Looking up reveals ceiling lights, while views down into the same rooms show desks, dividers and flooring.
+
+Eight layouts across 16 viewing directions produce [128 small views](../site/experimental/assets/v4/shinjuku-offices.bin). Each view stays attached to a suite as the camera moves. The bake stores separate responses to daylight, indirect lamplight and visible light sources. Time, weather, glass reflections and occupancy remain live. This approximates the view from across the street, with no independent motion parallax inside a suite.
+
+The runtime packs these three channels into the existing 512 × 512 district texture. Its red channel retains the roof elevations used by fog and shadows. Both renderers filter each tile through the third mip and then blend toward the floor’s mean radiance. The analytic lamps also work while the optional asset loads or if decompression is unavailable.
+
+Run `node scripts/build-shinjuku-offices.mjs` to rebuild without network access. Use `--preview` for local contact sheets in `target/shinjuku-offices/` or `--check` to compare the decoded bytes. Run `node scripts/test-shinjuku-offices.mjs` to verify roof data, fallback lighting, tile boundaries and brightness at distance.
+
 ## Ground imagery
 
 The [ground texture](../site/experimental/assets/v4/shinjuku_ground.webp) adapts [Tokyo 23 Wards orthophotography, GeoTIFF 2020 edition](https://www.geospatial.jp/ckan/dataset/plateau-tokyo23ku-geotiff-2020). Kokusai Kogyo Co., Ltd. produced the dataset from 2018 aerial photography. MLIT Project PLATEAU distributes it under [MLIT’s site policy, section 3](https://www.mlit.go.jp/plateau/site-policy/), which permits reuse under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Sanctuary cropped, resampled and compressed the imagery. The source includes roofs and shadows from the date of capture.

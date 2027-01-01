@@ -1,5 +1,7 @@
 import { carveGranite, stoneFinish, drainGrille, mineralFinish, sandFinish } from './gardenStone.js';
 import { coating } from './hardwareFinish.js';
+import { vessels, thrownVessel } from './pottery.js';
+import { firedGlaze } from './ceramicGlaze.js';
 import { fitBookcase, fitEntry, fitStand } from './fittedFurniture.js';
 import { veneer } from './casework.js';
 import { brushedFinish } from './surfaceWear.js';
@@ -459,7 +461,7 @@ function buildRealBookcase(textures) {
   ledMat.userData.nightColor = ledMat.color.clone();
   bc.userData.emitters = [ledMat];
   fitBookcase(bc, shelfYs, woodMat, ledMat);
-  addShelfAccents(bc, shelfYs, woodMat);
+  addShelfAccents(bc, shelfYs, woodMat, textures);
   const library = fillBooks(bc, shelfYs, woodMat);
   if (library && typeof library === 'object') library.emitters = [ledMat];
   return library;
@@ -467,7 +469,7 @@ function buildRealBookcase(textures) {
 
 // Reserve the same footprints as the baked bookends. At reading
 // distance the silhouetted brass and the lip of the vase need real depth.
-export function addShelfAccents(bc, shelfYs, woodMat) {
+export function addShelfAccents(bc, shelfYs, woodMat, textures) {
   function accent(geo, mat, x, y, z, bay = 1) {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
@@ -484,15 +486,8 @@ export function addShelfAccents(bc, shelfYs, woodMat) {
   accent(new THREE.CylinderGeometry(.009,.012,.042,24), bronze, 0,base+.047,.042);
   accent(new THREE.TorusGeometry(.078,.011,14,72), bronze, 0,base+.145,.042);
   const stack = shelfYs[2] + .014;
-  const profile = [[0,0],[.035,0],[.037,.002],[.037,.008],[.036,.011],[.043,.018],
-    [.05,.03],[.054,.045],[.055,.054],[.054,.064],[.051,.077],[.046,.087],[.036,.100],
-    [.031,.106],[.027,.113],[.024,.121],[.023,.128],[.024,.132],[.026,.134],
-    [.026,.136],[.025,.138],[.021,.138],[.019,.129],[.022,.114],[0,.065]];
-  const glaze = new THREE.MeshPhysicalMaterial({
-    color: 0x436760, roughness: .43, clearcoat: .59, clearcoatRoughness: .17, roughnessMap: coating
-  });
-  glaze.onBeforeCompile = celadon;
-  accent(new THREE.LatheGeometry(profile.map(([x,y])=>new THREE.Vector2(x,y)),64), glaze,.265,stack+.096,.042,2);
+  const glaze = firedGlaze(vessels.vase,textures);
+  accent(thrownVessel(vessels.vase),glaze,.265,stack+.096,.042,2);
 }
 
 // The mount board and the print are paper; the frame is walnut.
@@ -502,30 +497,6 @@ function tactileGallery(group) {
     if (material.metalness === 0 && material.roughness >= 0.85) addTactile(material, 'paper', paperTactile);
     else if (material.metalness === 0 && material.map && material.roughness < 0.85) addTactile(material, 'walnut', walnutTactile);
   });
-}
-
-function celadon(shader) {
-  // The coating pools at the shoulder and runs thin at the rim of the
-  // vessel. Keep the foot unglazed and the kiln speckles below the glass.
-  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', `
-    float turn = vRoughnessMapUv.x * 3.141593;
-    float h = vRoughnessMapUv.y*.5;
-    float foot = 1.-smoothstep(.088,.134,h+.012*sin(11.*turn));
-    float lip = smoothstep(.57,.67,h)*(1.-smoothstep(.72,.8,h));
-    float pool = .5+.29*sin(7.*turn+3.*h)+.21*sin(19.*turn+7.*h);
-    diffuseColor.rgb *= .96+.34*lip+.74*(texelRoughness.g-.88)-.22*pool;
-    // Thick glaze reads deeper and greener; thin glaze at the rim and the
-    // breaking edge above the foot lets the clay body warm through.
-    float thickness = clamp(.55+.45*pool-.5*lip+.35*smoothstep(.134,.2,h)*(1.-smoothstep(.2,.3,h)), 0., 1.);
-    diffuseColor.rgb *= mix(vec3(1.06,1.02,.94), vec3(.9,.97,.95), thickness);
-    float breakEdge = smoothstep(.12,.134,h)*(1.-smoothstep(.134,.16,h));
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.33,.2,.12), .35*breakEdge);
-    diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.19,.109,.068),foot);
-    roughnessFactor += .37*foot + .035*(1.-thickness);
-    #include <lights_physical_fragment>
-    material.clearcoat *= (1.-foot)*(.75+.25*pool);
-    material.clearcoatRoughness += .042*lip + .03*(1.-thickness);
-  `);
 }
 
 // Visible emitters follow the same exposure as the light they cast. Call

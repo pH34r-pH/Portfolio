@@ -182,7 +182,7 @@ vec3 cladding(vec3 world, vec3 normal, float sun, float spread) {
   vec3 lamps = vec3(0.);
   if (daylight<1.) {
     float aperture = glass*(.24+.44*blinds)*(.78+.4*pane)*(1.-.47*down);
-    lamps = officeLight(suite,aperture,w*vec2(stone ? .5 : .25,1.))+body*vec3(.018,.026,.047);
+    lamps = officeLight(suite,aperture,w*vec2(stone ? .5 : .25,1.),vec3(0.))+body*vec3(.018,.026,.047);
   }
   return mix(day,sunset,uTwilight)*max(daylight,.37*uTwilight)+lamps*(1.-daylight)*(1.-daylight);
 }

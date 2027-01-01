@@ -30,9 +30,24 @@ fn sky_plate(px:vec2f,span:f32) -> vec3f {
   return textureSampleLevel(tex0,clampSampler,vec2f(px.x/sky_size.x,1.-px.y/sky_size.y),log2(max(1.,span*scale))).rgb;
 }
 
-// Keep lamps anchored to each individual leased suite. The fine strips
-// of fluorescent lighting integrate into their mean at camera distance.
-fn sky_office(grid:vec2f,span:vec2f,glass:f32,w:SkyWeather) -> vec3f {
+// GBA of the district height texture store a small light-transport atlas.
+// Hardware derivatives would cross tile boundaries, so take the footprint
+// from the continuous facade projection and stop at the 4-texel gutter.
+fn sky_room(grid:vec2f,mitsui:bool,side:f32,blinds:f32,span:vec2f) -> vec3f {
+  if (max(span.x,span.y)>=1.) { return vec3f(0); }
+  let suite=floor(grid);
+  let choice=fract(blinds*15.86+dot(suite,vec2f(.382,.717)));
+  let jitter=fract(blinds*71.13);
+  let stone=10.+clamp(floor(suite.y/9.+2.5+jitter),0.,5.);
+  let ribbon=step(.5,side)*5.+clamp(floor(suite.y/11.+2.+jitter),0.,4.);
+  let origin=vec2f(floor(choice*8.),select(stone,ribbon,mitsui))*vec2f(64,32);
+  let local=saturate((fract(grid)-vec2f(0,.19))/vec2f(1,.65));
+  let uv=(origin+vec2f(4)+local*vec2f(56,24))/512.;
+  let lod=clamp(log2(max(1.,max(span.x*56.,span.y*37.))),0.,3.);
+  return textureSampleLevel(tex4,clampSampler,uv,lod).gba;
+}
+
+fn sky_office(grid:vec2f,span:vec2f,glass:f32,w:SkyWeather,room:vec3f) -> vec3f {
   if (glass<=0.) { return vec3f(0); }
   let atlas=(floor(grid)+smoothstep(vec2f(.84),vec2f(1),fract(grid))+vec2f(.5))/128.;
   let seed=textureSampleLevel(tex2,repeatSampler,atlas,0.).r;
@@ -48,7 +63,10 @@ fn sky_office(grid:vec2f,span:vec2f,glass:f32,w:SkyWeather) -> vec3f {
   let bulb=.36+2.4*level;
   let mean=spread*(.14+.86*.505)+bulb*.1216*(.505-.55*(9./70.)+.28*(.26+.15*level-.5));
   var power=mean;
-  if (max(span.x*4.,span.y)<1.) {
+  if (room.r>0.) {
+    let flux=spread*1.41*room.g+bulb*1.18*room.b;
+    power=mix(flux,mean,smoothstep(.12,.62,max(span.x,span.y)));
+  } else if (max(span.x*4.,span.y)<1.) {
     let pane=grid*vec2f(4,1);
     let at=fract(pane);
     let shade=smoothstep(.22,.77,sky_noise(floor(pane)+vec2f(19,37))+.28*(at.y-.5));
@@ -115,16 +133,21 @@ fn sky_facade(px:vec2f,ray:vec3f,span:f32,s:vec3f,sun:f32,w:SkyWeather) -> vec3f
     let grid=sky_windows(px,luma,mitsui);
     glass=grid.z;
     let blinds=sky_noise(floor(grid.xy));
+    let pitch=select(vec2f(36,27),vec2f(23,21),mitsui);
+    let footprint=vec2f(span)/pitch;
+    var room=vec3f(0);
+    if (glass>0.) { room=sky_room(grid.xy,mitsui,side,blinds,footprint); }
     let reflection=uv+vec2f(.75,.65)*(sky_project(ray)/sky_size-uv)+vec2f(.16*side,0);
     let cloud=textureSampleLevel(tex2,repeatSampler,reflection*vec2f(.32,.15),0.).r;
     let reflected=openness*(.46+.49*cloud)*(1.-.73*overcast)*(1.-.48*side);
     let wall=select(vec3f(1.12,1.05,.94),vec3f(1),mitsui);
-    day*=mix(wall,mix(vec3f(.98,.98,.94),vec3f(.42,.77,1.12),reflected)*(.72+.43*blinds),glass);
+    let detail=select(0.,1.-smoothstep(.12,.62,max(footprint.x,footprint.y)),room.r>0.);
+    let shade=1.+.58*(room.r-.45)*detail*(1.-reflected);
+    day*=mix(wall,mix(vec3f(.98,.98,.94),vec3f(.42,.77,1.12),reflected)*(.72+.43*blinds)*shade,glass);
     if (w.day<1. || w.dusk>.001) {
       let aperture=select(.89-1.22*luma,.19+1.62*luma,mitsui);
       let ambient=day*vec3f(.024,.032,.052)+vec3f(.006,.009,.016)*(.19+.81*reflected);
-      let pitch=select(vec2f(36,27),vec2f(23,21),mitsui);
-      lamps=ambient+sky_office(grid.xy,vec2f(span)/pitch,glass*max(.08,aperture),w);
+      lamps=ambient+sky_office(grid.xy,footprint,glass*max(.08,aperture),w,room);
     }
   } else if (w.day<1. || w.dusk>.001) {
     let lod=log2(max(1.,span*f32(textureDimensions(tex1).x)/sky_size.x));
@@ -288,7 +311,7 @@ fn sky_cladding(p:vec3f,n:vec3f,s:vec3f,sun:f32,w:SkyWeather,spread:f32) -> vec3
   var lamps=vec3f(0);
   if (daylight<1.) {
     let aperture=glass*(.24+.44*blinds)*(.78+.4*pane)*(1.-.47*down);
-    lamps=sky_office(suite,span*vec2f(.25,1),aperture,w)+body*vec3f(.018,.026,.047);
+    lamps=sky_office(suite,span*vec2f(.25,1),aperture,w,vec3f(0))+body*vec3f(.018,.026,.047);
   }
   return sky_lit(body,direct,w)*max(daylight,.37*w.dusk)+lamps*(1.-daylight)*(1.-daylight);
 }

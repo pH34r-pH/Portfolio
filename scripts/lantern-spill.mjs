@@ -30,10 +30,10 @@ function returned(cast,point,sources) {
   }
   return sum/Math.PI;
 }
-export function bakeSpill(scene,data,samples=192) {
+export function bakeSpill(scene,data,samples=192,{start=0,end=W*H}={}) {
   const cast=createCaster(scene.tree),sources=roofSamples(scene,cast,samples);
   const {centre:[x,y,z],size:[w,h]}=OIL.sand;
-  for(let i=0;i<W*H;i++){
+  for(let i=start;i<end;i++){
     const u=(i%W+.5)/W-.5,v=(Math.floor(i/W)+.5)/H-.5;
     // Clear the tallest raked ripples. Their live normals restore the relief.
     const value=returned(cast,[x+w*u,y+.009,z+h*v],sources);

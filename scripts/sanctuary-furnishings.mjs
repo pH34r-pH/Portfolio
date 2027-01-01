@@ -12,7 +12,7 @@ function lookAt(view) {
   qa.setSky(hour,0);
 }
 
-function teaReady() {
+export function teaReady() {
   const pot=qa.scene.getObjectByName('Kotatsu / painted teapot');
   if(!pot?.visible || !pot.parent.material.userData.teaLoaded) return false;
   const {map,normalMap,roughnessMap,metalnessMap}=pot.material;
@@ -54,4 +54,50 @@ export async function checkFurnishings(page,shot) {
   await shot('library-night');
   await page.evaluate(lookAt,{...lamp,hour:13});
   await shot('brass');
+}
+
+export function assetsReady(phone) {
+  const materials = new Map();
+  qa.scene.traverse(node => {
+    if (node.material?.name) materials.set(node.material.name, node.material);
+  });
+  const cup = materials.get('Iron-rimmed yunomi'), vase = materials.get('Celadon bottle');
+  const slate = materials.get('Honed slate');
+  if (!cup || !vase || slate?.map?.image?.width !== (phone ? 1024 : 2048)) return false;
+  return ['map','normalMap','roughnessMap'].every(k =>
+    cup[k]?.image?.width === 512 && cup[k] === vase[k]);
+}
+
+function officesReady() {
+  let loaded = false;
+  qa.city.group.traverse(node => {
+    const data = node.material?.uniforms?.uHeights?.value?.image?.data;
+    if (data?.length===512*512*4 && data.some((v,i) => (i&3)===2 && v>0)) loaded = true;
+  });
+  return loaded;
+}
+
+export async function checkAssets(page,shot,phone) {
+  // Stay in front of the walk hull so portrait crops keep the cup in view.
+  const cup = {x:-.64,y:.459,z:-.70,angle:-.34,distance:.82,rise:.275,zoom:.30};
+  const vase = {x:1.618,y:1.03,z:-.855,angle:-1.32,distance:.48,rise:.075,zoom:.47};
+  const city = {x:0,y:1.29,z:-1.48,angle:phone ? .215 : 0,distance:.56,rise:.018,zoom:.45};
+  await page.evaluate(lookAt,{...cup,hour:13});
+  await page.waitForFunction(()=>qa.cabinet.parked);
+  await page.waitForFunction(assetsReady,phone);
+  const view=await shot('yunomi');
+  assert.ok(Math.abs(view.camera[0]-cup.x-cup.distance*Math.sin(cup.angle))<.01,
+    'The drawer collision hull pushed the yunomi outside the portrait crop');
+  await page.evaluate(lookAt,{...vase,hour:13});
+  await shot('celadon');
+  await page.evaluate(lookAt,{...city,hour:13});
+  await page.waitForFunction(officesReady);
+  const noon=await shot('towers');
+  await page.evaluate(lookAt,{...city,hour:20});
+  const evening=await shot('offices');
+  assert.ok(evening.sun<noon.sun,'Expected office lights after sunset');
+  if (phone) {
+    await page.evaluate(lookAt,{...city,angle:-.22,hour:20});
+    await shot('offices-east');
+  }
 }

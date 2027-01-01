@@ -10,8 +10,8 @@ Generates high-resolution 1024x1024 photorealistic PBR texture sets for close-up
    Deeply furrowed fibrous cinnamon-red/mahogany-brown Sequoia bark with stringy vertical ridges.
 3. `kyoto_moss_albedo.webp` + `kyoto_moss_normal.webp` + `kyoto_moss_roughness.webp`:
    Rich velvety Kyoto cushion moss (Leucobryum glaucum) tuft clusters & organic dark humus valleys.
-4. `grey_slate_albedo.webp` + `grey_slate_normal.webp` + `grey_slate_roughness.webp`:
-   Natural cleaved charcoal-grey slate with stratified laminar ridges and subtle mineral veining.
+
+The display stand and desk share the honed slate from bake_honed_slate.py.
 """
 
 import math
@@ -356,60 +356,11 @@ def build_kyoto_moss_textures():
     print("[Botanical] Saved 1K kyoto_moss PBR set.")
 
 
-def build_grey_slate_textures():
-    """V10 2048x2048 ULTRA-ROUGH jagged cleaved natural grey slate PBR set:
-    deep fractured shale steps, rough chipped mineral craters, jagged micro-cleavage scars,
-    high matte mineral roughness (0.84-0.98) and razor-deep rock normal relief!"""
-    S = 2048
-    strata = tileable_fbm(S, octaves=6, base_freq=4,  seed=707, aniso_x=0.45, aniso_y=1.0)
-    chips  = tileable_fbm(S, octaves=6, base_freq=14, seed=741, aniso_x=0.80, aniso_y=1.15)
-    grit   = tileable_fbm(S, octaves=6, base_freq=48, seed=808, aniso_x=1.0,  aniso_y=1.0)
-    cracks = tileable_fbm(S, octaves=5, base_freq=10, seed=909, aniso_x=1.2,  aniso_y=0.65)
-
-    # Sharp fractured terraced shale shelves (real split sedimentary rock steps, NOT smooth!)
-    step_shale = np.floor(strata * 7.0) / 7.0
-    sharp_edge = np.abs(strata * 7.0 - np.floor(strata * 7.0) - 0.5) * 2.0
-    crack_carve = np.exp(-np.power((cracks - 0.50) * 34.0, 2.0))
-    # Combine terraced fracture steps + chipped rock pockets + coarse mineral grit
-    height = np.clip(
-        step_shale * 0.42
-        + strata * 0.24
-        + np.power(chips, 1.35) * 0.22
-        + grit * 0.16
-        - crack_carve * 0.28,
-        0.0,
-        1.0,
-    )
-
-    # Rugged natural blue-charcoal cleft slate palette with dark fractured crevices & mineral rust/quartz flecks
-    c_crev  = np.array([0.075, 0.082, 0.094], dtype=np.float32)
-    c_mid   = np.array([0.215, 0.232, 0.258], dtype=np.float32)
-    c_edge  = np.array([0.360, 0.382, 0.410], dtype=np.float32)
-    c_vein  = np.array([0.500, 0.520, 0.545], dtype=np.float32)
-
-    albedo = c_crev * (1.0 - height[:, :, None]) + c_mid * height[:, :, None]
-    # Brighter chipped rock edges along sharp cleavage steps
-    albedo = albedo * (1.0 - (1.0 - sharp_edge[:, :, None]) * 0.22) + c_edge * ((1.0 - sharp_edge[:, :, None]) * 0.22)
-    # Darken fracture cracks & add coarse grit speckling
-    albedo *= (1.0 - crack_carve[:, :, None] * 0.55) * (0.84 + 0.30 * grit[:, :, None])
-    vein = np.exp(-np.power((tileable_fbm(S, octaves=4, base_freq=6, seed=919) - 0.52) * 38.0, 2.0)) * 0.16
-    albedo = np.clip(albedo + c_vein * vein[:, :, None], 0.0, 1.0)
-
-    # MUCH higher natural matte rock roughness (0.83 - 0.99, zero silky sheen!)
-    rough = np.clip(0.95 - (1.0 - sharp_edge) * 0.09 + grit * 0.08 + crack_carve * 0.05, 0.82, 0.995)
-
-    Image.fromarray((albedo * 255).astype(np.uint8)).save(V4_DIR / "grey_slate_albedo.webp", "WEBP", quality=92)
-    height_to_normal(height, strength=14.5).save(V4_DIR / "grey_slate_normal.webp", "WEBP", quality=92)
-    Image.fromarray((rough * 255).astype(np.uint8)).save(V4_DIR / "grey_slate_roughness.webp", "WEBP", quality=90)
-    print("[Botanical] Saved V10 2K ultra-rough fractured grey_slate PBR set.")
-
-
 def main():
     V4_DIR.mkdir(parents=True, exist_ok=True)
     build_redwood_frond_textures()
     build_redwood_bark_textures()
     build_kyoto_moss_textures()
-    build_grey_slate_textures()
     build_bonsai_museum_plaque_textures()
 
 

@@ -134,14 +134,16 @@ async function checkQueue() {
   assert.equal(renderer.getRenderTarget(), renderer.prior);
 }
 
-async function checkTextures() {
+async function checkTextures(mobile) {
   const original = THREE.ImageLoader.prototype.load;
   const waiting = [], uploads = [];
   const renderer = { capabilities: { getMaxAnisotropy: () => 8 }, initTexture: tex => uploads.push(tex) };
   globalThis.document = { createElement: () => ({ getContext: () => ({ fillRect() {}, drawImage() {} }) }) };
   THREE.ImageLoader.prototype.load = (url, onLoad) => waiting.push({ url, onLoad });
   try {
-    const textures = createTextureLibrary(renderer, true);
+    const textures = createTextureLibrary(renderer, mobile);
+    const standard = new Set();
+    let transfer = 0;
     textures.prioritize('botany');
     textures.warmBatch();
     assert.equal(waiting.length, 2);
@@ -151,7 +153,13 @@ async function checkTextures() {
       for (const { url, onLoad } of waiting.splice(0)) {
         const bytes = await readFile(new URL(url));
         const image = await sharp(bytes).metadata();
-        if (/(carpet|hemp|walnut|grey_slate)_/.test(url)) assert.equal(image.width * image.height, 2048 ** 2);
+        if (/(carpet|hemp|walnut|grey_slate)_/.test(url)) {
+          assert.equal(url.includes('/mobile/'), mobile);
+          assert.equal(image.width, mobile ? 1024 : 2048);
+          assert.equal(image.height, image.width);
+          standard.add(url);
+          transfer += bytes.length;
+        }
         onLoad(image);
       }
       const before = uploads.length;
@@ -160,8 +168,12 @@ async function checkTextures() {
     }
     const stats = textures.getMemoryStats();
     assert.equal(stats.uploaded, stats.total);
-    assert.equal(stats.standardBytes, materialBytes(true));
-    assert(uploads.every(tex => Math.max(tex.image.width, tex.image.height) <= 1024));
+    assert.equal(standard.size, 12);
+    assert(transfer <= (mobile ? 6 : 16) * 1024 ** 2);
+    assert.equal(stats.standardBytes, materialBytes(mobile));
+    if (mobile) assert(uploads.every(tex => Math.max(tex.image.width, tex.image.height) <= 1024));
+    assert.equal(textures.wood.map.userData.reflectiveFinish, true);
+    assert.equal(textures.slate.map.userData.gain, 3.2);
     assert.equal(textures.wood.map.colorSpace, THREE.SRGBColorSpace);
     assert.equal(textures.wood.normalMap.colorSpace, THREE.NoColorSpace);
     textures.onContextLost();
@@ -238,7 +250,8 @@ function checkTimers() {
 await checkAnchors();
 await checkPanDispatch();
 await checkQueue();
-await checkTextures();
+await checkTextures(true);
+await checkTextures(false);
 checkProfiles();
 checkBudget();
 checkTimers();

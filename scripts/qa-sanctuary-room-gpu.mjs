@@ -8,6 +8,7 @@
 // --shadows meters the covered and exposed clock plinth and revisits the shelf contacts.
 // --patterns checks rendered fabric after each handkerchief swatch selection.
 // --furnishings visits the teapot, hardcovers and brass in daylight and at night.
+// --assets checks the kiln maps, slate and tower interiors in the real scene.
 // --wet tests splash registration and wiping and saves the reference camera.
 // --study adds camera paths, a rainy night, and the oil light response.
 // --interactions checks direct inspection taps, drags and lens transitions.
@@ -20,7 +21,7 @@ import { launchBrowser, reportGPU } from './sanctuary-gpu-browser.mjs';
 import { captureRoom } from './sanctuary-metrics.mjs';
 import { installRoutes, parseQaFlags } from './qa_sanctuary.mjs';
 import { checkPatterns } from './sanctuary-patterns.mjs';
-import { checkFurnishings } from './sanctuary-furnishings.mjs';
+import { checkAssets, checkFurnishings } from './sanctuary-furnishings.mjs';
 import { checkWetFilm } from './sanctuary-wet-check.mjs';
 import { lightStudy } from './sanctuary-light-study.mjs';
 import { photographDials, inspectContacts } from './sanctuary-dials.mjs';
@@ -38,7 +39,7 @@ const shading=Number(process.argv.find(x=>x.startsWith('--shading='))?.split('='
 assert.ok(shading>=.5 && shading<=1);
 if (reference) assert.ok(wantsGPU && !phone && !args.has('--single') && !reconstruction && shading===1,
   'Reference stills require native desktop WebGPU');
-const modes = ['reference','baseline','fallback','instruments','shadows','interactions','patterns','wet','study','spout','hotei','single','furnishings'];
+const modes = ['reference','baseline','fallback','instruments','shadows','interactions','patterns','wet','study','spout','hotei','single','furnishings','assets'];
 const tag = [phone ? 'phone' : 'desktop', uhd && 'uhd', target, shading<1 && 's'+shading, ...modes.filter(id=>args.has('--'+id))];
 const out = 'target/room-native-' + [...tag,reconstruction,args.has('--sparse-gi') && 'sparse'].filter(Boolean).join('-');
 const [width, height] = phone ? (uhd ? [432,768] : [412,892]) : uhd ? [3840,2160] : [1440,900];
@@ -511,6 +512,7 @@ try {
   const shot=recorder(page,errors);
   if(reconstruction) await testReconstruction(page,shot);
   else if(args.has('--furnishings')) await checkFurnishings(page,shot);
+  else if(args.has('--assets')) await checkAssets(page,shot,phone);
   else if(args.has('--study')) await lightStudy(page,out);
   else if(args.has('--wet')) await checkWetFilm(page,out);
   else if(args.has('--patterns')) {
