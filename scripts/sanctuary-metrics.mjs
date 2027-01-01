@@ -3,11 +3,34 @@
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import sharp from 'sharp';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 const mean = values => values.reduce((a, b) => a + b, 0) / values.length;
+
+export async function captureRoom(page, out, name, reference = false) {
+  const format=reference ? {type:'png',path:out+'/'+name+'.png'} : {type:'jpeg',quality:94,path:out+'/'+name+'.jpg'};
+  const image = await page.screenshot({...format,timeout:90000});
+  const sample = await sharp(image).resize(120,80,{fit:'fill'}).greyscale().raw().toBuffer();
+  let light=0, lo=255, hi=0;
+  for (let y=16; y<64; ++y) {
+    for (let x=18; x<102; ++x) {
+      const value=sample[y*120+x];
+      lo=Math.min(lo,value);
+      hi=Math.max(hi,value);
+      light+=value;
+    }
+  }
+  assert.ok(hi-lo>=8, name+' has no visible scene contrast');
+  // The luminous frosted corridor takes up nearly half a portrait
+  // crop and gets brighter at night. Meter the carpet and cushion below
+  // the glazing instead of treating that light source as a receiver.
+  let floor=0;
+  for(let y=50;y<69;y++) for(let x=25;x<86;x++) floor+=sample[y*120+x];
+  return {mean:light/(84*48),lo,hi,floor:floor/(19*61)};
+}
 
 function lumaFrame(rgb, width, height) {
   assert.equal(rgb.length, width * height * 3);

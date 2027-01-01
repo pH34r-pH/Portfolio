@@ -136,7 +136,7 @@ vec3 opticalPath(vec2 vUv, vec2 centered, float r2, float z, float rawDepth, out
   ring *= ao;
   float scatter = scatterAmount();
   if (scatter > .0005) col = mix(col, scatterField(vUv), scatter);
-  return col + anamorphicStreak(vUv);
+  return col + anamorphicStreak(vUv,col);
 }
 
 void main() {
@@ -278,7 +278,8 @@ export function createCameraPostPass(sceneTex, depthTex, width, height) {
 
   // Broad scatter pyramid. Call once per exposure, before rendering postScene.
   function prepare(renderer) {
-    if (uniforms.uClean.value > 0.5 || uniforms.uScatter.value + uniforms.uRingGlare.value * 0.004 <= 0.0005) return;
+    if (uniforms.uClean.value > 0.5) return;
+    if (uniforms.uAnamorphic.value <= .01 && uniforms.uScatter.value + uniforms.uRingGlare.value * .004 <= .0005) return;
     scatter.render(renderer);
   }
 

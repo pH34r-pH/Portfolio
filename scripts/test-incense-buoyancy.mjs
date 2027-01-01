@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from '../site/assets/vendor/three@0.186.1/three.module.js';
 import { makeSmoke } from '../site/experimental/src/v2/incenseSmoke.js';
+import { ThermalColumn } from '../site/experimental/src/v2/thermalColumn.js';
 
 const ember = new THREE.Vector3(0.025, 0.17, -0.03);
 const angled = new THREE.Vector3(0.1, -0.8, -0.6).normalize();
@@ -202,8 +203,57 @@ function checkRelight() {
   assert(measure(geo, 0, survivors).coverage < 1.02 * cooled, 'Relighting restored old smoke');
 }
 
+// A small rotating puff on a uniform updraft. Check each orientation
+// separately because the grid stores the vertical axis last.
+function checkRoll(axis, spin) {
+  const column = new ThermalColumn(49);
+  const plume = { positions: [], velocity: [], weight: [], heat: [], live: 49 };
+  const a = (axis + 1) % 3, b = (axis + 2) % 3;
+  for (let i = -3; i <= 3; i++) {
+    for (let k = -3; k <= 3; k++) {
+      // Place the samples directly on grid nodes. No trilinear filtering
+      // should affect the change in tangential speed at the inner rim.
+      const p = [ember.x + 0.008, ember.y + 0.32, ember.z + 0.008];
+      p[a] += 0.016 * i;
+      p[b] += 0.016 * k;
+      const speed = spin * Math.exp(-0.16 * (i * i + k * k));
+      const v = [0, 0.06, 0];
+      v[a] -= k * speed;
+      v[b] += i * speed;
+      plume.positions.push(...p);
+      plume.velocity.push(...v);
+      plume.heat.push(0.7);
+      plume.weight.push(1);
+    }
+  }
+  const before = plume.velocity.slice();
+  column.deposit(plume, ember);
+  for (let i = 0; i < plume.live; i++) column.mix(plume, i, ember, 0.1);
+  const rim = 3 * (4 * 7 + 3);
+  const gain = (plume.velocity[rim + b] - before[rim + b]) * Math.sign(spin);
+  assert(gain > 0.001 && gain < 0.0065, 'Lost rotation or injected excessive energy');
+  assert(Math.abs(plume.velocity[rim + a] - before[rim + a]) < 1e-6, 'Added radial drift');
+
+  // A fresh, uniformly translating puff must not retain a previous curl
+  // or roll at its free edges, even with asymmetric mass and empty nodes.
+  plume.live = 11;
+  for (let i = 0; i < plume.live; i++) {
+    plume.weight[i] = 0.1 + i;
+    plume.velocity.fill(0.08, i * 3, i * 3 + 3);
+  }
+  column.deposit(plume, ember);
+  for (let i = 0; i < plume.live; i++) {
+    column.mix(plume, i, ember, 1);
+    for (let k = 0; k < 3; k++) assert(Math.abs(plume.velocity[3 * i + k] - 0.08) < 1e-6);
+  }
+}
+
 const originalRandom = Math.random;
 try {
+  for (let axis = 0; axis < 3; axis++) {
+    checkRoll(axis, 0.012);
+    checkRoll(axis, -0.18);
+  }
   checkRelight();
   for (const detail of [0, 1]) checkColumn(detail);
   for (const fps of [20, 120]) {

@@ -1,7 +1,29 @@
-// Local phyllid coordinates are shared with the instanced WebGL batches.
-// Keep the same bend for the colour and depth draws. The parent supplies
-// the common Skin, noise and surface-gradient bump functions.
-export const foliageWGSL = /* wgsl */ `
+// The room, inspection and shadow passes share the same seeded skeleton.
+// Match canopyLight.js and the visibility bake at each socket and tip,
+// including the lower triangle-count folded outlines.
+export const foliageFrameWGSL = /* wgsl */ `
+struct Shoot { point:vec3f, normal:vec3f }
+fn sprigFrame(origin:vec3f,n:vec3f,bladeT:f32,seed:f32) -> Shoot {
+  let curl=sin(seed*131.7+origin.z*5.3+origin.x*2.1);
+  let p=origin+vec3f(.01,.027,-.009)*curl*max(0.,bladeT);
+  let z=clamp(p.z,0.,1.2);
+  let arc=vec2f(sin(seed*62.8318),cos(seed*43.173));
+  let bend=arc*vec2f(.14,.12);
+  let offset=sin(seed*91.412+p.z*7.5+p.x*9.);
+  let xy=p.xy+z*z*bend+vec2f(.011*z*offset,-.06*arc.x*abs(p.x));
+  let twist=z*arc.y*.34;
+  let turn=mat2x2f(cos(twist),sin(twist),-sin(twist),cos(twist));
+  return Shoot(vec3f(turn*xy,p.z),vec3f(turn*n.xy,n.z-dot(n.xy,2.*z*bend)));
+}
+
+fn sprigPigment(c:vec3f,hue:f32)->vec3f {
+  var leaf=mix(vec3f(.009,.032,.012),vec3f(.123,.243,.034),smoothstep(.14,1.,c.r));
+  leaf*=mix(vec3f(.70,.79,1.),vec3f(1.22,1.12,.8),hue);
+  leaf=mix(leaf,vec3f(.147,.213,.134),.39*(1.-smoothstep(.55,.83,c.g)));
+  if(c.r>1.05){leaf=vec3f(.142,.056,.015);}
+  return mix(leaf,vec3f(.096,.055,.024),c.b)*mix(.76,1.02,c.g);
+}
+
 fn tuftFrame(c:vec3f,hue:f32) -> vec4f {
   let detailed=step(.001,c.b);
   let seed=fract(vec2f(17.13,5.73)*hue+vec2f(5.01,19.42)*c.g);
@@ -11,16 +33,13 @@ fn tuftFrame(c:vec3f,hue:f32) -> vec4f {
   return vec4f(normalize(vec2f(1.,turn)),spread,lift);
 }
 
-fn tuftPoint(p:vec3f,color:vec3f,hue:f32) -> vec3f {
+fn mossFrame(p:vec3f,n:vec3f,color:vec3f,hue:f32) -> Shoot {
   let f=tuftFrame(color,hue);
-  let rotated=mat2x2f(f.xy,vec2f(-f.y,f.x))*p.xz*f.z;
-  return vec3f(rotated.x+.12*p.y*p.y*(hue-.5),p.y*f.w,rotated.y);
-}
-
-fn tuftNormal(n:vec3f,color:vec3f,hue:f32) -> vec3f {
-  let f=tuftFrame(color,hue);
-  let side=mat2x2f(f.xy,vec2f(-f.y,f.x))*n.xz/f.z;
-  return vec3f(side.x,n.y/f.w,side.y);
+  let turn=mat2x2f(f.xy,vec2f(-f.y,f.x));
+  let rotated=turn*p.xz*f.z;
+  let side=turn*n.xz/f.z;
+  let point=vec3f(rotated.x+.12*p.y*p.y*(hue-.5),p.y*f.w,rotated.y);
+  return Shoot(point,vec3f(side.x,n.y/f.w,side.y));
 }
 
 fn tuftPigment(c:vec3f,hue:f32,ao:f32) -> vec3f {
@@ -33,7 +52,10 @@ fn tuftPigment(c:vec3f,hue:f32,ao:f32) -> vec3f {
   let worn=mix(fresh,vec3f(.211,.104,.022),straw);
   return worn*mix(.68,1.13,c.g)*clamp(ao,.16,1.)*mix(.35,1.,c.r);
 }
+`;
 
+// The inspection shader supplies the Skin, noise and bump functions.
+export const foliageWGSL = foliageFrameWGSL + /* wgsl */ `
 // Width in the phyllid mesh pinches to zero at the socket and apex.
 // Resolve the central costa first, followed by elongated cell fields.
 fn phyllidSkin(p:vec3f,n:vec3f,uv:vec2f,base:vec3f,tip:vec2f) -> Skin {

@@ -3,7 +3,7 @@ export const CRADLE_OFFSET = .37;
 // The two pieces of the 101B are milled from different boards. Sample
 // the cut in millimetres in the instrument frame, with the fibres running
 // along X. The same field crosses the cut ends, bevels and routed lip.
-const field = /* glsl */ `
+export const timberNoiseGLSL = /* glsl */ `
 float timberSeed(vec2 cell) {
   vec3 a=fract(cell.xyx*vec3(.1031,.1030,.0973));
   vec3 b=a+dot(a,a.yzx+33.33);
@@ -21,6 +21,8 @@ float timberDetail(vec2 p) {
   float fade=1.-smoothstep(.40,1.42,length(fwidth(p)));
   return (timberNoise(p)-.5)*fade;
 }
+`;
+const field = timberNoiseGLSL + /* glsl */ `
 vec4 timberSection(vec3 localPoint,vec2 board) {
   vec3 p=localPoint*1000.;
   float s=board.y*23.;
@@ -77,8 +79,27 @@ float barrelAccess(vec3 p,vec3 ray,float radius,float back,float front) {
   float feather=1.45+.13*travel;
   return smoothstep(-feather,feather,distanceToCase);
 }
+// The scan's lowest 18 mm span roughly 168 x 118 mm. Project the
+// reflection through that foot and the seated torso in stand coordinates.
+// The broader lobe loses definition with distance from the lacquer.
+float carvingMiss(vec3 p,vec3 ray,vec3 size,float feather) {
+  vec3 start=p/size;
+  vec3 axis=normalize(ray/size);
+  float miss=length(start-axis*max(0.,dot(start,axis)));
+  return smoothstep(1.-feather,1.+feather,miss);
+}
+vec2 slabAccess(vec3 p,vec3 ray) {
+  vec3 base=p-vec3(2.,15.,1.);
+  float gap=max(0.,length(base.xz/vec2(83.,58.))-1.)*68.;
+  float top=smoothstep(3.6,6.,p.y);
+  float light=1.-top*(.48*exp2(-gap/3.)+.38*exp2(-gap/21.));
+  float foot=carvingMiss(base,ray,vec3(84.,10.,59.),.12);
+  float robe=carvingMiss(p-vec3(3.,79.,1.),ray,vec3(65.,81.,46.),.29);
+  return vec2(light,mix(1.,.04+.96*min(foot,robe),top));
+}
 vec2 cradleAccess(vec3 localPoint,vec2 board,vec3 ray) {
   vec3 p=localPoint*1000.;
+  if(board.x< -1.5){return slabAccess(p,ray);}
   if(board.x<0.){return vec2(1.);}
   float drum=barrelAccess(p,ray,59.,-36.5,21.);
   float rim=barrelAccess(p,ray,66.6,22.4,32.);
@@ -125,6 +146,9 @@ export const mahoganyWGSL = field
   .replace('vec3 mahoganyColor(vec4 grain)', 'fn mahoganyColor(grain:vec4f)->vec3f')
   .replace('float barrelAccess(vec3 p,vec3 ray,float radius,float back,float front)',
     'fn barrelAccess(p:vec3f,ray:vec3f,radius:f32,back:f32,front:f32)->f32')
+  .replace('float carvingMiss(vec3 p,vec3 ray,vec3 size,float feather)',
+    'fn carvingMiss(p:vec3f,ray:vec3f,size:vec3f,feather:f32)->f32')
+  .replace('vec2 slabAccess(vec3 p,vec3 ray)', 'fn slabAccess(p:vec3f,ray:vec3f)->vec2f')
   .replace('vec2 cradleAccess(vec3 localPoint,vec2 board,vec3 ray)',
     'fn cradleAccess(localPoint:vec3f,board:vec2f,ray:vec3f)->vec2f')
   .replace('vec3 timberNormal(vec3 n,vec3 p,float h)', 'fn timberNormal(n:vec3f,p:vec3f,h:f32)->vec3f')

@@ -238,6 +238,79 @@ function checkLens(data) {
   }
 }
 
+// Move a one-pixel emitter through every phase of the quarter-size field.
+// Sample the real HDR filter and sensor wing before grading or grain.
+async function pointSource() {
+  const {nativeScatter,scatterWGSL}=await import('/experimental/src/v2/nativeScatter.js');
+  const adapter=await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
+  const device=await adapter.requestDevice();
+  const module=device.createShaderModule({code:`
+    @group(0) @binding(0) var spread:texture_2d<f32>;
+    @group(0) @binding(1) var linearSample:sampler;
+    @group(0) @binding(2) var<storage,read_write> samples:array<vec2f>;
+    struct Lens {focus:vec4f,display:vec4f}
+    const f=Lens(vec4f(1.),vec4f(.34));
+    const luma=vec3f(.2126,.7152,.0722);
+    ${scatterWGSL}
+    @compute @workgroup_size(16)
+    fn profile(@builtin(global_invocation_id) id:vec3u) {
+      let uv=vec2f((f32(id.x)+.5)/64.,.5);
+      let broad=textureSampleLevel(spread,linearSample,uv,0.).r;
+      samples[id.x]=vec2f(broad,scattered(uv,vec3f(0.)).r);
+    }`});
+  const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'profile'}});
+  const sampler=device.createSampler({magFilter:'linear',minFilter:'linear'});
+  const filter=await nativeScatter(device);
+  const size=64*8;
+  const results=device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+  const staging=device.createBuffer({size,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  const input=device.createTexture({size:[64,4],format:'rgba16float',
+    usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
+  async function read(at) {
+    const pixels=new Uint16Array(64*4*4).fill(0x4200);
+    // 11 on a background of 3 keeps the anamorphic wing fully active.
+    for (let x=0;x<64;x++) if(at<0 || x===at){
+      for(let y=0;y<4;y++)pixels.fill(0x4980,256*y+4*x,256*y+4*x+3);
+    }
+    device.queue.writeTexture({texture:input},pixels,{bytesPerRow:512},[64,4]);
+    const encoder=device.createCommandEncoder();
+    const field=filter.reduce(encoder,input);
+    const entries=[field.createView(),sampler,{buffer:results}].map((resource,binding)=>({binding,resource}));
+    const pass=encoder.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries}));
+    pass.dispatchWorkgroups(4);
+    pass.end();
+    encoder.copyBufferToBuffer(results,0,staging,0,size);
+    device.queue.submit([encoder.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const row=Array.from(new Float32Array(staging.getMappedRange()));
+    staging.unmap();
+    return row;
+  }
+  const rows=[await read(-1)];
+  for(let x=28;x<36;x++)rows.push(await read(x));
+  filter.release();
+  device.destroy();
+  return rows;
+}
+
+function checkSource([wall,...rows]) {
+  assert(wall.every(v=>Math.abs(v-11)<.01),'A uniform bright wall must not glow brighter');
+  for(const [index,row] of rows.entries()) {
+    assert(row.some((v,i)=>i%2 && Math.abs(v-row[i-1])>.002),'Anamorphic wing must spread the filament');
+    for(const channel of [0,1]) {
+      const y=row.filter((_,i)=>i%2===channel).map(v=>v-3);
+      const sum=y.reduce((a,b)=>a+b,0);
+      const centroid=y.reduce((a,b,i)=>a+b*i,0)/sum;
+      assert(Math.abs(sum-8)<.08,'Integrated light '+sum);
+      assert(Math.abs(centroid-index-28)<.08,'Optical centre '+centroid);
+      const peak=y.indexOf(Math.max(...y));
+      assert(y.every((v,i)=>!i || (i<=peak ? v>=y[i-1]-.001 : v<=y[i-1]+.001)), 'Secondary image '+y);
+    }
+  }
+}
+
 async function gpu() {
   const {launchBrowser}=await import('./sanctuary-gpu-browser.mjs');
   const {installRoutes,parseQaFlags}=await import('./qa_sanctuary.mjs');
@@ -248,6 +321,7 @@ async function gpu() {
     const body='<script type="importmap">{"imports":{"three":"/assets/vendor/three@0.186.1/three.module.js"}}</script>';
     await page.route('https://test.invalid/index.html',route=>route.fulfill({contentType:'text/html',body}));
     await page.goto('https://test.invalid/index.html');
+    checkSource(await page.evaluate(pointSource));
     checkLens(await page.evaluate(lensProfiles));
     for (const samples of [1,4]) {
       await page.evaluate(setupTarget,samples);

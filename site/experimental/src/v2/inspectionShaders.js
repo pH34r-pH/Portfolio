@@ -144,40 +144,33 @@ struct Leaf {
   @builtin(position) clip:vec4f, @location(0) world:vec3f, @location(1) normal:vec3f,
   @location(2) pigment:vec4f, @location(3) uv:vec2f, @location(4) traits:vec2f,
 }
-fn position(a:Vertex)->vec3f {
-  var p=a.p;
-  if(kind==1u) { p=tuftPoint(p,a.color,a.traits.x); }
-  if(kind==2u) {
-    let arc=vec2f(sin(a.traits.z*62.8318),cos(a.traits.z*43.173));
-    let offset=sin(a.traits.z*91.412+p.z*7.5+p.x*9.);
-    let t=clamp(p.z,0.,1.2);
-    let angle=t*arc.y*.34;
-    let xy=p.xy+arc*vec2f(.14,.12)*t*t+vec2f(.011*t*offset,-.06*arc.x*abs(p.x));
-    p=vec3f(mat2x2f(cos(angle),sin(angle),-sin(angle),cos(angle))*xy,p.z);
-  }
-  return (mat4x4f(a.x,a.y,a.z,a.center)*vec4f(p,1.)).xyz;
+fn plantFrame(a:Vertex)->Shoot {
+  if(kind==1u) { return mossFrame(a.p,a.n,a.color,a.traits.x); }
+  if(kind==2u) { return sprigFrame(a.p,a.n,a.uv.y,a.traits.z); }
+  return Shoot(a.p,a.n);
 }
-@vertex fn solar(a:Vertex)->@builtin(position) vec4f {return frame.sunMap*vec4f(position(a),1.);}
-@vertex fn oil(a:Vertex)->@builtin(position) vec4f {return frame.lampMap*vec4f(position(a),1.);}
+fn position(a:Vertex,s:Shoot)->vec3f {
+  return (mat4x4f(a.x,a.y,a.z,a.center)*vec4f(s.point,1.)).xyz;
+}
+@vertex fn solar(a:Vertex)->@builtin(position) vec4f {return frame.sunMap*vec4f(position(a,plantFrame(a)),1.);}
+@vertex fn oil(a:Vertex)->@builtin(position) vec4f {return frame.lampMap*vec4f(position(a,plantFrame(a)),1.);}
 @vertex fn plant(a:Vertex)->Leaf {
-  var p=position(a);
+  let shoot=plantFrame(a);
+  var p=position(a,shoot);
   var col=a.color;
-  var n=a.n;
   var ao=a.ambient;
   let hue=a.traits.x;
   if(kind==1u) {
     col=tuftPigment(col,hue,a.traits.y);
-    n=tuftNormal(n,a.color,hue);
   } else if(kind==2u) {
-    col=mix(vec3f(.014,.034,.012),vec3f(.12,.24,.034),a.color.r);
-    col=mix(col,vec3f(.094,.052,.025),a.color.b);
+    col=sprigPigment(col,hue);
     ao=a.traits.y;
     let phase=dot(p,vec3f(8.,12.,-7.))+.9*a.traits.z;
     p.x+=frame.air.y*a.p.z*a.p.z*(.46+.5*sin(3.1*frame.air.x+phase));
   }
   let b=mat3x3f(a.x.xyz,a.y.xyz,a.z.xyz);
   let scale2=vec3f(dot(b[0],b[0]),dot(b[1],b[1]),dot(b[2],b[2]));
-  let norm=normalize(b*(n/max(scale2,vec3f(1e-12))));
+  let norm=normalize(b*(shoot.normal/max(scale2,vec3f(1e-12))));
   return Leaf(frame.clip*vec4f(p,1.),p,norm,vec4f(col,ao),a.uv,vec2f(a.color.r,fract(19.4*hue+7.1*a.color.g)));
 }
 `;

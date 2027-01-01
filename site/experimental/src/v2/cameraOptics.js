@@ -151,14 +151,16 @@ float scatterAmount() {
   return clamp(uScatter + uRingGlare * ${OPTICS.ringScatter}, 0., ${OPTICS.scatterMax});
 }
 
-// Horizontal anamorphic streak on strong highlights (Professional only).
-vec3 anamorphicStreak(vec2 uv) {
+// Binomial horizontal wing on the prefiltered HDR field. Linear filtering
+// pairs the 4:1 shoulders. Transfer a fraction of the core into this lobe
+// so even a bright white wall keeps its luminance.
+vec3 anamorphicStreak(vec2 uv,vec3 core) {
   if (uAnamorphic <= .01) return vec3(0.);
-  vec2 d = vec2(7.5 / uRaster.x, 0.);
-  vec3 sL = texture(uSceneTex, clamp(uv - d, .001, .999)).rgb;
-  vec3 sR = texture(uSceneTex, clamp(uv + d, .001, .999)).rgb;
-  vec3 streak = sL * smoothstep(1.1, 2.2, dot(sL, LUMA)) + sR * smoothstep(1.1, 2.2, dot(sR, LUMA));
-  return streak * vec3(.76, .88, 1.10) * uAnamorphic * .045;
+  vec2 d = vec2(1.2 / float(textureSize(uScatter2,0).x), 0.);
+  vec3 side = texture(uScatter2,uv-d).rgb + texture(uScatter2,uv+d).rgb;
+  vec3 wing = .375*texture(uScatter2,uv).rgb + .3125*side;
+  float gain = smoothstep(1.1,2.2,dot(max(wing,core),LUMA));
+  return (wing-core)*vec3(.76,.88,1.1)*(.09*uAnamorphic*gain);
 }
 
 // Display-referred sharpening from the tone-mapped centre and its surrounding
