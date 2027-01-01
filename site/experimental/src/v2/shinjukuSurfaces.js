@@ -73,16 +73,38 @@ float glazing(vec2 px, float luma, bool mitsui) {
   return face*(1.-smoothstep(1330.,1380.,px.y))*(1.-smoothstep(.38,.78,luma/concrete));
 }
 
-// A suite has four panes. Fade each ceiling strip into its area average
-// (.16 of a floor by .76 of a pane), then average roller shades across
-// the suite. The independent circuit and lamp colour survive both fades.
-float suitePower(vec2 suite, vec2 footprint) {
+// One suite spans five ribbons at Mitsui or two punched openings at Sumitomo.
+// Select an oblique view per suite, dithering between adjacent elevations
+// in building coordinates so that the ceiling never switches as we walk.
+vec3 officeTransfer(vec2 grid, bool mitsui, float side, float blinds, vec2 span) {
+  if (max(span.x,span.y)>=1.) return vec3(0.);
+  vec2 suite = floor(grid);
+  float choice = fract(blinds*15.86+dot(suite,vec2(.382,.717)));
+  float jitter = fract(blinds*71.13);
+  float band = mitsui ? step(.5,side)*5.+clamp(floor(suite.y/11.+2.+jitter),0.,4.)
+                      : 10.+clamp(floor(suite.y/9.+2.5+jitter),0.,5.);
+  vec2 tile = vec2(floor(choice*8.),band);
+  vec2 local = clamp((fract(grid)-vec2(0.,.19))/vec2(1.,.65),0.,1.);
+  // Four replicated texels isolate each tile through mip 3. Derive LOD
+  // before fract(), including optical broadening in rain and fog.
+  vec2 uv = (tile*vec2(64.,32.)+4.+local*vec2(56.,24.))/512.;
+  float lod = clamp(log2(max(1.,max(span.x*56.,span.y*37.))),0.,3.);
+  return textureLod(uHeights,uv,lod).gba;
+}
+
+// The off-plate district and the loading fallback retain analytic lamps.
+// Both representations converge to the same floor-averaged energy.
+float suitePower(vec2 suite, vec2 footprint, vec3 room) {
   float level = airNoise(vec2(35.,floor(suite.y)));
   float spread = .19+.46*level;
   float bulb = .36+2.4*level;
   float stripArea = .16*.76;
   // Integrated shade transmittance across a uniformly varied blind.
   float mean = spread*(.14+.86*.505)+bulb*stripArea*(.505-.55*(9./70.)+.28*(.26+.15*level-.5));
+  if (room.r>0.) {
+    float flux = spread*1.41*room.g+bulb*1.18*room.b;
+    return mix(flux,mean,smoothstep(.12,.62,max(footprint.x,footprint.y)));
+  }
   vec2 paneSpan = footprint*vec2(4.,1.);
   float panes = 1.-smoothstep(.35,1.,max(paneSpan.x,paneSpan.y));
   if (panes<=0.) return mean;
@@ -97,7 +119,7 @@ float suitePower(vec2 suite, vec2 footprint) {
   return mix(mean,power,panes);
 }
 
-vec3 officeLight(vec2 suite, float aperture, vec2 footprint) {
+vec3 officeLight(vec2 suite, float aperture, vec2 footprint, vec3 room) {
   if (aperture<=0.) return vec3(0.);
   // Desks share a circuit. Keep an independently varied colour temperature
   // on each floor, with fewer occupied suites after midnight.
@@ -113,11 +135,11 @@ vec3 officeLight(vec2 suite, float aperture, vec2 footprint) {
   float change = mix(cycles.x,cycles.y,smoothstep(.994,1.,fract(clock)));
   float on = smoothstep(.34,.51,seed-.36*late+.19*(change-.5));
   vec3 lamp = mix(vec3(1.,.54,.24),vec3(.61,.85,1.),smoothstep(.13,.87,kelvin));
-  float power = on>0. ? suitePower(suite,footprint) : 0.;
+  float power = on>0. ? suitePower(suite,footprint,room) : 0.;
   return lamp * aperture * (.009+on*power*(.42+.60*seed));
 }
 
-vec3 facade(vec2 p, vec2 base, vec3 day, vec3 night, float field, float plateWidth) {
+vec3 facade(vec2 p, vec2 base, vec3 day, vec3 night, float field, float pixelWidth) {
   vec2 px = p * vec2(2048.,1536.);
   bool mitsui = vSurface.x==3.;
   bool stone = vSurface.x==4.;
@@ -145,20 +167,22 @@ vec3 facade(vec2 p, vec2 base, vec3 day, vec3 night, float field, float plateWid
     glass = glazing(px,luma,mitsui);
     vec2 grid = windowGrid(px,mitsui);
     float blinds = textureLod(uClouds,(floor(grid)+.5)/128.,0.).r;
+    vec2 span = pixelWidth/(mitsui ? vec2(23.,21.) : vec2(36.,27.));
+    vec3 room = glass>0. ? officeTransfer(grid,mitsui,side,blinds,span) : vec3(0.);
     // Offset the sky seen through the glass relative to the tower itself.
     // Thicker low cloud reduces the blue cast and contrast of the reflection.
     vec2 reflection = vec2(p.x+.75*(base.x-p.x)+.16*side, p.y+.65*(base.y-p.y));
     float cloud = textureLod(uClouds,reflection*vec2(.32,.15),0.).r;
     float reflected = openSky*(.46+.49*cloud)*(1.-.73*overcast)*(1.-.48*side);
+    float detail = room.r>0. ? 1.-smoothstep(.12,.62,max(span.x,span.y)) : 0.;
+    float shade = 1.+.58*(room.r-.45)*detail*(1.-reflected);
     vec3 wall = stone ? vec3(1.12,1.05,.94) : vec3(1.);
     day *= mix(wall,mix(vec3(.98,.98,.94),vec3(.42,.77,1.12),reflected)
-             * (.72+.43*blinds),glass);
+             * (.72+.43*blinds)*shade,glass);
     if (uDay < 1. || uTwilight > .001) {
       float aperture = mitsui ? .19+1.62*luma : .89-1.22*luma;
       vec3 ambient = day*vec3(.024,.032,.052) + vec3(.006,.009,.016)*(.19+.81*reflected);
-      vec2 span = fwidth(grid);
-      vec2 spread = plateWidth/(mitsui ? vec2(23.,21.) : vec2(36.,27.));
-      lamps = ambient + officeLight(grid,glass*max(.08,aperture),sqrt(span*span+spread*spread));
+      lamps = ambient + officeLight(grid,glass*max(.08,aperture),span,room);
     }
   }
   // Daylight reaches the tops of the towers, while the street stays in

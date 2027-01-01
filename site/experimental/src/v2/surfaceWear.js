@@ -105,6 +105,7 @@ export function makeSlabWear() {
     transfer(stamp, random, x, z, angle);
   sleevePolish(stamp, random);
   const texture = new THREE.DataTexture(data, w, h, THREE.RedFormat);
+  texture.userData.mipmappedFinish = true;
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;

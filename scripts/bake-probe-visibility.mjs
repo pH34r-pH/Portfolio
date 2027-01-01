@@ -1,11 +1,10 @@
 // node scripts/bake-probe-visibility.mjs [--scene=path-to-cached-export]
 // Trace paths against the same furnished mesh as the radiance bake.
 // No baked shadow from a live toy, no assumption about sun direction.
-import { readFileSync,writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { deserialize } from 'node:v8';
-import { Worker,isMainThread,workerData,parentPort } from 'node:worker_threads';
-import { availableParallelism } from 'node:os';
+import { isMainThread } from 'node:worker_threads';
+import { distribute, serve } from './room-workers.mjs';
 import { createCaster } from './room-tracer.mjs';
 import { BOUNCE_GRID,BOUNCE_MIN,BOUNCE_SIZE } from '../site/experimental/src/v2/bounceVolume.js';
 import { receivers,gridSize,maskBytes,tiers,surfaceBytes,visibilityBytes,visibilityURL } from '../site/experimental/src/v2/probeLayout.js';
@@ -29,15 +28,17 @@ export function paths(cast,index,scale) {
   return mask;
 }
 
-const samples=96;
-const directions=Array.from({length:samples},(_,i)=>{
-  const t=(i+.5)/samples,angle=i*2.399963229728653;
-  return [Math.sqrt(t)*Math.cos(angle),Math.sqrt(1-t),Math.sqrt(t)*Math.sin(angle)];
-});
+function hemisphere(count) {
+  return Array.from({length:count},(_,i)=>{
+    const t=(i+.5)/count,angle=i*2.399963229728653;
+    return [Math.sqrt(t)*Math.cos(angle),Math.sqrt(1-t),Math.sqrt(t)*Math.sin(angle)];
+  });
+}
+const standard=hemisphere(96);
 
 // Cosine-weighted visibility and colour returned by the nearest hit.
 // The support fades to zero before the room-scale probes take over.
-export function gather(point,scene,cast,seed) {
+export function gather(point,scene,cast,seed,directions=standard) {
   const turn=((Math.imul(seed,0x9e3779b1)>>>0)/4294967296)*Math.PI*2;
   const c=Math.cos(turn),s=Math.sin(turn);
   const p=[point[0],point[1]+.00042,point[2]];
@@ -52,16 +53,16 @@ export function gather(point,scene,cast,seed) {
     green+=weight*scene.albedo[i+1];
     blue+=weight*scene.albedo[i+2];
   }
-  return [red,green,blue,blocked].map(v=>Math.round(clamp(v/samples,1)*255));
+  return [red,green,blue,blocked].map(v=>Math.round(clamp(v/directions.length,1)*255));
 }
 
-function surface(job,cast,scene,bytes) {
+function surface(job,cast,scene,bytes,directions) {
   const {origin,cols,rows,pitch,start}=receivers[job.plane];
   const y=origin[1]+.4*job.layer;
   for(let i=job.begin;i<job.end;i++) {
     const point=[origin[0]+(i%cols+.5)*pitch,y,origin[2]+(Math.floor(i/cols)+.5)*pitch];
     const index=start+job.layer*cols*rows+i;
-    bytes.set(gather(point,scene,cast,index),index*4);
+    bytes.set(gather(point,scene,cast,index,directions),index*4);
   }
 }
 
@@ -81,38 +82,23 @@ function jobs() {
   return list;
 }
 
-function worker() {
-  const {scene,bytes}=workerData;
-  const cast=createCaster(scene.tree);
-  parentPort.on('message',job=>{
+serve(import.meta.url,({scene,bytes,samples})=>{
+  const cast=createCaster(scene.tree), directions=hemisphere(samples);
+  return job=>{
     if(job.scale) {
       for(let i=job.begin;i<job.end;i++) bytes[job.start+i]=paths(cast,i,job.scale);
-    }else surface(job,cast,scene,bytes);
-    parentPort.postMessage(1);
-  });
-}
+    } else surface(job,cast,scene,bytes,directions);
+  };
+});
 
-async function bake() {
-  const {sceneOf,exportRoom}=await import('./bake-room-bounce.mjs');
-  const cache=process.argv.find(x=>x.startsWith('--scene='));
-  const scene=sceneOf(cache?deserialize(readFileSync(cache.slice(8))):await exportRoom());
+export async function bakeVisibility(scene,samples=96) {
   const bytes=new Uint8Array(new SharedArrayBuffer(visibilityBytes));
-  const tasks=jobs();
-  let next=0;
-  const workers=Math.max(1,Math.min(6,Math.floor(availableParallelism()/2)));
-  await Promise.all(Array.from({length:workers},()=>new Promise((resolve,reject)=>{
-    const w=new Worker(new URL(import.meta.url),{workerData:{scene,bytes}});
-    function dispatch() {
-      if(next>=tasks.length) return w.terminate().then(resolve,reject);
-      if(next%50===0) console.log(next,'of',tasks.length);
-      w.postMessage(tasks[next++]);
-    }
-    w.on('error',reject).on('message',dispatch);
-    dispatch();
-  })));
+  await distribute(import.meta.url,{scene,bytes,samples},jobs());
   new DataView(bytes.buffer).setUint32(0,1,true);
-  writeFileSync(visibilityURL,bytes);
-  console.log('Wrote',bytes.length,'bytes');
+  console.log('Sampled surface visibility at',samples,'directions per texel');
+  return bytes;
 }
-if(!isMainThread) worker();
-else if(process.argv[1]===fileURLToPath(import.meta.url)) await bake();
+if(isMainThread && process.argv[1]===fileURLToPath(import.meta.url)) {
+  const {roomInput,sceneOf}=await import('./bake-room-bounce.mjs');
+  writeFileSync(visibilityURL,await bakeVisibility(sceneOf(await roomInput())));
+}

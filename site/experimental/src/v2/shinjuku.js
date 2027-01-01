@@ -4,7 +4,8 @@ import { AIR_RANGE } from './shinjukuVolume.js';
 import { districtGeometry } from './shinjukuGeometry.js';
 import { atmosphere, cityAir, extinction, cloudPixels, DRY_AIR } from './shinjukuAir.js';
 import { surfaces } from './shinjukuSurfaces.js';
-import { ground, roofHeights } from './shinjukuGround.js';
+import { ground } from './shinjukuGround.js';
+import { districtAtlas } from './shinjukuOffices.js';
 import { distanceEffects } from './shinjukuDistance.js';
 import { canopyMap } from './shinjukuPlaza.js';
 import { details } from './shinjukuDetails.js';
@@ -111,7 +112,8 @@ vec3 district(vec3 ray, float rangeM, float tau) {
     // The two landmark facades generate their lights from the window grid.
     if (vSurface.x!=3. && vSurface.x!=4. && (uDay<1. || uTwilight>.001))
       night = textureGrad(uPlateNight,tex,gx,gy).rgb;
-    vec3 photo = facade(uv,base/SIZE,day,night,sun,plateWidth);
+    float span = sqrt(max(dot(dx,dx),dot(dy,dy))+plateWidth*plateWidth);
+    vec3 photo = facade(uv,base/SIZE,day,night,sun,span);
     if (vSurface.z>.5) photo *= .82+.45*sun;
     if (vSurface.x==4. && px.y<0.) {
       float cap = -27.-min(px.x-1290.,198.)*.39+max(0.,px.x-1488.)*.24;
@@ -168,7 +170,7 @@ export function createSkyline(group, detail = false) {
     uPlateDay: plate(detail ? 'shinjuku_detail' : 'shinjuku_day'),
     uPlateNight: plate('shinjuku_night'),
     uGround: plate('shinjuku_ground'),
-    uHeights: { value: roofHeights() },
+    uHeights: { value: districtAtlas(BASE + 'shinjuku-offices.bin') },
     uCanopy: { value: canopyMap() },
     uExtinction: { value: DRY_AIR },
     uSunDir: { value: new THREE.Vector3(0,.55,-.83) },

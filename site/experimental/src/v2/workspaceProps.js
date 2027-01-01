@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { createBeveledBox } from './geoUtils.js';
+import { vessels, thrownVessel } from './pottery.js';
+import { firedGlaze } from './ceramicGlaze.js';
 import { DESK_Y as y } from './deskBuilder.js';
 import { coating } from './hardwareFinish.js';
 import { dielectric } from './surfaceOptics.js';
@@ -210,75 +212,12 @@ function addPencil(group, brassMat, { barrel, graphite, cedar }, deskItems) {
   obj(pencil, new THREE.LatheGeometry(collar, 18), brassMat, 0, 0, 0).rotation.z = -Math.PI / 2;
   return pencil;
 }
-// Profile in millimetres, running from the unglazed foot over the lip
-// and down the inside. Use the same silhouette for the reflecting tea.
-function wheelThrownCup() {
-  const profile = [
-    [0, 2.3, 0x503a30], [22, 2.3, 0x725035], [23, 0, 0x91664c], [26, 0, 0x91664c],
-    [26, 3, 0x9a7654], [25, 4, 0x684733], [25, 5, 0x202327], [28, 7, 0x20252a],
-    [30, 10, 0x283338], [32.5, 16, 0x313f43], [34, 22, 0x455354], [34.3, 24, 0x364b4f],
-    [34.5, 27, 0x475e5c], [35.3, 30, 0x43575a], [35.6, 34, 0x364e54], [36.2, 38, 0x3e5355],
-    [36.4, 42, 0x35494e], [37, 46, 0x3b5255], [37.1, 49, 0x354b50], [37.9, 55, 0x364a50],
-    [38.6, 63, 0x4c6666], [39.1, 69.5, 0x647b74], [39, 71.5, 0x46514b], [38.5, 72.6, 0x74563a],
-    [37, 73, 0x986d44], [35.8, 72.7, 0x654733], [35.1, 71.6, 0x4c5e57], [34.5, 57, 0x22302f],
-    [31, 20, 0x141b1b], [0, 14, 0x182021],
-  ];
-  const sides = 56;
-  const points = profile.map(([r, h]) => new THREE.Vector2(r / 1000, h / 1000));
-  const geo = new THREE.LatheGeometry(points, sides);
-  const colors = new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3);
-  const color = new THREE.Color();
-  for (let i = 0; i <= sides; i++) {
-    const a = (i * 2 * Math.PI) / sides;
-    const glaze = Math.sin(9 * a) + 0.5 * Math.cos(23 * a) + 0.8 * Math.sin(4 * a);
-    for (let j = 0; j < profile.length; j++) {
-      const [, h, tint] = profile[j];
-      const index = i * profile.length + j;
-      color.setHex(tint).multiplyScalar(1 + glaze * 0.14 + 0.06 * Math.cos(11 * a + h * 0.52));
-      colors.setXYZ(index, color.r, color.g, color.b);
-      const rim = THREE.MathUtils.smoothstep(h, 58, 73);
-      geo.attributes.position.setY(index, h / 1000 + rim * 0.00042 * Math.sin(3 * a + 1));
-    }
-  }
-  geo.setAttribute('color', colors);
-  return geo;
-}
-
 function cupCoordinates(shader) {
   const local = 'varying vec3 cupPoint;\n';
   shader.vertexShader = local + shader.vertexShader.replace(
     '#include <begin_vertex>', '#include <begin_vertex>\n cupPoint = position;'
   );
   shader.fragmentShader = local + shader.fragmentShader;
-}
-
-function firedGlaze(shader) {
-  cupCoordinates(shader);
-  shader.fragmentShader = shader.fragmentShader.replace(
-    '#include <roughnessmap_fragment>',
-    `#include <roughnessmap_fragment>
-    // Fine inclusions in the glaze and a darker tide line above the tea.
-    // Sample in millimetres and fade small features at a grazing angle.
-    vec3 mm = cupPoint*1000.;
-    float span = length(fwidth(mm));
-    float relief = sin(2.8 * mm.y + .39 * sin(.54*mm.x+.22*mm.z));
-    vec3 cell = mm*.8;
-    vec3 seed = fract(floor(cell)*vec3(.137,.175,.219));
-    seed += dot(seed, seed.yzx+19.19);
-    float inclusion = fract((seed.x+seed.y)*seed.z);
-    float spot = (1.-smoothstep(.087,.31,length(fract(cell)-.5))) * step(.85,inclusion);
-    float teaLine = abs(mm.y - 59.6 + .23*sin(mm.x*.67+mm.z*.31));
-    float stain = (1.-smoothstep(.15,1.25,teaLine)) * (1.-smoothstep(34.9,35.6,length(mm.xz)));
-    float visible = 1.-smoothstep(.24,1.6,span);
-    diffuseColor.rgb *= 1. - vec3(.12,.30,.48)*stain;
-    diffuseColor.rgb *= 1. + visible*(.032*relief - .74*spot);
-    float exposedClay = max(1.-smoothstep(4.,5.,mm.y),visible*spot);
-    roughnessFactor += .29*exposedClay + visible*.065*relief;`
-  );
-  shader.fragmentShader = dielectric(shader.fragmentShader, 'mix(.034,.019,exposedClay)', `
-    material.clearcoat *= 1.-.96*exposedClay;
-    material.clearcoatRoughness += .18*exposedClay+.045*visible*relief;
-  `);
 }
 
 // Two standing waves in a cup of radius 34 mm. The first lateral and
@@ -313,15 +252,9 @@ function teaResponse(tea) {
   };
 }
 
-function addCup(group) {
-  const cup = new THREE.MeshPhysicalMaterial({
-    vertexColors: true,
-    clearcoat: 0.48,
-    clearcoatRoughness: 0.19,
-    roughness: 0.35,
-  });
-  cup.onBeforeCompile = firedGlaze;
-  obj(group, wheelThrownCup(), cup, -0.64, y, -0.7);
+function addCup(group, textures) {
+  const cup = firedGlaze(vessels.cup,textures);
+  obj(group, thrownVessel(vessels.cup), cup, -0.64, y, -0.7);
   const tea = new THREE.MeshPhysicalMaterial({ color: 0x49200a, ior: 1.33, roughness: 0.07 });
   const meniscus = [
     new THREE.Vector2(0.0346, 0.0011),
@@ -329,18 +262,18 @@ function addCup(group) {
     new THREE.Vector2(0.0333, 0),
     new THREE.Vector2(0, 0),
   ];
-  obj(group, new THREE.LatheGeometry(meniscus, 56), tea, -0.64, y + 0.057, -0.7);
+  obj(group, new THREE.LatheGeometry(meniscus, vessels.cup.sides), tea, -0.64, y + 0.057, -0.7);
   return teaResponse(tea);
 }
 
-export function addDeskProps(desk, water) {
+export function addDeskProps(desk, water, textures) {
   const { group, brassMat, graniteMat } = desk;
   const deskItems = [];
   const stationery = stationeryMaterials(desk, water);
   const { book, pages } = addNotepad(group, brassMat, stationery, deskItems);
   const pencil = addPencil(group, brassMat, stationery, deskItems);
   const rest = restPencil(pencil, book, graniteMat.userData.contacts);
-  const tea = addCup(group);
+  const tea = addCup(group, textures);
   let shadowRevision = 0;
   let riffle = 0, elapsed = 2;
   function interact(kind, ray, dx) {

@@ -42,7 +42,7 @@ vec4 mineralFacet(vec2 point, float pitch, float pixel, float exposed, float cle
 // view can cover centimetres *along* a layer but still resolve its edge.
 // The derivative of the same cubic supplies the physical relief slope.
 export const slateGLSL = /* glsl */ `
-// Recover a second, finer mineral scale from the measured slate. Remove
+// Recover a second, finer mineral scale from the slate bake. Remove
 // the mean so zooming in can't change the apparent colour of the stone.
 // The oblique cut and slow warp break up repetition along a straight lip.
 float slateSplit(vec2 uv) {

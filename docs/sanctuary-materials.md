@@ -61,9 +61,27 @@ Use `node scripts/qa-sanctuary-room-gpu.mjs --default --furnishings` to frame th
 
 ## Surface detail at a distance
 
-WebGPU builds the slate and redwood normal and roughness mip levels together when both scans are available. Each coarser level retains the mean direction of the fine slopes and broadens the highlight by their variance. The calibration differs for a polished worktop and dry bark. Both materials keep their original full-resolution scans. The carpet instead uses the normal returned by the pile shader, which gradually flattens the individual loops below pixel size.
+WebGPU and WebGL build the slate and redwood normal and roughness mip levels together at upload. Each coarser level retains the mean direction of the fine slopes and broadens the highlight by their variance. The calibration differs for a polished worktop and dry bark. The carpet uses the normal returned by the pile shader, which gradually flattens the individual loops below pixel size.
 
 Run `node scripts/test-native-finish-mips.mjs --gpu` to compare the filtered highlights with full-resolution patches under a sweep of light directions. This measures the material response in isolation. The [photographic benchmark](sanctuary-photo-benchmark.md) covers the actual scene and camera.
+
+## Offline production
+
+Run these commands from the repository root with the QA dependencies, Sharp, NumPy, SciPy and Pillow installed. Rebuild materials before lighting.
+
+```sh
+python scripts/bake_honed_slate.py
+node scripts/bake-sanctuary-ceramics.mjs
+node scripts/build-shinjuku-offices.mjs
+node --max-old-space-size=7168 scripts/bake-room-bounce.mjs --production
+```
+
+- The slate generator evaluates a periodic 8192² surface in strips. The 2048² and 1024² deliveries integrate the same mineral and height fields. The mobile slate, carpet, walnut and hemp sets total 4,814,566 bytes. The original four desktop sets transferred 16,268,314 bytes on a phone before resizing.
+- The cup and vase share a glaze atlas built at 4096². Three 512² maps carry pigment, normals and packed occlusion and roughness. The exposed foot and iron rim follow the profile of each vessel. Neither the glaze nor the slate includes fixed illumination.
+- The [city bake](shinjuku-geography.md) supplies illustrative interiors. Occupancy, weather and light change at runtime.
+- Production builds one acceleration structure for all three lighting passes. It reconstructs the unculled redwood, including bent foliage, and excludes the live toys and camera. The 3.39 million triangle export stays on the build machine. The browser receives the existing three formats with 4,860 indirect-light cells, contact maps and three local reflection stations. Production uses 32,768 directions per cell, 384 per contact texel, 256 paths per reflection texel and 768 lantern roof samples.
+
+To retain a local export for repeat analysis, add `--save-scene=target/room.v8` to the production command. Supply `--scene=target/room.v8` to reuse that snapshot only while geometry and materials remain unchanged. Run `node scripts/test-room-bounce.mjs --trace-reference --scene=target/room.v8` to independently estimate the nine reference surfaces at noon and night. If the furnishings change, review the measured surface values and the fallback averages in `nativeBounce.js`.
 
 ## Reproduce the checks
 
@@ -71,6 +89,15 @@ From the repository root with the Sanctuary QA dependencies installed, run the f
 
 ```sh
 node scripts/test-incense-buoyancy.mjs
+node scripts/test-room-export.mjs
+node scripts/test-room-bounce.mjs
+node scripts/test-native-probes.mjs
+node scripts/test-sanctuary-reflections.mjs
+node scripts/test-sanctuary-ceramics.mjs
+node scripts/test-shinjuku-offices.mjs
+node scripts/qa-sanctuary-room-gpu.mjs --reference --assets
+node scripts/qa-sanctuary-room-gpu.mjs --phone --assets
+node scripts/qa-sanctuary-room-gpu.mjs --baseline --assets
 node scripts/qa_sanctuary.mjs target/finishes --fixed --finishes --desktop
 node scripts/qa_sanctuary.mjs target/relief --fixed --relief
 node scripts/qa_sanctuary.mjs target/library --fixed --library --desktop

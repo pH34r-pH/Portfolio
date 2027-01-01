@@ -1,13 +1,18 @@
-// node scripts/bake-room-bounce.mjs [--rays=8192] [--check]
+// node scripts/bake-room-bounce.mjs [--rays=8192] [--check] [--production]
+// --production rebuilds all three lighting files from a single full-detail export.
 // Trace the soft light of the furnished Sanctuary into assets/v4/room-bounce.bin.
 // Run it again after moving furniture, changing SCAN_GAIN or the finish of a
 // large surface. The site must be available locally. Nothing is uploaded.
 // --check traces a coarse version and compares it with the committed file.
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { cpus } from 'node:os';
+import { deserialize, serialize } from 'node:v8';
+import { distribute, serve } from './room-workers.mjs';
+import { assetsReady, teaReady } from './sanctuary-furnishings.mjs';
+import { bakeVisibility } from './bake-probe-visibility.mjs';
+import { captureRoom } from './bake-sanctuary-reflections.mjs';
 import { fileURLToPath } from 'node:url';
-import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { isMainThread } from 'node:worker_threads';
 import * as THREE from 'three';
 import {
   BOUNCE_BYTES, BOUNCE_FLOATS, BOUNCE_GRID, BOUNCE_MIN, BOUNCE_SIZE, BOUNCE_SOURCES,
@@ -30,8 +35,10 @@ async function openRoom(browser) {
   const page = await browser.newPage({ viewport: { width: 960, height: 600 } });
   page.setDefaultTimeout(180000);
   await installRoutes(page, parseQaFlags(['--desktop', '--fixed', '--lock-quality']), new Map());
-  const body = readFileSync(new URL('./room-export.mjs', import.meta.url), 'utf8');
-  await page.route('**/room-export.mjs', (route) => route.fulfill({ body, contentType: 'text/javascript' }));
+  for (const file of ['room-export.mjs','room-foliage.mjs']) {
+    const body = readFileSync(new URL(file, import.meta.url), 'utf8');
+    await page.route('**/' + file, (route) => route.fulfill({ body, contentType: 'text/javascript' }));
+  }
   await page.goto('https://test.invalid/experimental/');
   const ready = () => window.qa && qa.splatRoom.isReady() && !qa.cabinet.busy && qa.cloth.progress === 1;
   await page.waitForFunction(ready);
@@ -45,7 +52,9 @@ async function openRoom(browser) {
   await page.waitForFunction(() => qa.office.garden.visible);
   await page.evaluate(() => qa.setSky(21, 0));
   await page.waitForFunction(() => qa.sunLight.intensity < 0.01 && qa.office.hallwaySpot.intensity > 2.2);
-  await page.waitForTimeout(3000);
+  await page.waitForFunction(teaReady);
+  await page.waitForFunction(assetsReady, false);
+  await page.waitForFunction(() => qa.scene.getObjectByName('Laughing Buddha')?.visible);
   return page;
 }
 
@@ -74,6 +83,14 @@ export async function exportRoom() {
   }
 }
 
+export async function roomInput() {
+  const cache = process.argv.find(x => x.startsWith('--scene='))?.slice(8);
+  const save = process.argv.find(x => x.startsWith('--save-scene='))?.slice(13);
+  const room = cache ? deserialize(readFileSync(cache)) : await exportRoom();
+  if (save) writeFileSync(save, serialize(room));
+  return room;
+}
+
 export function sceneOf({ points, albedo, emission, kind }) {
   for (let i = 0; i < kind.length; i++) if (kind[i] === PANE_KIND) emission.fill(1, 3 * i, 3 * i + 3);
   return { tree: buildTree(points), albedo: share(albedo), emission: share(emission), kind: share(kind) };
@@ -82,34 +99,18 @@ export function sceneOf({ points, albedo, emission, kind }) {
 // ---------------------------------------------------------------------------
 // Trace
 // ---------------------------------------------------------------------------
-if (!isMainThread) {
-  const tracer = createTracer(workerData);
-  parentPort.on('message', ({ start, end, rays }) => {
-    const out = new Float32Array((end - start) * stride);
-    for (let i = start; i < end; i++) out.set(traceProbe(tracer, cellCentre(i), rays, i + 1), (i - start) * stride);
-    parentPort.postMessage({ start, out }, [out.buffer]);
-  });
-}
+serve(import.meta.url, ({scene, probes, rays}) => {
+  const tracer = createTracer(scene);
+  return ({start, end}) => {
+    for (let i = start; i < end; i++) probes.set(traceProbe(tracer, cellCentre(i), rays, i + 1), i * stride);
+  };
+});
 
 async function traceCells(scene, rays) {
-  const probes = new Float32Array(cells * stride), jobs = [];
-  for (let start = 0; start < cells; start += 24) jobs.push({ start, end: Math.min(cells, start + 24), rays });
-  const count = Math.max(2, cpus().length - 4);
-  const workers = Array.from({ length: count }, () => new Worker(fileURLToPath(import.meta.url), { workerData: scene }));
-  let left = jobs.length;
-  await new Promise((resolve, reject) => {
-    for (const worker of workers) {
-      const give = () => jobs.length && worker.postMessage(jobs.pop());
-      worker.on('error', reject);
-      worker.on('message', ({ start, out }) => {
-        probes.set(out, start * stride);
-        if (--left) give();
-        else resolve();
-      });
-      give();
-    }
-  });
-  await Promise.all(workers.map((worker) => worker.terminate()));
+  const probes = new Float32Array(new SharedArrayBuffer(cells * stride * 4));
+  const jobs = [];
+  for (let start = 0; start < cells; start += 8) jobs.push({start, end: Math.min(cells, start + 8)});
+  await distribute(import.meta.url, {scene, probes, rays}, jobs);
   return probes;
 }
 
@@ -160,20 +161,41 @@ export function levels(halves) {
   }));
 }
 
+function checkExport(room) {
+  const names = new Set(room.surfaces.filter(s => s.area > 0 && Number.isFinite(s.reflectance)).map(s => s.name));
+  for (const name of ['Honed slate', 'French-polished rosewood', 'Iron-rimmed yunomi', 'Celadon bottle',
+    'Kotatsu / painted teapot', 'Domoto | stoneware', 'Domoto | soil', 'Redwood | trunks, roots and boughs',
+    'Redwood_3DArchetype_0', 'Bonsai_KyotoMoss3D_Instanced']) {
+    assert.ok(names.has(name), 'Incomplete static room export, missing ' + name);
+  }
+}
+
 async function main() {
   assert.equal(SOURCES, BOUNCE_SOURCES.length);
   const check = process.argv.includes('--check');
-  const rays = Number(process.argv.find((a) => a.startsWith('--rays='))?.slice(7) ?? (check ? 512 : 8192));
-  const room = await exportRoom();
+  const production = process.argv.includes('--production');
+  const standard = production ? 32768 : 8192;
+  const rays = Number(process.argv.find(a => a.startsWith('--rays='))?.slice(7) ?? (check ? 512 : standard));
+  assert.ok(Number.isSafeInteger(rays) && rays > 0, 'Expected a positive number of rays');
+  const room = await roomInput();
+  if (production || check) checkExport(room);
   console.log(room.triangles, 'triangles');
   for (const { name, area, reflectance } of room.surfaces.slice(0, 24)) {
     console.log(`${(100 * reflectance).toFixed(2).padStart(7)}%  ${area.toFixed(2).padStart(6)} m2  ${name}`);
   }
-  const started = performance.now(), probes = await traceCells(sceneOf(room), rays);
+  const scene = sceneOf(room);
+  const started = performance.now(), probes = await traceCells(scene, rays);
   console.log(cells, 'cells x', rays, 'rays in', ((performance.now() - started) / 1000).toFixed(1), 's,', fillBuried(probes), 'buried');
   const halves = pack(probes), level = levels(halves);
   console.log(level);
   if (!check) {
+    if (production) {
+      const visibility = await bakeVisibility(scene, 384);
+      const reflections = await captureRoom(scene, 16, 768);
+      const asset = name => new URL(name, output);
+      writeFileSync(asset('room-visibility.bin'), visibility);
+      writeFileSync(asset('room-reflections.bin'), reflections);
+    }
     writeFileSync(output, Buffer.from(halves.buffer));
     console.log('Wrote', halves.byteLength, 'bytes');
     return;

@@ -16,7 +16,7 @@ import { LOCAL_TONE, toneStrength } from '../site/experimental/src/v2/nativeTone
 import { inspectionGain } from '../site/experimental/src/v2/nativeCamera.js';
 import { METER_LAW } from '../site/experimental/src/v2/cameraMeter.js';
 import { sourceBalance } from '../site/experimental/src/v2/sourceBalance.js';
-import { exportRoom, levels, sceneOf } from './bake-room-bounce.mjs';
+import { roomInput, levels, sceneOf } from './bake-room-bounce.mjs';
 import { flatten } from './room-export.mjs';
 import { FITTING_KIND, PANE_KIND, SOURCES, buildTree, createTracer, traceProbe, traceSurface } from './room-tracer.mjs';
 
@@ -148,18 +148,18 @@ assert.ok(luminance(night[0]) > 0 && luminance(night[0]) < .05 && luminance(CITY
 // Path-traced reference values for the furnished room, from traceSurface()
 // with 65,536 rays: [point, normal, noon, night] as exitance over pi.
 const reference = {
-  'carpet, centre': [[.35, .004, .35], up, .04861, .03192],
-  'carpet by the pane': [[1.5, .004, .19], up, .06071, .09366],
-  'rear wall': [[.2, 1.4, 1.822], [0, 0, -1], .13040, .02877],
-  'left wall': [[-1.822, 1.4, .4], [1, 0, 0], .10981, .02714],
-  worktop: [[0, .4215, -.7], up, .11848, .02707],
-  'drawer fronts': [[.53, .28, -.18], [0, 0, 1], .03620, .01825],
-  'bookcase side': [[1.66, 1.2, -.552], [0, 0, 1], .02946, .06898],
-  kotatsu: [[.72, .405, 1.12], up, .04226, .02581],
-  ceiling: [[0, 2.94, 0], [0, -1, 0], .09154, .02112],
+  'carpet, centre': [[.35, .004, .35], up, .04873, .03223],
+  'carpet by the pane': [[1.5, .004, .19], up, .05984, .09333],
+  'rear wall': [[.2, 1.4, 1.822], [0, 0, -1], .12653, .02864],
+  'left wall': [[-1.822, 1.4, .4], [1, 0, 0], .10134, .02705],
+  worktop: [[0, .4215, -.7], up, .11616, .02685],
+  'drawer fronts': [[.53, .28, -.18], [0, 0, 1], .03448, .01831],
+  'bookcase side': [[1.66, 1.2, -.552], [0, 0, 1], .02725, .06948],
+  kotatsu: [[.72, .405, 1.12], up, .04275, .02662],
+  ceiling: [[0, 2.94, 0], [0, -1, 0], .08261, .02092],
 };
 if (process.argv.includes('--trace-reference')) {
-  const tracer = createTracer(sceneOf(await exportRoom()));
+  const tracer = createTracer(sceneOf(await roomInput()));
   for (const [name, [p, n]] of Object.entries(reference)) {
     const paths = traceSurface(tracer,p,n,65536,42);
     const exitance = powers => luminance([0,1,2].map(c =>

@@ -218,7 +218,7 @@ async function bootstrap() {
   office.windowGlass.onBeforeRender=captureBackground;
   const cloth=createHandkerchief(textures,weirSplash);
   scene.add(cloth.group);
-  const props=addDeskProps(desk,weirSplash);
+  const props=addDeskProps(desk,weirSplash,textures);
   // Include the carving in the WebGL fallback's static caster and receiver lists.
   await carvingReady;
   office.indirect.attachWorkspace(desk);

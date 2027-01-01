@@ -61,6 +61,40 @@ async function readPatches(device,normal,rough) {
   return samples;
 }
 
+async function glPatches(normal,rough) {
+  const THREE=await import('three');
+  const {filterGLFinish}=await import('/experimental/src/v2/glFinishMips.js');
+  const renderer=new THREE.WebGLRenderer();
+  const size=normal.image.width/8;
+  function read(map) {
+    const pixels=new Uint8Array(4*size*size);
+    const dest=new THREE.WebGLRenderTarget(size,size,{depthBuffer:false});
+    renderer.initRenderTarget(dest);
+    renderer.copyTextureToTexture(map,dest.texture,null,null,3,0);
+    renderer.readRenderTargetPixels(dest,0,0,size,size,pixels);
+    dest.dispose();
+    return pixels;
+  }
+  try {
+    renderer.initTexture(normal);
+    renderer.initTexture(rough);
+    filterGLFinish(renderer,normal,rough);
+    if(renderer.getRenderTarget()) throw Error('Finish left a framebuffer bound');
+    const n=read(normal),r=read(rough);
+    const samples=[];
+    for(let y=0;y<16;y++)for(let x=0;x<16;x++){
+      const pos=4*(Math.floor((y+.5)*size/16)*size+Math.floor((x+.5)*size/16));
+      samples.push(n[pos],n[pos+1],n[pos+2],r[pos+1]);
+    }
+    if(renderer.getContext().getError()) throw Error('WebGL finish filter error');
+    return samples;
+  } finally {
+    normal.dispose();
+    rough.dispose();
+    renderer.dispose();
+  }
+}
+
 async function setup() {
   const {nativeTextures}=await import('/experimental/src/v2/nativeTextures.js');
   const {createTextureLibrary,fitMap}=await import('/experimental/src/v2/pbrTextures.js');
@@ -70,7 +104,7 @@ async function setup() {
   window.testPair=async ({key,mobile})=>{
     const {normalMap,roughnessMap}=sets[key];
     const maps=[null,normalMap,roughnessMap];
-    const path=key==='slate'?'v4/grey_slate':'textures_v3/bark';
+    const path=key==='slate'?(mobile?'v4/mobile/grey_slate':'v4/grey_slate'):'textures_v3/bark';
     const images=await Promise.all(['normal','roughness'].map(async suffix=>{
       const image=new Image();
       image.src='/experimental/assets/'+path+'_'+suffix+'.webp';
@@ -90,7 +124,7 @@ async function setup() {
     bind.release(maps);
     const issue=await device.popErrorScope();
     if(issue) throw Error(issue.message);
-    return rows;
+    return {rows,gl:await window.glPatches(normalMap,roughnessMap)};
   };
 }
 
@@ -157,6 +191,7 @@ async function textureFixture(browser) {
   await page.route(url,route=>route.fulfill({body,contentType:'text/html'}));
   await page.goto(url);
   await page.addScriptTag({content:readPatches.toString()});
+  await page.addScriptTag({content:glPatches.toString()});
   await page.evaluate(setup);
   return page;
 }
@@ -168,7 +203,12 @@ async function gpu() {
     const page=await textureFixture(browser);
     for(const [key,mobile,tilt,base] of [['slate',false,.026,.41],['slate',true,.026,.41],['bark',false,barkSlope,.92]]){
       console.log(key,mobile?'mobile size':'desktop size');
-      const rows=await page.evaluate(config=>window.testPair(config),{key,mobile});
+      const {rows,gl}=await page.evaluate(config=>window.testPair(config),{key,mobile});
+      for(const angle of [0,25]) compare(rows,tilt,base,angle);
+      // The two APIs decode the same base files. Replace each 8x8 patch's
+      // mip texel with the value actually written to the GL texture.
+      for(let i=0;i<gl.length;i++) rows[260*(i>>2)+256+(i%4)]=gl[i]/255;
+      console.log('WebGL');
       for(const angle of [0,25]) compare(rows,tilt,base,angle);
     }
   }finally{await browser.close();}

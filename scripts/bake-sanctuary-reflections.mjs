@@ -3,7 +3,8 @@
 // No dynamic toys, smoke or camera ring are in the export.
 import { fileURLToPath } from 'node:url';
 import { writeFileSync } from 'node:fs';
-import { exportRoom, sceneOf } from './bake-room-bounce.mjs';
+import { isMainThread } from 'node:worker_threads';
+import { distribute, serve } from './room-workers.mjs';
 import { bakeSpill } from './lantern-spill.mjs';
 import { createCaster, createTracer, SOURCES } from './room-tracer.mjs';
 import { BOUNCE_SUN, bouncePowers } from '../site/experimental/src/v2/bounceVolume.js';
@@ -32,11 +33,13 @@ function storeRadiance(data,layer,i,total,samples,depth) {
       for(let j=c;j<total.length;j+=3) value+=total[j]*gain[j];
       data[offset+c]=radianceByte(value/samples);
     }
-    data[offset+3]=rangeByte(depth);
+    // Layer one's alpha is owned exclusively by the lantern pass.
+    if(layer+k!==1) data[offset+3]=rangeByte(depth);
   }
 }
 
-function capture(scene,data,origin,station,strata) {
+function capture(scene,data,{station,start,end},strata) {
+  const origin=STATIONS[station];
   // Only cast shadow rays for solar nodes used in one of the three looks.
   // Preserve the source index so stored radiance uses the same power table.
   const active=[];
@@ -45,7 +48,7 @@ function capture(scene,data,origin,station,strata) {
   });
   const tracer=createTracer(scene,active),cast=createCaster(scene.tree);
   const total=new Float64Array(3*SOURCES);
-  for(let i=0;i<W*H;i++){
+  for(let i=start;i<end;i++){
     const x=i%W,y=Math.floor(i/W);
     const d=probeDirection((x+.5)/W,(y+.5)/H);
     const depth=cast(origin,d).distance;
@@ -75,14 +78,29 @@ function blockers(scene,data) {
   }
 }
 
-export function bakeReflections(room,strata=5) {
-  const scene=sceneOf(room),data=Buffer.alloc(PROBE_BYTES);
+serve(import.meta.url,({scene,data,strata,spill})=> job=>{
+  if(job.station===-1) bakeSpill(scene,data,spill,job);
+  else capture(scene,data,job,strata);
+});
+
+export async function captureRoom(scene,strata=5,spill=192) {
+  const data=new Uint8Array(new SharedArrayBuffer(PROBE_BYTES));
   blockers(scene,data);
-  for(const [i,origin] of STATIONS.entries()){
-    capture(scene,data,origin,i,strata);
-    console.log('Traced station',origin);
+  const tasks=[];
+  for(let start=0;start<W*H;start+=W) {
+    for(let station=-1;station<STATIONS.length;station++) tasks.push({station,start,end:start+W});
   }
-  bakeSpill(scene,data);
+  await distribute(import.meta.url,{scene,data,strata,spill},tasks);
+  console.log('Traced',STATIONS.length,'stations at',strata*strata,'samples per texel and',spill,'roof samples');
+  return data;
+}
+
+export async function bakeReflections(room,strata=5) {
+  const {sceneOf}=await import('./bake-room-bounce.mjs');
+  const data=await captureRoom(sceneOf(room),strata);
   writeFileSync(new URL('../site/experimental/assets/v4/room-reflections.bin',import.meta.url),data);
 }
-if(process.argv[1]===fileURLToPath(import.meta.url)) bakeReflections(await exportRoom());
+if(isMainThread && process.argv[1]===fileURLToPath(import.meta.url)) {
+  const {roomInput}=await import('./bake-room-bounce.mjs');
+  await bakeReflections(await roomInput());
+}

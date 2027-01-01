@@ -47,13 +47,13 @@ fn moments(i:u32)->vec4f {return vec4f(unpack2x16float(cells[i].x),unpack2x16flo
 // Even light at the average level of each traced source, as printed by the
 // bake. Used on its own if the volume cannot be fetched.
 export const LEVEL = Object.freeze({
-  sky: .00664, skyLeft: .01888, skyRight: .01756, city: .01989,
-  sun0: .00754, sun1: .00710, sun2: .00661, sun3: .00608, sun4: .00543, sun5: .00473,
-  sun6: .00402, sun7: .00336, sun8: .00278, sun9: .00284, sun10: .00284, sun11: .00284,
-  sun12: .00294, sun13: .00300, sun14: .00294, sun15: .00284, sun16: .00277, sun17: .00265,
-  sun18: .00256, sun19: .00241, sun20: .00227, sun21: .00223, sun22: .00219, sun23: .00210,
-  sun24: .00212, sun25: .00216, sun26: .00220, sun27: .00225, sun28: .00230, sun29: .00234,
-  lamp: .001, hall: .05252, trim: .0051,
+  sky: .00658, skyLeft: .01886, skyRight: .01743, city: .01987,
+  sun0: .00759, sun1: .00715, sun2: .00667, sun3: .00613, sun4: .00549, sun5: .00476,
+  sun6: .00399, sun7: .00323, sun8: .00254, sun9: .00248, sun10: .00241, sun11: .00241,
+  sun12: .00247, sun13: .00245, sun14: .00234, sun15: .00222, sun16: .00216, sun17: .00208,
+  sun18: .00202, sun19: .00193, sun20: .00186, sun21: .00187, sun22: .00186, sun23: .00182,
+  sun24: .00186, sun25: .00191, sun26: .00195, sun27: .00201, sun28: .00207, sun29: .00212,
+  lamp: .00100, hall: .05250, trim: .00506,
 });
 function evenLight() {
   const halves = new Uint16Array(BOUNCE_SOURCES.length * BOUNCE_FLOATS);

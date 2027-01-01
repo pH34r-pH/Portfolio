@@ -7,6 +7,7 @@
 
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { SCAN_GAIN } from './roomGeometrySpec.js';
+import { filterGLFinish } from './glFinishMips.js';
 
 const TEX_V2 = new URL('../../assets/textures/', import.meta.url).href;
 const TEX_V3 = new URL('../../assets/textures_v3/', import.meta.url).href;
@@ -65,9 +66,22 @@ function memoryStats(entries, mobile) {
     plannedStandardBytes: materialBytes(mobile), failed: entries.filter(e => e.state === 'failed').length };
 }
 
+// Decode order is not guaranteed, including after a context restore.
+function uploadGL(renderer, pending, { tex, filename }) {
+  renderer.initTexture(tex);
+  const key = tex.userData.slopeProfile;
+  if (!key) return;
+  const other = pending.get(key);
+  if (!other) return pending.set(key, tex);
+  pending.delete(key);
+  if (filename.endsWith('_normal.webp')) filterGLFinish(renderer, tex, other);
+  else filterGLFinish(renderer, other, tex);
+}
+
 function textureQueue(renderer, mobile) {
   const loader = new THREE.ImageLoader();
   const entries = [];
+  const pending = new Map();
   let active = 0, priority = '', lost = false;
   function enqueue(url, filename, complete) {
     const tex = placeholder(filename);
@@ -104,7 +118,7 @@ function textureQueue(renderer, mobile) {
       item.image = null;
     }
     tex.needsUpdate = true;
-    if(!native) renderer.initTexture(tex);
+    if(!native) uploadGL(renderer, pending, item);
     item.state = 'uploaded';
     item.complete?.(tex);
     item.complete = null;
@@ -130,6 +144,7 @@ function textureQueue(renderer, mobile) {
   }
   function invalidate() {
     lost = false;
+    pending.clear();
     for (const e of entries) if (e.state === 'uploaded') e.state = 'ready';
   }
   return { enqueue, warmBatch, getMemoryStats: () => memoryStats(entries, mobile), invalidate, onContextLost() { lost = true; },
@@ -144,7 +159,10 @@ export function createTextureLibrary(renderer, isMobile = false) {
   function loadTex(base, filename, { srgb = false, repeat = [1, 1], clamp = false } = {}) {
     const key = `${base}${filename}:${srgb}:${repeat[0]}x${repeat[1]}:${clamp}`;
     if (cache.has(key)) return cache.get(key);
-    const tex = queue.enqueue(base + filename, filename);
+    // Select before decoding. The four mobile sets already integrate
+    // linear reflectance, normal slopes and GGX width at phone resolution.
+    const folder = isMobile && standardSet.test(filename) ? 'mobile/' : '';
+    const tex = queue.enqueue(base + folder + filename, filename);
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
     tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
