@@ -46,14 +46,23 @@ darkens creases in the robes while the room lights still animate the polish.
 
 To reproduce the asset, download the original [Objaverse GLB](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-019/b11667c8a9bb4332967f2fcf07ba581a.glb)
 and run `python scripts/bake-sanctuary-hotei.py path/to/b11667.glb`.
-The script welds the texture seams, smooths scan noise, flattens the
-underside and reduces the original 200,000 triangles to 92,000.
-The 574 KiB gzip payload stores positions, indices and ambient visibility.
+The offline tools are NumPy, SciPy, trimesh, fast-simplification and
+embreex. The script welds the texture seams, smooths the scan and seats
+the base. It traces 512 cosine-weighted directions per vertex on the
+dense carving in batches of 1,024. The transfer to the simplified mesh
+weights nearby points by both distance and normal agreement so adjacent
+folds do not borrow the light from the opposite face. The original scan
+has 200,000 triangles. The published mesh has 126,000 triangles and
+62,960 vertices, within the existing 16-bit index format. The 776 KiB
+gzip payload stores positions, indices and ambient visibility.
 The camera menu credits the original artist and links the license.
 
 The custom lacquered display slab measures 198 × 136 × 12. The three
 20 diameter ball feet seat 2 into the underside, leaving 18 clear below.
-The display turns 0.22 radians toward the sitter. The clock moves 66
+Two soft ellipsoids approximate the foot and torso for reflected rays
+in the lacquer. They attenuate the room reflection where the carving
+covers the display. The display turns 0.22 radians toward the sitter.
+The clock moves 66
 to the left to clear the projecting coin when the dial enlarges.
 `node scripts/test-sanctuary-hotei.mjs` checks the seat, footprint,
 support triangle and camera bounds.

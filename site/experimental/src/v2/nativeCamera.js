@@ -6,6 +6,7 @@ import { scatterFraction } from './cameraOptics.js';
 import { isoShot, isoRead, pixelStreamWGSL } from './cameraSensor.js';
 import { localTone, toneStrength, toneWGSL } from './nativeTone.js';
 import { nativeTemporal } from './nativeTemporal.js';
+import { nativeScatter, scatterWGSL } from './nativeScatter.js';
 import { lensWGSL } from './nativeLens.js';
 import { profiles, rasterSize } from './cameraFeed.js';
 import { createReconstruction } from './reconstructionPolicy.js';
@@ -74,10 +75,8 @@ fn sense(raw:vec3f,p:vec2f)->vec3f {
 
 ${lensWGSL}
 
-fn flare(p:vec2f)->vec3f {
-  let c=read(p);
-  return c*smoothstep(1.1,2.2,dot(luma,c));
-}
+@group(2) @binding(1) var spread:texture_2d<f32>;
+${scatterWGSL}
 // Integrate the camera's motion over this exposure only. No shutter blur
 // enters the history. Depth rejection keeps near objects out of the skyline.
 fn shutter(rgb:vec3f,p:vec2f,z:f32,radius:f32)->vec3f {
@@ -126,16 +125,10 @@ fn photograph(p:vec2f,xy:vec2f,z:f32,base:vec3f,visibility:f32)->vec3f {
   rgb=lens.rgb;
   ring=mix(ring,rgb,lens.a);
   if(f.tone.y>0.){rgb=shutter(rgb,p,z,radius);ring=rgb;}
-  let s=vec2f(4.8,2.4);
-  let scatter=.25*(read(p+s)+read(p-s)+read(p+vec2f(-s.y,s.x))+read(p+vec2f(s.y,-s.x)));
   // Meter the integrated light so local contrast cannot draw the pinhole
   // silhouette back over an out-of-focus edge.
   let ao=visibility*localExposure(p,rgb);
-  rgb=mix(ao*rgb,scatter,f.focus.w);
-  if(f.display.z>.01){
-    let dx=vec2f(7.5,0.);
-    rgb+=(flare(p+dx)+flare(p-dx))*vec3f(.76,.88,1.1)*.045*f.display.z;
-  }
+  rgb=scattered(p*f.output.zw,ao*rgb);
   let gain=clamp(1.-r2*f.balance.w,.52,1.)*f.stops.x*f.stops.y;
   let charge=rgb*gain;
   let shown=response(sense(charge,xy)*f.balance.rgb);
@@ -358,7 +351,8 @@ export async function nativeCamera(device,format,options,samples) {
   const pipeline=entryPoint=>device.createRenderPipelineAsync({
     layout:'auto',vertex:{module,entryPoint:'cover'},fragment:{module,entryPoint,targets:[{format}]},
   });
-  const [tone,history,...pipelines]=await Promise.all([localTone(device),nativeTemporal(device,samples,options),
+  const [tone,scatter,history,...pipelines]=await Promise.all([localTone(device),nativeScatter(device),
+    nativeTemporal(device,samples,options),
     pipeline('expose'),pipeline('present'),
     device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'meter'}})]);
   const [expose,present,compute]=pipelines;
@@ -367,12 +361,20 @@ export async function nativeCamera(device,format,options,samples) {
   const bind=cameraBindings(device,buffer,pipelines,format);
   const meter=createMeter(device,compute,options.post.uniforms);
   const state=cameraState(options);
-  let map,regions;
-  function regionsOf(encoder,light,strength) {
+  let map,field,regions;
+  function regionsOf(encoder,light,image,strength) {
     const next=tone(encoder,light,strength);
-    if(next!==map) regions=device.createBindGroup({layout:expose.getBindGroupLayout(2),
-      entries:[{binding:0,resource:next.createView()}]});
-    map=next;
+    // Unfiltered bypasses photograph(). Bind the existing day grid as an
+    // unused texture so this mode never has to allocate a scatter target.
+    const clean=options.feed.mode===2;
+    if(clean && field!==map) scatter.release();
+    const blur=clean?next:scatter.reduce(encoder,image);
+    if(next!==map || field!==blur){
+      const entries=[next,blur].map((t,binding)=>({binding,resource:t.createView()}));
+      regions=device.createBindGroup({layout:expose.getBindGroupLayout(2),entries});
+      map=next;
+      field=blur;
+    }
     return regions;
   }
   // The full-resolution unfiltered view goes directly to the swapchain.
@@ -386,7 +388,7 @@ export async function nativeCamera(device,format,options,samples) {
     const dt=meter(encoder,groups.meter,info);
     const strength=toneStrength(info.dayFactor);
     device.queue.writeBuffer(buffer,0,state(camera,image,dt,size,strength,history,frame.shift));
-    draw(encoder,expose,groups.input,offscreen?groups.sensor:view,regionsOf(encoder,light,strength));
+    draw(encoder,expose,groups.input,offscreen?groups.sensor:view,regionsOf(encoder,light,image,strength));
     if(offscreen) draw(encoder,present,groups.receiver,view);
   };
   resolve.prepare=(words,info,width,height,w,h,stats)=>{
@@ -394,6 +396,6 @@ export async function nativeCamera(device,format,options,samples) {
     frame=planFrame(words,[width,height],output,info);
     stats.reconstruction=frame;
   };
-  resolve.release=history.release;
+  resolve.release=()=>{history.release();scatter.release();};
   return resolve;
 }

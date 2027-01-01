@@ -1,5 +1,6 @@
 // Run from the repo root. Playwright serves the real local assets without a server.
 // --phone emulates touch and raster density on the host GPU. --uhd fixes 4K.
+// --reference renders native desktop 4K with 4x coverage and saves lossless PNGs.
 // --baseline selects WebGL explicitly. --fallback hides WebGPU from the app.
 // --finishes revisits the spout and checks the selectable stone finishes.
 // --spout isolates the moving inspection, --single compares single-sample shading.
@@ -16,7 +17,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { launchBrowser, reportGPU } from './sanctuary-gpu-browser.mjs';
-import sharp from 'sharp';
+import { captureRoom } from './sanctuary-metrics.mjs';
 import { installRoutes, parseQaFlags } from './qa_sanctuary.mjs';
 import { checkPatterns } from './sanctuary-patterns.mjs';
 import { checkFurnishings } from './sanctuary-furnishings.mjs';
@@ -25,7 +26,8 @@ import { lightStudy } from './sanctuary-light-study.mjs';
 import { photographDials, inspectContacts } from './sanctuary-dials.mjs';
 
 const args = new Set(process.argv.slice(2));
-const phone = args.has('--phone'), uhd = args.has('--uhd'), quick = args.has('--quick');
+const reference = args.has('--reference');
+const phone = args.has('--phone'), uhd = reference || args.has('--uhd'), quick = args.has('--quick');
 const baseline = args.has('--baseline'), fallback = args.has('--fallback');
 assert.ok(!(baseline && fallback), 'Choose one of --fallback and --baseline');
 const target = [120, 144].find(hz => args.has('--target=' + hz));
@@ -34,7 +36,9 @@ const reconstruction=process.argv.find(a=>a.startsWith('--reconstruction='))?.sp
 if(reconstruction) assert.ok(wantsGPU && ['spatial','temporal','learned','auto'].includes(reconstruction));
 const shading=Number(process.argv.find(x=>x.startsWith('--shading='))?.split('=')[1] ?? 1);
 assert.ok(shading>=.5 && shading<=1);
-const modes = ['baseline','fallback','instruments','shadows','interactions','patterns','wet','study','spout','hotei','single','furnishings'];
+if (reference) assert.ok(wantsGPU && !phone && !args.has('--single') && !reconstruction && shading===1,
+  'Reference stills require native desktop WebGPU');
+const modes = ['reference','baseline','fallback','instruments','shadows','interactions','patterns','wet','study','spout','hotei','single','furnishings'];
 const tag = [phone ? 'phone' : 'desktop', uhd && 'uhd', target, shading<1 && 's'+shading, ...modes.filter(id=>args.has('--'+id))];
 const out = 'target/room-native-' + [...tag,reconstruction,args.has('--sparse-gi') && 'sparse'].filter(Boolean).join('-');
 const [width, height] = phone ? (uhd ? [432,768] : [412,892]) : uhd ? [3840,2160] : [1440,900];
@@ -67,6 +71,7 @@ async function openRoom(browser, errors) {
   const url = new URL('https://test.invalid/experimental/');
   if(!args.has('--default') || baseline) url.searchParams.set('renderer',baseline ? 'webgl' : 'webgpu');
   if (args.has('--single')) url.searchParams.set('msaa','1');
+  if (reference) url.searchParams.set('msaa','4');
   applyReconstruction(url);
   if (target) url.searchParams.set('target',String(target));
   if (uhd) url.searchParams.set('render','4k');
@@ -147,28 +152,8 @@ async function measure(count) {
 
 // Ignore HUD edges when measuring the picture so the controls alone cannot
 // make a blank canvas look like a successful draw.
-async function picture(page, name) {
-  const image = await page.screenshot({type:'jpeg',quality:94,path:out+'/'+name+'.jpg',timeout:90000});
-  const sample = await sharp(image).resize(120,80,{fit:'fill'}).greyscale().raw().toBuffer();
-  let light=0, lo=255, hi=0;
-  for (let y=16; y<64; ++y) {
-    for (let x=18; x<102; ++x) {
-      const value=sample[y*120+x];
-      lo=Math.min(lo,value);
-      hi=Math.max(hi,value);
-      light+=value;
-    }
-  }
-  assert.ok(hi-lo>=8, name+' has no visible scene contrast');
-  // The luminous frosted corridor takes up nearly half a portrait
-  // crop and gets brighter at night. Meter the carpet and cushion below
-  // the glazing instead of treating that light source as a receiver.
-  let floor=0;
-  for(let y=50;y<69;y++) for(let x=25;x<86;x++) floor+=sample[y*120+x];
-  return {mean:light/(84*48),lo,hi,floor:floor/(19*61)};
-}
-
 async function expectedSamples(page) {
+  if (reference) return 4;
   const lowMemory=phone && await page.evaluate(()=>navigator.deviceMemory<=4);
   return args.has('--single') || uhd || lowMemory ? 1 : 4;
 }
@@ -179,7 +164,7 @@ function recorder(page,errors) {
     await page.evaluate(settle);
     const frames = uhd ? (quick ? 8 : 14) : (quick ? 20 : 42);
     const data = await page.evaluate(measure,frames);
-    data.picture = await picture(page,name);
+    data.picture = await captureRoom(page,out,name,reference);
     results[name]=data;
     await writeFile(out+'/results.json',JSON.stringify(results,null,2));
     console.log(name,JSON.stringify(data));
@@ -190,6 +175,7 @@ function recorder(page,errors) {
     assert.equal(data.visible,wantsGPU,name+' canvas visibility');
     if (wantsGPU) assert.ok(data.gpuFrames>0,name+' WebGPU submissions');
     if (uhd) assert.deepEqual(data.display,phone ? [2160,3840] : [3840,2160]);
+    if (reference && data.feed===2) assert.deepEqual(data.scene,[3840,2160]);
     if (shading<1 && wantsGPU) assert.ok(data.scene[1]<=data.display[1]*shading+1);
     if (wantsGPU) {
       assert.equal(data.room.shadingBackend,'webgpu');
@@ -403,7 +389,7 @@ async function inspectTargets(page,shot) {
   },wantsGPU);
   assert.equal(await page.locator('#inspection-view').isVisible(),wantsGPU);
   assert.equal(await page.evaluate(()=>qa.roomGPU.stats.active),false);
-  await picture(page,'soil-tap');
+  await captureRoom(page,out,'soil-tap',reference);
   await button(page,'focus');
   await lens('BONSAI');
   await page.evaluate(settle);

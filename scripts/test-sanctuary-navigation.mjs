@@ -8,8 +8,10 @@ import {
   furniture,
   tripodHulls,
   constrainCamera,
+  returnFromWalk,
 } from '../site/experimental/src/v2/roomNavigation.js';
 import { createStreetVisibility } from '../site/experimental/src/v2/cityBuilder.js';
+import { followWalk, freePose } from '../site/experimental/src/v2/cameraMotion.js';
 
 const camera = new PerspectiveCamera(44, 1, 0.05, 420);
 const below = { x0: 0.46, y0: 0.86, x1: 0.54, y1: 0.91 };
@@ -83,6 +85,30 @@ function checkInspectionTap() {
 checkTreePicks();
 checkInspectionTap();
 
+// Walk -> preset must reproduce the live eye, even looking up with gyro on.
+camera.position.set(1.2, 1.3, -.72);
+camera.lookAt(1, 2, .2);
+for (const gyro of [null, { yawSpring: { value: .2 }, pitchSpring: { value: -.11 } }]) {
+  const pose = freePose(camera, gyro);
+  const yaw = pose.yaw + (gyro?.yawSpring.value ?? 0);
+  const pitch = -pose.pitch + (gyro?.pitchSpring.value ?? 0);
+  const direction = new Vector3(Math.sin(yaw)*Math.cos(pitch), Math.sin(pitch), Math.cos(yaw)*Math.cos(pitch));
+  const eye = pose.aim.addScaledVector(direction, pose.distance);
+  assert.ok(eye.distanceTo(camera.position) < 1e-12, 'Walk handoff changed the eye');
+}
+
+function walkResponse(hz) {
+  const eye = new Vector3(), from = new Vector3(), goal = new Vector3();
+  for (let i = 0; i < hz; i++) {
+    from.copy(goal);
+    if (i < hz / 2) goal.x += 1.28 / hz;
+    followWalk(eye, from, goal, 1 / hz);
+  }
+  return eye.x;
+}
+assert.ok(walkResponse(60) > .639 && walkResponse(60) < .64);
+assert.ok(Math.abs(walkResponse(20) - walkResponse(120)) < 1e-12, 'Unequal travel at phone frame rates');
+
 const fade = createGroveTransition();
 assert.equal(fade(1.5, 0), 0);
 const partial = fade(1.03, 40);
@@ -128,6 +154,26 @@ assert.ok(orbit.x >= -0.055001 || orbit.y >= 0.962, 'orbit clears the visible ra
 const center = new Vector3(0, 0.98, 1.445);
 const shelf = move(new Vector3(1, 1, -1.3), new Vector3(3, 1, -1.3));
 assert.ok(Math.abs(shelf.x - 1.365) < 1e-7);
+// This diagonal clips just 0.6 mm of the bookcase corner between samples.
+// Lose only the inward motion, preserve the glide and release the next step.
+const graze = move(new Vector3(1.337, 1, -.435), new Vector3(1.389, 1, -.399));
+assert.ok(graze.distanceTo(new Vector3(1.365, 1, -.399)) < 1e-9);
+assert.equal(move(graze, new Vector3(1.41, 1, -.388)).x, 1.41);
+const desktop = move(new Vector3(.3, .7, -.5), new Vector3(.35, .23, -.5), false);
+assert.ok(desktop.distanceTo(new Vector3(.35, .525, -.5)) < 1e-9, 'Slide across the slab at clearance');
+function checkReturn(hz) {
+  const from = new Vector3(-.35, .65, 1.6), goal = new Vector3(-.496, .75, -.04);
+  let current = from, phase = 0;
+  for (let i = 0; i < 2 * hz && phase < 1; i++) {
+    const wanted = goal.clone(), aim = new Vector3(-1.32, .636, -.78);
+    phase = returnFromWalk(wanted, aim, from, phase, 1 / hz);
+    current = move(current, wanted, false);
+    if (!i) assert.ok(current.distanceTo(from) < .025, 'First step must stay near the live eye');
+  }
+  assert.ok(current.distanceTo(goal) < 1e-9, 'Tripod must not trap a returning inspection');
+}
+checkReturn(20);
+checkReturn(120);
 const drawer = move(new Vector3(0.53, 0.8, 0.55), new Vector3(0.53, 0.8, -1));
 assert.ok(Math.abs(drawer.z - 0.348) < 1e-7);
 let eye = center;

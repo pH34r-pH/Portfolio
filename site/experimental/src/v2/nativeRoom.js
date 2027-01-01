@@ -219,11 +219,11 @@ function drawSurfaces(encoder,programs,binding,rt,items,loadOp,lastPass) {
 }
 
 function sampleCount(plan) {
-  // Full 4K would require another 348 MiB of MSAA attachments. Keep
-  // edge reconstruction there and on low-memory handsets.
-  const params=new URLSearchParams(location.search);
-  const lowMemory=plan.mobile && navigator.deviceMemory<=4;
-  return plan.fixed || lowMemory || params.get('msaa')==='1' ? 1 : 4;
+  // Extra coverage at 4K costs roughly 350 MiB in GPU attachments.
+  // Keep it opt-in for desktop captures, regardless of reported host RAM.
+  const msaa=new URLSearchParams(location.search).get('msaa');
+  if(plan.fixed) return !plan.mobile && msaa==='4' ? 4 : 1;
+  return (plan.mobile && navigator.deviceMemory<=4) || msaa==='1' ? 1 : 4;
 }
 
 async function roomResources(device,format,options,groups,samples) {

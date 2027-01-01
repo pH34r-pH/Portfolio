@@ -5,6 +5,7 @@ import { reflectionWGSL } from './nativeReflections.js';
 import { deskBounceWGSL } from './deskBounce.js';
 import { deskOpeningWGSL } from './deskOpening.js';
 import { surfaceReturnWGSL } from './surfaceReturn.js';
+import { foliageFrameWGSL } from './foliageGPU.js';
 
 // Linear HDR. Distances are metres. Projection matrices retain Three's
 // clip convention until rasterization, including the three shadow views.
@@ -63,24 +64,17 @@ fn backgroundUV(uv:vec2f)->vec2f {
 @group(2) @binding(4) var nightProbe:texture_2d<f32>;
 @group(2) @binding(5) var duskProbe:texture_2d<f32>;
 fn gpuClip(p:vec4f)->vec4f {return vec4f(p.xy,.5*(p.z+p.w),p.w);}
+${foliageFrameWGSL}
+fn shootFrame(in:Vertex,mark:vec3f,moss:bool)->Shoot {
+  if(moss){return mossFrame(in.pos,in.normal,in.color.rgb,mark.x);}
+  return sprigFrame(in.pos,in.normal,in.extra.y,mark.z);
+}
 `;
 
 export const vertices = /* wgsl */ `
 fn organic(c:vec3f,mark:vec3f,moss:bool)->vec3f {
-  let light=max(.14,mark.y);
-  if(moss){
-    let seed=fract(19.4*mark.x+7.1*c.g);
-    let base=mix(vec3f(.036,.025,.008),vec3f(.034,.078,.012),smoothstep(.03,.52,c.r));
-    let tip=mix(vec3f(.062,.192,.039),vec3f(.295,.386,.052),mark.x);
-    let straw=(1.-smoothstep(.12,.79,c.b))*smoothstep(.52,.94,seed)*smoothstep(.46,.95,c.r);
-    let fresh=mix(base,tip,smoothstep(.08,.97,c.r)*(.62+.38*seed));
-    return mix(fresh,vec3f(.211,.104,.022),straw)*mix(.68,1.13,c.g)*light*mix(.35,1.,c.r);
-  }
-  var leaf=mix(vec3f(.009,.032,.012),vec3f(.123,.243,.034),smoothstep(.14,1.,c.r));
-  leaf*=mix(vec3f(.70,.79,1.),vec3f(1.22,1.12,.8),mark.x);
-  leaf=mix(leaf,vec3f(.147,.213,.134),.39*(1.-smoothstep(.55,.83,c.g)));
-  if(c.r>1.05){leaf=vec3f(.142,.056,.015);}
-  return mix(leaf,vec3f(.096,.055,.024),c.b)*mix(.76,1.02,c.g)*light;
+  if(moss){return tuftPigment(c,mark.x,mark.y);}
+  return sprigPigment(c,mark.x)*max(.14,mark.y);
 }
 @vertex fn surface(in:Vertex)->Varying {
   let inst=placements[in.index];
@@ -106,6 +100,16 @@ fn organic(c:vec3f,mark:vec3f,moss:bool)->vec3f {
     if(in.trim.w==6.){p*=vec3f(1.,1.,1.)-vec3f(1.,0.,1.)*(1.-smoothstep(.2,.53,materials[m].p[1].y));}
   }
   if(kind==4){p=magnetic(p,in.extra.xyz,m);}
+  var normal=in.normal;
+  v.color=vec4f(inst.color.rgb,1.);
+  if(kind<=1 && (u32(materials[m].p[0].x)&32u)!=0u){v.color*=in.color;}
+  if(kind==0 && (u32(materials[m].p[0].x)&512u)!=0u){
+    let moss=(u32(materials[m].p[0].x)&4096u)!=0u;
+    let shoot=shootFrame(in,inst.color.rgb,moss);
+    p=shoot.point;
+    normal=shoot.normal;
+    v.color=vec4f(organic(in.color.rgb,inst.color.rgb,moss),1.);
+  }
   v.world=(materials[m].model*inst.transform*vec4f(p,1.)).xyz;
   if(kind==5){v.world.y+=waveHeight(v.uv,m);}
   if(kind==10){
@@ -116,12 +120,7 @@ fn organic(c:vec3f,mark:vec3f,moss:bool)->vec3f {
   if(kind==16){v.extra=vec4f(inst.transform[0].w,inst.transform[1].w,inst.transform[2].w,0.);}
   let mat=mat3x3f(inst.transform[0].xyz,inst.transform[1].xyz,inst.transform[2].xyz);
   let scale=vec3f(dot(mat[0],mat[0]),dot(mat[1],mat[1]),dot(mat[2],mat[2]));
-  v.normal=normalize(materials[m].normal*(mat*(in.normal/max(vec3f(1e-16),scale))));
-  v.color=vec4f(inst.color.rgb,1.);
-  if(kind<=1 && (u32(materials[m].p[0].x)&32u)!=0u){v.color*=in.color;}
-  if(kind==0 && (u32(materials[m].p[0].x)&512u)!=0u){
-    v.color=vec4f(organic(in.color.rgb,inst.color.rgb,(u32(materials[m].p[0].x)&4096u)!=0u),1.);
-  }
+  v.normal=normalize(materials[m].normal*(mat*(normal/max(vec3f(1e-16),scale))));
   v.position=gpuClip(frame.vp*vec4f(v.world,1.));
   if(materials[m].flags.w>.5){
     let extent=footprint(in,m,kind);
@@ -143,6 +142,9 @@ override lightIndex:u32=0u;
   let m=u32(inst.color.w);
   var p=in.pos;
   if(materials[m].finish.w==4.){p=magnetic(in.pos,in.extra.xyz,m);}
+  if(materials[m].finish.w==0. && (u32(materials[m].p[0].x)&512u)!=0u){
+    p=shootFrame(in,inst.color.rgb,(u32(materials[m].p[0].x)&4096u)!=0u).point;
+  }
   return gpuClip(frame.lightVP[lightIndex]*materials[m].model*inst.transform*vec4f(p,1.));
 }
 `;

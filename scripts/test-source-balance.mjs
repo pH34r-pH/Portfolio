@@ -30,10 +30,32 @@ const tick = () =>
   });
 const samples = tick();
 assert.ok(Math.max(...samples) > Math.min(...samples) * 1.12);
+const wisp = stone.getObjectByName('Cooling wick');
+assert.equal(wisp.visible, false);
 assert.equal(oil.toggle(), false);
-assert.equal(tick().at(-1), 0);
+const trail = wisp.geometry;
+for (let i = 0; i < 90; i++) {
+  oil.update(1 / 60, i / 60, dark.oil);
+  assert.ok(wisp.visible && trail.drawRange.count <= 48);
+  for (let j = 0; j < trail.drawRange.count; j++) {
+    const p = new THREE.Vector3().fromBufferAttribute(trail.attributes.position, j);
+    assert.ok(p.y > .359 && (p.y < .424 || Math.hypot(p.x,p.z) > .156), 'smoke vents below the stone roof');
+    assert.ok(trail.attributes.density.getX(j) > 0);
+  }
+}
+assert.equal(oil.light.intensity, 0);
 assert.equal(oil.toggle(), true);
 assert.ok(tick().at(-1) > 0.06);
+assert.equal(wisp.visible, false);
+assert.equal(trail.drawRange.count, 0);
+oil.toggle();
+oil.update(.1, 1, dark.oil);
+oil.toggle();
+oil.update(.1, 1.1, dark.oil);
+assert.ok(trail.drawRange.count < 8, 'relighting stops fresh smoke');
+tick();
+tick();
+assert.equal(wisp.visible, false);
 
 const board = () => new THREE.MeshPhysicalMaterial({ normalMap: new THREE.Texture() });
 const woodTrimMat = board(),

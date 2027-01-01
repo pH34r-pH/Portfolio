@@ -1,3 +1,5 @@
+import { timberNoiseGLSL } from './mahogany.js';
+
 // A single piece of timber. Millimetre coordinates stay continuous across
 // the face, the handles and the carved folds, even where the cut changes
 // from long grain to end grain. Attenuate veins smaller than the pixel.
@@ -8,15 +10,20 @@ vec4 rosewood(vec3 point,vec2 slopes) {
   vec2 cut=p.xz+vec2(39.-.13*y,57.+.11*y);
   float curl=sin(.042*y-.09*p.z+.036*p.x)+.4*sin(.075*y+.14*p.x);
   float radial=length(cut)+1.68*curl+.59*sin(p.z*.47+.026*y);
-  float phase=radial*2.22+2.6*sin(.3*radial+.04*y)+.48*sin(radial*1.35);
+  // Let the rate of growth vary between successive rings. Sample along
+  // the fibre and around the cut without a cylindrical seam on the back.
+  float growth=timberNoise(vec2(.28*radial,.026*y));
+  float slip=timberDetail(.15*cut+vec2(.009*y,-.005*y));
+  float phase=2.22*radial+1.45*sin(.3*radial+.04*y)+2.7*growth+.63*slip;
   float width=fwidth(phase);
   float veil=1.-smoothstep(.7,3.85,width);
   float stripe=sin(phase)*.5+.5;
-  float latewood=pow(stripe,5.)*veil+.24*(1.-veil);
-  float band=.5+.3*sin(radial*.57+.24*curl)+.2*sin(.92*radial+.15*curl);
-  float streak=sin(phase*3.7+.17*y+sin(.32*p.z))*sin(9.2*radial-.53*y);
-  float vessels=smoothstep(.34,.87,streak)*(1.-smoothstep(.14,1.,width));
-  float heart=clamp(.38+.61*band-.4*latewood-.38*vessels,0.,1.);
+  float latewood=mix(.246,pow(stripe,5.),veil)*(.54+.68*growth);
+  float band=.5+.27*sin(radial*.57+.24*curl)+.23*slip;
+  float fibre=timberDetail(vec2(.085*y,.72*phase+.21*p.z));
+  float pin=timberDetail(vec2(.19*y,1.78*radial-.68*p.x));
+  float vessels=smoothstep(.18,.46,pin);
+  float heart=clamp(.36+.57*band-.31*latewood+.31*fibre-.23*vessels,0.,1.);
   vec3 grain=mix(vec3(.061,.008,.004),vec3(.388,.082,.022),heart*heart);
   // Integrate the polish over the projected footprint of the carving.
   // A sharp fold accumulates width faster than a broad polished cheek.
@@ -39,7 +46,7 @@ export function cutTimber(shader) {
   const local='varying vec3 vTimber; varying vec2 vCarvingSlopes;\n';
   shader.vertexShader=local+shader.vertexShader.replace('#include <begin_vertex>',
     '#include <begin_vertex>\n vTimber=position; vCarvingSlopes=uv;');
-  shader.fragmentShader=local+growth+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
+  shader.fragmentShader=local+timberNoiseGLSL+growth+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
     vec4 polish=rosewood(vTimber,vCarvingSlopes);
     diffuseColor.rgb*=polish.rgb;
     float roughnessFactor=polish.w;

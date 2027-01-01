@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { wickSmoke } from './wickSmoke.js';
 
 function turned(parent, profile, material) {
   const points = profile.map(([r, h]) => new THREE.Vector2(r / 1000, 0.328 + h / 1000));
@@ -120,6 +121,7 @@ export function createOilLamp(garden, lantern) {
     char
   );
   const flame = mantle(lantern);
+  const smoke = wickSmoke(lantern);
   const u = flame.material.uniforms;
   const light = new THREE.PointLight(0xffa04a, 0, 2.25, 2);
   // Fixed radiometric centre for the six pillar shadows in room-sources.
@@ -131,11 +133,13 @@ export function createOilLamp(garden, lantern) {
   function toggle() {
     lit = !lit;
     gust = lit ? 0 : 1;
+    smoke.toggle(lit);
     return lit;
   }
-  function update(dt, time, exposure) {
+  function update(dt, time, exposure, day = 0) {
     heat = THREE.MathUtils.damp(heat, +lit, lit ? 6 : 15, dt);
     gust *= Math.exp(-7 * dt);
+    smoke.update(dt, day, gust);
     const draft = Math.sin(5.1 * time + 0.7 * Math.sin(2.9 * time));
     const ripple = 0.55 * Math.sin(time * 23 + draft) + 0.45 * Math.cos(36.4 * time);
     const power = heat > 0.008 ? heat * (0.99 + 0.081 * draft + 0.09 * ripple) : 0;

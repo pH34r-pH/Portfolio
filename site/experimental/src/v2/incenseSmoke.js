@@ -69,7 +69,7 @@ function smokeMaterial() {
   });
 }
 
-function makePoints(positions, sizes, opacity, secondary) {
+export function makeSmokePoints(positions, sizes, opacity, secondary) {
   const geometry = new THREE.BufferGeometry();
   for (const [key, data, size] of [
     ['position', positions, 3],
@@ -101,7 +101,7 @@ class Smoke {
     const scatter = new Float32Array(count);
     const seed = Float32Array.from({ length: count }, () => Math.random());
     this.secondary = new Float32Array(count);
-    this.points = makePoints(positions, sizes, opacity, this.secondary);
+    this.points = makeSmokePoints(positions, sizes, opacity, this.secondary);
     Object.assign(this, { positions, sizes, opacity, ages, velocity, scatter, seed });
     this.live = 0;
     this.emission = 260;
@@ -262,7 +262,7 @@ class Smoke {
     const dy = Math.max(slowRise, (lift + curl) * (1 - 0.39 * scatter[i] - 0.22 * pressure));
     const drag = 1 - 1 / (1 + step * (5.6 - 2 * churn));
     velocity[j] += (dx - velocity[j]) * drag;
-    velocity[j + 1] += (dy - velocity[j + 1]) * drag;
+    velocity[j + 1] = clamp(velocity[j + 1] + (dy - velocity[j + 1]) * drag, slowRise, 0.225);
     velocity[j + 2] += (dz - velocity[j + 2]) * drag;
     positions[j] += velocity[j] * step;
     positions[j + 1] += velocity[j + 1] * step;
@@ -304,7 +304,7 @@ class Smoke {
     this.cooling = emitting ? 0 : Math.min(1, this.cooling + dt / 5);
     if (this.cooling >= 1) return this.reset();
     this.emit(dt, emitter, emitting);
-    this.column ??= new ThermalColumn();
+    this.column ??= new ThermalColumn(count);
     this.column.deposit(this, emitter);
     for (let i = 0; i < this.live; i++) {
       // A birth exactly at frame end can round a few ns below zero in

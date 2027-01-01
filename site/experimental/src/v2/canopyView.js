@@ -122,7 +122,7 @@ function compactPlants(source, moss) {
       Math.hypot(m[p + 8], m[p + 9], m[p + 10])
     );
   }
-  return (frustum, position, focal, magnification, mirrorZ) => {
+  return (frustum, position, solidDistance, magnification, mirrorZ) => {
     const macro = moss && magnification;
     high.mesh.count = low.mesh.count = 0;
     if (inspection) inspection.mesh.count = 0;
@@ -142,7 +142,7 @@ function compactPlants(source, moss) {
       }
       // The solid cross-section uses four times the triangles of the
       // folded outline. Wait until the edge thickness can be resolved.
-      const estimate = focal * scale[i] * (moss ? 5.25 : 0.74);
+      const estimate = solidDistance * scale[i];
       const limit = estimate * (solid[i] ? 1.09 : 1);
       solid[i] = d2 < limit * limit ? 1 : 0;
       (solid[i] ? high : low).add(i);
@@ -156,7 +156,7 @@ function compactPlants(source, moss) {
 
 export function createCanopyView(needles, moss) {
   const compact = [...needles.children].map((source) => compactPlants(source, false));
-  compact.push(compactPlants(moss, true));
+  const ground = compactPlants(moss, true);
   const position = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
   let aspect, lastHeight, lastPane,
@@ -166,8 +166,6 @@ export function createCanopyView(needles, moss) {
     // Compare predicted blade width at this lens setting with the current
     // GPU budget. Hysteresis removes toggling at the ribbon threshold.
     const zoom = camera.projectionMatrix.elements[5];
-    // The short Domoto sprays average 21 mm. Reserve solid blades for
-    // close crops or enough GPU headroom to resolve their midribs.
     const focal = zoom * (3.85 + 17.5 * detail);
     // Use actual raster pixels. The dense inspection leaves cover about
     // one tenth of the shoot length. Keep the folded model while the
@@ -190,6 +188,11 @@ export function createCanopyView(needles, moss) {
     lastZoom = zoom;
     position.copy(camera.position);
     rotation.copy(camera.quaternion);
-    for (const update of compact) update(frustum, position, focal, macro, mirrorZ);
+    // At 38 pixels per spray the typical 1.5%-thick blade spans about
+    // half a pixel. Fold unresolved blades without losing a single tip.
+    // Limit the extra geometry on tall displays and when GPU time is tight.
+    const spray = Math.min(focalPx, 900 * zoom) * (.18 + .82 * detail) / 38;
+    for (const update of compact) update(frustum, position, spray, 0, mirrorZ);
+    ground(frustum, position, 5.25 * focal, macro, mirrorZ);
   };
 }

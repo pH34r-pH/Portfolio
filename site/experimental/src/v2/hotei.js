@@ -92,10 +92,10 @@ function piece(geometry,material,name) {
 
 // Keep the dark glaze, with a separate lengthwise cut for the slab and
 // turned stock. These coordinates stay attached when instancing the feet.
-function glazedBoard(geometry,seed) {
+function glazedBoard(geometry,seed,cut=-1) {
   const {uv}=geometry.attributes;
   // Negative cut IDs bypass the instrument housing in the shared finish.
-  for(let i=0;i<uv.count;i++) uv.setXY(i,-1,seed);
+  for(let i=0;i<uv.count;i++) uv.setXY(i,cut,seed);
   return geometry;
 }
 
@@ -112,7 +112,7 @@ export function hoteiDisplay(geometry,deskY) {
   lacquer.color.setRGB(.135,.31,.42);
   lacquer.userData.mahogany=true;
   lacquer.onBeforeCompile=finishHardwood;
-  const slab=piece(glazedBoard(createBeveledBox(.198,.012,.136,.0022,5),1.42),lacquer,'Lacquered display slab');
+  const slab=piece(glazedBoard(createBeveledBox(.198,.012,.136,.0022,5),1.42,-2),lacquer,'Lacquered display slab');
   slab.position.y=HOTEI.seat-.006;
   group.add(slab);
   // Each turned ball is seated two millimetres into the underside.

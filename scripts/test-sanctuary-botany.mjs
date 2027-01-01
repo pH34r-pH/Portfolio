@@ -17,14 +17,14 @@ const update = createBotanicalDetail(
 );
 const center = new THREE.Vector3(-1.32, 0.57, -0.78);
 
-function pose(z, fov, detail, away = false) {
+function pose(z, fov, detail, away = false, rasterHeight) {
   camera.position.copy(center);
   camera.position.z += z;
   camera.fov = fov;
   camera.lookAt(away ? new THREE.Vector3(-1.32, 0.57, 2) : center);
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
-  return update(camera, 1, 0, 0, 1, detail);
+  return update(camera, 1, 0, 0, 1, detail, { rasterHeight });
 }
 async function assemble() {
   const fetch = globalThis.fetch;
@@ -265,6 +265,19 @@ const low = totals();
 assert.deepEqual(lightSamples(), referenceLights);
 assert.equal(low.instances, full.instances);
 assert.ok(low.triangles < full.triangles * 0.83);
+// Lock the lens and GPU budget. Increasing only the physical sampling
+// density should resolve more keeled blades, with no new plant sockets.
+function solidSprays(height) {
+  pose(.82, 50, 1, false, height);
+  assert.deepEqual(lightSamples(), referenceLights);
+  return batches.filter(m => m.geometry.attributes.aBlade && m.name.endsWith('solid'))
+    .reduce((count,m) => count + m.count, 0);
+}
+const compact = solidSprays(540);
+const desktop = solidSprays(1200);
+const tall = solidSprays(1800);
+assert.ok(compact < desktop && desktop < tall);
+assert.equal(solidSprays(3840), tall, 'oversampling must not exhaust the geometry budget');
 pose(0.54, 14, 1);
 const macro = totals();
 assert.ok(macro.instances > 10 && macro.instances < full.instances * 0.5);

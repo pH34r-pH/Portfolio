@@ -82,10 +82,18 @@ function plume(sign) {
   c.injectRay(ray, new THREE.Vector3());
   assert.ok(c.getStatus().emberStoke > 0.95);
   for (let i = 0; i < 8; i++) c.update(1 / 60, (i + 30) / 60, 1, 0, 0, 0, p);
-  const puff = c.group.getObjectByName('Sandalwood smoke').geometry.attributes;
-  let dz = 0;
-  for (let i = 0; i < puff.position.count; i++) dz += puff.position.getZ(i) * puff.density.getX(i);
-  assert.ok(dz * sign < -0.01, 'Puff should travel away from the camera');
+  // The kernel integrates to density times projected area. A raw sum of
+  // peak opacities changes with dilution, particle count and emitter rate.
+  const puff = c.group.getObjectByName('Sandalwood smoke').geometry;
+  const {position, density, radius} = puff.attributes;
+  const source = c.group.worldToLocal(c.emberWorld.clone());
+  let dz = 0, mass = 0;
+  for (let i = 0; i < puff.drawRange.count; i++) {
+    const weight = density.getX(i) * radius.getX(i) ** 2;
+    dz += (position.getZ(i) - source.z) * weight;
+    mass += weight;
+  }
+  assert.ok(mass > 0 && dz * sign / mass < -0.03, 'Puff centroid should travel at least 30 mm away from the camera');
   return c;
 }
 plume(-1);

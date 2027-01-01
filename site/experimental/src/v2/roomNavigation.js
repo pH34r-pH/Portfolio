@@ -1,4 +1,5 @@
 import { instrumentHull } from './instrumentLayout.js';
+import { slideCamera } from './cameraMotion.js';
 import { DRAWER } from './drawerLayout.js';
 import { teaSetting } from './teaSetting.js';
 import { nativeGroveView } from './nativeGrove.js';
@@ -40,15 +41,27 @@ const teaHull = [cx-.058, cx+.084, cz-.058, cz+.058, foot+teaSetting.height, foo
 const fixed = furniture.concat(tripodHulls, [teaHull]);
 const empty = new THREE.Vector3();
 
-function drawerHull({ group }) {
-  const { x, y, z } = group.position;
+// Refresh the moving boxes in place, including partially open drawers.
+const boxes = fixed.slice();
+function cameraHulls(drawers) {
+  boxes.length = fixed.length + drawers.length;
   const w = DRAWER.faceWidth / 2, h = DRAWER.faceHeight / 2;
-  return [x - w, x + w, z + DRAWER.rear, z + DRAWER.pullTip, y + h, y - h];
+  for (let i = 0; i < drawers.length; i++) {
+    const { x, y, z } = drawers[i].group.position;
+    const box = boxes[fixed.length + i] ??= [];
+    box[0] = x - w;
+    box[1] = x + w;
+    box[2] = z + DRAWER.rear;
+    box[3] = z + DRAWER.pullTip;
+    box[4] = y + h;
+    box[5] = y - h;
+  }
+  return boxes;
 }
 
-// An overhead orbit can enter Walk inside overlapping objects. If sliding
-// cannot separate them, project to the nearest clear boundary intersection.
-function recoverOverlap(out, desired, hulls, radius, walk) {
+// An overhead orbit can enter Walk inside overlapping objects. Project the
+// starting eye to the nearest clear intersection before the first sweep.
+function recoverOverlap(out, hulls, radius, walk) {
   function clear(x, z) {
     if (Math.abs(x) > 1.65 || z < -1.54 || z > 1.63) return false;
     for (const [a, b, c, d, top, bottom, lensOnly] of hulls) {
@@ -67,7 +80,7 @@ function recoverOverlap(out, desired, hulls, radius, walk) {
   let best = Infinity;
   for (const x of xs)
     for (const z of zs) {
-      const dist = (x - desired.x) ** 2 + (z - desired.z) ** 2;
+      const dist = (x - xs[0]) ** 2 + (z - zs[0]) ** 2;
       if (dist < best && clear(x, z)) {
         out.x = x;
         out.z = z;
@@ -77,41 +90,32 @@ function recoverOverlap(out, desired, hulls, radius, walk) {
 }
 
 export function constrainCamera(prev, desired, walk, drawers = [], out = empty) {
-  const hulls = drawers.length ? fixed.concat(drawers.map(drawerHull)) : fixed;
+  const hulls = drawers.length ? cameraHulls(drawers) : fixed;
   const radius = walk ? 0.145 : 0.095;
-  // Substep both walk and orbit so a fast swipe cannot tunnel through a side.
-  const steps = Math.max(1, Math.ceil(prev.distanceTo(desired) / 0.04));
-  const dx = (desired.x - prev.x) / steps,
-    dz = (desired.z - prev.z) / steps;
-  const dy = (desired.y - prev.y) / steps;
   out.copy(prev);
-  function push(x0, x1, z0, z1, top, bottom, lensOnly) {
-    if (((!walk || lensOnly) && out.y - radius > top) || out.y + radius < bottom) return;
-    const left = out.x - (x0 - radius),
-      right = x1 + radius - out.x;
-    const back = out.z - (z0 - radius),
-      front = z1 + radius - out.z;
-    const depth = Math.min(left, right, back, front);
-    if (depth <= 0) return;
-    if (!walk && out.y > top && top + radius - out.y < depth) out.y = top + radius;
-    else if (depth === left) out.x = x0 - radius;
-    else if (depth === right) out.x = x1 + radius;
-    else if (depth === back) out.z = z0 - radius;
-    else out.z = z1 + radius;
+  out.x = THREE.MathUtils.clamp(out.x, -1.65, 1.65);
+  out.z = THREE.MathUtils.clamp(out.z, -1.54, 1.63);
+  out.y = THREE.MathUtils.clamp(out.y, walk ? 0.55 : 0.24, walk ? 1.65 : 2.68);
+  // Resolve a mode change or moving drawer before casting from the eye.
+  recoverOverlap(out, hulls, radius, walk);
+  return slideCamera(out, desired, hulls, radius, walk);
+}
+
+// Blend the eye independently of the turning orbit so a half-turn cannot
+// whip it through the furniture. Match the orbit springs' time-step cap.
+export function returnFromWalk(eye, aim, from, progress, dt) {
+  const t = Math.min(1, progress + Math.min(dt, .033) / .78);
+  if (t >= 1) return 1;
+  aim.sub(eye);
+  eye.lerp(from, 1 - t * t * (3 - 2 * t));
+  aim.add(eye);
+  // A low seat behind the docking rail needs a short lift to clear it
+  // before descending to the desk or the tree. Leave open aisles level.
+  const rail = tripodHulls.at(-1);
+  if (from.z > tripodHulls[0][2] - .095 && from.x < rail[1] + .095) {
+    eye.y += Math.max(0, rail[4] + .21 - from.y) * Math.sin(t * Math.PI) ** 2;
   }
-  for (let step = 0; step < steps; step++) {
-    out.x += dx;
-    out.z += dz;
-    out.y += dy;
-    for (let k = 0; k < 3; k++) {
-      for (const box of hulls) push(...box);
-      out.x = THREE.MathUtils.clamp(out.x, -1.65, 1.65);
-      out.z = THREE.MathUtils.clamp(out.z, -1.54, 1.63);
-      out.y = THREE.MathUtils.clamp(out.y, walk ? 0.55 : 0.24, walk ? 1.65 : 2.68);
-    }
-  }
-  recoverOverlap(out, desired, hulls, radius, walk);
-  return out;
+  return t;
 }
 
 // The overlapping thresholds prevent camera sway from alternating LODs.

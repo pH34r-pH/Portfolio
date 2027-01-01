@@ -28,7 +28,8 @@ import { createDeskSplatCache } from './deskSplatCache.js';
 import { createCabinet } from './cabinet.js';
 import { DRAWER } from './drawerLayout.js';
 import { addDeskProps } from './workspaceProps.js';
-import { constrainCamera, createBotanicalDetail } from './roomNavigation.js';
+import { constrainCamera, createBotanicalDetail, returnFromWalk } from './roomNavigation.js';
+import { followWalk, freePose } from './cameraMotion.js';
 import * as THREE from '../../../assets/vendor/three@0.186.1/three.module.js';
 import { createTextureLibrary, DynamicOfficeIBL, materialBytes } from './pbrTextures.js';
 import { buildResoluteSittingDesk, DESK_Y, DESK_Z, WEIR_MIN_X, WEIR_MAX_X, WEIR_Z } from './deskBuilder.js';
@@ -599,6 +600,7 @@ async function bootstrap() {
   }
   const walkPos = TRIPOD_LENS_POS.clone();
   const walkPosTarget = TRIPOD_LENS_POS.clone();
+  let walkReturn = 1;
   const freeYawSpring = new Spring1D(0.0, 72, 16);
   const freePitchSpring = new Spring1D(-0.247, 72, 16);
 
@@ -642,10 +644,8 @@ async function bootstrap() {
     }
     walkPos.copy(camera.position);
     walkPosTarget.copy(camera.position);
-    const fwd = new THREE.Vector3();
-    camera.getWorldDirection(fwd);
-    const yaw = Math.atan2(-fwd.x, -fwd.z);
-    const pitch = Math.asin(Math.max(-0.92, Math.min(0.92, fwd.y)));
+    const { yaw, pitch } = freePose(camera, gyro);
+    freeYawSpring.velocity = freePitchSpring.velocity = 0;
     freeYawSpring.value = freeYawSpring.target = yaw;
     freePitchSpring.value = freePitchSpring.target = pitch;
     if (viewBtn) {
@@ -654,15 +654,15 @@ async function bootstrap() {
     }
   }
 
-  // Walk has its own position and heading. Seed the orbit springs from
-  // the current eye so tapping the tree doesn't jump back to the last lens.
-  function approachTree() {
-    const forward = camera.getWorldDirection(new THREE.Vector3());
-    const distance = camera.position.distanceTo(treeCenter);
-    const aim = camera.position.clone().addScaledVector(forward, distance);
-    camYawSpring.value = Math.atan2(-forward.x, -forward.z);
-    camPitchSpring.value = Math.asin(-forward.y);
-    camDistSpring.value = focusDistSpring.value = distance;
+  // Start every return from Walk at the live eye and heading. The garden
+  // freezes parallax, while the other views will add the gyro offset back.
+  function resumeOrbit(fixed) {
+    const { yaw, pitch, aim, distance } = freePose(camera, fixed ? null : gyro);
+    walkReturn = 0;
+    camYawSpring.value = yaw;
+    camPitchSpring.value = -pitch;
+    camDistSpring.value = distance;
+    focusDistSpring.value = post.uniforms.uFocusDist.value;
     [camTgtX.value, camTgtY.value, camTgtZ.value] = aim.toArray();
     for (const s of [camYawSpring,camPitchSpring,camDistSpring,focusDistSpring,camTgtX,camTgtY,camTgtZ]) {
       s.velocity = 0;
@@ -677,7 +677,7 @@ async function bootstrap() {
     viewIdx = ((idx % CAMERA_VIEWS.length) + CAMERA_VIEWS.length) % CAMERA_VIEWS.length;
     const v = CAMERA_VIEWS[viewIdx];
     inspectionFeed(v.id==='soil');
-    if (walking && v.id === 'bonsai') approachTree();
+    if (walking) resumeOrbit(v.id === 'garden');
     // Preserve the current field of view when changing portrait lenses.
     camZoomSpring.value *= fromFov / deskFov();
     const turn = camYawSpring.value - v.yaw;
@@ -1663,7 +1663,7 @@ async function bootstrap() {
     hemiLight.intensity = lights.hemisphere;
     office.hallwaySpot.intensity = lights.hall;
     office.spillLight.intensity = lights.spill;
-    office.oil.update(dt,time,lights.oil);
+    office.oil.update(dt,time,lights.oil,dayFactor);
     office.indirect.update(sun * aperture, sky + wx.lightning * .65, lights.lamp, twilight, lights.hall);
     lightningLight.position.copy(wx.strike);
     lightningLight.intensity = wx.lightning * 8.3 / (1 + wx.strike.lengthSq() * 8.9e-7);
@@ -1757,6 +1757,7 @@ async function bootstrap() {
       activeYaw = freeYawSpring.step(dt) + gyroOff.yaw;
       activePitch = Math.max(-0.95, Math.min(0.78, freePitchSpring.step(dt) - gyroOff.pitch));
 
+      target.copy(walkPosTarget);
       let moveFwd = -joyVec.y;
       let moveRight = joyVec.x;
       if (heldKeys.has('w')) moveFwd += 1;
@@ -1777,7 +1778,7 @@ async function bootstrap() {
       }
       constrainCamera(walkPos,walkPosTarget,true,cabinet.drawers,cameraCandidate);
       walkPosTarget.copy(cameraCandidate);
-      walkPos.lerp(walkPosTarget, Math.min(1, dt * 10));
+      followWalk(walkPos, target, walkPosTarget, dt);
       camera.position.copy(walkPos);
       target.set(
         camera.position.x - Math.sin(activeYaw) * Math.cos(activePitch),
@@ -1788,7 +1789,7 @@ async function bootstrap() {
     } else {
       // Uncapped 360° orbit around target (starts aligned with tripod lens, leaves tripod planted when swiping!)
       activeYaw = camYawSpring.step(dt) + (garden.active ? 0 : gyroOff.yaw);
-      activePitch = Math.max(-0.36, Math.min(garden.active ? 1.48 : 0.96, camPitchSpring.step(dt) + (garden.active ? 0 : gyroOff.pitch) + .223*trayFraming));
+      activePitch = Math.max(-0.80, Math.min(garden.active ? 1.48 : 0.96, camPitchSpring.step(dt) + (garden.active ? 0 : gyroOff.pitch) + .223*trayFraming));
       activePitch = THREE.MathUtils.lerp(activePitch, .39, reveal);
       activeYaw *= 1-reveal;
       const dist = THREE.MathUtils.lerp(camDistSpring.step(dt) + .27*trayFraming, isPortrait?2.13:1.72, reveal);
@@ -1798,6 +1799,7 @@ async function bootstrap() {
         Math.max(0.24, Math.min(2.68, target.y + Math.sin(activePitch) * dist)),
         Math.max(-1.58, Math.min(1.62, target.z + Math.cos(activeYaw) * Math.cos(activePitch) * dist))
       );
+      if (walkReturn < 1) walkReturn = returnFromWalk(camera.position, target, walkPos, walkReturn, dt);
       camera.lookAt(target);
     }
 
